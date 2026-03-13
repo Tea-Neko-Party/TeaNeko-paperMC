@@ -1,11 +1,13 @@
 package org.zexnocs.teanekocore.file_config.parser;
 
-import lombok.RequiredArgsConstructor;
 import org.zexnocs.teanekocore.file_config.api.FileConfigType;
 import org.zexnocs.teanekocore.file_config.api.IFileConfigData;
 import org.zexnocs.teanekocore.file_config.interfaces.FileTypeParser;
 import org.zexnocs.teanekocore.file_config.interfaces.IFileTypeParser;
+import tools.jackson.core.json.JsonReadFeature;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.InputStream;
 import java.nio.file.Path;
@@ -17,11 +19,16 @@ import java.nio.file.Path;
  * @date 2026/03/13
  * @since 4.2.0
  */
-@RequiredArgsConstructor
 @FileTypeParser(FileConfigType.JSON)
 public class JsonFileTypeParser implements IFileTypeParser {
-
-    private final ObjectMapper customObjectMapper;
+    /// object mapper，支持注释。
+    private final ObjectMapper objectMapper = JsonMapper.builder()
+            .disable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .enable(DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY)
+            .enable(JsonReadFeature.ALLOW_YAML_COMMENTS)
+            .findAndAddModules()
+            .build();
 
     /**
      * 根据输入流解析成相应的 {@link IFileConfigData}
@@ -33,7 +40,7 @@ public class JsonFileTypeParser implements IFileTypeParser {
      */
     @Override
     public <T extends IFileConfigData> T fromFileToData(InputStream stream, Class<T> clazz) {
-        return customObjectMapper.readValue(stream, clazz);
+        return objectMapper.readValue(stream, clazz);
     }
 
     /**
@@ -44,8 +51,7 @@ public class JsonFileTypeParser implements IFileTypeParser {
      */
     @Override
     public void fromDataToWrite(Path path, IFileConfigData data) {
-        customObjectMapper
-                .writerWithDefaultPrettyPrinter()
+        objectMapper.writerWithDefaultPrettyPrinter()
                 .writeValue(path.toFile(), data);
     }
 
