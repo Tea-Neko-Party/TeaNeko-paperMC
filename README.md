@@ -38,6 +38,8 @@ TeaNeko-App 是专注于多平台聊天机器人的高性能架构，允许快�
 <details>
 <summary>Onebot 11</summary>
 
+---
+
 本项目原生支持 [Onebot 11 协议](https://github.com/botuniverse/onebot-11/blob/master/api/public.md) 的任意客户端。
 
 配置说明：
@@ -48,6 +50,9 @@ TeaNeko-App 是专注于多平台聊天机器人的高性能架构，允许快�
 - [NapCat](https://github.com/NapNeko/NapCatQQ)
 - [LLOnebot](https://github.com/LLOneBot/LuckyLilliaBot)
 - ~~(已归档) [Lagrange.Core](https://github.com/LagrangeDev/Lagrange.Core/tree/master)~~
+
+---
+
 </details>
 
 ---
@@ -64,9 +69,11 @@ TeaNeko-App 是专注于多平台聊天机器人的高性能架构，允许快�
 
 ---
 
-## 🤝 贡献
-
-欢迎提交 Issue 与 PR 来改进项目。
+## 🤝 交流
+|   交流方式   |                                           说明                                           |
+|:--------:|:--------------------------------------------------------------------------------------:|
+|  Issue   |                              欢迎提交 Issue 来报告 Bug 或提出功能建议。                               |
+|    PR    |                                欢迎 fork 项目并提交 PR 来改进项目。                                 |
 
 ---
 
