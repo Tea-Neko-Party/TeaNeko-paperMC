@@ -27,7 +27,8 @@ import java.util.concurrent.CompletableFuture;
  * 用于注册任务、提交任务结果。
  *
  * @author zExNocs
- * @date 2026/02/13
+ * @date 2026/09/13
+ * @version MC-1.0.0
  */
 @Service
 public class TaskService implements ITaskService {
@@ -63,14 +64,13 @@ public class TaskService implements ITaskService {
     @Override
     public <T> TaskFuture<ITaskResult<T>> subscribeWithFuture(UUID key, @NonNull ITaskConfig<T> config, Class<T> clazz)
             throws TaskDuplicateKeyException {
-        // 如果 key 已经存在，则抛出异常
-        if(taskMap.containsKey(key)) {
-            throw new TaskDuplicateKeyException(key.toString());
-        }
         // 创建一个新的 Task 对象
         var future = new TaskFuture<>(logger, config.getName(), new CompletableFuture<ITaskResult<T>>());
         var task = new Task<>(key, config, future, clazz);
-        taskMap.put(key, task);
+        // 原子注册，避免多个区域同时提交相同键时覆盖彼此的任务。
+        if (taskMap.putIfAbsent(key, task) != null) {
+            throw new TaskDuplicateKeyException(key.toString());
+        }
         // 执行任务
         iTaskExecuteService.__executeTask(task);
         return future;

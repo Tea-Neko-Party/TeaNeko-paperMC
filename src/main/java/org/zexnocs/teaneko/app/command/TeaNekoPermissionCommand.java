@@ -10,12 +10,16 @@ import org.zexnocs.teaneko.core.command.api.SubCommand;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandPermissionManager;
 import org.zexnocs.teaneko.core.framework.description.Description;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+
 /**
  * 用于给予、撤销权限的服务
  *
  * @author zExNocs
- * @date 2026/02/28
+ * @date 2026/09/12
  * @since 4.0.11
+ * @version MC-1.0.0
  */
 @Description("群主指令。给予、撤销权限的指令。修改范围仅限当前群聊。")
 @Command(value = {"/permission", "/权限"},
@@ -38,16 +42,20 @@ public class TeaNekoPermissionCommand {
             格式：/permission add <user_id> <permission>
             默认使用本群""")
     @SubCommand("add")
-    public void addPermission(CommandData<ITeaNekoMessageData> commandData, String userId, String permission) {
+    public CompletionStage<Void> addPermission(CommandData<ITeaNekoMessageData> commandData,
+                                               String userId,
+                                               String permission) {
         var data = commandData.getRawData();
         var user = iTeaUserService.get(data.getClient(), userId);
         if(user == null) {
             var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                     .getEasyBuilder(data);
             messageSender.addReplyTextMessage("用户不存在喵").send();
-            return;
+            return CompletableFuture.completedFuture(null);
         }
-        iCommandPermissionManager.addPermission(user.toString(), commandData.getScopeId(), permission);
+        return iCommandPermissionManager.addPermission(
+                user.toString(), commandData.getScopeId(), permission
+        );
     }
 
     @Description("""
@@ -55,16 +63,20 @@ public class TeaNekoPermissionCommand {
             格式：/permission remove <user_id> <permission>
             默认使用本群""")
     @SubCommand("remove")
-    public void removePermission(CommandData<ITeaNekoMessageData> commandData, String userId, String permission) {
+    public CompletionStage<Void> removePermission(CommandData<ITeaNekoMessageData> commandData,
+                                                  String userId,
+                                                  String permission) {
         var data = commandData.getRawData();
         var user = iTeaUserService.get(data.getClient(), userId);
         if(user == null) {
             var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                     .getEasyBuilder(data);
             messageSender.addReplyTextMessage("用户不存在喵").send();
-            return;
+            return CompletableFuture.completedFuture(null);
         }
-        iCommandPermissionManager.removePermission(user.toString(), commandData.getScopeId(), permission);
+        return iCommandPermissionManager.removePermission(
+                user.toString(), commandData.getScopeId(), permission
+        );
     }
 
     @Description("""
@@ -72,16 +84,20 @@ public class TeaNekoPermissionCommand {
             格式：/permission ban <user_id> <permission>
             默认使用本群""")
     @SubCommand("ban")
-    public void banPermission(CommandData<ITeaNekoMessageData> commandData, String userId, String permission) {
+    public CompletionStage<Void> banPermission(CommandData<ITeaNekoMessageData> commandData,
+                                               String userId,
+                                               String permission) {
         var data = commandData.getRawData();
         var user = iTeaUserService.get(data.getClient(), userId);
         if(user == null) {
             var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                     .getEasyBuilder(data);
             messageSender.addReplyTextMessage("用户不存在喵").send();
-            return;
+            return CompletableFuture.completedFuture(null);
         }
-        iCommandPermissionManager.banPermission(user.toString(), commandData.getScopeId(), permission);
+        return iCommandPermissionManager.banPermission(
+                user.toString(), commandData.getScopeId(), permission
+        );
     }
 
     @Description("""
@@ -89,15 +105,19 @@ public class TeaNekoPermissionCommand {
             格式：/permission unban <user_id> <permission>
             默认使用本群""")
     @SubCommand("unban")
-    public void unbanPermission(CommandData<ITeaNekoMessageData> commandData, String userId, String permission) {
+    public CompletionStage<Void> unbanPermission(CommandData<ITeaNekoMessageData> commandData,
+                                                 String userId,
+                                                 String permission) {
         var data = commandData.getRawData();
         var user = iTeaUserService.get(data.getClient(), userId);
         if(user == null) {
             var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                     .getEasyBuilder(data);
             messageSender.addReplyTextMessage("用户不存在喵").send();
-            return;
+            return CompletableFuture.completedFuture(null);
         }
-        iCommandPermissionManager.unbanPermission(user.toString(), commandData.getScopeId(), permission);
+        return iCommandPermissionManager.unbanPermission(
+                user.toString(), commandData.getScopeId(), permission
+        );
     }
 }

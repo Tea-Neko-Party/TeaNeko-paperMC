@@ -8,12 +8,15 @@ import org.zexnocs.teaneko.core.command.api.SubCommand;
 import org.zexnocs.teaneko.core.command.easydata.CommandEasyData;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandPermissionManager;
 
+import java.util.concurrent.CompletionStage;
+
 /**
  * 命令权限管理器
  *
  * @author zExNocs
- * @date 2026/02/18
+ * @date 2026/09/13
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 @Service("commandPermissionManager")
 public class CommandPermissionManager implements ICommandPermissionManager {
@@ -27,13 +30,13 @@ public class CommandPermissionManager implements ICommandPermissionManager {
      * @param permissionId 权限 ID
      */
     @Override
-    public void addPermission(String userId, String scopeId, String permissionId) {
+    public CompletionStage<Void> addPermission(String userId, String scopeId, String permissionId) {
         // 获取 EasyData 的任务配置
-        var task = CommandEasyData.of(ENABLE_NAMESPACE).get(scopeId + "@" + permissionId).getTaskConfig("添加权限");
+        var task = data(ENABLE_NAMESPACE).get(scopeId + "@" + permissionId).getTaskConfig("添加权限");
         // 设置用户的权限为 true
         task.setBoolean(userId, true);
         // 推送任务
-        task.push();
+        return task.pushWithFuture().finish().thenApply(ignored -> null);
     }
 
     /**
@@ -43,13 +46,13 @@ public class CommandPermissionManager implements ICommandPermissionManager {
      * @param permissionId 权限 ID
      */
     @Override
-    public void removePermission(String userId, String scopeId, String permissionId) {
+    public CompletionStage<Void> removePermission(String userId, String scopeId, String permissionId) {
         // 获取 EasyData 的任务配置
-        var task = CommandEasyData.of(ENABLE_NAMESPACE).get(scopeId + "@" + permissionId).getTaskConfig("删除权限");
+        var task = data(ENABLE_NAMESPACE).get(scopeId + "@" + permissionId).getTaskConfig("删除权限");
         // 设置用户的权限为 false
         task.setBoolean(userId, false);
         // 推送任务
-        task.push();
+        return task.pushWithFuture().finish().thenApply(ignored -> null);
     }
 
     /**
@@ -59,13 +62,13 @@ public class CommandPermissionManager implements ICommandPermissionManager {
      * @param permissionId 权限 ID
      */
     @Override
-    public void banPermission(String userId, String scopeId, String permissionId) {
+    public CompletionStage<Void> banPermission(String userId, String scopeId, String permissionId) {
         // 获取 EasyData 的任务配置
-        var task = CommandEasyData.of(DISABLE_NAMESPACE).get(scopeId + "@" + permissionId).getTaskConfig("禁止权限");
+        var task = data(DISABLE_NAMESPACE).get(scopeId + "@" + permissionId).getTaskConfig("禁止权限");
         // 设置用户的权限为 true
         task.setBoolean(userId, true);
         // 推送任务
-        task.push();
+        return task.pushWithFuture().finish().thenApply(ignored -> null);
     }
 
     /**
@@ -75,13 +78,13 @@ public class CommandPermissionManager implements ICommandPermissionManager {
      * @param permissionId 权限 ID
      */
     @Override
-    public void unbanPermission(String userId, String scopeId, String permissionId) {
+    public CompletionStage<Void> unbanPermission(String userId, String scopeId, String permissionId) {
         // 获取 EasyData 的任务配置
-        var task = CommandEasyData.of(DISABLE_NAMESPACE).get(scopeId + "@" + permissionId).getTaskConfig("解除禁止权限");
+        var task = data(DISABLE_NAMESPACE).get(scopeId + "@" + permissionId).getTaskConfig("解除禁止权限");
         // 设置用户的权限为 false
         task.setBoolean(userId, false);
         // 推送任务
-        task.push();
+        return task.pushWithFuture().finish().thenApply(ignored -> null);
     }
 
     /**
@@ -154,7 +157,7 @@ public class CommandPermissionManager implements ICommandPermissionManager {
      */
     private boolean __hasPermission(CommandData<?> commandData, CommandPermission expectedPermission, String[] permissionPackage) {
         // 1. 先判断是否被被取消权限，如果被禁止使用权限则直接返回 false
-        var __disableEasyData = CommandEasyData.of(DISABLE_NAMESPACE);
+        var __disableEasyData = data(DISABLE_NAMESPACE);
         for(var permissionName: permissionPackage) {
             if(__disableEasyData.get(permissionName)
                     .getBoolean(commandData.getScopeId() + "@" + commandData.getSenderId())) {
@@ -174,7 +177,7 @@ public class CommandPermissionManager implements ICommandPermissionManager {
             return true;
         }
         // c. 判断数据库权限
-        var __enableEasyData = CommandEasyData.of(ENABLE_NAMESPACE);
+        var __enableEasyData = data(ENABLE_NAMESPACE);
         for(var permissionName: permissionPackage) {
             if(__enableEasyData.get(permissionName)
                     .getBoolean(commandData.getScopeId() + "@" + commandData.getSenderId())) {
@@ -183,5 +186,15 @@ public class CommandPermissionManager implements ICommandPermissionManager {
         }
         // c. 如果没有权限，则返回 false
         return false;
+    }
+
+    /**
+     * 创建绑定到当前上下文的数据访问器。
+     *
+     * @param namespace 指令权限命名空间
+     * @return 指令数据访问器
+     */
+    private CommandEasyData data(String namespace) {
+        return CommandEasyData.of(namespace);
     }
 }

@@ -1,8 +1,6 @@
 package org.zexnocs.teaneko.mc.core.command.completion;
 
-import org.bukkit.Server;
 import org.bukkit.command.CommandSender;
-import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.util.Pair;
@@ -13,51 +11,50 @@ import org.zexnocs.teaneko.core.command.CommandMapData;
 import org.zexnocs.teaneko.core.command.api.*;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
-import org.zexnocs.teaneko.mc.core.command.PaperCommandClient;
-import org.zexnocs.teaneko.mc.core.command.PaperCommandContext;
-import org.zexnocs.teaneko.mc.core.command.PaperCommandConverter;
+import org.zexnocs.teaneko.mc.core.FoliaCommandActor;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandClient;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandConverter;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.api.CommandComplete;
-import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IPaperCommandArgumentTypeHandler;
-import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IPaperCommandCompletionProvider;
-import org.zexnocs.teaneko.mc.utils.PaperCommandIntrospectionUtils;
+import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandArgumentTypeHandler;
+import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionProvider;
+import org.zexnocs.teaneko.mc.utils.FoliaCommandIntrospectionUtils;
 
 import java.lang.reflect.Method;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /**
- * 验证 Paper 自动补全服务对注解、类型、权限和前缀的统一处理。
+ * 验证 Folia 自动补全服务对注解、类型、权限和前缀的统一处理。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/09/13
  * @since paperMC-1.0.0alpha
+ * @version MC-1.0.0
  */
-class PaperCommandCompletionServiceTest {
+class FoliaCommandCompletionServiceTest {
     private final TestValueTypeHandler typeHandler = new TestValueTypeHandler();
     private final TestCompletionProvider explicitProvider = new TestCompletionProvider();
-    private JavaPlugin plugin;
     private CommandSender sender;
     private CommandMapData commandMapData;
-    private PaperCommandCompletionService completionService;
+    private FoliaCommandCompletionService completionService;
 
     /**
-     * 构造每个测试共用的 Paper 与 Core 替身。
+     * 构造每个测试共用的 Folia 与 Core 替身。
      */
     @BeforeEach
     void setUp() throws Exception {
-        plugin = mock(JavaPlugin.class);
-        Server server = mock(Server.class);
         sender = mock(CommandSender.class);
-        when(plugin.getServer()).thenReturn(server);
-        when(server.getName()).thenReturn("测试服务器");
         when(sender.getName()).thenReturn("测试发送者");
 
         IBeanScanner beanScanner = mock(IBeanScanner.class);
-        when(beanScanner.getBeansOfType(IPaperCommandCompletionProvider.class))
+        when(beanScanner.getBeansOfType(IFoliaCommandCompletionProvider.class))
                 .thenReturn(Map.of("testCompletionProvider", explicitProvider));
         doReturn(TestCompletionProvider.class)
                 .when(beanScanner)
@@ -67,17 +64,16 @@ class PaperCommandCompletionServiceTest {
         CommandArgumentTypeHandlerRegistry registry =
                 new CommandArgumentTypeHandlerRegistry(List.of(typeHandler));
         CommandArgumentProcessor argumentProcessor = new CommandArgumentProcessor(logger, registry);
-        completionService = new PaperCommandCompletionService(
+        completionService = createCompletionService(
                 beanScanner,
                 argumentProcessor,
                 registry,
-                new PaperCommandConverter(),
                 logger
         );
         commandMapData = createCommandMapData();
         completionService.prepareCommand(
                 commandMapData,
-                PaperCommandIntrospectionUtils.getMinecraftSubCommandMetadata(TestCommand.class)
+                FoliaCommandIntrospectionUtils.getMinecraftSubCommandMetadata(TestCommand.class)
         );
     }
 
@@ -118,16 +114,15 @@ class PaperCommandCompletionServiceTest {
     @Test
     void shouldRejectMissingExplicitProvider() {
         IBeanScanner emptyScanner = mock(IBeanScanner.class);
-        when(emptyScanner.getBeansOfType(IPaperCommandCompletionProvider.class))
+        when(emptyScanner.getBeansOfType(IFoliaCommandCompletionProvider.class))
                 .thenReturn(Map.of());
         ILogger logger = mock(ILogger.class);
         CommandArgumentTypeHandlerRegistry registry =
                 new CommandArgumentTypeHandlerRegistry(List.of(typeHandler));
-        PaperCommandCompletionService service = new PaperCommandCompletionService(
+        FoliaCommandCompletionService service = createCompletionService(
                 emptyScanner,
                 new CommandArgumentProcessor(logger, registry),
                 registry,
-                new PaperCommandConverter(),
                 logger
         );
 
@@ -144,16 +139,59 @@ class PaperCommandCompletionServiceTest {
         Command command = TestCommand.class.getAnnotation(Command.class);
         TeaNekoMCCommand minecraftCommand =
                 TestCommand.class.getAnnotation(TeaNekoMCCommand.class);
-        PaperCommandContext context = new PaperCommandContext(
-                plugin,
-                sender,
+        Set<String> permissions = sender.hasPermission("test.command.admin")
+                ? Set.of("test.command.admin")
+                : Set.of();
+        FoliaCommandActor actor = new FoliaCommandActor(
+                null,
+                sender.getName(),
+                FoliaCommandActor.ActorType.OTHER,
+                null,
+                message -> CompletableFuture.completedFuture(null)
+        );
+        FoliaCommandContext context = new FoliaCommandContext(
+                actor,
+                null,
                 command.value()[0],
                 "test",
                 args,
                 command,
-                minecraftCommand
+                minecraftCommand,
+                "mc@测试服务器",
+                CommandPermission.ALL,
+                permissions,
+                List.of(),
+                List.of(),
+                "MC-1.0.0"
         );
         return completionService.complete(context, commandMapData);
+    }
+
+    /**
+     * 按生产环境的职责组合方式创建补全服务。
+     *
+     * @param beanScanner Spring Bean 扫描器
+     * @param argumentProcessor Core 参数处理器
+     * @param registry 参数类型处理器注册表
+     * @param logger 日志接口
+     * @return 已完成依赖组装的补全服务
+     */
+    private FoliaCommandCompletionService createCompletionService(
+            IBeanScanner beanScanner,
+            CommandArgumentProcessor argumentProcessor,
+            CommandArgumentTypeHandlerRegistry registry,
+            ILogger logger) {
+        FoliaCommandCompletionProviderRegistry providerRegistry =
+                new FoliaCommandCompletionProviderRegistry(beanScanner);
+        FoliaCommandCompletionDefinitionCompiler definitionCompiler =
+                new FoliaCommandCompletionDefinitionCompiler(registry, providerRegistry);
+        FoliaCommandCompletionCandidateResolver candidateResolver =
+                new FoliaCommandCompletionCandidateResolver(
+                        argumentProcessor,
+                        new FoliaCommandConverter(),
+                        logger
+                );
+        return new FoliaCommandCompletionService(definitionCompiler, candidateResolver);
     }
 
     /**
@@ -191,66 +229,76 @@ class PaperCommandCompletionServiceTest {
      * @author zExNocs
      * @date 2026/09/12
      * @since paperMC-1.0.0alpha
+     * @version MC-1.0.0
      */
     @Command(
             value = "/test",
             permission = CommandPermission.ALL,
             scope = CommandScope.ALL,
-            supportedClients = PaperCommandClient.class
+            supportedClients = FoliaCommandClient.class
     )
     @TeaNekoMCCommand
     private static final class TestCommand {
         @DefaultCommand
-        private void defaultCommand(CommandData<PaperCommandContext> commandData,
+        private CompletionStage<Void> defaultCommand(CommandData<FoliaCommandContext> commandData,
                                     @CommandComplete({"default-one"}) String value) {
+            return CompletableFuture.completedFuture(null);
         }
 
         @SubCommand("static")
-        private void staticValues(CommandData<PaperCommandContext> commandData,
+        private CompletionStage<Void> staticValues(CommandData<FoliaCommandContext> commandData,
                                   @CommandComplete({"alpha", "beta"}) String value) {
+            return CompletableFuture.completedFuture(null);
         }
 
         @SubCommand("dynamic")
-        private void dynamicValues(CommandData<PaperCommandContext> commandData,
+        private CompletionStage<Void> dynamicValues(CommandData<FoliaCommandContext> commandData,
                                    @CommandComplete(providers = TestCompletionProvider.class)
                                    String value) {
+            return CompletableFuture.completedFuture(null);
         }
 
         @SubCommand("typed")
-        private void typedValues(CommandData<PaperCommandContext> commandData,
+        private CompletionStage<Void> typedValues(CommandData<FoliaCommandContext> commandData,
                                  TestValue value) {
+            return CompletableFuture.completedFuture(null);
         }
 
         @SubCommand("combined")
-        private void combinedValues(
-                CommandData<PaperCommandContext> commandData,
+        private CompletionStage<Void> combinedValues(
+                CommandData<FoliaCommandContext> commandData,
                 @CommandComplete(
                         value = "static-one",
                         providers = TestCompletionProvider.class
                 ) TestValue value) {
+            return CompletableFuture.completedFuture(null);
         }
 
         @SubCommand("without-type")
-        private void valuesWithoutTypeProvider(
-                CommandData<PaperCommandContext> commandData,
+        private CompletionStage<Void> valuesWithoutTypeProvider(
+                CommandData<FoliaCommandContext> commandData,
                 @CommandComplete(value = "static-only", useTypeProvider = false)
                 TestValue value) {
+            return CompletableFuture.completedFuture(null);
         }
 
         @SubCommand("boolean")
-        private void booleanValues(CommandData<PaperCommandContext> commandData,
+        private CompletionStage<Void> booleanValues(CommandData<FoliaCommandContext> commandData,
                                    boolean value) {
+            return CompletableFuture.completedFuture(null);
         }
 
         @SubCommand("enum")
-        private void enumValues(CommandData<PaperCommandContext> commandData,
+        private CompletionStage<Void> enumValues(CommandData<FoliaCommandContext> commandData,
                                 TestMode value) {
+            return CompletableFuture.completedFuture(null);
         }
 
         @SubCommand(value = "admin", permission = CommandPermission.ADMIN)
         @TeaNekoMCSubCommand(permission = "test.command.admin")
-        private void adminValues(CommandData<PaperCommandContext> commandData,
+        private CompletionStage<Void> adminValues(CommandData<FoliaCommandContext> commandData,
                                  @CommandComplete({"1", "5", "10"}) int value) {
+            return CompletableFuture.completedFuture(null);
         }
     }
 
@@ -261,6 +309,7 @@ class PaperCommandCompletionServiceTest {
      * @author zExNocs
      * @date 2026/09/12
      * @since paperMC-1.0.0alpha
+     * @version MC-1.0.0
      */
     private record TestValue(String value) {
     }
@@ -271,6 +320,7 @@ class PaperCommandCompletionServiceTest {
      * @author zExNocs
      * @date 2026/09/12
      * @since paperMC-1.0.0alpha
+     * @version MC-1.0.0
      */
     private enum TestMode {
         FIRST,
@@ -283,9 +333,10 @@ class PaperCommandCompletionServiceTest {
      * @author zExNocs
      * @date 2026/09/12
      * @since paperMC-1.0.0alpha
+     * @version MC-1.0.0
      */
     private static final class TestCompletionProvider
-            implements IPaperCommandCompletionProvider {
+            implements IFoliaCommandCompletionProvider {
         /**
          * 返回动态测试候选。
          *
@@ -293,7 +344,7 @@ class PaperCommandCompletionServiceTest {
          * @return 动态候选
          */
         @Override
-        public Collection<String> complete(PaperCommandCompletionContext context) {
+        public Collection<String> complete(FoliaCommandCompletionContext context) {
             return List.of("dynamic-one", "dynamic-two");
         }
     }
@@ -304,9 +355,10 @@ class PaperCommandCompletionServiceTest {
      * @author zExNocs
      * @date 2026/09/12
      * @since paperMC-1.0.0alpha
+     * @version MC-1.0.0
      */
     private static final class TestValueTypeHandler
-            implements IPaperCommandArgumentTypeHandler<TestValue> {
+            implements IFoliaCommandArgumentTypeHandler<TestValue> {
         /**
          * 获取测试目标类型。
          *
@@ -336,7 +388,7 @@ class PaperCommandCompletionServiceTest {
          * @return 类型候选
          */
         @Override
-        public Collection<String> complete(PaperCommandCompletionContext context) {
+        public Collection<String> complete(FoliaCommandCompletionContext context) {
             return List.of("typed-one", "typed-two");
         }
     }

@@ -4,47 +4,48 @@ import org.zexnocs.teaneko.core.command.CommandData;
 import org.zexnocs.teaneko.core.command.api.DefaultCommand;
 import org.zexnocs.teaneko.core.command.api.SubCommand;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandClient;
-import org.zexnocs.teaneko.mc.core.command.PaperCommandClient;
-import org.zexnocs.teaneko.mc.core.command.PaperCommandContext;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandClient;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
 
 import java.lang.reflect.*;
 import java.util.*;
 
 /**
- * 提供 Paper 指令扫描阶段使用的反射检查与子指令提取方法。
+ * 提供 Folia 指令扫描阶段使用的反射检查与子指令提取方法。
  *
  * @author zExNocs
  * @date 2026/09/12
- * @since paperMC-1.0.0alpha
+ * @since MC-1.0.0
+ * @version MC-1.0.0
  */
-public final class PaperCommandIntrospectionUtils {
-    private PaperCommandIntrospectionUtils() {
+public final class FoliaCommandIntrospectionUtils {
+    private FoliaCommandIntrospectionUtils() {
     }
 
     /**
-     * 判断 Core 指令声明是否允许 Paper 客户端使用。
+     * 判断 Core 指令声明是否允许 Folia 客户端使用。
      *
      * @param supportedClients Core 指令支持的客户端类型
-     * @return 支持 Paper 时返回 {@code true}
+     * @return 支持 Folia 时返回 {@code true}
      */
-    public static boolean supportsPaperClient(Class<? extends ICommandClient>[] supportedClients) {
+    public static boolean supportsFoliaClient(Class<? extends ICommandClient>[] supportedClients) {
         return Arrays.stream(supportedClients)
-                .anyMatch(client -> client.isAssignableFrom(PaperCommandClient.class));
+                .anyMatch(client -> client.isAssignableFrom(FoliaCommandClient.class));
     }
 
     /**
-     * 判断指令类中是否至少存在一个能接收 Paper 上下文的指令方法。
+     * 判断指令类中是否至少存在一个能接收 Folia 上下文的指令方法。
      * <p>
      * 该检查避免把只接受其他客户端原始消息类型的既有 Core 指令注册到 Minecraft。
      *
      * @param commandClass 指令 Bean 的实际类型
      * @return 存在兼容方法时返回 {@code true}
      */
-    public static boolean hasPaperCompatibleMethod(Class<?> commandClass) {
+    public static boolean hasFoliaCompatibleMethod(Class<?> commandClass) {
         return Arrays.stream(commandClass.getDeclaredMethods())
-                .filter(PaperCommandIntrospectionUtils::isCommandMethod)
-                .anyMatch(PaperCommandIntrospectionUtils::isPaperCompatibleMethod);
+                .filter(FoliaCommandIntrospectionUtils::isCommandMethod)
+                .anyMatch(FoliaCommandIntrospectionUtils::isFoliaCompatibleMethod);
     }
 
     /**
@@ -111,12 +112,12 @@ public final class PaperCommandIntrospectionUtils {
     }
 
     /**
-     * 判断一个指令方法的 CommandData 泛型是否接受 Paper 上下文。
+     * 判断一个指令方法的 CommandData 泛型是否接受 Folia 上下文。
      *
      * @param method 指令方法
      * @return 方法兼容时返回 {@code true}
      */
-    private static boolean isPaperCompatibleMethod(Method method) {
+    private static boolean isFoliaCompatibleMethod(Method method) {
         for (Parameter parameter : method.getParameters()) {
             if (!CommandData.class.isAssignableFrom(parameter.getType())) {
                 continue;
@@ -127,7 +128,7 @@ public final class PaperCommandIntrospectionUtils {
             }
             Type rawDataType = typed.getActualTypeArguments()[0];
             if (rawDataType instanceof Class<?> expectedClass
-                    && !expectedClass.isAssignableFrom(PaperCommandContext.class)) {
+                    && !expectedClass.isAssignableFrom(FoliaCommandContext.class)) {
                 return false;
             }
             if (!(rawDataType instanceof Class<?>) && !(rawDataType instanceof WildcardType)) {

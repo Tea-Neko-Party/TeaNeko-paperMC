@@ -9,8 +9,9 @@ import org.zexnocs.teaneko.core.command.interfaces.ICommandScopeManager;
  * 指令范围管理器，用于判断指令是否在范围内
  *
  * @author zExNocs
- * @date 2026/02/18
+ * @date 2026/09/13
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 @Service("commandScopeManager")
 public class CommandScopeManager implements ICommandScopeManager {
@@ -103,7 +104,7 @@ public class CommandScopeManager implements ICommandScopeManager {
         }
 
         // 2. 先判断是否被被取消权限，如果被禁止使用权限则直接返回 false
-        var __disableEasyData = CommandEasyData.of(DISABLE_NAMESPACE);
+        var __disableEasyData = data(DISABLE_NAMESPACE);
         if(__disableEasyData.get(commandId).getBoolean(scopeId)) {
             return false;
         }
@@ -121,7 +122,17 @@ public class CommandScopeManager implements ICommandScopeManager {
         }
 
         // c. 判断数据库权限
-        var __enableEasyData = CommandEasyData.of(ENABLE_NAMESPACE);
+        var __enableEasyData = data(ENABLE_NAMESPACE);
         return __enableEasyData.get(commandId).getBoolean(scopeId);
+    }
+
+    /**
+     * 创建绑定到当前上下文的数据访问器。
+     *
+     * @param namespace 指令作用域命名空间
+     * @return 指令数据访问器
+     */
+    private CommandEasyData data(String namespace) {
+        return CommandEasyData.of(namespace);
     }
 }

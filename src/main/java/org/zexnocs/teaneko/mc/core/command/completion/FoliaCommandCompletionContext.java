@@ -1,8 +1,7 @@
 package org.zexnocs.teaneko.mc.core.command.completion;
 
-import org.bukkit.command.CommandSender;
-import org.bukkit.plugin.java.JavaPlugin;
-import org.zexnocs.teaneko.mc.core.command.PaperCommandContext;
+import org.zexnocs.teaneko.mc.core.FoliaCommandActor;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
@@ -10,9 +9,9 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * 保存一次具体方法参数的 Paper 自动补全上下文。
+ * 保存一次具体方法参数的 Folia 自动补全上下文。
  *
- * @param commandContext 原始 Paper 指令上下文
+ * @param commandContext 原始 Folia 指令上下文
  * @param commandBean 当前指令 Spring Bean
  * @param method 当前指令方法
  * @param parameter 当前待补全参数
@@ -22,10 +21,11 @@ import java.util.Objects;
  * @param committedArguments 光标前已经提交给当前方法的参数
  * @author zExNocs
  * @date 2026/09/12
- * @since paperMC-1.0.0alpha
+ * @since MC-1.0.0
+ * @version MC-1.0.0
  */
-public record PaperCommandCompletionContext(
-        PaperCommandContext commandContext,
+public record FoliaCommandCompletionContext(
+        FoliaCommandContext commandContext,
         Object commandBean,
         Method method,
         Parameter parameter,
@@ -37,7 +37,7 @@ public record PaperCommandCompletionContext(
     /**
      * 验证上下文并冻结参数列表。
      */
-    public PaperCommandCompletionContext {
+    public FoliaCommandCompletionContext {
         Objects.requireNonNull(commandContext, "原始指令上下文不能为空。");
         Objects.requireNonNull(commandBean, "指令 Bean 不能为空。");
         Objects.requireNonNull(method, "指令方法不能为空。");
@@ -48,20 +48,11 @@ public record PaperCommandCompletionContext(
     }
 
     /**
-     * 获取当前指令发送者。
+     * 获取当前指令发送者的安全快照。
      *
-     * @return 指令发送者
+     * @return 指令发送者安全快照
      */
-    public CommandSender sender() {
-        return commandContext.sender();
-    }
-
-    /**
-     * 获取当前 Paper 插件。
-     *
-     * @return Paper 插件
-     */
-    public JavaPlugin plugin() {
-        return commandContext.plugin();
+    public FoliaCommandActor actor() {
+        return commandContext.actor();
     }
 }

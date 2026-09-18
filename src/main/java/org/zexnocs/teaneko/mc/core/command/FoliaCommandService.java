@@ -10,77 +10,93 @@ import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandDispatcher;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
+import org.zexnocs.teaneko.mc.core.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
-import org.zexnocs.teaneko.mc.core.command.completion.PaperCommandCompletionService;
-import org.zexnocs.teaneko.mc.core.command.interfaces.IPaperCommandService;
+import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionService;
+import org.zexnocs.teaneko.mc.core.command.interfaces.IFoliaCommandService;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
-import org.zexnocs.teaneko.mc.utils.PaperCommandIntrospectionUtils;
-import org.zexnocs.teaneko.mc.utils.PaperCommandUtils;
+import org.zexnocs.teaneko.mc.utils.FoliaCommandIntrospectionUtils;
+import org.zexnocs.teaneko.mc.utils.FoliaCommandUtils;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 扫描 Spring 指令 Bean，将 Minecraft 指令绑定到 Core 的完整分发链。
  * <p>
  * Core 继续负责注解扫描、参数转换、作用域、权限、事件和异步执行；
- * 本服务负责 Paper 生命周期接入与 Bukkit 回调适配。注册过程会先完成全部验证，
+ * 本服务负责 Folia 生命周期接入与 Bukkit 回调适配。注册过程会先完成全部验证，
  * 再统一绑定执行器，并在失败或关闭时恢复原绑定。
  *
  * @author zExNocs
- * @date 2026/09/12
- * @since paperMC-1.0.0alpha
+ * @date 2026/09/13
+ * @since MC-1.0.0
+ * @version MC-1.0.0
  * @see CommandScanner
  * @see TeaNekoMCCommand
  */
 @TeaNekoInitializer(required = true, priority = 100)
-public final class PaperCommandService implements IPaperCommandService, ITeaNekoInitializer {
+public final class FoliaCommandService implements IFoliaCommandService, ITeaNekoInitializer {
     private final IBeanScanner beanScanner;
     private final CommandScanner commandScanner;
     private final ICommandDispatcher commandDispatcher;
-    private final PaperCommandConverter commandConverter;
-    private final PaperCommandCompletionService completionService;
+    private final FoliaCommandConverter commandConverter;
+    private final IFoliaCommandCompletionService completionService;
+    private final FoliaExecutionService executionService;
+    private final FoliaPlayerDirectory playerDirectory;
     private final ILogger iLogger;
     private final List<CommandBinding> activeBindings = new ArrayList<>();
-    private boolean registered;
+    private final Set<CompletableFuture<Void>> activeDispatches =
+            ConcurrentHashMap.newKeySet();
+    private volatile boolean registered;
 
     /**
-     * 创建通用 Paper 指令服务。
+     * 创建通用 Folia 指令服务。
      *
      * @param beanScanner Spring Bean 扫描器
      * @param commandScanner Core 指令扫描器
      * @param commandDispatcher Core 指令分发器
-     * @param commandConverter Paper 上下文转换器
-     * @param completionService Paper 自动补全服务
+     * @param commandConverter Folia 上下文转换器
+     * @param completionService Folia 自动补全服务
+     * @param executionService Folia 调度服务
+     * @param playerDirectory 玩家目录
      * @param iLogger TeaNeko 日志接口
      */
-    public PaperCommandService(IBeanScanner beanScanner,
+    public FoliaCommandService(IBeanScanner beanScanner,
                                CommandScanner commandScanner,
                                ICommandDispatcher commandDispatcher,
-                               PaperCommandConverter commandConverter,
-                               PaperCommandCompletionService completionService,
+                               FoliaCommandConverter commandConverter,
+                               IFoliaCommandCompletionService completionService,
+                               FoliaExecutionService executionService,
+                               FoliaPlayerDirectory playerDirectory,
                                ILogger iLogger) {
         this.beanScanner = beanScanner;
         this.commandScanner = commandScanner;
         this.commandDispatcher = commandDispatcher;
         this.commandConverter = commandConverter;
         this.completionService = completionService;
+        this.executionService = executionService;
+        this.playerDirectory = playerDirectory;
         this.iLogger = iLogger;
     }
 
     /**
      * 遍历 Spring 中同时带有 Core 与 Minecraft 指令注解的 Bean，并绑定生成的 plugin.yml 指令。
      *
-     * @param plugin Paper 插件实例
+     * @param plugin Folia 插件实例
      * @throws IllegalStateException 重复注册、注解无效或 plugin.yml 尚未重新生成时抛出
      */
     @Override
     public synchronized void registerAll(JavaPlugin plugin) {
         if (registered) {
-            throw new IllegalStateException("Paper 指令已经完成注册，不能重复执行。");
+            throw new IllegalStateException("Folia 指令已经完成注册，不能重复执行。");
         }
 
         List<CommandBinding> preparedBindings;
@@ -110,21 +126,30 @@ public final class PaperCommandService implements IPaperCommandService, ITeaNeko
     }
 
     /**
-     * 将 Paper 上下文转换后交给 Core 的错误、帮助、事件与执行器链。
+     * 将 Folia 上下文转换后交给 Core 的错误、帮助、事件与执行器链。
      *
-     * @param context Paper 指令上下文
+     * @param context Folia 指令上下文
+     * @return 指令执行完成阶段
      */
     @Override
-    public void dispatch(PaperCommandContext context) {
-        commandDispatcher.dispatch(
+    public CompletionStage<Void> dispatch(FoliaCommandContext context) {
+        if (!registered) {
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("Folia 指令服务尚未启动或正在关闭。")
+            );
+        }
+        CompletableFuture<Void> dispatch = commandDispatcher.dispatch(
                 commandConverter.__parse(context),
-                new PaperCommandErrorHandler(context),
-                new PaperHelpSubCommandHandler(context)
-        );
+                new FoliaCommandErrorHandler(context),
+                new FoliaHelpSubCommandHandler(context)
+        ).toCompletableFuture();
+        activeDispatches.add(dispatch);
+        dispatch.whenComplete((ignored, exception) -> activeDispatches.remove(dispatch));
+        return dispatch;
     }
 
     /**
-     * 验证 Minecraft 指令注解对应的 Core 声明可被 Paper 安全注册。
+     * 验证 Minecraft 指令注解对应的 Core 声明可被 Folia 安全注册。
      *
      * @param commandClass 指令 Bean 类型
      * @param coreMetadata Core 指令元数据
@@ -135,16 +160,16 @@ public final class PaperCommandService implements IPaperCommandService, ITeaNeko
                     + commandClass.getName());
         }
         if (coreMetadata.value().length == 0
-                || PaperCommandUtils.normalizeCommandName(coreMetadata.value()[0]).isBlank()) {
+                || FoliaCommandUtils.normalizeCommandName(coreMetadata.value()[0]).isBlank()) {
             throw new IllegalStateException("Minecraft 指令缺少有效的主名称："
                     + commandClass.getName());
         }
-        if (!PaperCommandIntrospectionUtils.supportsPaperClient(coreMetadata.supportedClients())) {
-            throw new IllegalStateException("Minecraft 指令未声明支持 Paper 客户端："
+        if (!FoliaCommandIntrospectionUtils.supportsFoliaClient(coreMetadata.supportedClients())) {
+            throw new IllegalStateException("Minecraft 指令未声明支持 Folia 客户端："
                     + commandClass.getName());
         }
-        if (!PaperCommandIntrospectionUtils.hasPaperCompatibleMethod(commandClass)) {
-            throw new IllegalStateException("Minecraft 指令没有兼容 PaperCommandContext 的执行方法："
+        if (!FoliaCommandIntrospectionUtils.hasFoliaCompatibleMethod(commandClass)) {
+            throw new IllegalStateException("Minecraft 指令没有兼容 FoliaCommandContext 的执行方法："
                     + commandClass.getName());
         }
         for (String coreName : coreMetadata.value()) {
@@ -157,7 +182,7 @@ public final class PaperCommandService implements IPaperCommandService, ITeaNeko
     /**
      * 扫描并完整验证待注册指令，生成尚未写入 Bukkit 的绑定计划。
      *
-     * @param plugin Paper 插件实例
+     * @param plugin Folia 插件实例
      * @return 已验证的指令绑定计划
      */
     private List<CommandBinding> prepareBindings(JavaPlugin plugin) {
@@ -177,7 +202,7 @@ public final class PaperCommandService implements IPaperCommandService, ITeaNeko
             }
             validateCommand(commandClass, coreMetadata);
 
-            String primaryName = PaperCommandUtils.normalizeCommandName(coreMetadata.value()[0]);
+            String primaryName = FoliaCommandUtils.normalizeCommandName(coreMetadata.value()[0]);
             if (!primaryNames.add(primaryName)) {
                 throw new IllegalStateException("运行期发现重复的 Minecraft 主指令 /" + primaryName + "。");
             }
@@ -195,16 +220,18 @@ public final class PaperCommandService implements IPaperCommandService, ITeaNeko
                         + coreMetadata.value()[0]);
             }
             var subCommandMetadata =
-                    PaperCommandIntrospectionUtils.getMinecraftSubCommandMetadata(commandClass);
+                    FoliaCommandIntrospectionUtils.getMinecraftSubCommandMetadata(commandClass);
             completionService.prepareCommand(commandMapData, subCommandMetadata);
-            PaperBukkitCommandAdapter adapter = new PaperBukkitCommandAdapter(
+            FoliaBukkitCommandAdapter adapter = new FoliaBukkitCommandAdapter(
                     plugin,
                     this,
                     coreMetadata,
                     minecraftMetadata,
                     subCommandMetadata,
                     completionService,
-                    commandMapData
+                    commandMapData,
+                    executionService,
+                    playerDirectory
             );
             bindings.add(new CommandBinding(
                     pluginCommand,
@@ -257,9 +284,9 @@ public final class PaperCommandService implements IPaperCommandService, ITeaNeko
      */
     @Override
     public void initialize(JavaPlugin plugin) {
-        iLogger.info(this.getClass().getName(), "正在初始化 Paper 指令服务...");
+        iLogger.info(this.getClass().getName(), "正在初始化 Folia 指令服务...");
         registerAll(plugin);
-        iLogger.info(this.getClass().getName(), "已完成 Paper 指令服务的初始化。");
+        iLogger.info(this.getClass().getName(), "已完成 Folia 指令服务的初始化。");
     }
 
     /**
@@ -267,11 +294,13 @@ public final class PaperCommandService implements IPaperCommandService, ITeaNeko
      */
     @Override
     public synchronized void close() {
+        registered = false;
         rollbackBindings(activeBindings);
         int commandCount = activeBindings.size();
         activeBindings.clear();
         completionService.clear();
-        registered = false;
+        activeDispatches.forEach(stage -> stage.cancel(false));
+        activeDispatches.clear();
         iLogger.info(this.getClass().getName(),
                 "已释放 " + commandCount + " 个 Minecraft 指令绑定。");
     }
@@ -285,10 +314,11 @@ public final class PaperCommandService implements IPaperCommandService, ITeaNeko
      * @param previousTabCompleter 原参数补全器
      * @author zExNocs
      * @date 2026/09/12
-     * @since paperMC-1.0.0alpha
+     * @since MC-1.0.0
+     * @version MC-1.0.0
      */
     private record CommandBinding(PluginCommand command,
-                                  PaperBukkitCommandAdapter adapter,
+                                  FoliaBukkitCommandAdapter adapter,
                                   CommandExecutor previousExecutor,
                                   TabCompleter previousTabCompleter) {
     }

@@ -6,10 +6,9 @@ import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitTask;
 import org.zexnocs.teaneko.core.logger.ILogger;
-import org.zexnocs.teaneko.mc.core.command.completion.PaperCommandCompletionContext;
-import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IPaperCommandCompletionProvider;
+import org.zexnocs.teaneko.mc.core.command.completion.FoliaCommandCompletionContext;
+import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionProvider;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 
@@ -17,30 +16,32 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 提供当前玩家的家名称补全，并在登录阶段异步预加载名称缓存。
+ * 提供当前玩家的 Home 名称内存补全，并异步维护登录预加载任务。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/09/13
  * @since paperMC-1.0.0alpha
- * @see HomeService
+ * @version MC-1.0.0
  */
 @TeaNekoInitializer(priority = 150)
 public final class HomeNameCompletionProvider
-        implements IPaperCommandCompletionProvider, ITeaNekoInitializer {
+        implements IFoliaCommandCompletionProvider, ITeaNekoInitializer {
     private final HomeService homeService;
     private final ILogger logger;
-    private final Set<BukkitTask> reloadTasks = ConcurrentHashMap.newKeySet();
-    private volatile boolean active;
-    private Listener listener;
+    private final Set<CompletableFuture<?>> preloadTasks = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean active = new AtomicBoolean();
+    private volatile Listener listener;
 
     /**
      * 创建 Home 名称补全提供器。
      *
-     * @param homeService Home 数据服务
-     * @param logger 日志接口
+     * @param homeService Home 服务
+     * @param logger TeaNeko 日志接口
      */
     public HomeNameCompletionProvider(HomeService homeService, ILogger logger) {
         this.homeService = homeService;
@@ -48,80 +49,81 @@ public final class HomeNameCompletionProvider
     }
 
     /**
-     * 注册登录监听器，并为插件重载时已经在线的玩家提交异步预加载。
+     * 注册预登录监听器，并异步预加载当前在线玩家的 Home 名称。
      *
-     * @param plugin 当前 Paper 插件
+     * @param plugin 当前 Folia 插件
      */
     @Override
-    public void initialize(JavaPlugin plugin) {
-        active = true;
+    public synchronized void initialize(JavaPlugin plugin) {
+        active.set(true);
         listener = new HomePreloadListener(this);
         plugin.getServer().getPluginManager().registerEvents(listener, plugin);
         for (Player player : plugin.getServer().getOnlinePlayers()) {
-            BukkitTask task = plugin.getServer().getScheduler().runTaskAsynchronously(
-                    plugin,
-                    () -> preloadSafely(player.getUniqueId())
-            );
-            reloadTasks.add(task);
+            preloadSafely(player.getUniqueId());
         }
     }
 
     /**
-     * 返回默认家名称和当前玩家已经缓存的全部家名称。
+     * 仅从内存快照返回当前玩家的 Home 候选。
      *
-     * @param context 当前参数补全上下文
-     * @return Home 名称候选值
+     * @param context 当前补全上下文
+     * @return Home 名称候选
      */
     @Override
-    public Collection<String> complete(PaperCommandCompletionContext context) {
+    public Collection<String> complete(FoliaCommandCompletionContext context) {
         Collection<String> candidates = new ArrayList<>();
         candidates.add(HomeCommandUtils.DEFAULT_HOME_NAME);
-        if (context.sender() instanceof Player player) {
-            candidates.addAll(homeService.findCachedHomeNames(player.getUniqueId()));
-        }
+        context.actor().uuid().ifPresent(uuid ->
+                candidates.addAll(homeService.findCachedHomeNames(uuid))
+        );
         return candidates;
     }
 
-    /**
-     * 加载玩家名称快照，并将数据库错误限制在补全功能内。
-     */
     private void preloadSafely(UUID playerUuid) {
-        try {
-            homeService.preloadHomeNames(playerUuid);
-            if (!active) {
-                // 关闭过程中完成的异步任务不得在资源释放后留下缓存。
+        if (!active.get()) {
+            return;
+        }
+        CompletableFuture<Void> task = homeService.preloadHomeNames(playerUuid)
+                .toCompletableFuture();
+        preloadTasks.add(task);
+        task.whenComplete((ignored, exception) -> {
+            preloadTasks.remove(task);
+            if (exception != null) {
+                logger.warn(
+                        getClass().getName(),
+                        "预加载玩家 " + playerUuid + " 的 Home 名称失败，将使用已有缓存。",
+                        exception
+                );
+            }
+            if (!active.get()) {
                 homeService.clearCachedHomeNames();
             }
-        } catch (RuntimeException exception) {
-            logger.warn(
-                    getClass().getName(),
-                    "预加载玩家 " + playerUuid + " 的 Home 名称失败，将使用已有补全缓存。",
-                    exception
-            );
-        }
+        });
     }
 
     /**
-     * 注销监听器、取消重载预加载任务并清理名称缓存。
+     * 注销监听器、取消预加载任务并清理缓存。
      */
     @Override
-    public void close() {
-        active = false;
-        if (listener != null) {
-            HandlerList.unregisterAll(listener);
-            listener = null;
+    public synchronized void close() {
+        active.set(false);
+        Listener currentListener = listener;
+        listener = null;
+        if (currentListener != null) {
+            HandlerList.unregisterAll(currentListener);
         }
-        reloadTasks.forEach(BukkitTask::cancel);
-        reloadTasks.clear();
+        preloadTasks.forEach(task -> task.cancel(false));
+        preloadTasks.clear();
         homeService.clearCachedHomeNames();
     }
 
     /**
-     * 隔离 Spring Bean 与 Bukkit Listener 接口，避免 Spring 解析 Paper 外部类型元数据。
+     * 在异步预登录阶段触发 Home 名称预加载。
      *
      * @author zExNocs
      * @date 2026/09/12
      * @since paperMC-1.0.0alpha
+     * @version MC-1.0.0
      */
     private static final class HomePreloadListener implements Listener {
         private final HomeNameCompletionProvider completionProvider;
@@ -130,16 +132,9 @@ public final class HomeNameCompletionProvider
             this.completionProvider = completionProvider;
         }
 
-        /**
-         * 在异步登录事件中加载玩家家名称，使首次补全无需访问数据库。
-         *
-         * @param event 玩家异步预登录事件
-         */
         @EventHandler
         public void onPlayerPreLogin(AsyncPlayerPreLoginEvent event) {
-            if (completionProvider.active) {
-                completionProvider.preloadSafely(event.getUniqueId());
-            }
+            completionProvider.preloadSafely(event.getUniqueId());
         }
     }
 }

@@ -6,28 +6,29 @@ import org.zexnocs.teaneko.core.command.api.CommandPermission;
 import org.zexnocs.teaneko.core.command.api.CommandScope;
 import org.zexnocs.teaneko.core.command.api.DefaultCommand;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
-import org.zexnocs.teaneko.mc.utils.PaperCommandUtils;
 
 import java.util.List;
+import java.util.concurrent.CompletionStage;
 
 /**
- * 提供 TeaNeko Paper 插件状态查询指令。
+ * 提供 TeaNeko MC 插件状态查询指令。
  *
  * @author zExNocs
- * @date 2026/09/10
+ * @date 2026/09/12
  * @since paperMC-1.0.0alpha
+ * @version MC-1.0.0
  */
 @Command(
         value = "/teaneko",
         permission = CommandPermission.ALL,
         scope = CommandScope.ALL,
-        supportedClients = PaperCommandClient.class
+        supportedClients = FoliaCommandClient.class
 )
 @TeaNekoMCCommand(
-        description = "显示 TeaNeko Paper 插件状态。",
+        description = "显示 TeaNeko MC 插件状态。",
         usage = "/teaneko",
         permission = "teaneko.command.status",
-        permissionDescription = "允许查看 TeaNeko Paper 插件状态。"
+        permissionDescription = "允许查看 TeaNeko MC 插件状态。"
 )
 public final class TeaNekoStatusCommand {
     /**
@@ -37,15 +38,14 @@ public final class TeaNekoStatusCommand {
      * @param args 指令参数
      */
     @DefaultCommand
-    public void showStatus(CommandData<PaperCommandContext> commandData, List<String> args) {
-        PaperCommandContext context = commandData.getRawData();
+    public CompletionStage<Void> showStatus(
+            CommandData<FoliaCommandContext> commandData, List<String> args) {
+        FoliaCommandContext context = commandData.getRawData();
         if (!args.isEmpty()) {
-            PaperCommandUtils.sendOnMainThread(context, "用法：/teaneko");
-            return;
+            return context.actor().sendMessage("用法：/teaneko");
         }
-        PaperCommandUtils.sendOnMainThread(
-                context,
-                "TeaNeko Paper v" + context.plugin().getPluginMeta().getVersion() + " — Core 已就绪。"
+        return context.actor().sendMessage(
+                "TeaNeko MC v" + context.pluginVersion() + " — Core 已就绪。"
         );
     }
 }

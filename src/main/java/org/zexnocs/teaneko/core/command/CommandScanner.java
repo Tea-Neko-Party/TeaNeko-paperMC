@@ -12,8 +12,9 @@ import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
 
 import java.lang.reflect.Method;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletionStage;
 
 /**
  * 指令扫描器
@@ -23,8 +24,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * @see DefaultCommand
  * @see SubCommand
  * @author zExNocs
- * @date 2026/02/18
+ * @date 2026/09/13
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 @Service("commandScanner")
 public class CommandScanner extends AbstractScanner {
@@ -32,10 +34,10 @@ public class CommandScanner extends AbstractScanner {
     private final ILogger logger;
 
     /// 前缀指令映射表，key为指令名，value为指令数据
-    private final Map<String, CommandMapData> prefixCommandMap = new ConcurrentHashMap<>();
+    private volatile Map<String, CommandMapData> prefixCommandMap = Map.of();
 
     /// 正则指令映射表，key为指令名，value为指令数据
-    private final Map<String, CommandMapData> regexpCommandMap = new ConcurrentHashMap<>();
+    private volatile Map<String, CommandMapData> regexpCommandMap = Map.of();
     private final IBeanScanner iBeanScanner;
 
     @Autowired
@@ -91,6 +93,8 @@ public class CommandScanner extends AbstractScanner {
      *
      */
     protected synchronized void _scan() {
+        Map<String, CommandMapData> nextPrefixCommandMap = new LinkedHashMap<>();
+        Map<String, CommandMapData> nextRegexpCommandMap = new LinkedHashMap<>();
         var beanPairs = iBeanScanner.getBeansWithAnnotation(Command.class);
         for(var pair: beanPairs.values()) {
             var annotation = pair.first();
@@ -103,16 +107,17 @@ public class CommandScanner extends AbstractScanner {
             }
             // 获取指令模式相应的Map
             var commandMap = switch (annotation.mode()) {
-                case PREFIX -> prefixCommandMap;
-                case REGEX -> regexpCommandMap;
+                case PREFIX -> nextPrefixCommandMap;
+                case REGEX -> nextRegexpCommandMap;
             };
             // 获取默认和子指令方法
             Method defaultCommandMethod = null;
             DefaultCommand defaultCommandAnnotation = null;
-            var subCommandMap = new ConcurrentHashMap<String, Pair<SubCommand, Method>>();
+            var subCommandMap = new LinkedHashMap<String, Pair<SubCommand, Method>>();
             for(var method: clazz.getDeclaredMethods()) {
                 // 如果是默认指令方法
                 if(method.isAnnotationPresent(DefaultCommand.class)) {
+                    validateReturnType(method);
                     if(defaultCommandMethod != null) {
                         logger.errorWithReport("CommandScanner", "指令 " + clazz.getName() + " 有多个默认指令方法");
                     } else {
@@ -120,6 +125,7 @@ public class CommandScanner extends AbstractScanner {
                         defaultCommandAnnotation = method.getAnnotation(DefaultCommand.class);
                     }
                 } else if (method.isAnnotationPresent(SubCommand.class)) {
+                    validateReturnType(method);
                     // 如果是子指令方法
                     var subCommandAnnotation = method.getAnnotation(SubCommand.class);
                     for(var subCommandName: subCommandAnnotation.value()) {
@@ -143,7 +149,7 @@ public class CommandScanner extends AbstractScanner {
                     .commandAnnotation(annotation)
                     .defaultCommandMethod(defaultCommandMethod)
                     .defaultCommandAnnotation(defaultCommandAnnotation)
-                    .subCommandMap(subCommandMap)
+                    .subCommandMap(Map.copyOf(subCommandMap))
                     .build();
             for(var command: commandNames) {
                 var __checkCommand = commandMap.get(command);
@@ -158,6 +164,8 @@ public class CommandScanner extends AbstractScanner {
                 commandMap.put(command, commandMapData);
             }
         }
+        prefixCommandMap = Map.copyOf(nextPrefixCommandMap);
+        regexpCommandMap = Map.copyOf(nextRegexpCommandMap);
     }
 
     /**
@@ -166,7 +174,19 @@ public class CommandScanner extends AbstractScanner {
      */
     @Override
     protected void _clear() {
-        prefixCommandMap.clear();
-        regexpCommandMap.clear();
+        prefixCommandMap = Map.of();
+        regexpCommandMap = Map.of();
+    }
+
+    /**
+     * 验证指令方法使用统一的异步返回契约。
+     *
+     * @param method 待验证指令方法
+     */
+    private void validateReturnType(Method method) {
+        if (!CompletionStage.class.isAssignableFrom(method.getReturnType())) {
+            throw new IllegalStateException("指令方法必须返回 CompletionStage："
+                    + method.toGenericString());
+        }
     }
 }

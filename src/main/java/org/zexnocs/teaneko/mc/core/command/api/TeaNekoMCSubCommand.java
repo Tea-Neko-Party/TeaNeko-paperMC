@@ -14,8 +14,9 @@ import java.lang.annotation.Target;
  * 未标注时，子指令沿用顶级 {@link TeaNekoMCCommand} 的 Bukkit 权限。
  *
  * @author zExNocs
- * @date 2026/09/11
+ * @date 2026/09/13
  * @since paperMC-1.0.0alpha
+ * @version MC-1.0.0
  * @see TeaNekoMCCommand
  * @see SubCommand
  */

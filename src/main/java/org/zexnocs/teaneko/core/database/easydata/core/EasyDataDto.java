@@ -12,10 +12,7 @@ import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataDtoTa
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -24,9 +21,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * <br> 4.4.0: 加锁
  *
  * @author zExNocs
- * @date 2026/02/15
+ * @date 2026/09/13
  * @since 4.0.0
- * @version 4.4.0
+ * @version MC-1.0.0
  */
 @Getter
 public class EasyDataDto implements IEasyDataDto {
@@ -244,8 +241,8 @@ public class EasyDataDto implements IEasyDataDto {
     public Collection<String> keySet() {
         // 如果数据为null，刷新数据。
         refreshIfNecessary();
-        // 返回所有键。
-        return data.keySet();
+        // 返回不可变快照，避免与刷新或写入任务并发遍历同一个实时视图。
+        return Set.copyOf(data.keySet());
     }
 
     /**

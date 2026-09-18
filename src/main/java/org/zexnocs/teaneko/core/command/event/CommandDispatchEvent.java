@@ -12,6 +12,9 @@ import org.zexnocs.teaneko.core.command.interfaces.ICommandErrorHandler;
 import org.zexnocs.teaneko.core.command.interfaces.IHelpSubCommandHandler;
 import org.zexnocs.teaneko.core.event.AbstractEvent;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+
 /**
  * 指令被 dispatch 前推送的事件。
  * <br>当推送该事件时还没有检查是否符合执行条件
@@ -20,8 +23,9 @@ import org.zexnocs.teaneko.core.event.AbstractEvent;
  * 不适合其他的 {@link ICommandDispatcher}
  *
  * @author zExNocs
- * @date 2026/03/14
+ * @date 2026/09/13
  * @since 4.3.1
+ * @version MC-1.0.0
  */
 @Getter
 @Setter
@@ -36,6 +40,9 @@ public class CommandDispatchEvent extends AbstractEvent<CommandData<?>> {
     /// 子指令处理器
     @Nullable
     private IHelpSubCommandHandler helpSubCommandHandler;
+
+    /// 事件完成阶段
+    private volatile CompletionStage<Void> completionStage = CompletableFuture.completedFuture(null);
 
     /**
      * 事件的构造函数。
@@ -62,17 +69,32 @@ public class CommandDispatchEvent extends AbstractEvent<CommandData<?>> {
     public void _afterNotify() {
         // 如果为空则创建一个什么也不做的错误处理器
         var errorHandler = this.errorHandler != null ? this.errorHandler : new ICommandErrorHandler() {
-            @Override public void handleCommandClosed(CommandData<?> commandData) {}
-            @Override public void handleMethodNotFound(CommandData<?> commandData) {}
-            @Override public void handleArgsError(CommandData<?> commandData) {}
-            @Override public void handleNoPermission(CommandData<?> commandData) {}
-            @Override public void handleNotInScope(CommandData<?> commandData) {}
+            @Override public CompletionStage<Void> handleCommandClosed(CommandData<?> commandData) {
+                return CompletableFuture.completedFuture(null);
+            }
+            @Override public CompletionStage<Void> handleMethodNotFound(CommandData<?> commandData) {
+                return CompletableFuture.completedFuture(null);
+            }
+            @Override public CompletionStage<Void> handleArgsError(CommandData<?> commandData) {
+                return CompletableFuture.completedFuture(null);
+            }
+            @Override public CompletionStage<Void> handleNoPermission(CommandData<?> commandData) {
+                return CompletableFuture.completedFuture(null);
+            }
+            @Override public CompletionStage<Void> handleNotInScope(CommandData<?> commandData) {
+                return CompletableFuture.completedFuture(null);
+            }
         };
         // 如果为空则创建一个什么也不做的 handler
         var helpSubCommandHandler = this.helpSubCommandHandler != null ? this.helpSubCommandHandler : new IHelpSubCommandHandler() {
             @Override public String[] getHelpCommandKey() {return new String[0];}
-            @Override public void handleSubHelp(CommandData<?> commandData, CommandMapData mapData, String[] args) {}
+            @Override public CompletionStage<Void> handleSubHelp(
+                    CommandData<?> commandData, CommandMapData mapData, String[] args) {
+                return CompletableFuture.completedFuture(null);
+            }
         };
-        this.dispatcher.__dispatchForEvent(this.getData(), errorHandler, helpSubCommandHandler);
+        completionStage = this.dispatcher.__dispatchForEvent(
+                this.getData(), errorHandler, helpSubCommandHandler
+        );
     }
 }

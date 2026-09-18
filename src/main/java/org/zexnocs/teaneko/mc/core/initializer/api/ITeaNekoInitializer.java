@@ -3,14 +3,15 @@ package org.zexnocs.teaneko.mc.core.initializer.api;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /**
- * 定义 TeaNeko 的 Paper 初始化与资源释放生命周期。
+ * 定义 TeaNeko 的 Folia 初始化与资源释放生命周期。
  * <p>
  * 自动加载的实现类必须同时标注 {@link TeaNekoInitializer}；该注解已经包含 Spring
  * {@code @Component} 语义，无需重复标注组件注解。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/09/13
  * @since paperMC-1.0.0alpha
+ * @version MC-1.0.0
  */
 public interface ITeaNekoInitializer {
     /**

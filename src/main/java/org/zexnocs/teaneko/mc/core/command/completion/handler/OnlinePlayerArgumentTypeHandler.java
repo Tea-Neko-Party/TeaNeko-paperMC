@@ -1,86 +1,71 @@
 package org.zexnocs.teaneko.mc.core.command.completion.handler;
 
-import org.bukkit.entity.Player;
 import org.springframework.stereotype.Component;
 import org.zexnocs.teaneko.core.command.CommandData;
-import org.zexnocs.teaneko.mc.core.command.PaperCommandContext;
-import org.zexnocs.teaneko.mc.core.command.completion.PaperCommandCompletionContext;
-import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IPaperCommandArgumentTypeHandler;
-import org.zexnocs.teaneko.mc.utils.PaperCommandUtils;
+import org.zexnocs.teaneko.mc.core.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.FoliaPlayerDirectory;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
+import org.zexnocs.teaneko.mc.core.command.completion.FoliaCommandCompletionContext;
+import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandArgumentTypeHandler;
 
 import java.util.Collection;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
- * 将指令参数解析为在线玩家，并补全发送者可见的在线玩家名称。
+ * 将指令参数解析为安全在线玩家引用，并使用入口线程捕获的可见玩家快照补全。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/09/13
  * @since paperMC-1.0.0alpha
+ * @version MC-1.0.0
  */
 @Component
 public final class OnlinePlayerArgumentTypeHandler
-        implements IPaperCommandArgumentTypeHandler<Player> {
+        implements IFoliaCommandArgumentTypeHandler<FoliaOnlinePlayerRef> {
+    private final FoliaPlayerDirectory playerDirectory;
+
     /**
-     * 获取在线玩家参数类型。
+     * 创建在线玩家参数处理器。
      *
-     * @return {@link Player} 类型
+     * @param playerDirectory 玩家安全引用目录
      */
-    @Override
-    public Class<Player> targetType() {
-        return Player.class;
+    public OnlinePlayerArgumentTypeHandler(FoliaPlayerDirectory playerDirectory) {
+        this.playerDirectory = playerDirectory;
     }
 
     /**
-     * 按精确名称或 UUID 查找当前在线玩家。
+     * 获取处理器目标类型。
+     *
+     * @return 在线玩家安全引用类型
+     */
+    @Override
+    public Class<FoliaOnlinePlayerRef> targetType() {
+        return FoliaOnlinePlayerRef.class;
+    }
+
+    /**
+     * 从内存目录解析在线玩家安全引用。
      *
      * @param input 玩家名称或 UUID
      * @param commandData 当前指令数据
-     * @return 在线玩家；无法解析或当前客户端不是 Paper 时返回空
+     * @return 在线玩家安全引用
      */
     @Override
-    public Optional<Player> parse(String input, CommandData<?> commandData) {
-        if (!(commandData.getRawData() instanceof PaperCommandContext context)) {
+    public Optional<FoliaOnlinePlayerRef> parse(String input, CommandData<?> commandData) {
+        if (!(commandData.getRawData() instanceof FoliaCommandContext)) {
             return Optional.empty();
         }
-        return Optional.ofNullable(PaperCommandUtils.callOnMainThread(
-                context.plugin(),
-                () -> {
-                    UUID uuid = parseUuid(input);
-                    return uuid == null
-                            ? context.plugin().getServer().getPlayerExact(input)
-                            : context.plugin().getServer().getPlayer(uuid);
-                }
-        ));
+        return playerDirectory.findOnline(input);
     }
 
     /**
-     * 补全当前发送者可见的在线玩家名称。
+     * 返回入口时捕获的可见在线玩家名称。
      *
-     * @param context 当前参数补全上下文
-     * @return 在线玩家名称
+     * @param context 当前补全上下文
+     * @return 可见玩家名称
      */
     @Override
-    public Collection<String> complete(PaperCommandCompletionContext context) {
-        Player sender = context.sender() instanceof Player player ? player : null;
-        return context.plugin().getServer().getOnlinePlayers().stream()
-                .filter(player -> sender == null || sender.canSee(player))
-                .map(Player::getName)
-                .toList();
-    }
-
-    /**
-     * 尝试解析 UUID。
-     *
-     * @param input 输入文本
-     * @return UUID；格式错误时返回 {@code null}
-     */
-    private UUID parseUuid(String input) {
-        try {
-            return UUID.fromString(input);
-        } catch (IllegalArgumentException exception) {
-            return null;
-        }
+    public Collection<String> complete(FoliaCommandCompletionContext context) {
+        return context.commandContext().visibleOnlinePlayerNames();
     }
 }

@@ -1,6 +1,7 @@
 package org.zexnocs.teaneko.mc.core.command.completion.api;
 
-import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IPaperCommandCompletionProvider;
+import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandArgumentTypeHandler;
+import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionProvider;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
@@ -13,9 +14,11 @@ import java.lang.annotation.Target;
  * 静态值、显式提供器和参数类型提供器默认合并，并由框架统一过滤与排序。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/09/13
  * @since paperMC-1.0.0alpha
- * @see IPaperCommandCompletionProvider
+ * @version MC-1.0.0
+ * @see IFoliaCommandCompletionProvider
+ * @see IFoliaCommandArgumentTypeHandler
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.PARAMETER)
@@ -32,7 +35,7 @@ public @interface CommandComplete {
      *
      * @return 补全提供器类型
      */
-    Class<? extends IPaperCommandCompletionProvider>[] providers() default {};
+    Class<? extends IFoliaCommandCompletionProvider>[] providers() default {};
 
     /**
      * 判断是否合并参数 Java 类型自带的补全候选。

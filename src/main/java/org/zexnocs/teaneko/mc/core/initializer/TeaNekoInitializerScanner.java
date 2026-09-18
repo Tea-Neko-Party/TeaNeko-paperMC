@@ -14,11 +14,12 @@ import java.util.List;
 /**
  * 负责扫描和注册所有标记了
  * {@link TeaNekoInitializer}
- * 注解的类，并将它们注册到 PaperMC 初始化器中。
+ * 注解的类，并将它们注册到 Folia 初始化器链中。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/09/13
  * @since paperMC-1.0.0alpha
+ * @version MC-1.0.0
  */
 @Service
 public class TeaNekoInitializerScanner extends AbstractScanner {
@@ -76,8 +77,9 @@ public class TeaNekoInitializerScanner extends AbstractScanner {
      * @param metadata 初始化器注解元数据
      * @param initializer 初始化器实例
      * @author zExNocs
-     * @date 2026/09/12
+     * @date 2026/09/13
      * @since paperMC-1.0.0alpha
+     * @version MC-1.0.0
      */
     public record InitializerDefinition(TeaNekoInitializer metadata,
                                         ITeaNekoInitializer initializer) {

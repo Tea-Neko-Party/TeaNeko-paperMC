@@ -14,12 +14,15 @@ import org.zexnocs.teaneko.core.logger.ILogger;
 import java.util.Collections;
 import java.util.Optional;
 import java.util.StringJoiner;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 
 /**
  * TeaNeko 的帮助子指令处理器，
  *
  * @author zExNocs
- * @date 2026/02/26
+ * @date 2026/09/13
+ * @version MC-1.0.0
  */
 @Service
 public class TeaNekoHelpSubCommandHandler implements IHelpSubCommandHandler {
@@ -54,14 +57,17 @@ public class TeaNekoHelpSubCommandHandler implements IHelpSubCommandHandler {
      * @param args        剩下的指令参数
      */
     @Override
-    public void handleSubHelp(CommandData<?> commandData, CommandMapData mapData, String[] args) {
+    public CompletionStage<Void> handleSubHelp(
+            CommandData<?> commandData,
+            CommandMapData mapData,
+            String[] args) {
         ITeaNekoMessageData data;
         try{
             data = (ITeaNekoMessageData) commandData.getRawData();
         } catch (ClassCastException e) {
             logger.errorWithReport("OneBotHelpSubCommandHandler",
                     "该指令的 rawData 不是 MessageReceiveData 类型，无法处理帮助指令", e);
-            return;
+            return CompletableFuture.completedFuture(null);
         }
         // 处理帮助指令
         var messageSender = data.getClient()
@@ -75,7 +81,7 @@ public class TeaNekoHelpSubCommandHandler implements IHelpSubCommandHandler {
                  descriptionData.getSubCommandDescriptionMap().isEmpty() &&
                  descriptionData.getDefaultCommandDescription() == null)) {
             messageSender.addReplyTextMessage("该指令没有帮助信息").send();
-            return;
+            return CompletableFuture.completedFuture(null);
         }
         var builder = data.getClient().getTeaNekoToolbox().getMessageSenderTools().getForwardBuilder(data);
         StringBuilder mainTitle = new StringBuilder();
@@ -153,5 +159,6 @@ public class TeaNekoHelpSubCommandHandler implements IHelpSubCommandHandler {
 
         // 发送
         builder.send();
+        return CompletableFuture.completedFuture(null);
     }
 }

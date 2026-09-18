@@ -11,8 +11,6 @@ import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IClassScanner;
 
 import java.lang.reflect.Method;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * 扫描事件处理器的类。
@@ -20,15 +18,16 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * @see EventHandler
  * @see EventListener
  * @author zExNocs
- * @date 2026/02/17
+ * @date 2026/09/13
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 @Service("eventHandlerScanner")
 public class EventHandlerScanner extends AbstractScanner {
     /// 事件类 → 事件处理器列表
     @SuppressWarnings("rawtypes")
-    private final Map<Class<? extends IEvent>,
-            List<EventHandlerPatch<? extends IEvent>>> eventHandlerMap = new ConcurrentHashMap<>();
+    private volatile Map<Class<? extends IEvent>,
+            List<EventHandlerPatch<? extends IEvent>>> eventHandlerMap = Map.of();
     private final IBeanScanner iBeanScanner;
     private final ILogger iLogger;
     private final IClassScanner iClassScanner;
@@ -78,26 +77,24 @@ public class EventHandlerScanner extends AbstractScanner {
                 var parentHandlers = eventHandlerSetByType.getOrDefault(parent, Collections.emptySet());
                 var set = eventHandlerSetByType.computeIfAbsent(
                         type.asSubclass(IEvent.class),
-                        k -> new HashSet<>());
+                        _ -> new HashSet<>());
                 set.addAll(parentHandlers);
                 // 处理下一个父类
                 superclass = superclass.getSuperclass();
             }
         }
 
-        // 转化成 eventHandlerMap
-        eventHandlerMap.clear();
+        // 完整构造不可变快照后一次发布，reload 期间读线程不会观察到半成品。
+        Map<Class<? extends IEvent>,
+                List<EventHandlerPatch<? extends IEvent>>> scannedHandlers = new HashMap<>();
         for (var entry : eventHandlerSetByType.entrySet()) {
             var eventType = entry.getKey();
             var handlerSet = entry.getValue();
-            var handlerList = new CopyOnWriteArrayList<>(handlerSet);
-            eventHandlerMap.put(eventType, handlerList);
+            var handlerList = new ArrayList<>(handlerSet);
+            handlerList.sort(EventHandlerPatch::compareTo);
+            scannedHandlers.put(eventType, List.copyOf(handlerList));
         }
-
-        // 排序事件处理器
-        for (var list : eventHandlerMap.values()) {
-            list.sort(EventHandlerPatch::compareTo);
-        }
+        eventHandlerMap = Map.copyOf(scannedHandlers);
     }
 
     /**
@@ -105,8 +102,8 @@ public class EventHandlerScanner extends AbstractScanner {
      *
      */
     @Override
-    protected void _clear() {
-        eventHandlerMap.clear();
+    protected synchronized void _clear() {
+        eventHandlerMap = Map.of();
     }
 
     /**
@@ -166,7 +163,7 @@ public class EventHandlerScanner extends AbstractScanner {
                 annotation
         );
         // 储存
-        eventHandlerMap.computeIfAbsent(eventClass, k -> new HashSet<>())
+        eventHandlerMap.computeIfAbsent(eventClass, _ -> new HashSet<>())
                 .add(eventHandlerPatch);
     }
 
@@ -234,6 +231,6 @@ public class EventHandlerScanner extends AbstractScanner {
         if (eventClass == null) {
             return Collections.emptyList();
         }
-        return Collections.unmodifiableList(eventHandlerMap.getOrDefault(eventClass, List.of()));
+        return eventHandlerMap.getOrDefault(eventClass, List.of());
     }
 }

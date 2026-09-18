@@ -9,6 +9,8 @@ import org.zexnocs.teaneko.core.command.interfaces.ICommandExecutor;
 import org.zexnocs.teaneko.core.event.AbstractEvent;
 
 import java.lang.reflect.Method;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 
 /**
  * 在执行 command 方法之前推送的事件。
@@ -16,8 +18,9 @@ import java.lang.reflect.Method;
  * <br>如果取消该事件，则不会执行该命令
  *
  * @author zExNocs
- * @date 2026/03/14
+ * @date 2026/09/13
  * @since 4.3.1
+ * @version MC-1.0.0
  */
 @Getter
 public class CommandExecuteEvent extends AbstractEvent<CommandData<?>> {
@@ -36,6 +39,9 @@ public class CommandExecuteEvent extends AbstractEvent<CommandData<?>> {
 
     /// 方法执行的方法参数
     private final Object[] args;
+
+    /// 执行结果的 CompletionStage；在事件通知完监听器后才会被赋值
+    private volatile CompletionStage<Void> completionStage = CompletableFuture.completedFuture(null);
 
     /**
      * 事件的构造函数。
@@ -65,7 +71,7 @@ public class CommandExecuteEvent extends AbstractEvent<CommandData<?>> {
     @Override
     public void _afterNotify() {
         var commandAnnotation = mapData.getCommandAnnotation();
-        executor.execute(
+        completionStage = executor.execute(
                 mapData.getCommand(),
                 method,
                 args,
