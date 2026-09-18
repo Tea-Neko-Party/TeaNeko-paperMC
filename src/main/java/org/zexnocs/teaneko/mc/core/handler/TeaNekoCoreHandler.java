@@ -13,16 +13,17 @@ import java.util.List;
 import java.util.logging.Level;
 
 /**
- * 标识 PaperMC 服务端的 TeaNekoCore 核心处理器。
+ * 标识 Folia 服务端的 TeaNeko Core 核心处理器。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/09/13
  * @since paperMC-1.0.0alpha
+ * @version MC-1.0.0
  */
 @RequiredArgsConstructor
 public class TeaNekoCoreHandler implements ITeaNekoCoreHandler {
 
-    /// 所隶属的 Paper 插件实例。
+    /// 所隶属的 Folia 插件实例。
     private final JavaPlugin plugin;
 
     /// Core 注入器
@@ -34,9 +35,9 @@ public class TeaNekoCoreHandler implements ITeaNekoCoreHandler {
     /**
      * 启动核心处理器。
      * <p>
-     * 该方法在 Paper 插件的 {@code onEnable()} 方法中调用。
+     * 该方法在 Folia 插件的 {@code onEnable()} 方法中调用。
      * <p>
-     * 该方法同时会处理 paper 到 tea neko core 之间的初始化，例如指令注入。
+     * 该方法同时处理 Folia 到 TeaNeko Core 之间的初始化，例如指令注入。
      */
     @Override
     public synchronized void start() {
@@ -113,10 +114,10 @@ public class TeaNekoCoreHandler implements ITeaNekoCoreHandler {
     }
 
     /**
-     * 按声明的优先级初始化全部 Paper 初始化器。
+     * 按声明的优先级初始化全部 Folia 初始化器。
      *
      * @param injection 已启动的 Spring 上下文管理器
-     * @param plugin 当前 Paper 插件
+     * @param plugin 当前 Folia 插件
      * @throws IllegalStateException 必须初始化器执行失败时抛出
      */
     private void initializeAllInitializers(TeaNekoCoreInjection injection, JavaPlugin plugin) {

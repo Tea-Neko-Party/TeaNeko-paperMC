@@ -5,12 +5,15 @@ import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.api.DefaultCommand;
 import org.zexnocs.teaneko.core.command.api.SubCommand;
 
+import java.util.concurrent.CompletionStage;
+
 /**
  * 指令权限管理器接口，用于判断当前用户是否具有执行某个指令的权限，以及管理用户的权限。
  *
  * @author zExNocs
- * @date 2026/02/18
+ * @date 2026/09/13
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 public interface ICommandPermissionManager {
     /**
@@ -49,7 +52,7 @@ public interface ICommandPermissionManager {
      * @param scopeId      所处范围 ID
      * @param permissionId 权限 ID
      */
-    void addPermission(String userId, String scopeId, String permissionId);
+    CompletionStage<Void> addPermission(String userId, String scopeId, String permissionId);
 
     /**
      * 给指定的用户删除一个权限。
@@ -58,7 +61,7 @@ public interface ICommandPermissionManager {
      * @param scopeId      所处范围 ID
      * @param permissionId 权限 ID
      */
-    void removePermission(String userId, String scopeId, String permissionId);
+    CompletionStage<Void> removePermission(String userId, String scopeId, String permissionId);
 
     /**
      * 禁止指定的用户的一个权限。
@@ -67,7 +70,7 @@ public interface ICommandPermissionManager {
      * @param scopeId      所处范围 ID
      * @param permissionId 权限 ID
      */
-    void banPermission(String userId, String scopeId, String permissionId);
+    CompletionStage<Void> banPermission(String userId, String scopeId, String permissionId);
 
     /**
      * 解除禁止指定的用户的一个权限。
@@ -76,5 +79,5 @@ public interface ICommandPermissionManager {
      * @param scopeId      所处范围 ID
      * @param permissionId 权限 ID
      */
-    void unbanPermission(String userId, String scopeId, String permissionId);
+    CompletionStage<Void> unbanPermission(String userId, String scopeId, String permissionId);
 }

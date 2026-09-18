@@ -1,122 +1,106 @@
 package org.zexnocs.teaneko.mc.core.command.completion.handler;
 
-import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
-import org.bukkit.Server;
-import org.bukkit.entity.Player;
-import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.core.command.CommandData;
 import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.api.CommandPermission;
 import org.zexnocs.teaneko.core.command.api.CommandScope;
-import org.zexnocs.teaneko.mc.core.command.PaperCommandClient;
-import org.zexnocs.teaneko.mc.core.command.PaperCommandContext;
+import org.zexnocs.teaneko.mc.core.FoliaCommandActor;
+import org.zexnocs.teaneko.mc.core.FoliaKnownPlayerRef;
+import org.zexnocs.teaneko.mc.core.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.FoliaPlayerDirectory;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandClient;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
-import org.zexnocs.teaneko.mc.core.command.completion.PaperCommandCompletionContext;
-import org.zexnocs.teaneko.mc.core.command.completion.PaperKnownPlayerDirectory;
+import org.zexnocs.teaneko.mc.core.command.completion.FoliaCommandCompletionContext;
 
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
- * 验证在线玩家与历史玩家特殊参数类型的解析和可见性补全。
+ * 验证在线玩家与历史玩家安全引用的解析和可见性补全。
  *
  * @author zExNocs
  * @date 2026/09/12
  * @since paperMC-1.0.0alpha
+ * @version MC-1.0.0
  */
 class PlayerArgumentTypeHandlerTest {
-    private JavaPlugin plugin;
-    private Server server;
-    private Player sender;
-    private Player onlinePlayer;
-    private Player hiddenPlayer;
-    private OfflinePlayer knownPlayer;
-    private PaperKnownPlayerDirectory directory;
-    private PaperCommandContext context;
+    private FoliaPlayerDirectory directory;
+    private FoliaCommandContext context;
+    private FoliaOnlinePlayerRef onlinePlayer;
+    private FoliaKnownPlayerRef knownPlayer;
 
     /**
-     * 创建服务器、发送者和玩家替身。
+     * 创建玩家目录和不可变指令上下文替身。
      */
     @BeforeEach
     void setUp() {
-        plugin = mock(JavaPlugin.class);
-        server = mock(Server.class);
-        sender = mock(Player.class);
-        onlinePlayer = mock(Player.class);
-        hiddenPlayer = mock(Player.class);
-        knownPlayer = mock(OfflinePlayer.class);
-        directory = new PaperKnownPlayerDirectory();
+        directory = mock(FoliaPlayerDirectory.class);
+        onlinePlayer = new FoliaOnlinePlayerRef(UUID.randomUUID(), "Online");
+        knownPlayer = new FoliaKnownPlayerRef(UUID.randomUUID(), "Known");
+        when(directory.findOnline("Online")).thenReturn(Optional.of(onlinePlayer));
+        when(directory.findKnown("Known")).thenReturn(Optional.of(knownPlayer));
+        when(directory.knownPlayerNames()).thenReturn(List.of("Hidden", "Known", "Online"));
 
-        UUID onlineUuid = UUID.randomUUID();
-        UUID hiddenUuid = UUID.randomUUID();
-        UUID knownUuid = UUID.randomUUID();
-        when(plugin.isEnabled()).thenReturn(true);
-        when(plugin.getServer()).thenReturn(server);
-        when(onlinePlayer.getName()).thenReturn("Online");
-        when(onlinePlayer.getUniqueId()).thenReturn(onlineUuid);
-        when(hiddenPlayer.getName()).thenReturn("Hidden");
-        when(hiddenPlayer.getUniqueId()).thenReturn(hiddenUuid);
-        when(knownPlayer.getName()).thenReturn("Known");
-        when(knownPlayer.getUniqueId()).thenReturn(knownUuid);
-        when(knownPlayer.hasPlayedBefore()).thenReturn(true);
-        doReturn(List.of(onlinePlayer, hiddenPlayer)).when(server).getOnlinePlayers();
-        when(server.getPlayerExact("Online")).thenReturn(onlinePlayer);
-        when(server.getPlayerExact("Hidden")).thenReturn(hiddenPlayer);
-        when(server.getOfflinePlayer(knownUuid)).thenReturn(knownPlayer);
-        when(sender.canSee(onlinePlayer)).thenReturn(true);
-        when(sender.canSee(hiddenPlayer)).thenReturn(false);
-
-        directory.remember(onlineUuid, "Online");
-        directory.remember(hiddenUuid, "Hidden");
-        directory.remember(knownUuid, "Known");
         Command command = PlayerTestCommand.class.getAnnotation(Command.class);
-        context = new PaperCommandContext(
-                plugin,
-                sender,
+        FoliaCommandActor actor = new FoliaCommandActor(
+                UUID.randomUUID(),
+                "Sender",
+                FoliaCommandActor.ActorType.PLAYER,
+                new FoliaOnlinePlayerRef(UUID.randomUUID(), "Sender"),
+                message -> CompletableFuture.completedFuture(null)
+        );
+        context = new FoliaCommandContext(
+                actor,
+                null,
                 command.value()[0],
                 "players",
                 new String[0],
                 command,
-                PlayerTestCommand.class.getAnnotation(TeaNekoMCCommand.class)
+                PlayerTestCommand.class.getAnnotation(TeaNekoMCCommand.class),
+                "mc@测试服务器",
+                CommandPermission.ALL,
+                Set.of(),
+                List.of("Online"),
+                List.of("Hidden", "Online"),
+                "MC-1.0.0"
         );
     }
 
     /**
-     * 验证在线玩家类型按精确名称解析并隐藏不可见玩家候选。
+     * 验证在线玩家类型解析为安全引用，并只补全入口时可见的玩家。
+     *
+     * @throws Exception 反射查找测试方法失败时抛出
      */
     @Test
     void shouldParseAndCompleteVisibleOnlinePlayers() throws Exception {
-        OnlinePlayerArgumentTypeHandler handler = new OnlinePlayerArgumentTypeHandler();
-        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
-            bukkit.when(Bukkit::isPrimaryThread).thenReturn(true);
-            assertSame(onlinePlayer, handler.parse("Online", commandData()).orElseThrow());
-        }
-
-        PaperCommandCompletionContext completionContext = completionContext(0);
-        assertEquals(List.of("Online"), handler.complete(completionContext));
+        OnlinePlayerArgumentTypeHandler handler =
+                new OnlinePlayerArgumentTypeHandler(directory);
+        assertSame(onlinePlayer, handler.parse("Online", commandData()).orElseThrow());
+        assertEquals(List.of("Online"), handler.complete(completionContext(0)));
     }
 
     /**
-     * 验证历史玩家类型可按缓存名称解析，并隐藏当前不可见的在线玩家。
+     * 验证历史玩家解析为安全引用，并隐藏当前不可见的在线玩家。
+     *
+     * @throws Exception 反射查找测试方法失败时抛出
      */
     @Test
     void shouldParseAndCompleteKnownPlayers() throws Exception {
         KnownPlayerArgumentTypeHandler handler =
                 new KnownPlayerArgumentTypeHandler(directory);
-        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
-            bukkit.when(Bukkit::isPrimaryThread).thenReturn(true);
-            assertSame(knownPlayer, handler.parse("Known", commandData()).orElseThrow());
-        }
-
+        assertSame(knownPlayer, handler.parse("Known", commandData()).orElseThrow());
         assertEquals(
                 List.of("Known", "Online"),
                 handler.complete(completionContext(1)).stream().sorted().toList()
@@ -124,10 +108,12 @@ class PlayerArgumentTypeHandlerTest {
     }
 
     /**
-     * 创建具有 Paper 原始上下文的 Core 指令数据。
+     * 创建具有 Folia 安全上下文的 Core 指令数据。
+     *
+     * @return Core 指令数据
      */
-    private CommandData<PaperCommandContext> commandData() {
-        return CommandData.<PaperCommandContext>builder()
+    private CommandData<FoliaCommandContext> commandData() {
+        return CommandData.<FoliaCommandContext>builder()
                 .body("/players")
                 .args(new String[0])
                 .scope(CommandScope.OTHER)
@@ -139,15 +125,20 @@ class PlayerArgumentTypeHandlerTest {
     }
 
     /**
-     * 创建指定参数的补全上下文。
+     * 创建指定安全引用参数的补全上下文。
+     *
+     * @param parameterIndex 参数索引
+     * @return 补全上下文
+     * @throws Exception 反射查找测试方法失败时抛出
      */
-    private PaperCommandCompletionContext completionContext(int parameterIndex) throws Exception {
+    private FoliaCommandCompletionContext completionContext(int parameterIndex)
+            throws Exception {
         Method method = PlayerTestCommand.class.getDeclaredMethod(
                 "targets",
-                Player.class,
-                OfflinePlayer.class
+                FoliaOnlinePlayerRef.class,
+                FoliaKnownPlayerRef.class
         );
-        return new PaperCommandCompletionContext(
+        return new FoliaCommandCompletionContext(
                 context,
                 new PlayerTestCommand(),
                 method,
@@ -160,21 +151,22 @@ class PlayerArgumentTypeHandlerTest {
     }
 
     /**
-     * 为玩家参数测试提供最小指令元数据。
+     * 为安全玩家参数测试提供最小指令元数据。
      *
      * @author zExNocs
      * @date 2026/09/12
      * @since paperMC-1.0.0alpha
+     * @version MC-1.0.0
      */
     @Command(
             value = "/players",
             permission = CommandPermission.ALL,
             scope = CommandScope.ALL,
-            supportedClients = PaperCommandClient.class
+            supportedClients = FoliaCommandClient.class
     )
     @TeaNekoMCCommand
     private static final class PlayerTestCommand {
-        private void targets(Player online, OfflinePlayer known) {
+        private void targets(FoliaOnlinePlayerRef online, FoliaKnownPlayerRef known) {
         }
     }
 }

@@ -1,47 +1,50 @@
 package org.zexnocs.teaneko.core.command;
 
 import org.springframework.stereotype.Service;
-import org.zexnocs.teaneko.core.actuator.task.EmptyTaskResult;
-import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskService;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandExecutor;
 
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 
 /**
- * 指令执行器实现类，使用任务服务异步执行指令方法，确保指令执行不会阻塞主线程。
+ * 调用返回 {@link CompletionStage} 的指令方法，并将其完成状态传递给调用方。
  *
  * @author zExNocs
- * @date 2026/02/18
+ * @date 2026/09/12
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 @Service("commandExecutor")
 public class CommandExecutor implements ICommandExecutor {
-    public final static String DEFAULT_TASK_NAMESPACE = "command-executor-task-namespace";
-    private final ITaskService iTaskService;
-
-    public CommandExecutor(ITaskService iTaskService) {
-        this.iTaskService = iTaskService;
-    }
+    public static final String DEFAULT_TASK_NAMESPACE = "command-executor-task-namespace";
 
     /**
-     * 执行指令。
+     * 在当前受控异步线程调用指令方法，不再进行第二次异步提交。
+     *
      * @param object 指令执行对象
      * @param method 指令方法
      * @param args 指令参数
-     * @param taskNamespace 指令命名空间
+     * @param taskNamespace 保留的指令命名空间
+     * @return 指令执行完成阶段
      */
     @Override
-    public void execute(Object object, Method method, Object[] args, String taskNamespace) {
-        if(taskNamespace == null || taskNamespace.isBlank()) {
-            taskNamespace = DEFAULT_TASK_NAMESPACE;
+    public CompletionStage<Void> execute(Object object, Method method, Object[] args,
+                                         String taskNamespace) {
+        try {
+            Object result = method.invoke(object, args);
+            if (!(result instanceof CompletionStage<?> stage)) {
+                return CompletableFuture.failedFuture(new IllegalStateException(
+                        "指令方法必须返回 CompletionStage：" + method.toGenericString()
+                ));
+            }
+            return stage.thenApply(ignored -> null);
+        } catch (InvocationTargetException exception) {
+            Throwable cause = exception.getCause() == null ? exception : exception.getCause();
+            return CompletableFuture.failedFuture(cause);
+        } catch (ReflectiveOperationException | RuntimeException exception) {
+            return CompletableFuture.failedFuture(exception);
         }
-        iTaskService.subscribe(
-                "指令执行",
-                taskNamespace,
-                () -> {
-                    method.invoke(object, args);
-                    return EmptyTaskResult.INSTANCE;
-                },
-                EmptyTaskResult.getResultType());
     }
 }

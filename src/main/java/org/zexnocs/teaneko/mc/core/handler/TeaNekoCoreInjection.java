@@ -5,6 +5,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.zexnocs.teaneko.app.TeaNekoAppApplication;
 
@@ -14,14 +15,15 @@ import java.util.Objects;
 import java.util.Properties;
 
 /**
- * 管理 TeaNeko Core 的 Spring Boot 应用上下文及其 Paper 生命周期适配。
+ * 管理 TeaNeko Core 的 Spring Boot 应用上下文及其 Folia 生命周期适配。
  * <p>
  * 该类负责释放 Spring 配置、选择活动 Profile、合并配置属性、切换插件类加载器，
  * 并在插件停用时关闭 Spring 管理的 Web 服务、数据库连接池和任务资源。
  *
  * @author zExNocs
- * @date 2026/09/10
+ * @date 2026/09/13
  * @since paperMC-1.0.0alpha
+ * @version MC-1.0.0
  * @see TeaNekoAppApplication
  */
 public final class TeaNekoCoreInjection implements AutoCloseable {
@@ -39,13 +41,13 @@ public final class TeaNekoCoreInjection implements AutoCloseable {
     private ConfigurableApplicationContext applicationContext;
 
     /**
-     * 创建绑定到指定 Paper 插件的 Spring Boot 上下文管理器。
+     * 创建绑定到指定 Folia 插件的 Spring Boot 上下文管理器。
      *
-     * @param plugin 提供数据目录、日志、版本和类加载器的 Paper 插件
+     * @param plugin 提供数据目录、日志、版本和类加载器的 Folia 插件
      * @throws NullPointerException 插件实例为空时抛出
      */
     public TeaNekoCoreInjection(JavaPlugin plugin) {
-        this.plugin = Objects.requireNonNull(plugin, "Paper 插件不能为空。");
+        this.plugin = Objects.requireNonNull(plugin, "Folia 插件不能为空。");
     }
 
     /**
@@ -81,7 +83,7 @@ public final class TeaNekoCoreInjection implements AutoCloseable {
     /**
      * 使用插件类加载器创建 Spring Boot 应用上下文。
      * <p>
-     * Paper 的服务器线程上下文类加载器不会暴露插件 JAR。启动期间必须显式指定插件类加载器，
+     * Folia 的服务器线程上下文类加载器不会暴露插件 JAR。启动期间必须显式指定插件类加载器，
      * 否则 Spring Boot 无法读取 {@code META-INF/spring} 下的自动配置资源。
      *
      * @return 已启动的 Spring Boot 应用上下文
@@ -97,27 +99,33 @@ public final class TeaNekoCoreInjection implements AutoCloseable {
 
         // 获取当前活动的 Spring Profile，并加载对应的配置属性
         String activeProfile = getActiveProfile();
-        String originalProfile = System.getProperty(SPRING_PROFILE_PROPERTY);
         Properties springProperties = loadSpringProperties(pluginClassLoader, activeProfile);
+        // 在 Hikari 自动回退到嵌入式数据库前给出可操作的配置错误。
+        StandardEnvironment springEnvironment = new StandardEnvironment();
+        springEnvironment.setActiveProfiles(activeProfile);
 
-        // 将当前线程的上下文类加载器切换为插件类加载器，并设置 Spring Profile 系统属性
+        // 将当前线程的上下文类加载器切换为插件类加载器
         currentThread.setContextClassLoader(pluginClassLoader);
-        System.setProperty(SPRING_PROFILE_PROPERTY, activeProfile);
         try {
             plugin.getLogger().info("正在以 Spring Profile " + activeProfile + " 启动应用上下文。");
             return new SpringApplicationBuilder(TeaNekoAppApplication.class)
                     .resourceLoader(new DefaultResourceLoader(pluginClassLoader))
+                    // 在 Spring 准备启动日志前写入 Profile，避免嵌入式上下文误报 default。
+                    .environment(springEnvironment)
                     .properties(springProperties)
                     .web(WebApplicationType.SERVLET)
                     .registerShutdownHook(false)
                     .run(
+                            // 同时保留命令行属性，确保 Profile 条件与 Environment 快照一致。
+                            "--spring.profiles.active=" + activeProfile,
                             "--spring.main.register-shutdown-hook=false",
                             "--spring.main.banner-mode=off",
+                            "--teaneko.mc.data-directory=" + getDataFolderPath(),
+                            // 兼容一个版本周期内尚未更新的外部 H2 配置。
                             "--teaneko.paper.data-directory=" + getDataFolderPath(),
                             "--teaneko.plugin.version=" + plugin.getPluginMeta().getVersion()
                     );
         } finally {
-            restoreSystemProfile(originalProfile);
             currentThread.setContextClassLoader(originalClassLoader);
         }
     }
@@ -273,19 +281,6 @@ public final class TeaNekoCoreInjection implements AutoCloseable {
      */
     private String getDataFolderPath() {
         return plugin.getDataFolder().getAbsolutePath().replace('\\', '/');
-    }
-
-    /**
-     * 恢复启动前的 Spring Profile 系统属性，避免影响同一 Paper JVM 中的其他插件。
-     *
-     * @param originalProfile 启动前的属性值
-     */
-    private void restoreSystemProfile(String originalProfile) {
-        if (originalProfile == null) {
-            System.clearProperty(SPRING_PROFILE_PROPERTY);
-        } else {
-            System.setProperty(SPRING_PROFILE_PROPERTY, originalProfile);
-        }
     }
 
     /**

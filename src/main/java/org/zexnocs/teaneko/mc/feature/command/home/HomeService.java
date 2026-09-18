@@ -2,288 +2,275 @@ package org.zexnocs.teaneko.mc.feature.command.home;
 
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataDto;
-import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataDtoTaskConfig;
-import org.zexnocs.teaneko.core.database.easydata.general.GeneralEasyData;
+import org.zexnocs.teaneko.mc.core.FoliaExecutionService;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
- * 使用通用 EasyData 管理玩家家的位置与个人数量上限。
- * <p>
- * 每个玩家 UUID 对应一个数据目标，家位置使用 {@code home:名称} 作为键，
- * 数量上限使用独立键保存。首次读取可能访问数据库，因此调用方不得在 Paper 主线程执行。
+ * 使用 GeneralEasyData 异步管理玩家家的位置、数量上限和补全快照。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/09/13
  * @since paperMC-1.0.0alpha
- * @see GeneralEasyData
+ * @version MC-1.0.0
  */
 @Service
 public class HomeService {
-    /** 未配置个人上限时允许创建的家数量。 */
     public static final int DEFAULT_HOME_LIMIT = 3;
-
-    private static final String HOME_NAMESPACE = "teaneko-paper-home";
+    static final String HOME_NAMESPACE = "teaneko-mc-home";
     private static final String HOME_KEY_PREFIX = "home:";
     private static final String HOME_LIMIT_KEY = "max-homes";
 
-    /**
-     * 同一玩家的“检查数量并写入”必须串行，避免快速重复指令突破数量上限。
-     */
-    private final ConcurrentMap<UUID, Object> playerLocks = new ConcurrentHashMap<>();
-    /** 已完成数据库加载的玩家家名称快照，供主线程参数补全安全读取。 */
-    private final ConcurrentMap<UUID, List<String>> cachedHomeNames = new ConcurrentHashMap<>();
+    private final FoliaExecutionService executionService;
+    private final ConcurrentMap<UUID, CompletableFuture<Void>> playerQueues =
+            new ConcurrentHashMap<>();
+    private final ConcurrentMap<UUID, List<String>> cachedHomeNames =
+            new ConcurrentHashMap<>();
 
     /**
-     * 创建或更新一个家。更新已有家不受数量上限影响。
-     * <p>
-     * 该方法会等待 EasyData 写入完成，应从异步线程调用。
+     * 创建绑定到当前 Spring 上下文和 Folia 调度器的 Home 服务。
+     *
+     * @param executionService Folia 执行域服务
+     */
+    public HomeService(
+            FoliaExecutionService executionService) {
+        this.executionService = executionService;
+    }
+
+    /**
+     * 创建或更新一个家；更新已有家不占用新的数量名额。
      *
      * @param playerUuid 玩家 UUID
-     * @param homeName 经过规范化的家名称
+     * @param homeName Home 名称
      * @param worldName 世界名称
-     * @param x X 坐标
-     * @param y Y 坐标
-     * @param z Z 坐标
+     * @param x 横坐标
+     * @param y 纵坐标
+     * @param z 竖坐标
      * @param yaw 水平朝向
      * @param pitch 垂直朝向
-     * @return 保存结果
+     * @return 保存结果阶段
      */
-    public SaveResult saveHome(UUID playerUuid, String homeName, String worldName,
-                               double x, double y, double z, float yaw, float pitch) {
+    public CompletionStage<SaveResult> saveHome(
+            UUID playerUuid, String homeName, String worldName,
+            double x, double y, double z, float yaw, float pitch) {
         Objects.requireNonNull(playerUuid, "玩家 UUID 不能为空。");
         Objects.requireNonNull(homeName, "家名称不能为空。");
         Objects.requireNonNull(worldName, "世界名称不能为空。");
-
-        synchronized (getPlayerLock(playerUuid)) {
-            IEasyDataDto playerData = getPlayerData(playerUuid);
-            String homeKey = getHomeKey(homeName);
-            int homeLimit = getHomeLimit(playerData);
-            boolean updating = playerData.has(homeKey);
-            if (!updating && countHomes(playerData) >= homeLimit) {
-                return new SaveResult(SaveStatus.LIMIT_REACHED, homeLimit);
+        return enqueue(playerUuid, () -> {
+            IEasyDataDto data = getPlayerData(playerUuid);
+            String key = getHomeKey(homeName);
+            int limit = getHomeLimit(data);
+            boolean updating = data.has(key);
+            if (!updating && countHomes(data) >= limit) {
+                return CompletableFuture.completedFuture(
+                        new SaveResult(SaveStatus.LIMIT_REACHED, limit)
+                );
             }
-
             HomeSnapshot snapshot = new HomeSnapshot(
                     homeName, worldName, x, y, z, yaw, pitch
             );
-            pushAndWait(playerData.getTaskConfig("保存玩家家位置").set(homeKey, snapshot));
-            cacheHomeNames(playerUuid, playerData);
-            return new SaveResult(updating ? SaveStatus.UPDATED : SaveStatus.CREATED, homeLimit);
-        }
+            return data.getTaskConfig("保存玩家家位置")
+                    .set(key, snapshot)
+                    .pushWithFuture()
+                    .finish()
+                    .thenApply(ignored -> {
+                        cacheHomeNames(playerUuid, data);
+                        return new SaveResult(
+                                updating ? SaveStatus.UPDATED : SaveStatus.CREATED, limit
+                        );
+                    });
+        });
     }
 
     /**
-     * 查询玩家指定名称的家。
+     * 查询玩家的指定 Home。
      *
      * @param playerUuid 玩家 UUID
-     * @param homeName 经过规范化的家名称
-     * @return 家位置快照
+     * @param homeName Home 名称
+     * @return 可选 Home 快照阶段
      */
-    public Optional<HomeSnapshot> findHome(UUID playerUuid, String homeName) {
-        IEasyDataDto playerData = getPlayerData(playerUuid);
-        HomeSnapshot snapshot = playerData.get(getHomeKey(homeName), HomeSnapshot.class);
-        cacheHomeNames(playerUuid, playerData);
-        return Optional.ofNullable(snapshot);
+    public CompletionStage<Optional<HomeSnapshot>> findHome(UUID playerUuid, String homeName) {
+        return enqueue(playerUuid, () -> {
+            IEasyDataDto data = getPlayerData(playerUuid);
+            HomeSnapshot snapshot = data.get(getHomeKey(homeName), HomeSnapshot.class);
+            cacheHomeNames(playerUuid, data);
+            return CompletableFuture.completedFuture(Optional.ofNullable(snapshot));
+        });
     }
 
     /**
-     * 查询玩家的全部家。
+     * 查询玩家全部 Home 的名称有序快照。
      *
      * @param playerUuid 玩家 UUID
-     * @return 按名称排序的位置快照
+     * @return Home 快照列表阶段
      */
-    public List<HomeSnapshot> findAllHomes(UUID playerUuid) {
-        IEasyDataDto playerData = getPlayerData(playerUuid);
-        List<HomeSnapshot> homes = playerData.keySet().stream()
-                .filter(key -> key.startsWith(HOME_KEY_PREFIX))
-                .map(key -> playerData.get(key, HomeSnapshot.class))
-                .filter(Objects::nonNull)
-                .sorted(Comparator.comparing(HomeSnapshot::homeName))
-                .toList();
-        cacheHomeNames(playerUuid, playerData);
-        return homes;
+    public CompletionStage<List<HomeSnapshot>> findAllHomes(UUID playerUuid) {
+        return enqueue(playerUuid, () -> {
+            IEasyDataDto data = getPlayerData(playerUuid);
+            List<HomeSnapshot> homes = data.keySet().stream()
+                    .filter(key -> key.startsWith(HOME_KEY_PREFIX))
+                    .map(key -> data.get(key, HomeSnapshot.class))
+                    .filter(Objects::nonNull)
+                    .sorted(Comparator.comparing(HomeSnapshot::homeName))
+                    .toList();
+            cacheHomeNames(playerUuid, data);
+            return CompletableFuture.completedFuture(homes);
+        });
     }
 
     /**
-     * 删除玩家指定名称的家。
-     * <p>
-     * 检查与删除在玩家级锁内完成，避免并发指令得到错误的删除结果。
-     * 该方法会等待 EasyData 写入完成，应从异步线程调用。
+     * 删除玩家的指定 Home。
      *
      * @param playerUuid 玩家 UUID
-     * @param homeName 经过规范化的家名称
-     * @return 找到并删除时返回 {@code true}，家不存在时返回 {@code false}
+     * @param homeName Home 名称
+     * @return 是否实际删除的完成阶段
      */
-    public boolean deleteHome(UUID playerUuid, String homeName) {
-        Objects.requireNonNull(playerUuid, "玩家 UUID 不能为空。");
-        Objects.requireNonNull(homeName, "家名称不能为空。");
-
-        synchronized (getPlayerLock(playerUuid)) {
-            IEasyDataDto playerData = getPlayerData(playerUuid);
-            String homeKey = getHomeKey(homeName);
-            if (!playerData.has(homeKey)) {
-                return false;
+    public CompletionStage<Boolean> deleteHome(UUID playerUuid, String homeName) {
+        return enqueue(playerUuid, () -> {
+            IEasyDataDto data = getPlayerData(playerUuid);
+            String key = getHomeKey(homeName);
+            if (!data.has(key)) {
+                return CompletableFuture.completedFuture(false);
             }
-            pushAndWait(playerData.getTaskConfig("删除玩家家位置").remove(homeKey));
-            cacheHomeNames(playerUuid, playerData);
-            return true;
-        }
+            return data.getTaskConfig("删除玩家家位置")
+                    .remove(key)
+                    .pushWithFuture()
+                    .finish()
+                    .thenApply(ignored -> {
+                        cacheHomeNames(playerUuid, data);
+                        return true;
+                    });
+        });
     }
 
     /**
-     * 获取最近一次 Home 数据访问后缓存的家名称。
-     * <p>
-     * 本方法不会访问数据库，可安全用于 Paper 主线程参数补全。
+     * 获取仅供 Tab 补全读取的 Home 名称不可变快照。
      *
      * @param playerUuid 玩家 UUID
-     * @return 按名称排序的只读快照；尚未加载时返回空列表
+     * @return 缓存中的 Home 名称
      */
     public List<String> findCachedHomeNames(UUID playerUuid) {
         return cachedHomeNames.getOrDefault(playerUuid, List.of());
     }
 
     /**
-     * 预加载玩家家名称到补全缓存。
-     * <p>
-     * 本方法可能访问数据库并等待读取完成，必须在异步线程调用。
+     * 在异步执行域预加载玩家 Home 名称缓存。
      *
      * @param playerUuid 玩家 UUID
+     * @return 预加载完成阶段
      */
-    public void preloadHomeNames(UUID playerUuid) {
-        Objects.requireNonNull(playerUuid, "玩家 UUID 不能为空。");
-        synchronized (getPlayerLock(playerUuid)) {
+    public CompletionStage<Void> preloadHomeNames(UUID playerUuid) {
+        return enqueue(playerUuid, () -> {
             cacheHomeNames(playerUuid, getPlayerData(playerUuid));
-        }
+            return CompletableFuture.completedFuture(null);
+        });
     }
 
     /**
-     * 清理全部家名称补全快照。
+     * 清理全部 Home 补全缓存。
      */
     public void clearCachedHomeNames() {
         cachedHomeNames.clear();
     }
 
     /**
-     * 获取玩家家数量上限，未配置时返回默认值。
+     * 查询玩家当前 Home 数量上限。
      *
      * @param playerUuid 玩家 UUID
-     * @return 最大家数量
+     * @return 数量上限阶段
      */
-    public int getHomeLimit(UUID playerUuid) {
-        return getHomeLimit(getPlayerData(playerUuid));
+    public CompletionStage<Integer> getHomeLimit(UUID playerUuid) {
+        return enqueue(playerUuid, () -> CompletableFuture.completedFuture(
+                getHomeLimit(getPlayerData(playerUuid))
+        ));
     }
 
     /**
-     * 设置玩家家数量上限。降低上限不会删除其已有的家。
-     * <p>
-     * 该方法会等待 EasyData 写入完成，应从异步线程调用。
+     * 修改玩家 Home 数量上限，不删除已经存在的 Home。
      *
      * @param playerUuid 玩家 UUID
-     * @param maxHomes 新的最大家数量，允许为零
-     * @throws IllegalArgumentException 最大数量为负数时抛出
+     * @param maxHomes 新数量上限
+     * @return 修改完成阶段
      */
-    public void setHomeLimit(UUID playerUuid, int maxHomes) {
+    public CompletionStage<Void> setHomeLimit(UUID playerUuid, int maxHomes) {
         if (maxHomes < 0) {
-            throw new IllegalArgumentException("玩家家数量上限不能为负数。");
+            return CompletableFuture.failedFuture(
+                    new IllegalArgumentException("玩家家数量上限不能为负数。")
+            );
         }
-
-        synchronized (getPlayerLock(playerUuid)) {
-            IEasyDataDto playerData = getPlayerData(playerUuid);
-            pushAndWait(playerData.getTaskConfig("修改玩家家数量上限")
-                    .set(HOME_LIMIT_KEY, maxHomes));
-        }
+        return enqueue(playerUuid, () -> getPlayerData(playerUuid)
+                .getTaskConfig("修改玩家家数量上限")
+                .set(HOME_LIMIT_KEY, maxHomes)
+                .pushWithFuture()
+                .finish()
+                .thenApply(ignored -> null));
     }
 
-    /**
-     * 获取玩家对应的通用 EasyData 数据目标。
-     *
-     * @param playerUuid 玩家 UUID
-     * @return 玩家数据目标
-     */
     private IEasyDataDto getPlayerData(UUID playerUuid) {
-        return GeneralEasyData.of(HOME_NAMESPACE).get(playerUuid.toString());
+        return org.zexnocs.teaneko.core.database.easydata.general.GeneralEasyData
+                .of(HOME_NAMESPACE)
+                .get(playerUuid.toString());
     }
 
-    /**
-     * 从玩家数据中获取家数量上限，并防御外部手工写入的负数。
-     *
-     * @param playerData 玩家数据目标
-     * @return 非负的最大家数量
-     */
-    private int getHomeLimit(IEasyDataDto playerData) {
-        Integer limit = playerData.get(HOME_LIMIT_KEY, Integer.class, DEFAULT_HOME_LIMIT);
+    private int getHomeLimit(IEasyDataDto data) {
+        Integer limit = data.get(HOME_LIMIT_KEY, Integer.class, DEFAULT_HOME_LIMIT);
         return limit == null ? DEFAULT_HOME_LIMIT : Math.max(0, limit);
     }
 
-    /**
-     * 统计数据目标中的家位置键，不把上限等配置计入数量。
-     *
-     * @param playerData 玩家数据目标
-     * @return 当前家数量
-     */
-    private long countHomes(IEasyDataDto playerData) {
-        return playerData.keySet().stream()
-                .filter(key -> key.startsWith(HOME_KEY_PREFIX))
-                .count();
+    private long countHomes(IEasyDataDto data) {
+        return data.keySet().stream().filter(key -> key.startsWith(HOME_KEY_PREFIX)).count();
     }
 
-    /**
-     * 将家名称转换为 EasyData 键。
-     *
-     * @param homeName 家名称
-     * @return 数据键
-     */
     private String getHomeKey(String homeName) {
         return HOME_KEY_PREFIX + homeName;
     }
 
-    /**
-     * 从已经加载的 EasyData 缓存更新玩家家名称快照。
-     *
-     * @param playerUuid 玩家 UUID
-     * @param playerData 已加载的玩家数据目标
-     */
-    private void cacheHomeNames(UUID playerUuid, IEasyDataDto playerData) {
-        List<String> homeNames = playerData.keySet().stream()
+    private void cacheHomeNames(UUID playerUuid, IEasyDataDto data) {
+        List<String> names = data.keySet().stream()
                 .filter(key -> key.startsWith(HOME_KEY_PREFIX))
                 .map(key -> key.substring(HOME_KEY_PREFIX.length()))
                 .sorted(String.CASE_INSENSITIVE_ORDER)
                 .toList();
-        cachedHomeNames.put(playerUuid, homeNames);
+        cachedHomeNames.put(playerUuid, List.copyOf(names));
     }
 
     /**
-     * 获取玩家级互斥锁。
-     *
-     * @param playerUuid 玩家 UUID
-     * @return 该玩家固定使用的锁对象
+     * 将同一玩家的全部数据库操作串行组合，不同玩家仍可并发执行。
      */
-    private Object getPlayerLock(UUID playerUuid) {
-        return playerLocks.computeIfAbsent(playerUuid, ignored -> new Object());
+    private <T> CompletionStage<T> enqueue(
+            UUID playerUuid,
+            Supplier<CompletionStage<T>> operation) {
+        AtomicReference<CompletableFuture<T>> resultReference = new AtomicReference<>();
+        CompletableFuture<Void> tail = playerQueues.compute(playerUuid, (_, previous) -> {
+            CompletableFuture<Void> start = previous == null
+                    ? CompletableFuture.completedFuture(null)
+                    : previous.handle((ignored, _) -> null);
+            CompletableFuture<T> result = start
+                    .thenCompose(ignored -> executionService.supplyAsync(operation)
+                            .thenCompose(stage -> stage))
+                    .toCompletableFuture();
+            CompletableFuture<Void> queuedTail = result.handle((ignored, _) -> null);
+            resultReference.set(result);
+            return queuedTail;
+        });
+        // 在 compute 完成映射发布后再注册清理，避免同步完成的任务先清理、后写回。
+        tail.whenComplete((ignored, _) -> playerQueues.remove(playerUuid, tail));
+        return resultReference.get();
     }
 
     /**
-     * 提交通用 EasyData 任务并等待数据库和缓存更新完成。
-     *
-     * @param taskConfig EasyData 写入任务
-     */
-    private void pushAndWait(IEasyDataDtoTaskConfig taskConfig) {
-        taskConfig.pushWithFuture()
-                .finish(ignored -> {
-                    // 异常会由 join 重新抛给指令层统一记录并提示玩家。
-                })
-                .join();
-    }
-
-    /**
-     * 表示创建家、更新家或达到数量上限三种保存状态。
+     * Home 保存结果状态。
      *
      * @author zExNocs
-     * @date 2026/09/10
+     * @date 2026/09/12
      * @since paperMC-1.0.0alpha
+     * @version MC-1.0.0
      */
     public enum SaveStatus {
         CREATED,
@@ -295,27 +282,22 @@ public class HomeService {
      * 保存玩家家的结果。
      *
      * @param status 保存状态
-     * @param maxHomes 当前玩家家数量上限
+     * @param maxHomes 当前数量上限
      * @author zExNocs
-     * @date 2026/09/10
+     * @date 2026/09/12
      * @since paperMC-1.0.0alpha
+     * @version MC-1.0.0
      */
     public record SaveResult(SaveStatus status, int maxHomes) {
     }
 
     /**
-     * 可由 EasyData JSON 序列化的玩家家位置快照。
+     * 可序列化的玩家家位置快照。
      *
-     * @param homeName 家名称
-     * @param worldName 世界名称
-     * @param x X 坐标
-     * @param y Y 坐标
-     * @param z Z 坐标
-     * @param yaw 水平朝向
-     * @param pitch 垂直朝向
      * @author zExNocs
-     * @date 2026/09/10
+     * @date 2026/09/12
      * @since paperMC-1.0.0alpha
+     * @version MC-1.0.0
      */
     public record HomeSnapshot(String homeName, String worldName,
                                double x, double y, double z, float yaw, float pitch) {

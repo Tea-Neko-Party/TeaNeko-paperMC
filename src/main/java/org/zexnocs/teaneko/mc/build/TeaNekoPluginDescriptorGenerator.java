@@ -3,10 +3,10 @@ package org.zexnocs.teaneko.mc.build;
 import org.zexnocs.teaneko.app.TeaNekoAppApplication;
 import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.api.SubCommand;
-import org.zexnocs.teaneko.mc.TeaNekoPaperPlugin;
+import org.zexnocs.teaneko.mc.TeaNekoMCPlugin;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
-import org.zexnocs.teaneko.mc.utils.PaperCommandUtils;
+import org.zexnocs.teaneko.mc.utils.FoliaCommandUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -15,17 +15,19 @@ import java.nio.file.Path;
 import java.util.*;
 
 /**
- * 在构建期扫描已编译的 Minecraft 指令类并生成 Paper plugin.yml。
+ * 在构建期扫描已编译的 Minecraft 指令类并生成 Folia plugin.yml。
  *
  * @author zExNocs
  * @date 2026/09/12
  * @since paperMC-1.0.0alpha
+ * @version MC-1.0.0
  * @see TeaNekoMCCommand
  */
 public final class TeaNekoPluginDescriptorGenerator {
-    private static final String PLUGIN_NAME = "TeaNekoPaper";
-    private static final String PLUGIN_MAIN_CLASS = TeaNekoPaperPlugin.class.getName();
-    private static final String PAPER_API_VERSION = "26.2";
+    private static final String PLUGIN_NAME = "TeaNekoMC";
+    private static final String PLUGIN_PREFIX = "TeaNeko MC";
+    private static final String PLUGIN_MAIN_CLASS = TeaNekoMCPlugin.class.getName();
+    private static final String FOLIA_API_VERSION = "26.2";
 
     private TeaNekoPluginDescriptorGenerator() {
     }
@@ -62,7 +64,7 @@ public final class TeaNekoPluginDescriptorGenerator {
     }
 
     /**
-     * 扫描一个编译输出目录中的 TeaNeko Paper 类。
+     * 扫描一个编译输出目录中的 TeaNeko MC 类。
      *
      * @param classesDirectory 编译类目录
      * @return 成功加载的类
@@ -166,7 +168,7 @@ public final class TeaNekoPluginDescriptorGenerator {
      * @return Bukkit 指令名称
      */
     private static String normalizeAndValidateName(String originalName, Class<?> commandClass) {
-        String name = PaperCommandUtils.normalizeCommandName(originalName);
+        String name = FoliaCommandUtils.normalizeCommandName(originalName);
         if (name.isBlank() || name.chars().anyMatch(Character::isWhitespace)) {
             throw new IllegalStateException("Minecraft 指令名称无效：" + commandClass.getName());
         }
@@ -204,7 +206,7 @@ public final class TeaNekoPluginDescriptorGenerator {
     }
 
     /**
-     * 构造完整的 Paper 插件描述文件内容。
+     * 构造完整的 Folia 插件描述文件内容。
      *
      * @param version 插件版本
      * @param commands 指令定义
@@ -213,11 +215,13 @@ public final class TeaNekoPluginDescriptorGenerator {
     private static String buildYaml(String version, List<CommandDefinition> commands) {
         StringBuilder yaml = new StringBuilder();
         yaml.append("name: ").append(quote(PLUGIN_NAME)).append('\n');
+        yaml.append("prefix: ").append(quote(PLUGIN_PREFIX)).append('\n');
         yaml.append("version: ").append(quote(version)).append('\n');
         yaml.append("main: ").append(quote(PLUGIN_MAIN_CLASS)).append('\n');
-        yaml.append("description: ").append(quote("面向 Paper 服务端的 TeaNeko Core 工具库。"))
+        yaml.append("description: ").append(quote("面向 Folia 服务端的 TeaNeko MC 框架。"))
                 .append('\n');
-        yaml.append("api-version: ").append(quote(PAPER_API_VERSION)).append('\n');
+        yaml.append("api-version: ").append(quote(FOLIA_API_VERSION)).append('\n');
+        yaml.append("folia-supported: true\n");
         yaml.append("author: ").append(quote("zExNocs")).append('\n');
 
         if (!commands.isEmpty()) {

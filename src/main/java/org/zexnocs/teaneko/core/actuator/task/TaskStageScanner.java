@@ -11,10 +11,10 @@ import org.zexnocs.teaneko.core.reload.AbstractScanner;
 import org.zexnocs.teaneko.core.utils.scanner.exception.InterfaceAndAnnotationInconsistencyException;
 import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * 扫描任务阶段和其命名空间，并注册到 scanner 的容器中。
@@ -22,13 +22,14 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * @see TaskStage
  * @see ITaskStage
  * @author zExNocs
- * @date 2026/02/12
+ * @date 2026/09/13
+ * @version MC-1.0.0
  */
 @Service
 public class TaskStageScanner extends AbstractScanner {
 
     /// 命名空间 → 任务阶段列表。
-    private final Map<String, List<TaskStageWrapper>> taskStages = new ConcurrentHashMap<>();
+    private volatile Map<String, List<TaskStageWrapper>> taskStages = Map.of();
     private final IBeanScanner iBeanScanner;
     private final ILogger iLogger;
 
@@ -69,7 +70,8 @@ public class TaskStageScanner extends AbstractScanner {
                     "扫描任务阶段失败，接口和注解标注的 Bean 不一", e);
             return;
         }
-        // 将所有扫描出来的任务阶段类加入到命名空间对应的列表中
+        Map<String, List<TaskStageWrapper>> scannedStages = new HashMap<>();
+        // 将所有扫描出来的任务阶段类加入到局部快照中
         taskStageBeans.values().forEach(pair -> {
             var annotation = pair.first();
             var taskStage = pair.second();
@@ -78,14 +80,19 @@ public class TaskStageScanner extends AbstractScanner {
             int priority = annotation.priority();
             // 将任务阶段类加入到命名空间对应的列表中
             for (var namespace: namespaces) {
-                var taskStageList = taskStages.computeIfAbsent(namespace,
-                        k -> new CopyOnWriteArrayList<>());
+                var taskStageList = scannedStages.computeIfAbsent(namespace,
+                        _ -> new ArrayList<>());
                 taskStageList.add(new TaskStageWrapper(taskStage, priority));
             }
         });
 
         // 根据优先级排序
-        taskStages.values().forEach(list -> list.sort(TaskStageWrapper::compareTo));
+        scannedStages.values().forEach(list -> list.sort(TaskStageWrapper::compareTo));
+        Map<String, List<TaskStageWrapper>> immutableStages = new HashMap<>();
+        scannedStages.forEach((namespace, stages) ->
+                immutableStages.put(namespace, List.copyOf(stages))
+        );
+        taskStages = Map.copyOf(immutableStages);
     }
 
     /**
@@ -93,8 +100,8 @@ public class TaskStageScanner extends AbstractScanner {
      *
      */
     @Override
-    protected void _clear() {
-        taskStages.clear();
+    protected synchronized void _clear() {
+        taskStages = Map.of();
     }
 
     /**

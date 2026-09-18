@@ -18,7 +18,8 @@ import java.util.function.Function;
  * <param V> 值类型
  *
  * @author zExNocs
- * @date 2026/02/10
+ * @date 2026/09/13
+ * @version MC-1.0.0
  */
 public class ConcurrentMapCacheContainer<K, V> implements ICacheContainer {
     /// 默认创建实例方法
@@ -173,6 +174,21 @@ public class ConcurrentMapCacheContainer<K, V> implements ICacheContainer {
      */
     public void put(K key, V value) {
         cache.put(key, iCacheDataFactory.createCacheData(value));
+    }
+
+    /**
+     * 仅在键尚不存在时原子写入缓存。
+     *
+     * @param key 键
+     * @param value 新值
+     * @return 原有值；成功写入时返回 {@code null}
+     */
+    public V putIfAbsent(K key, V value) {
+        ICacheData<V> previous = cache.putIfAbsent(
+                key,
+                iCacheDataFactory.createCacheData(value)
+        );
+        return previous == null ? null : previous.getValue();
     }
 
     /**

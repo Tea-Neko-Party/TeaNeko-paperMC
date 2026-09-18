@@ -14,15 +14,17 @@ import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.utils.ObjectFieldUtil;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 
 /**
  * 配置管理指令，提供注册、注销、查询配置的功能
  * <br>4.1.0: 解决了配置 namespaces 固定的问题，将 namespace 与 client 绑定
  *
  * @author zExNocs
- * @date 2026/02/28
+ * @date 2026/09/12
  * @since 4.0.11
- * @version 4.1.0
+ * @version MC-1.0.0
  */
 @Description("配置管理指令，提供注册、注销、查询配置的功能。群组中只允许群主使用该指令。")
 @Command(value = {"/config", "/cfg", "/配置"},
@@ -50,7 +52,8 @@ public class TeaNekoConfigCommand {
             规格：/cfg <?配置名称>
             如果名称为空，则以转发的形式显示所有配置。""")
     @DefaultCommand
-    public void queryCurrentConfig(CommandData<ITeaNekoMessageData> commandData, @DefaultValue("") String ruleName) {
+    public CompletionStage<Void> queryCurrentConfig(CommandData<ITeaNekoMessageData> commandData,
+                                                    @DefaultValue("") String ruleName) {
         var data = commandData.getRawData();
         var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                 .getEasyBuilder(data);
@@ -61,7 +64,7 @@ public class TeaNekoConfigCommand {
                 var textList = iConfigDataQueryService.queryAllConfigManagerDetailsInObject(namespaces, scopeId);
                 if(textList.isEmpty()) {
                     messageSender.sendReplyMessage("您没有注册任何配置喵。");
-                    return;
+                    return completed();
                 }
                 data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                         .getForwardBuilder(data)
@@ -83,6 +86,7 @@ public class TeaNekoConfigCommand {
                 logger.errorWithReport(this.getClass().getName(), "出现配置字段无法访问的情况喵。", e);
             }
         }
+        return completed();
     }
 
     @Description("""
@@ -90,8 +94,8 @@ public class TeaNekoConfigCommand {
             规格：/cfg all <?配置名称>
             如果配置名称为空，则以转发的形式显示所有配置。""")
     @SubCommand(value = {"all"})
-    public void queryExistingConfig(CommandData<ITeaNekoMessageData> commandData,
-                                                 @DefaultValue("") String ruleName) {
+    public CompletionStage<Void> queryExistingConfig(CommandData<ITeaNekoMessageData> commandData,
+                                                     @DefaultValue("") String ruleName) {
         var data = commandData.getRawData();
         var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                 .getEasyBuilder(data);
@@ -100,7 +104,7 @@ public class TeaNekoConfigCommand {
             var textList = iConfigDataQueryService.queryAllConfigManagerDetails(namespaces);
             if(textList.isEmpty()) {
                 messageSender.sendReplyMessage("当前没有任何可用的配置喵。");
-                return;
+                return completed();
             }
             data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                     .getForwardBuilder(data)
@@ -115,6 +119,7 @@ public class TeaNekoConfigCommand {
                 messageSender.sendReplyMessage("配置" + ruleName + "不存在喵。");
             }
         }
+        return completed();
     }
 
     @Description("""
@@ -122,8 +127,8 @@ public class TeaNekoConfigCommand {
             规格：/cfg reg <配置名称>
             重复注册将重置该配置。""")
     @SubCommand(value = {"reg", "register"})
-    public void registerConfig(CommandData<ITeaNekoMessageData> commandData,
-                                           String ruleName) {
+    public CompletionStage<Void> registerConfig(CommandData<ITeaNekoMessageData> commandData,
+                                                String ruleName) {
         var data = commandData.getRawData();
         var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                 .getEasyBuilder(data);
@@ -134,13 +139,14 @@ public class TeaNekoConfigCommand {
             var ruleNamespaces = rule.namespaces();
             if(Collections.disjoint(namespaces, Arrays.asList(ruleNamespaces))) {
                 messageSender.sendReplyMessage("配置 " + ruleName + " 不可在当前区域中注册喵。");
-                return;
+                return completed();
             }
             iConfigDataService.registerConfig(rule, commandData.getScopeId());
             messageSender.sendReplyMessage("注册配置 " + ruleName + " 成功喵。");
         } catch (ConfigManagerNotFoundException e) {
             messageSender.sendReplyMessage("配置" + ruleName + "不存在喵。");
         }
+        return completed();
     }
 
     @Description("""
@@ -148,8 +154,8 @@ public class TeaNekoConfigCommand {
            规格：/cfg unreg <配置名称>
            注销后会删除该配置的所有数据，且不可撤回。""")
     @SubCommand(value = {"unreg"})
-    public void unregisterConfig(CommandData<ITeaNekoMessageData> commandData,
-                                             String ruleName) {
+    public CompletionStage<Void> unregisterConfig(CommandData<ITeaNekoMessageData> commandData,
+                                                  String ruleName) {
         var data = commandData.getRawData();
         var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                 .getEasyBuilder(data);
@@ -163,14 +169,17 @@ public class TeaNekoConfigCommand {
         } catch (ConfigManagerNotFoundException e) {
             messageSender.sendReplyMessage("配置" + ruleName + "不存在喵。");
         }
+        return completed();
     }
 
     @Description("""
             修改某一个配置字段的值。
             规格：/cfg set <配置名称> <配置字段> <配置值>""")
     @SubCommand(value = {"set"})
-    public void setConfig(CommandData<ITeaNekoMessageData> commandData,
-                                            String ruleName, String configField, List<String> configValueList) {
+    public CompletionStage<Void> setConfig(CommandData<ITeaNekoMessageData> commandData,
+                                           String ruleName,
+                                           String configField,
+                                           List<String> configValueList) {
         var data = commandData.getRawData();
         var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                 .getEasyBuilder(data);
@@ -197,6 +206,7 @@ public class TeaNekoConfigCommand {
             messageSender.sendReplyMessage("发生未知错误喵，请联系开发者。");
             logger.errorWithReport(this.getClass().getName(), "发生未知错误。", e);
         }
+        return completed();
     }
 
     @Description("""
@@ -204,8 +214,10 @@ public class TeaNekoConfigCommand {
             规格：/cfg add <配置名称> <配置字段> <配置值>
             注意：配置字段必须是 list 类型的字段。""")
     @SubCommand(value = {"add"})
-    public void addToConfigList(CommandData<ITeaNekoMessageData> commandData,
-                                                String ruleName, String configField, List<String> configValueList) {
+    public CompletionStage<Void> addToConfigList(CommandData<ITeaNekoMessageData> commandData,
+                                                 String ruleName,
+                                                 String configField,
+                                                 List<String> configValueList) {
         var data = commandData.getRawData();
         var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                 .getEasyBuilder(data);
@@ -233,6 +245,7 @@ public class TeaNekoConfigCommand {
             messageSender.sendReplyMessage("发生未知错误喵，请联系开发者。");
             logger.errorWithReport(this.getClass().getName(), "发生未知错误。", e);
         }
+        return completed();
     }
 
     @Description("""
@@ -240,8 +253,10 @@ public class TeaNekoConfigCommand {
             规格：/cfg remove <配置名称> <配置字段> <index>
             注意：配置字段必须是 list 类型的字段。""")
     @SubCommand(value = {"remove"})
-    public void removeFromConfigList(CommandData<ITeaNekoMessageData> commandData,
-                                                   String ruleName, String configField, int index) {
+    public CompletionStage<Void> removeFromConfigList(CommandData<ITeaNekoMessageData> commandData,
+                                                      String ruleName,
+                                                      String configField,
+                                                      int index) {
         var data = commandData.getRawData();
         var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                 .getEasyBuilder(data);
@@ -266,6 +281,7 @@ public class TeaNekoConfigCommand {
             messageSender.sendReplyMessage("发生未知错误喵，请联系开发者。");
             logger.errorWithReport(this.getClass().getName(), "发生未知错误。", e);
         }
+        return completed();
     }
 
     @Description("""
@@ -273,8 +289,9 @@ public class TeaNekoConfigCommand {
             规格：/cfg clear <配置名称> <配置字段>
             注意：配置字段必须是 list 类型的字段。""")
     @SubCommand(value = {"clear"})
-    public void clearFromConfigList(CommandData<ITeaNekoMessageData> commandData,
-                                                  String ruleName, String configField) {
+    public CompletionStage<Void> clearFromConfigList(CommandData<ITeaNekoMessageData> commandData,
+                                                     String ruleName,
+                                                     String configField) {
         var data = commandData.getRawData();
         var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
                 .getEasyBuilder(data);
@@ -297,6 +314,16 @@ public class TeaNekoConfigCommand {
             messageSender.sendReplyMessage("发生未知错误喵，请联系开发者。");
             logger.errorWithReport(this.getClass().getName(), "发生未知错误。", e);
         }
+        return completed();
+    }
+
+    /**
+     * 创建同步完成的指令阶段。
+     *
+     * @return 已完成阶段
+     */
+    private CompletionStage<Void> completed() {
+        return CompletableFuture.completedFuture(null);
     }
 
     /**

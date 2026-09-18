@@ -9,13 +9,16 @@ import org.zexnocs.teaneko.core.command.interfaces.ICommandScopeManager;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 
 /**
  * 茶猫帮助指令。
  *
  * @author zExNocs
- * @date 2026/02/28
+ * @date 2026/09/12
  * @since 4.0.11
+ * @version MC-1.0.0
  */
 @Command(value = {"/help"},
         scope = CommandScope.ALL,
@@ -35,7 +38,8 @@ public class TeaNekoHelpCommand {
     }
 
     @DefaultCommand
-    public void help(CommandData<ITeaNekoMessageData> commandData, @DefaultValue("1") int index) {
+    public CompletionStage<Void> help(CommandData<ITeaNekoMessageData> commandData,
+                                      @DefaultValue("1") int index) {
         int MAX_NUMBER_PER_PAGE = 10;
         var data = commandData.getRawData();
         var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
@@ -52,7 +56,7 @@ public class TeaNekoHelpCommand {
         // 判断当前页数是否超过总页数
         if (index > totalPage) {
             messageSender.addAtReplyTextMessage("当前页数超过总页数。页数范围为[1," + totalPage + "]").send();
-            return;
+            return CompletableFuture.completedFuture(null);
         }
         // 获取当前页数的指令
         int startIndex = (index - 1) * MAX_NUMBER_PER_PAGE;
@@ -85,5 +89,6 @@ public class TeaNekoHelpCommand {
         }
         // 发送
         builder.send();
+        return CompletableFuture.completedFuture(null);
     }
 }

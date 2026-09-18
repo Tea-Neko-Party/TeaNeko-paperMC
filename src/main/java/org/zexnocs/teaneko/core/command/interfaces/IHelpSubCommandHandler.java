@@ -3,12 +3,15 @@ package org.zexnocs.teaneko.core.command.interfaces;
 import org.zexnocs.teaneko.core.command.CommandData;
 import org.zexnocs.teaneko.core.command.CommandMapData;
 
+import java.util.concurrent.CompletionStage;
+
 /**
  * 帮助指令处理器接口
  *
  * @author zExNocs
- * @date 2026/02/18
+ * @date 2026/09/13
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 public interface IHelpSubCommandHandler {
     /**
@@ -27,5 +30,9 @@ public interface IHelpSubCommandHandler {
      * @param mapData     指令映射数据
      * @param args        剩下的指令参数
      */
-    void handleSubHelp(CommandData<?> commandData, CommandMapData mapData, String[] args);
+    CompletionStage<Void> handleSubHelp(
+            CommandData<?> commandData,
+            CommandMapData mapData,
+            String[] args
+    );
 }

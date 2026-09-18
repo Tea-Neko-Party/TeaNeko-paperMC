@@ -9,14 +9,15 @@ import java.util.Objects;
 import java.util.logging.Logger;
 
 /**
- * 将 TeaNeko Core 日志接口适配到当前 Paper 插件的 Java Logger。
+ * 将 TeaNeko Core 日志接口适配到当前 Folia 插件的 Java Logger。
  * <p>
  * Spring 上下文创建期间使用临时 Logger；核心处理器启动后会注入插件 Logger，
  * 后续初始化器和业务日志因而能够显示正确的插件前缀。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/09/13
  * @since paperMC-1.0.0alpha
+ * @version MC-1.0.0
  * @see ILogger
  */
 @Service
@@ -33,12 +34,12 @@ public class JavaLogger implements ILogger {
     }
 
     /**
-     * 切换为当前 Paper 插件提供的 Logger。
+     * 切换为当前 Folia 插件提供的 Logger。
      *
-     * @param logger Paper 插件 Logger
+     * @param logger Folia 插件 Logger
      */
     public void setLogger(Logger logger) {
-        this.logger = Objects.requireNonNull(logger, "Paper 插件 Logger 不能为空。");
+        this.logger = Objects.requireNonNull(logger, "Folia 插件 Logger 不能为空。");
     }
 
     /**

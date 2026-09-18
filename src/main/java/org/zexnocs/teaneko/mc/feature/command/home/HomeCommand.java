@@ -1,35 +1,38 @@
 package org.zexnocs.teaneko.mc.feature.command.home;
 
-import org.bukkit.Location;
-import org.bukkit.OfflinePlayer;
-import org.bukkit.World;
-import org.bukkit.entity.Player;
 import org.zexnocs.teaneko.core.command.CommandData;
 import org.zexnocs.teaneko.core.command.api.*;
-import org.zexnocs.teaneko.mc.core.command.PaperCommandClient;
-import org.zexnocs.teaneko.mc.core.command.PaperCommandContext;
+import org.zexnocs.teaneko.mc.core.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.FoliaKnownPlayerRef;
+import org.zexnocs.teaneko.mc.core.FoliaLocationSnapshot;
+import org.zexnocs.teaneko.mc.core.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandClient;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.api.CommandComplete;
-import org.zexnocs.teaneko.mc.utils.PaperCommandUtils;
+import org.zexnocs.teaneko.mc.utils.FoliaCommandUtils;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.concurrent.CompletionStage;
 
 /**
- * 通过单一 {@code /home} 顶级入口提供传送、设置、删除、列表和数量管理功能。
+ * 通过单一 {@code /home} 入口异步管理和传送玩家的家。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/09/13
  * @since paperMC-1.0.0alpha
+ * @version MC-1.0.0
  * @see HomeService
  */
 @Command(
         value = "/home",
         permission = CommandPermission.ALL,
         scope = CommandScope.ALL,
-        supportedClients = PaperCommandClient.class,
-        taskNamespace = "papermc-home-command"
+        supportedClients = FoliaCommandClient.class,
+        taskNamespace = "mc-home-command"
 )
 @TeaNekoMCCommand(
         description = "管理并传送到玩家的家。",
@@ -41,209 +44,193 @@ public final class HomeCommand {
     private static final String PLAYER_USAGE =
             "/home；/home tp [名称]；/home set [名称]；/home remove [名称]；/home list";
     private final HomeService homeService;
+    private final FoliaExecutionService executionService;
 
     /**
-     * 创建玩家家聚合指令。
+     * 创建 Home 指令。
      *
-     * @param homeService 玩家家服务
+     * @param homeService Home 持久化服务
+     * @param executionService Folia 执行域服务
      */
-    public HomeCommand(HomeService homeService) {
+    public HomeCommand(HomeService homeService, FoliaExecutionService executionService) {
         this.homeService = homeService;
+        this.executionService = executionService;
     }
 
     /**
-     * 未指定子指令时传送到默认家；输入未知子指令时仅显示玩家用法。
-     * <p>
-     * 默认入口固定查询名为 {@code home} 的家，不把额外参数解释为家名称。
+     * 尝试传送到固定名称 {@code home}，额外参数不会被解释为 Home 名称。
      *
-     * @param commandData Core 指令数据
-     * @param unmatchedArgs 未匹配的参数
+     * @param commandData Folia 指令数据
+     * @param unmatchedArgs 未匹配的额外参数
+     * @return 指令完成阶段
      */
     @DefaultCommand
-    public void teleportDefaultHome(CommandData<PaperCommandContext> commandData,
-                                    List<String> unmatchedArgs) {
-        PaperCommandContext context = commandData.getRawData();
+    public CompletionStage<Void> teleportDefaultHome(
+            CommandData<FoliaCommandContext> commandData,
+            List<String> unmatchedArgs) {
+        FoliaCommandContext context = commandData.getRawData();
         if (!unmatchedArgs.isEmpty()) {
-            PaperCommandUtils.sendOnMainThread(
-                    context,
+            return context.actor().sendMessage(
                     "其他名称的家必须使用 /home tp <名称> 传送。用法：" + PLAYER_USAGE
             );
-            return;
         }
-
-        Player player = PaperCommandUtils.requirePlayer(context);
-        if (player == null) {
-            return;
-        }
-        teleportExistingHome(context, player, HomeCommandUtils.DEFAULT_HOME_NAME, true);
+        return requirePlayer(context)
+                .map(player -> teleportExistingHome(
+                        context, player, HomeCommandUtils.DEFAULT_HOME_NAME, true
+                ))
+                .orElseGet(() -> context.actor().sendMessage("该指令只能由玩家执行。"));
     }
 
     /**
-     * 传送到指定的家，未提供名称时使用 {@code home}。
+     * 传送到指定 Home，名称省略时使用 {@code home}。
      *
-     * @param commandData Core 指令数据
-     * @param rawHomeName 原始家名称
-     * @param remainingArgs 多余参数，用于拒绝不符合格式的调用
+     * @param commandData Folia 指令数据
+     * @param rawHomeName 原始 Home 名称
+     * @param remainingArgs 未消费参数
+     * @return 指令完成阶段
      */
     @SubCommand("tp")
-    public void teleportHome(CommandData<PaperCommandContext> commandData,
-                             @CommandComplete(providers = HomeNameCompletionProvider.class)
-                             @DefaultValue(HomeCommandUtils.DEFAULT_HOME_NAME) String rawHomeName,
-                             List<String> remainingArgs) {
-        PaperCommandContext context = commandData.getRawData();
-        Player player = requirePlayerAndNoRemainingArgs(context, remainingArgs, "/home tp [名称]");
-        if (player == null) {
-            return;
+    public CompletionStage<Void> teleportHome(
+            CommandData<FoliaCommandContext> commandData,
+            @CommandComplete(providers = HomeNameCompletionProvider.class)
+            @DefaultValue(HomeCommandUtils.DEFAULT_HOME_NAME) String rawHomeName,
+            List<String> remainingArgs) {
+        FoliaCommandContext context = commandData.getRawData();
+        if (!remainingArgs.isEmpty()) {
+            return context.actor().sendMessage("用法：/home tp [名称]");
         }
-
-        String homeName = normalizeAndValidateHomeName(context, rawHomeName);
-        if (homeName == null) {
-            return;
+        Optional<String> homeName = validateName(rawHomeName);
+        if (homeName.isEmpty()) {
+            return invalidNameMessage(context, rawHomeName);
         }
-        teleportExistingHome(context, player, homeName, false);
+        return requirePlayer(context)
+                .map(player -> teleportExistingHome(context, player, homeName.get(), false))
+                .orElseGet(() -> context.actor().sendMessage("该指令只能由玩家执行。"));
     }
 
     /**
-     * 在玩家当前位置创建或更新一个家，未提供名称时使用 {@code home}。
+     * 使用指令入口捕获的位置快照创建或更新 Home。
      *
-     * @param commandData Core 指令数据
-     * @param rawHomeName 原始家名称
-     * @param remainingArgs 多余参数，用于拒绝不符合格式的调用
+     * @param commandData Folia 指令数据
+     * @param rawHomeName 原始 Home 名称
+     * @param remainingArgs 未消费参数
+     * @return 指令完成阶段
      */
     @SubCommand("set")
-    public void setHome(CommandData<PaperCommandContext> commandData,
-                        @CommandComplete(providers = HomeNameCompletionProvider.class)
-                        @DefaultValue(HomeCommandUtils.DEFAULT_HOME_NAME) String rawHomeName,
-                        List<String> remainingArgs) {
-        PaperCommandContext context = commandData.getRawData();
-        Player player = requirePlayerAndNoRemainingArgs(context, remainingArgs, "/home set [名称]");
-        if (player == null) {
-            return;
+    public CompletionStage<Void> setHome(
+            CommandData<FoliaCommandContext> commandData,
+            @CommandComplete(providers = HomeNameCompletionProvider.class)
+            @DefaultValue(HomeCommandUtils.DEFAULT_HOME_NAME) String rawHomeName,
+            List<String> remainingArgs) {
+        FoliaCommandContext context = commandData.getRawData();
+        if (!remainingArgs.isEmpty()) {
+            return context.actor().sendMessage("用法：/home set [名称]");
         }
-
-        String homeName = normalizeAndValidateHomeName(context, rawHomeName);
-        if (homeName == null) {
-            return;
+        Optional<FoliaOnlinePlayerRef> player = requirePlayer(context);
+        Optional<String> homeName = validateName(rawHomeName);
+        FoliaLocationSnapshot location = context.locationSnapshot();
+        if (player.isEmpty()) {
+            return context.actor().sendMessage("该指令只能由玩家执行。");
         }
-        try {
-            HomeService.HomeSnapshot snapshot = captureLocation(context, player, homeName);
-            if (snapshot == null) {
-                PaperCommandUtils.sendOnMainThread(context, "当前世界不可用，无法设置家。");
-                return;
-            }
-            HomeService.SaveResult result = homeService.saveHome(
-                    player.getUniqueId(),
-                    snapshot.homeName(),
-                    snapshot.worldName(),
-                    snapshot.x(),
-                    snapshot.y(),
-                    snapshot.z(),
-                    snapshot.yaw(),
-                    snapshot.pitch()
-            );
-            PaperCommandUtils.sendOnMainThread(context, buildSaveResultMessage(homeName, result));
-        } catch (RuntimeException exception) {
-            PaperCommandUtils.reportFailure(context, "保存玩家家位置失败", exception);
+        if (homeName.isEmpty()) {
+            return invalidNameMessage(context, rawHomeName);
         }
+        if (location == null) {
+            return context.actor().sendMessage("当前世界不可用，无法设置家。");
+        }
+        return homeService.saveHome(
+                        player.get().uuid(), homeName.get(), location.worldName(),
+                        location.x(), location.y(), location.z(), location.yaw(), location.pitch()
+                )
+                .thenCompose(result -> context.actor().sendMessage(
+                        buildSaveResultMessage(homeName.get(), result)
+                ))
+                .exceptionallyCompose(exception -> FoliaCommandUtils.reportFailure(
+                        context, "保存玩家家位置失败", exception
+                ));
     }
 
     /**
-     * 删除指定的家，未提供名称时使用 {@code home}。
+     * 删除指定 Home，名称省略时删除 {@code home}。
      *
-     * @param commandData Core 指令数据
-     * @param rawHomeName 原始家名称
-     * @param remainingArgs 多余参数，用于拒绝不符合格式的调用
+     * @param commandData Folia 指令数据
+     * @param rawHomeName 原始 Home 名称
+     * @param remainingArgs 未消费参数
+     * @return 指令完成阶段
      */
     @SubCommand("remove")
-    public void removeHome(CommandData<PaperCommandContext> commandData,
-                           @CommandComplete(providers = HomeNameCompletionProvider.class)
-                           @DefaultValue(HomeCommandUtils.DEFAULT_HOME_NAME) String rawHomeName,
-                           List<String> remainingArgs) {
-        PaperCommandContext context = commandData.getRawData();
-        Player player = requirePlayerAndNoRemainingArgs(
-                context,
-                remainingArgs,
-                "/home remove [名称]"
-        );
-        if (player == null) {
-            return;
+    public CompletionStage<Void> removeHome(
+            CommandData<FoliaCommandContext> commandData,
+            @CommandComplete(providers = HomeNameCompletionProvider.class)
+            @DefaultValue(HomeCommandUtils.DEFAULT_HOME_NAME) String rawHomeName,
+            List<String> remainingArgs) {
+        FoliaCommandContext context = commandData.getRawData();
+        if (!remainingArgs.isEmpty()) {
+            return context.actor().sendMessage("用法：/home remove [名称]");
         }
-
-        String homeName = normalizeAndValidateHomeName(context, rawHomeName);
-        if (homeName == null) {
-            return;
+        Optional<FoliaOnlinePlayerRef> player = requirePlayer(context);
+        Optional<String> homeName = validateName(rawHomeName);
+        if (player.isEmpty()) {
+            return context.actor().sendMessage("该指令只能由玩家执行。");
         }
-        try {
-            if (homeService.deleteHome(player.getUniqueId(), homeName)) {
-                PaperCommandUtils.sendOnMainThread(context, "已删除家 \"" + homeName + "\"。");
-            } else {
-                PaperCommandUtils.sendOnMainThread(
-                        context,
-                        "不存在名为 \"" + homeName + "\" 的家。"
-                );
-            }
-        } catch (RuntimeException exception) {
-            PaperCommandUtils.reportFailure(context, "删除玩家家位置失败", exception);
+        if (homeName.isEmpty()) {
+            return invalidNameMessage(context, rawHomeName);
         }
+        return homeService.deleteHome(player.get().uuid(), homeName.get())
+                .thenCompose(deleted -> context.actor().sendMessage(
+                        deleted
+                                ? "已删除家 \"" + homeName.get() + "\"。"
+                                : "不存在名为 \"" + homeName.get() + "\" 的家。"
+                ))
+                .exceptionallyCompose(exception -> FoliaCommandUtils.reportFailure(
+                        context, "删除玩家家位置失败", exception
+                ));
     }
 
     /**
-     * 显示玩家当前全部家的名称、世界、坐标与数量上限。
+     * 显示当前玩家的全部 Home 与数量上限。
      *
-     * @param commandData Core 指令数据
-     * @param remainingArgs 多余参数，用于拒绝不符合格式的调用
+     * @param commandData Folia 指令数据
+     * @param remainingArgs 未消费参数
+     * @return 指令完成阶段
      */
     @SubCommand("list")
-    public void listHomes(CommandData<PaperCommandContext> commandData,
-                          List<String> remainingArgs) {
-        PaperCommandContext context = commandData.getRawData();
-        Player player = requirePlayerAndNoRemainingArgs(context, remainingArgs, "/home list");
-        if (player == null) {
-            return;
+    public CompletionStage<Void> listHomes(
+            CommandData<FoliaCommandContext> commandData,
+            List<String> remainingArgs) {
+        FoliaCommandContext context = commandData.getRawData();
+        if (!remainingArgs.isEmpty()) {
+            return context.actor().sendMessage("用法：/home list");
         }
-
-        try {
-            List<HomeService.HomeSnapshot> homes = homeService.findAllHomes(player.getUniqueId());
-            if (homes.isEmpty()) {
-                PaperCommandUtils.sendOnMainThread(
-                        context,
-                        "你还没有设置家，请先使用 /home set [名称]。"
-                );
-                return;
-            }
-
-            int homeLimit = homeService.getHomeLimit(player.getUniqueId());
-            StringBuilder message = new StringBuilder("你的家（")
-                    .append(homes.size())
-                    .append('/')
-                    .append(homeLimit)
-                    .append("）：");
-            for (HomeService.HomeSnapshot home : homes) {
-                message.append("\n- ")
-                        .append(home.homeName())
-                        .append("：")
-                        .append(home.worldName())
-                        .append(" (")
-                        .append(formatCoordinate(home.x()))
-                        .append(", ")
-                        .append(formatCoordinate(home.y()))
-                        .append(", ")
-                        .append(formatCoordinate(home.z()))
-                        .append(')');
-            }
-            PaperCommandUtils.sendOnMainThread(context, message.toString());
-        } catch (RuntimeException exception) {
-            PaperCommandUtils.reportFailure(context, "查询玩家家列表失败", exception);
+        Optional<FoliaOnlinePlayerRef> player = requirePlayer(context);
+        if (player.isEmpty()) {
+            return context.actor().sendMessage("该指令只能由玩家执行。");
         }
+        return homeService.findAllHomes(player.get().uuid())
+                .thenCompose(homes -> {
+                    if (homes.isEmpty()) {
+                        return context.actor().sendMessage(
+                                "你还没有设置家，请先使用 /home set [名称]。"
+                        );
+                    }
+                    return homeService.getHomeLimit(player.get().uuid())
+                            .thenCompose(limit -> context.actor().sendMessage(
+                                    buildHomeList(homes, limit)
+                            ));
+                })
+                .exceptionallyCompose(exception -> FoliaCommandUtils.reportFailure(
+                        context, "查询玩家家列表失败", exception
+                ));
     }
 
     /**
-     * 修改服务器已知玩家的家数量上限。
+     * 修改历史玩家的 Home 数量上限，不删除已经存在的超额 Home。
      *
-     * @param commandData Core 指令数据
-     * @param targetPlayer 由类型处理器解析的服务器已知玩家
-     * @param maxHomes 新的非负数量上限
-     * @param remainingArgs 多余参数，用于拒绝不符合格式的调用
+     * @param commandData Folia 指令数据
+     * @param targetPlayer 目标历史玩家安全引用
+     * @param maxHomes 新数量上限
+     * @param remainingArgs 未消费参数
+     * @return 指令完成阶段
      */
     @SubCommand(value = "set-num", permission = CommandPermission.ADMIN)
     @TeaNekoMCSubCommand(
@@ -251,138 +238,79 @@ public final class HomeCommand {
             permissionDescription = "允许修改玩家家数量上限。",
             permissionDefault = TeaNekoMCCommand.PermissionDefault.OP
     )
-    public void setHomeNumber(CommandData<PaperCommandContext> commandData,
-                              OfflinePlayer targetPlayer,
-                              @CommandComplete({"0", "1", "3", "5", "10"}) int maxHomes,
-                              List<String> remainingArgs) {
-        PaperCommandContext context = commandData.getRawData();
+    public CompletionStage<Void> setHomeNumber(
+            CommandData<FoliaCommandContext> commandData,
+            FoliaKnownPlayerRef targetPlayer,
+            @CommandComplete({"0", "1", "3", "5", "10"}) int maxHomes,
+            List<String> remainingArgs) {
+        FoliaCommandContext context = commandData.getRawData();
         if (!remainingArgs.isEmpty()) {
-            PaperCommandUtils.sendOnMainThread(
-                    context,
-                    "用法：/home set-num <玩家名或 UUID> <数量>"
-            );
-            return;
+            return context.actor().sendMessage("用法：/home set-num <玩家名或 UUID> <数量>");
         }
         if (maxHomes < 0) {
-            PaperCommandUtils.sendOnMainThread(context, "家数量必须是大于或等于零的整数。");
-            return;
+            return context.actor().sendMessage("家数量必须是大于或等于零的整数。");
         }
-
-        try {
-            String targetName = targetPlayer.getName() == null
-                    ? targetPlayer.getUniqueId().toString()
-                    : targetPlayer.getName();
-            homeService.setHomeLimit(targetPlayer.getUniqueId(), maxHomes);
-            PaperCommandUtils.sendOnMainThread(
-                    context,
-                    "已将 " + targetName + " 的家数量上限设置为 " + maxHomes
-                            + "；已有的超额家不会被删除。"
-            );
-        } catch (RuntimeException exception) {
-            PaperCommandUtils.reportFailure(context, "修改玩家家数量上限失败", exception);
-        }
+        return homeService.setHomeLimit(targetPlayer.uuid(), maxHomes)
+                .thenCompose(ignored -> context.actor().sendMessage(
+                        "已将 " + targetPlayer.name() + " 的家数量上限设置为 " + maxHomes
+                                + "；已有的超额家不会被删除。"
+                ))
+                .exceptionallyCompose(exception -> FoliaCommandUtils.reportFailure(
+                        context, "修改玩家家数量上限失败", exception
+                ));
     }
 
-    /**
-     * 校验玩家身份和多余参数。
-     *
-     * @param context 指令上下文
-     * @param remainingArgs 多余参数
-     * @param usage 当前子指令用法
-     * @return 玩家实例；校验失败时返回 {@code null}
-     */
-    private Player requirePlayerAndNoRemainingArgs(PaperCommandContext context,
-                                                    List<String> remainingArgs,
-                                                    String usage) {
-        Player player = PaperCommandUtils.requirePlayer(context);
-        if (player == null) {
-            return null;
-        }
-        if (!remainingArgs.isEmpty()) {
-            PaperCommandUtils.sendOnMainThread(context, "用法：" + usage);
-            return null;
-        }
-        return player;
+    private CompletionStage<Void> teleportExistingHome(
+            FoliaCommandContext context,
+            FoliaOnlinePlayerRef player,
+            String homeName,
+            boolean explainDefaultHomeMissing) {
+        return homeService.findHome(player.uuid(), homeName)
+                .thenCompose(home -> home
+                        .map(snapshot -> teleport(context, player, snapshot))
+                        .orElseGet(() -> context.actor().sendMessage(
+                                explainDefaultHomeMissing
+                                        ? "不存在默认家 \"home\"。用法：" + PLAYER_USAGE
+                                        : "不存在名为 \"" + homeName + "\" 的家。"
+                        )))
+                .exceptionallyCompose(exception -> FoliaCommandUtils.reportFailure(
+                        context, "查询玩家家位置失败", exception
+                ));
     }
 
-    /**
-     * 规范化并校验家名称。
-     *
-     * @param context 指令上下文
-     * @param rawHomeName 原始家名称
-     * @return 合法的家名称；校验失败时返回 {@code null}
-     */
-    private String normalizeAndValidateHomeName(PaperCommandContext context, String rawHomeName) {
-        String homeName = HomeCommandUtils.normalizeHomeName(rawHomeName);
-        return HomeCommandUtils.validateHomeName(context, homeName) ? homeName : null;
+    private CompletionStage<Void> teleport(
+            FoliaCommandContext context,
+            FoliaOnlinePlayerRef player,
+            HomeService.HomeSnapshot home) {
+        FoliaLocationSnapshot destination = new FoliaLocationSnapshot(
+                home.worldName(), home.x(), home.y(), home.z(), home.yaw(), home.pitch()
+        );
+        return executionService.teleportPlayer(player, destination)
+                .thenCompose(success -> context.actor().sendMessage(
+                        Boolean.TRUE.equals(success)
+                                ? "已传送到家 \"" + home.homeName() + "\"。"
+                                : "传送未完成，请确认当前位置允许传送。"
+                ));
     }
 
-    /**
-     * 查询并传送到已有的家，在默认入口找不到家时补充普通玩家用法。
-     *
-     * @param context 指令上下文
-     * @param player 玩家
-     * @param homeName 经过规范化的家名称
-     * @param explainDefaultHomeMissing 是否说明默认家不存在后的普通玩家操作方式
-     */
-    private void teleportExistingHome(PaperCommandContext context,
-                                      Player player,
-                                      String homeName,
-                                      boolean explainDefaultHomeMissing) {
-        try {
-            homeService.findHome(player.getUniqueId(), homeName).ifPresentOrElse(
-                    home -> HomeCommandUtils.teleport(context, player, home),
-                    () -> PaperCommandUtils.sendOnMainThread(
-                            context,
-                            explainDefaultHomeMissing
-                                    ? "不存在默认家 \"home\"。用法：" + PLAYER_USAGE
-                                    : "不存在名为 \"" + homeName + "\" 的家。"
-                    )
-            );
-        } catch (RuntimeException exception) {
-            PaperCommandUtils.reportFailure(context, "查询玩家家位置失败", exception);
-        }
+    private Optional<FoliaOnlinePlayerRef> requirePlayer(FoliaCommandContext context) {
+        return context.actor().player();
     }
 
-    /**
-     * 在 Paper 主线程读取玩家当前世界、坐标与朝向。
-     *
-     * @param context 指令上下文
-     * @param player 玩家
-     * @param homeName 家名称
-     * @return 位置快照；玩家离线或世界不可用时返回 {@code null}
-     */
-    private HomeService.HomeSnapshot captureLocation(PaperCommandContext context,
-                                                      Player player,
-                                                      String homeName) {
-        return PaperCommandUtils.callOnMainThread(context.plugin(), () -> {
-            if (!player.isOnline()) {
-                return null;
-            }
-            Location location = player.getLocation();
-            World world = location.getWorld();
-            if (world == null) {
-                return null;
-            }
-            return new HomeService.HomeSnapshot(
-                    homeName,
-                    world.getName(),
-                    location.getX(),
-                    location.getY(),
-                    location.getZ(),
-                    location.getYaw(),
-                    location.getPitch()
-            );
-        });
+    private Optional<String> validateName(String rawName) {
+        return HomeCommandUtils.normalizeAndValidate(rawName);
     }
 
-    /**
-     * 根据 EasyData 保存状态构造玩家反馈。
-     *
-     * @param homeName 家名称
-     * @param result 保存结果
-     * @return 中文反馈消息
-     */
+    private CompletionStage<Void> invalidNameMessage(
+            FoliaCommandContext context, String rawName) {
+        String normalized = HomeCommandUtils.normalizeHomeName(rawName);
+        return context.actor().sendMessage(
+                normalized.isBlank()
+                        ? "家名称不能为空。"
+                        : "家名称不能超过 " + HomeCommandUtils.MAX_HOME_NAME_LENGTH + " 个字符。"
+        );
+    }
+
     private String buildSaveResultMessage(String homeName, HomeService.SaveResult result) {
         return switch (result.status()) {
             case CREATED -> "已设置家 \"" + homeName + "\"。";
@@ -392,14 +320,20 @@ public final class HomeCommand {
         };
     }
 
-    /**
-     * 将坐标格式化到小数点后两位，并移除无意义的末尾零。
-     *
-     * @param coordinate 原始坐标
-     * @return 便于玩家阅读的坐标文本
-     */
+    private String buildHomeList(List<HomeService.HomeSnapshot> homes, int limit) {
+        StringBuilder message = new StringBuilder("你的家（")
+                .append(homes.size()).append('/').append(limit).append("）：");
+        for (HomeService.HomeSnapshot home : homes) {
+            message.append("\n- ").append(home.homeName()).append("：")
+                    .append(home.worldName()).append(" (")
+                    .append(formatCoordinate(home.x())).append(", ")
+                    .append(formatCoordinate(home.y())).append(", ")
+                    .append(formatCoordinate(home.z())).append(')');
+        }
+        return message.toString();
+    }
+
     private String formatCoordinate(double coordinate) {
-        String formatted = String.format(Locale.ROOT, "%.2f", coordinate);
-        return formatted.replaceAll("\\.?0+$", "");
+        return String.format(Locale.ROOT, "%.2f", coordinate).replaceAll("\\.?0+$", "");
     }
 }

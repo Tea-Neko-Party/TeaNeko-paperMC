@@ -1,1 +1,1 @@
-rootProject.name = "TeaNeko-Paper"
+rootProject.name = "TeaNeko-MC"

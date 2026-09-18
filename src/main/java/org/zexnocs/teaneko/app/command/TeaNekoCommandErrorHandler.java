@@ -7,12 +7,16 @@ import org.zexnocs.teaneko.core.command.CommandData;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandErrorHandler;
 import org.zexnocs.teaneko.core.logger.ILogger;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+
 /**
  * 指令错误处理器，用于报告指令错误。
  *
  * @author zExNocs
- * @date 2026/02/25
+ * @date 2026/09/13
  * @since 4.0.9
+ * @version MC-1.0.0
  */
 @Service
 public class TeaNekoCommandErrorHandler implements ICommandErrorHandler {
@@ -51,8 +55,8 @@ public class TeaNekoCommandErrorHandler implements ICommandErrorHandler {
      * @param commandData 指令数据
      */
     @Override
-    public void handleCommandClosed(CommandData<?> commandData) {
-        // 什么也不做
+    public CompletionStage<Void> handleCommandClosed(CommandData<?> commandData) {
+        return completed();
     }
 
     /**
@@ -61,9 +65,9 @@ public class TeaNekoCommandErrorHandler implements ICommandErrorHandler {
      * @param commandData 指令数据
      */
     @Override
-    public void handleMethodNotFound(CommandData<?> commandData) {
+    public CompletionStage<Void> handleMethodNotFound(CommandData<?> commandData) {
         if(__cannotHandle(commandData)) {
-            return;
+            return completed();
         }
         var rawData = commandData.getRawData();
         if (rawData instanceof ITeaNekoMessageData data) {
@@ -74,6 +78,7 @@ public class TeaNekoCommandErrorHandler implements ICommandErrorHandler {
                     ITeaNekoMessageData.class.getSimpleName(),
                     rawData.getClass().getSimpleName()));
         }
+        return completed();
     }
 
     /**
@@ -82,9 +87,9 @@ public class TeaNekoCommandErrorHandler implements ICommandErrorHandler {
      * @param commandData 指令数据
      */
     @Override
-    public void handleArgsError(CommandData<?> commandData) {
+    public CompletionStage<Void> handleArgsError(CommandData<?> commandData) {
         if(__cannotHandle(commandData)) {
-            return;
+            return completed();
         }
         var rawData = commandData.getRawData();
         if (rawData instanceof ITeaNekoMessageData data) {
@@ -95,6 +100,7 @@ public class TeaNekoCommandErrorHandler implements ICommandErrorHandler {
                     ITeaNekoMessageData.class.getSimpleName(),
                     rawData.getClass().getSimpleName()));
         }
+        return completed();
     }
 
     /**
@@ -103,9 +109,9 @@ public class TeaNekoCommandErrorHandler implements ICommandErrorHandler {
      * @param commandData 指令数据
      */
     @Override
-    public void handleNoPermission(CommandData<?> commandData) {
+    public CompletionStage<Void> handleNoPermission(CommandData<?> commandData) {
         if(__cannotHandle(commandData)) {
-            return;
+            return completed();
         }
         var rawData = commandData.getRawData();
         if (rawData instanceof ITeaNekoMessageData data) {
@@ -116,6 +122,7 @@ public class TeaNekoCommandErrorHandler implements ICommandErrorHandler {
                     ITeaNekoMessageData.class.getSimpleName(),
                     rawData.getClass().getSimpleName()));
         }
+        return completed();
     }
 
     /**
@@ -124,9 +131,9 @@ public class TeaNekoCommandErrorHandler implements ICommandErrorHandler {
      * @param commandData 指令数据
      */
     @Override
-    public void handleNotInScope(CommandData<?> commandData) {
+    public CompletionStage<Void> handleNotInScope(CommandData<?> commandData) {
         if(__cannotHandle(commandData)) {
-            return;
+            return completed();
         }
         var rawData = commandData.getRawData();
         if (rawData instanceof ITeaNekoMessageData data) {
@@ -137,5 +144,15 @@ public class TeaNekoCommandErrorHandler implements ICommandErrorHandler {
                     ITeaNekoMessageData.class.getSimpleName(),
                     rawData.getClass().getSimpleName()));
         }
+        return completed();
+    }
+
+    /**
+     * 创建已经完成的兼容阶段。
+     *
+     * @return 已完成阶段
+     */
+    private CompletionStage<Void> completed() {
+        return CompletableFuture.completedFuture(null);
     }
 }
