@@ -53,6 +53,7 @@ public final class FoliaCommandCompletionService implements IFoliaCommandComplet
     public synchronized void prepareCommand(
             CommandMapData commandMapData,
             Map<String, TeaNekoMCSubCommand> minecraftSubCommands) {
+        // 编译 Core 指令的补全定义
         FoliaCommandCompletionDefinition definition = definitionCompiler.compile(
                 commandMapData,
                 minecraftSubCommands

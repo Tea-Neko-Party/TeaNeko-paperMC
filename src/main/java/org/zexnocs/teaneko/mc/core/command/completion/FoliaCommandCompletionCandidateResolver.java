@@ -10,6 +10,7 @@ import org.zexnocs.teaneko.mc.core.command.FoliaCommandConverter;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionCandidateResolver;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionProvider;
+import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionContext;
 import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionDefinition;
 import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionDefinition.ParameterDefinition;
 import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionDefinition.SubCommandDefinition;

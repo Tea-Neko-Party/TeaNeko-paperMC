@@ -1,0 +1,297 @@
+package org.zexnocs.teaneko.mc.core.block;
+
+import org.bukkit.GameMode;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
+import org.bukkit.event.Event;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.block.*;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.world.ChunkLoadEvent;
+import org.bukkit.event.world.ChunkUnloadEvent;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
+import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
+import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInteraction;
+import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
+import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
+import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+
+/**
+ * 把已通过 Bukkit 取消与交互检查的事件分派到方块服务。
+ * 玩家破坏先准备独立掉落，事件确认后解除身份并交付，避免重复原版掉落。
+ *
+ * @author zExNocs
+ * @date 2026/12/03
+ * @since MC-1.0.0
+ * @version MC-1.0.0
+ */
+final class FoliaBlockListener implements Listener, AutoCloseable {
+    private final FoliaBlockService blocks;
+    private final FoliaItemService items;
+    private final ConcurrentMap<FoliaBlockPosition, BreakPlan> breaks = new ConcurrentHashMap<>();
+
+    FoliaBlockListener(FoliaBlockService blocks, FoliaItemService items) {
+        this.blocks = blocks;
+        this.items = items;
+    }
+
+    /** 在原版完成放置前确认有完整的单格方块定义。 */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void validatePlacement(BlockPlaceEvent event) {
+        if (!items.hasIdentity(event.getItemInHand())) {
+            return;
+        }
+        try {
+            var type = items.keyOf(event.getItemInHand()).orElseThrow();
+            var definition = blocks.definition(type);
+            if (definition == null || event instanceof BlockMultiPlaceEvent
+                    || event.getBlockPlaced().getType() != definition.carrier()) {
+                event.setCancelled(true);
+                event.getPlayer().sendMessage("此物品当前没有对应的单格方块定义。");
+            }
+        } catch (RuntimeException failure) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage("此物品的数据暂时无法识别，请联系管理员。");
+            blocks.report("验证扩展方块放置失败。", failure);
+        }
+    }
+
+    /** 最终取消检查通过后才写入身份，普通覆盖也会清理旧身份。 */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void placed(BlockPlaceEvent event) {
+        if (!event.canBuild()) {
+            return;
+        }
+        Block block = event.getBlockPlaced();
+        try {
+            if (event instanceof BlockMultiPlaceEvent multiple) {
+                removeAll(multiple.getReplacedBlockStates().stream().map(BlockState::getBlock).toList(),
+                        FoliaBlockRemoval.REPLACED);
+            } else {
+                blocks.detach(block, FoliaBlockRemoval.REPLACED);
+            }
+            if (items.hasIdentity(event.getItemInHand())) {
+                blocks.attach(block, items.keyOf(event.getItemInHand()).orElseThrow(), event.getItemInHand());
+            }
+        } catch (RuntimeException failure) {
+            blocks.report("登记扩展方块失败。", failure);
+        }
+    }
+
+    /** 用主手右键的不可变输入调用扩展，并尊重之前的交互拒绝。 */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void interacted(PlayerInteractEvent event) {
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK || event.getHand() != EquipmentSlot.HAND
+                || event.useInteractedBlock() == Event.Result.DENY || event.getClickedBlock() == null) {
+            return;
+        }
+        Block block = event.getClickedBlock();
+        try {
+            var instance = blocks.find(block).orElse(null);
+            if (instance == null) {
+                return;
+            }
+            if (block.getType() != instance.carrier()) {
+                blocks.detach(block, FoliaBlockRemoval.REPLACED);
+                return;
+            }
+            var definition = blocks.definition(instance.type());
+            if (definition == null) {
+                return;
+            }
+            var player = event.getPlayer();
+            var input = new FoliaBlockInteraction(
+                    new FoliaOnlinePlayerRef(player.getUniqueId(), player.getName()), player.isSneaking());
+            if (definition.onInteract(block, instance, input)) {
+                event.setUseInteractedBlock(Event.Result.DENY);
+                event.setUseItemInHand(Event.Result.DENY);
+            }
+        } catch (RuntimeException failure) {
+            event.setUseInteractedBlock(Event.Result.DENY);
+            event.setUseItemInHand(Event.Result.DENY);
+            event.getPlayer().sendMessage("方块操作失败，请联系管理员。");
+            blocks.report("执行扩展方块交互失败。", failure);
+        }
+    }
+
+    /** 在可取消阶段验证身份和默认掉落，失败时保留方块。 */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void prepareBreak(BlockBreakEvent event) {
+        Block block = event.getBlock();
+        try {
+            var instance = blocks.find(block).orElse(null);
+            if (instance == null) {
+                return;
+            }
+            if (block.getType() != instance.carrier()) {
+                blocks.detach(block, FoliaBlockRemoval.REPLACED);
+                return;
+            }
+            var definition = blocks.definition(instance.type());
+            if (definition == null) {
+                throw new IllegalStateException("方块定义暂时不可用。");
+            }
+            List<ItemStack> drops = new ArrayList<>();
+            if (event.isDropItems() && event.getPlayer().getGameMode() != GameMode.CREATIVE) {
+                var declared = Objects.requireNonNull(
+                        definition.drops(block, instance, () -> items.create(instance.type(), 1)),
+                        "方块掉落声明不能返回空值。");
+                for (var stack : declared) {
+                    if (stack == null) {
+                        throw new IllegalArgumentException("方块掉落列表不能包含空值。");
+                    }
+                    var copy = stack.clone();
+                    if (copy.isEmpty() || !copy.getType().isItem() || copy.getAmount() < 1
+                            || copy.getAmount() > copy.getMaxStackSize()) {
+                        throw new IllegalArgumentException("方块掉落必须是堆叠上限内的有效物品。");
+                    }
+                    drops.add(copy);
+                }
+            }
+            breaks.put(FoliaBlockPosition.capture(block), new BreakPlan(instance, List.copyOf(drops)));
+            event.setDropItems(false);
+        } catch (RuntimeException failure) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage("方块状态暂时无法处理，已保留原方块。");
+            blocks.report("准备扩展方块破坏失败。", failure);
+        }
+    }
+
+    /** 取消路径仅丢弃预备计划；成功路径恰好移除一次身份。 */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void broken(BlockBreakEvent event) {
+        Block block = event.getBlock();
+        var plan = breaks.remove(FoliaBlockPosition.capture(block));
+        if (event.isCancelled() || plan == null) {
+            return;
+        }
+        try {
+            if (!blocks.find(block).filter(plan.instance()::equals).isPresent()) {
+                return;
+            }
+            blocks.detach(block, FoliaBlockRemoval.PLAYER_BREAK);
+            for (var drop : plan.drops()) {
+                block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.5, 0.5), drop);
+            }
+        } catch (RuntimeException failure) {
+            blocks.report("清理已破坏的扩展方块失败。", failure);
+        }
+    }
+
+    /** 坐标持久状态的载体在平台层保持固定，避免活塞只移动原版方块。 */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void pistonExtended(BlockPistonExtendEvent event) {
+        if (containsManaged(event.getBlocks())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /** 回缩与推出使用同一坐标状态约束。 */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void pistonRetracted(BlockPistonRetractEvent event) {
+        if (containsManaged(event.getBlocks())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /** 只处理最终爆炸列表中的方块，保护插件移除的条目不受影响。 */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void exploded(EntityExplodeEvent event) {
+        removeAll(event.blockList(), FoliaBlockRemoval.EXPLOSION);
+    }
+
+    /** 处理方块触发的爆炸。 */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void exploded(BlockExplodeEvent event) {
+        removeAll(event.blockList(), FoliaBlockRemoval.EXPLOSION);
+    }
+
+    /** 自然烧毁会移除对应的持久身份。 */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void burned(BlockBurnEvent event) {
+        removeAll(List.of(event.getBlock()), FoliaBlockRemoval.REPLACED);
+    }
+
+    /** 融化或自然消退的材质变化会结束旧实例。 */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void faded(BlockFadeEvent event) {
+        if (event.getNewState().getType() != event.getBlock().getType()) {
+            removeAll(List.of(event.getBlock()), FoliaBlockRemoval.REPLACED);
+        }
+    }
+
+    /** 实体移除或覆盖载体时结束旧实例。 */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void entityChanged(EntityChangeBlockEvent event) {
+        if (event.getTo() != event.getBlock().getType()) {
+            removeAll(List.of(event.getBlock()), FoliaBlockRemoval.REPLACED);
+        }
+    }
+
+    /** 恢复当前区域内加载的持久记录。 */
+    @EventHandler
+    public void loaded(ChunkLoadEvent event) {
+        blocks.loaded(event.getChunk());
+    }
+
+    /** 在区块容器失效前结束其调度和运行期资源。 */
+    @EventHandler
+    public void unloaded(ChunkUnloadEvent event) {
+        blocks.unloaded(event.getChunk());
+    }
+
+    /** 清理事件分派期间拥有的预备计划。 */
+    @Override
+    public void close() {
+        breaks.clear();
+    }
+
+    /** 无法读取身份时保留载体，避免移动后留下无法归属的持久状态。 */
+    private boolean containsManaged(List<Block> affected) {
+        for (var block : affected) {
+            try {
+                if (blocks.find(block).isPresent()) {
+                    return true;
+                }
+            } catch (RuntimeException failure) {
+                blocks.report("读取活塞路径中的扩展方块失败，已取消移动。", failure);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 单个损坏记录不妨碍同次爆炸中其他记录的清理。 */
+    private void removeAll(List<Block> affected, FoliaBlockRemoval reason) {
+        for (var block : affected) {
+            try {
+                blocks.detach(block, reason);
+            } catch (RuntimeException failure) {
+                blocks.report("清理已移除方块的持久身份失败。", failure);
+            }
+        }
+    }
+
+    /**
+     * 仅在一次同步破坏事件分派期间持有的独立物品副本。
+     *
+     * @author zExNocs
+     * @date 2026/12/03
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    private record BreakPlan(FoliaBlockInstance instance, List<ItemStack> drops) {
+    }
+}

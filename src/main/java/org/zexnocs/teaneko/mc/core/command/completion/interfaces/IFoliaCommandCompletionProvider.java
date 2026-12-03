@@ -1,6 +1,6 @@
 package org.zexnocs.teaneko.mc.core.command.completion.interfaces;
 
-import org.zexnocs.teaneko.mc.core.command.completion.FoliaCommandCompletionContext;
+import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionContext;
 
 import java.util.Collection;
 

@@ -7,12 +7,15 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.zexnocs.teaneko.core.command.CommandMapData;
 import org.zexnocs.teaneko.core.command.api.CommandPermission;
-import org.zexnocs.teaneko.mc.core.*;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionService;
 import org.zexnocs.teaneko.mc.core.command.interfaces.IFoliaCommandService;
-import org.zexnocs.teaneko.mc.utils.FoliaCommandUtils;
+import org.zexnocs.teaneko.mc.core.command.utils.FoliaCommandUtils;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
+import org.zexnocs.teaneko.mc.core.world.FoliaLocationSnapshot;
 
 import java.util.*;
 import java.util.logging.Level;
@@ -74,11 +77,18 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
 
     /**
      * 在发送者所属执行域捕获快照，并启动全异步 Core 指令链。
+     *
+     * @param sender Bukkit 指令发送者
+     * @param command Bukkit 指令对象
+     * @param label Bukkit 指令标签
+     * @param args Bukkit 指令参数
+     * @return boolean
      */
     @Override
     public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command,
                              @NotNull String label, @NotNull String @NotNull [] args) {
         FoliaCommandContext context = createContext(sender, label, args);
+        // 手动判断权限
         if (!context.hasPermission(minecraftMetadata.permission())
                 || !hasSubCommandPermission(context, args)) {
             context.actor().sendMessage("你没有执行该指令的权限。");
@@ -95,6 +105,12 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
 
     /**
      * 在当前发送者执行域使用预先编译的不可变元数据生成补全。
+     *
+     * @param sender Bukkit 指令发送者
+     * @param command Bukkit 指令对象
+     * @param alias Bukkit 指令别名
+     * @param args Bukkit 指令参数
+     * @return {@link List }<{@link String }>
      */
     @Override
     public @NotNull List<String> onTabComplete(@NotNull CommandSender sender,
@@ -104,6 +120,13 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
         return completionService.complete(createContext(sender, alias, args), commandMapData);
     }
 
+    /**
+     * 检查当前发送者是否拥有子指令权限。
+     *
+     * @param context 当前指令上下文
+     * @param args 当前指令参数
+     * @return boolean
+     */
     private boolean hasSubCommandPermission(FoliaCommandContext context, String[] args) {
         if (args.length == 0) {
             return true;
@@ -114,6 +137,14 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
         return metadata == null || context.hasPermission(metadata.permission());
     }
 
+    /**
+     * 构造 {@link FoliaCommandContext }，在当前发送者所属执行域捕获快照，并生成不可变的指令上下文。
+     *
+     * @param sender Bukkit 指令发送者
+     * @param label Bukkit 指令标签
+     * @param args Bukkit 指令参数
+     * @return {@link FoliaCommandContext }
+     */
     private FoliaCommandContext createContext(CommandSender sender, String label, String[] args) {
         String normalizedLabel = FoliaCommandUtils.normalizeCommandName(label);
         String coreName = coreNamesByBukkitName.getOrDefault(
@@ -167,12 +198,20 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
         );
     }
 
+    /**
+     * 捕捉当前发送者拥有的指令权限，并返回不可变集合。
+     *
+     * @param sender Bukkit 指令发送者
+     * @return {@link Set }<{@link String }>
+     */
     private Set<String> capturePermissions(CommandSender sender) {
         Set<String> granted = new HashSet<>();
+        // 如果拥有本指令权限，则添加到集合中
         if (!minecraftMetadata.permission().isBlank()
                 && sender.hasPermission(minecraftMetadata.permission())) {
             granted.add(minecraftMetadata.permission());
         }
+        // 如果拥有子指令权限，则添加到集合中
         for (TeaNekoMCSubCommand metadata : minecraftSubCommands.values()) {
             if (!metadata.permission().isBlank() && sender.hasPermission(metadata.permission())) {
                 granted.add(metadata.permission());
@@ -181,17 +220,29 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
         return Set.copyOf(granted);
     }
 
+    /**
+     * 解析当前发送者的 Core 权限等级，控制指令执行链的权限分支。
+     *
+     * @param sender Bukkit 指令发送者
+     * @return {@link CommandPermission }
+     */
     private CommandPermission resolvePermission(CommandSender sender) {
         if (sender instanceof ConsoleCommandSender) {
-            return CommandPermission.DEBUG;
+            return CommandPermission.DEFAULT;
         }
         if (!minecraftMetadata.permission().isBlank()
                 && sender.hasPermission(minecraftMetadata.permission())) {
-            return CommandPermission.DEBUG;
+            return CommandPermission.DEFAULT;
         }
         return sender.isOp() ? CommandPermission.ADMIN : CommandPermission.MEMBER;
     }
 
+    /**
+     * 构建 Bukkit 指令名到 Core 指令名的映射表，并返回不可变 Map。
+     *
+     * @param coreNames Core 指令名数组
+     * @return {@link Map }<{@link String }, {@link String }>
+     */
     private Map<String, String> buildCommandNameMap(String[] coreNames) {
         Map<String, String> names = new LinkedHashMap<>();
         for (String coreName : coreNames) {

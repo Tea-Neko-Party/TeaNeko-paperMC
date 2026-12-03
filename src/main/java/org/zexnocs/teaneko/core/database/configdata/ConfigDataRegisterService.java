@@ -1,11 +1,11 @@
 package org.zexnocs.teaneko.core.database.configdata;
 
-import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.NonNull;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.database.configdata.interfaces.IConfigDataRegisterService;
 import org.zexnocs.teaneko.core.database.configdata.scanner.ConfigManager;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataDto;
+import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
 import org.zexnocs.teaneko.core.database.easydata.general.GeneralEasyData;
 import org.zexnocs.teaneko.core.logger.ILogger;
 
@@ -13,16 +13,27 @@ import org.zexnocs.teaneko.core.logger.ILogger;
  * 配置数据注册服务实现类，负责将配置数据注册到数据库中。
  *
  * @author zExNocs
- * @date 2026/02/16
+ * @date 2026/12/03
+ * @since 4.0.8
+ * @version MC-1.0.0
  */
 @Service
-@RequiredArgsConstructor
 public class ConfigDataRegisterService implements IConfigDataRegisterService {
     /// 数据库命名空间，所有配置数据都将存储在这个命名空间下。
     public final static String DATABASE_NAMESPACE = "config";
 
     /// 日志记录器，用于在注册过程中记录日志。
     private final ILogger logger;
+    private final GeneralEasyData configs;
+
+    /**
+     * @param logger 记录配置注册错误的日志
+     * @param easyDataService 当前上下文的配置存储服务
+     */
+    public ConfigDataRegisterService(ILogger logger, IEasyDataService easyDataService) {
+        this.logger = logger;
+        this.configs = new GeneralEasyData(easyDataService, DATABASE_NAMESPACE);
+    }
 
     /**
      * 注册配置数据到数据库中。该方法会根据 ConfigManager 注解中的信息创建一个新的配置实例，并将其存储在数据库中。
@@ -95,7 +106,6 @@ public class ConfigDataRegisterService implements IConfigDataRegisterService {
      * @return {@link IEasyDataDto } dto
      */
     public IEasyDataDto getDto(ConfigManager configManager) {
-        return GeneralEasyData.of(ConfigDataRegisterService.DATABASE_NAMESPACE)
-                .get(configManager.value());
+        return configs.get(configManager.value());
     }
 }

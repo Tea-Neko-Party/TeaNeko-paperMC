@@ -9,6 +9,7 @@ import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
 import org.zexnocs.teaneko.core.cache.ConcurrentMapCacheContainer;
 import org.zexnocs.teaneko.core.cache.interfaces.ICacheService;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataDto;
+import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
 import org.zexnocs.teaneko.core.database.easydata.general.GeneralEasyData;
 import org.zexnocs.teaneko.core.framework.pair.HashPair;
 import org.zexnocs.teaneko.core.framework.pair.Pair;
@@ -23,8 +24,9 @@ import java.util.concurrent.CompletableFuture;
  * 用于根据客户端和平台 ID 获取 TeaUser 的服务类。
  *
  * @author zExNocs
- * @date 2026/02/27
+ * @date 2026/12/03
  * @since 4.0.11
+ * @version MC-1.0.0
  */
 @Service
 public class TeaUserService implements ITeaUserService {
@@ -32,13 +34,20 @@ public class TeaUserService implements ITeaUserService {
     public static final String TO_TEA_USER_NAMESPACE = "to_teaneko";
 
     private final ILogger logger;
+    private final GeneralEasyData userMappings;
 
     /// 构造一个根据 UUID 和 客户端获取 平台ID 的缓存
     private final ConcurrentMapCacheContainer<Pair<String, UUID>, String> cache;
 
-    public TeaUserService(ILogger logger, ICacheService iCacheService) {
+    /**
+     * @param logger 记录用户数据任务的日志
+     * @param cacheService 管理平台 ID 缓存的服务
+     * @param easyDataService 当前上下文的用户映射存储服务
+     */
+    public TeaUserService(ILogger logger, ICacheService cacheService, IEasyDataService easyDataService) {
         this.logger = logger;
-        cache = ConcurrentMapCacheContainer.of(iCacheService);
+        this.userMappings = new GeneralEasyData(easyDataService, TO_TEA_USER_NAMESPACE);
+        this.cache = ConcurrentMapCacheContainer.of(cacheService);
     }
 
     /**
@@ -161,8 +170,7 @@ public class TeaUserService implements ITeaUserService {
      * @return TeaUser 的 target
      */
     @NonNull
-    private static IEasyDataDto getToTeaUserTarget(ITeaNekoClient client) {
-        // 获取到 target
-        return GeneralEasyData.of(TO_TEA_USER_NAMESPACE).get(client.getClientId());
+    private IEasyDataDto getToTeaUserTarget(ITeaNekoClient client) {
+        return userMappings.get(client.getClientId());
     }
 }

@@ -6,7 +6,7 @@ import org.zexnocs.teaneko.core.command.api.SubCommand;
 import org.zexnocs.teaneko.mc.TeaNekoMCPlugin;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
-import org.zexnocs.teaneko.mc.utils.FoliaCommandUtils;
+import org.zexnocs.teaneko.mc.core.command.utils.FoliaCommandUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

@@ -2,11 +2,11 @@ package org.zexnocs.teaneko.mc.core.command.completion.handler;
 
 import org.springframework.stereotype.Component;
 import org.zexnocs.teaneko.core.command.CommandData;
-import org.zexnocs.teaneko.mc.core.FoliaOnlinePlayerRef;
-import org.zexnocs.teaneko.mc.core.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
-import org.zexnocs.teaneko.mc.core.command.completion.FoliaCommandCompletionContext;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandArgumentTypeHandler;
+import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionContext;
+import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 
 import java.util.Collection;
 import java.util.Optional;

@@ -1,0 +1,284 @@
+package org.zexnocs.teaneko.mc.core.recipe;
+
+import org.bukkit.NamespacedKey;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.mc.core.content.FoliaContentCatalog;
+import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
+import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
+import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
+import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredient;
+import org.zexnocs.teaneko.mc.core.recipe.api.FoliaInventorySlots;
+import org.zexnocs.teaneko.mc.core.recipe.api.FoliaProcessingRecipe;
+import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeProvider;
+
+import java.util.*;
+
+/**
+ * 发布扩展加工规则并在同时拥有输入和输出库存的执行域内计算及提交一次加工。
+ * 从统一内容目录取得配方工厂，初始化依赖优先级为 700 的物品服务。
+ * 高频路径只读取已发布的范围索引，不再查询 Spring 提供器。
+ * 服务不拥有调用方的库存，也不持有可被关闭释放的库存资源。
+ *
+ * @author zExNocs
+ * @date 2026/12/03
+ * @since MC-1.0.0
+ * @version MC-1.0.0
+ */
+@TeaNekoInitializer(priority = 650, dependsOn = {FoliaContentCatalog.class, FoliaItemService.class})
+public final class FoliaRecipeService implements ITeaNekoInitializer {
+    private final FoliaContentCatalog catalog;
+    private final FoliaItemService items;
+    private volatile @Nullable Snapshot snapshot;
+
+    /**
+     * @param catalog 统一内容目录，提供独立声明及模块的配方工厂
+     * @param items 自定义物品身份服务
+     */
+    public FoliaRecipeService(FoliaContentCatalog catalog, FoliaItemService items) {
+        this.catalog = catalog;
+        this.items = items;
+    }
+
+    /**
+     * 一次性验证并发布完整的规则表。失败时保留此前发布的完整版本。
+     *
+     * @param plugin 当前插件
+     */
+    @Override
+    public synchronized void initialize(JavaPlugin plugin) {
+        Map<NamespacedKey, FoliaProcessingRecipe> byId = new HashMap<>();
+        for (IFoliaRecipeProvider provider : catalog.recipeProviders()) {
+            var declared = Objects.requireNonNull(provider.recipes(items), "加工配方提供器不能返回空集合。");
+            for (FoliaProcessingRecipe recipe : declared) {
+                Objects.requireNonNull(recipe, "加工配方提供器不能包含空规则。");
+                if (byId.putIfAbsent(recipe.id(), recipe) != null) {
+                    throw new IllegalArgumentException("加工配方标识重复：" + recipe.id());
+                }
+                recipe.inputs().forEach(ingredient -> ingredient.matcher().validate(items));
+            }
+        }
+        Map<NamespacedKey, List<FoliaProcessingRecipe>> grouped = new HashMap<>();
+        byId.values().stream().sorted(Comparator.comparing(recipe -> recipe.id().toString()))
+                .forEach(recipe -> grouped.computeIfAbsent(recipe.scope(), ignored -> new ArrayList<>()).add(recipe));
+        grouped.replaceAll((scope, recipes) -> List.copyOf(recipes));
+        snapshot = new Snapshot(Map.copyOf(byId), Map.copyOf(grouped));
+    }
+
+    /**
+     * @param scope 扩展定义的加工范围
+     * @return 按标识排序的不可变配方列表
+     * @throws IllegalStateException 尚未成功初始化或已经关闭时抛出
+     */
+    public List<FoliaProcessingRecipe> recipes(NamespacedKey scope) {
+        return requireReady().byScope().getOrDefault(scope, List.of());
+    }
+
+    /**
+     * @param id 配方标识
+     * @return 已注册的配方
+     */
+    public Optional<FoliaProcessingRecipe> find(NamespacedKey id) {
+        return Optional.ofNullable(requireReady().byId().get(id));
+    }
+
+    /**
+     * 为指定范围内首条可完成的配方创建计划。匹配与容量计算均不写入库存。
+     * 必须在同时拥有两组库存的执行域内调用，并保证两个视图的物理储物空间互不重叠。
+     * 本方法不切换线程；重新进入所属执行域提交时仍会核对读取条件。
+     *
+     * @param scope 工作站或扩展的加工范围
+     * @param input 可提供原料和催化剂的槽位
+     * @param output 能自由放入成品的槽位
+     * @return 完整原料和产物空间均满足时的单次计划
+     * @throws IllegalArgumentException 同一库存中的输入与输出槽重叠时抛出
+     */
+    public Optional<FoliaRecipePlan> plan(NamespacedKey scope, FoliaInventorySlots input,
+                                         FoliaInventorySlots output) {
+        Snapshot current = requireReady();
+        checkDisjoint(input, output);
+        ItemStack[] sources = capture(input);
+        ItemStack[] destinations = capture(output);
+        int outputLimit = output.inventory().getMaxStackSize();
+        for (FoliaProcessingRecipe recipe : current.byScope().getOrDefault(scope, List.of())) {
+            int[] consumed = allocate(recipe.inputs(), sources, input.inventory().getMaxStackSize());
+            if (consumed == null) {
+                continue;
+            }
+            ItemStack[] plannedOutput = place(recipe.outputs(), destinations, outputLimit);
+            if (plannedOutput == null) {
+                continue;
+            }
+            ItemStack[] plannedInput = sources.clone();
+            for (int index = 0; index < sources.length; index++) {
+                if (consumed[index] > 0) {
+                    int left = sources[index].getAmount() - consumed[index];
+                    plannedInput[index] = left == 0 ? null : sources[index].asQuantity(left);
+                }
+            }
+            return Optional.of(new FoliaRecipePlan(recipe.id(), current, input.slots(), output.slots(),
+                    sources, destinations, plannedInput, plannedOutput, outputLimit,
+                    Arrays.stream(consumed).boxed().toList()));
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * 对仍属于当前配方版本的计划执行一次提交，原料和催化剂任一变化都会使本次提交失效。
+     * 必须在同时拥有两组库存的执行域内调用。通过服务状态检查的同步提交允许完成，
+     * 并发关闭不会中断已经开始的库存写入与必要回滚。
+     *
+     * @param plan 已计算的计划
+     * @param input 原料槽位
+     * @param output 成品槽位
+     * @return 库存条件未变且成功写入时为 true，库存已变化时为 false
+     * @throws IllegalStateException 计划已使用、服务已关闭或配方版本已变化时抛出
+     */
+    public boolean commit(FoliaRecipePlan plan, FoliaInventorySlots input, FoliaInventorySlots output) {
+        checkDisjoint(input, output);
+        return plan.commit(requireReady(), input, output);
+    }
+
+    /**
+     * 清空注册表并拒绝新调用，之后重新初始化也不会接受旧版本的计划。
+     * 已通过状态检查的同步提交继续使用自己的快照和调用方借用的库存完成，不阻塞等待它们。
+     */
+    @Override
+    public synchronized void close() {
+        snapshot = null;
+    }
+
+    private Snapshot requireReady() {
+        Snapshot current = snapshot;
+        if (current == null) {
+            throw new IllegalStateException("加工配方服务尚未就绪或已经关闭。");
+        }
+        return current;
+    }
+
+    private static void checkDisjoint(FoliaInventorySlots input, FoliaInventorySlots output) {
+        if (input.inventory().equals(output.inventory())
+                && input.slots().stream().anyMatch(output.slots()::contains)) {
+            throw new IllegalArgumentException("加工的输入槽与输出槽不能重叠。");
+        }
+    }
+
+    /** 捕获独立副本，后续计算和陈旧检查不受库存镜像的原地修改影响。 */
+    private static @Nullable ItemStack[] capture(FoliaInventorySlots view) {
+        ItemStack[] result = new ItemStack[view.slots().size()];
+        for (int index = 0; index < result.length; index++) {
+            ItemStack stack = view.inventory().getItem(view.slots().get(index));
+            result[index] = stack == null || stack.isEmpty() ? null : stack.clone();
+        }
+        return result;
+    }
+
+    /**
+     * 将库存容量与各需求连接为整数流网络。反向边允许重新分配重叠候选，
+     * 因而不依赖原料需求的声明顺序，也不按物品个数执行递归搜索。
+     */
+    private int @Nullable [] allocate(List<FoliaIngredient> ingredients, @Nullable ItemStack[] sources,
+                                      int inventoryLimit) {
+        int firstIngredient = sources.length + 1;
+        int sink = firstIngredient + ingredients.size();
+        long[][] remaining = new long[sink + 1][sink + 1];
+        long requested = 0;
+        for (int slot = 0; slot < sources.length; slot++) {
+            ItemStack stack = sources[slot];
+            if (stack != null && stack.getAmount() <= Math.min(inventoryLimit, stack.getMaxStackSize())) {
+                remaining[0][slot + 1] = stack.getAmount();
+            }
+        }
+        for (int index = 0; index < ingredients.size(); index++) {
+            FoliaIngredient ingredient = ingredients.get(index);
+            requested += ingredient.amount();
+            remaining[firstIngredient + index][sink] = ingredient.amount();
+            for (int slot = 0; slot < sources.length; slot++) {
+                if (remaining[0][slot + 1] > 0 && ingredient.matcher().matches(sources[slot], items)) {
+                    remaining[slot + 1][firstIngredient + index] = remaining[0][slot + 1];
+                }
+            }
+        }
+        long delivered = 0;
+        int[] parent = new int[sink + 1];
+        while (delivered < requested) {
+            Arrays.fill(parent, -1);
+            parent[0] = 0;
+            var frontier = new ArrayDeque<Integer>();
+            frontier.add(0);
+            while (!frontier.isEmpty() && parent[sink] == -1) {
+                int node = frontier.remove();
+                for (int next = 1; next <= sink; next++) {
+                    if (parent[next] == -1 && remaining[node][next] > 0) {
+                        parent[next] = node;
+                        frontier.add(next);
+                    }
+                }
+            }
+            if (parent[sink] == -1) {
+                return null;
+            }
+            long amount = requested - delivered;
+            for (int node = sink; node != 0; node = parent[node]) {
+                amount = Math.min(amount, remaining[parent[node]][node]);
+            }
+            for (int node = sink; node != 0; node = parent[node]) {
+                remaining[parent[node]][node] -= amount;
+                remaining[node][parent[node]] += amount;
+            }
+            delivered += amount;
+        }
+        int[] consumed = new int[sources.length];
+        for (int index = 0; index < ingredients.size(); index++) {
+            if (ingredients.get(index).consumed()) {
+                for (int slot = 0; slot < sources.length; slot++) {
+                    consumed[slot] += Math.toIntExact(remaining[firstIngredient + index][slot + 1]);
+                }
+            }
+        }
+        return consumed;
+    }
+
+    /** 在副本中先填已有同类堆，再填空槽，任何一个产物放不下都放弃整个候选。 */
+    private static @Nullable ItemStack @Nullable [] place(List<ItemStack> products, @Nullable ItemStack[] original,
+                                                          int inventoryLimit) {
+        ItemStack[] planned = original.clone();
+        for (ItemStack product : products) {
+            int limit = Math.min(inventoryLimit, product.getMaxStackSize());
+            if (limit <= 0) {
+                return null;
+            }
+            int remaining = product.getAmount();
+            for (int pass = 0; pass < 2; pass++) {
+                for (int slot = 0; slot < planned.length && remaining > 0; slot++) {
+                    ItemStack stack = planned[slot];
+                    boolean empty = stack == null || stack.isEmpty();
+                    if ((pass == 0 && !empty && stack.getAmount() < limit && product.isSimilar(stack))
+                            || (pass == 1 && empty)) {
+                        int present = empty ? 0 : stack.getAmount();
+                        int placed = Math.min(remaining, limit - present);
+                        planned[slot] = product.asQuantity(present + placed);
+                        remaining -= placed;
+                    }
+                }
+            }
+            if (remaining > 0) {
+                return null;
+            }
+        }
+        return planned;
+    }
+
+    /**
+     * 同时发布的配方与范围索引，其实例身份也用于验证加工计划的版本。
+     *
+     * @author zExNocs
+     * @date 2026/12/03
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    private record Snapshot(Map<NamespacedKey, FoliaProcessingRecipe> byId,
+                            Map<NamespacedKey, List<FoliaProcessingRecipe>> byScope) {
+    }
+}

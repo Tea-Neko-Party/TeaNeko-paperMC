@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 通过源码静态守卫阻止传统 Bukkit 调度和同步实体操作重新进入 MC 模块。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/03
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -35,7 +35,8 @@ class FoliaSafetyGuardTest {
             Pattern.compile("\\bBukkitScheduler\\b"),
             Pattern.compile("Bukkit\\.isPrimaryThread\\s*\\("),
             Pattern.compile("(?<!Async)\\.teleport\\s*\\("),
-            Pattern.compile("\\.join\\s*\\("),
+            // String.join 是纯文本拼接，不属于完成阶段的阻塞等待。
+            Pattern.compile("(?<!String)\\.join\\s*\\("),
             Pattern.compile("toCompletableFuture\\s*\\(\\s*\\)\\s*\\.get\\s*\\("),
             Pattern.compile("\\bPaperCommand[A-Za-z0-9_]*\\b"),
             Pattern.compile("\\bIPaper[A-Za-z0-9_]*\\b")
