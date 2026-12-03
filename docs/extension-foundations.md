@@ -1,0 +1,222 @@
+# 扩展基础 API
+
+当前提供物品身份、单格方块生命周期、加工配方、只读动作菜单和按需唤醒等基础能力。平台不注册具体机器、种子、加工规则或玩家菜单；扩展通过声明和生命周期回调组合这些入口。
+
+## 源码与包导航
+
+以下包名均以 `org.zexnocs.teaneko.mc` 为前缀。运行服务通常位于功能模块根包，对外声明按需放入 `api`；状态能力放入 `block.state`。完整目录及同包协作边界见 [平台核心模块](../src/main/java/org/zexnocs/teaneko/mc/core/README.md) 和 [项目结构](architecture.md)。
+
+| 用途 | 包位置 | 主要入口 |
+|---|---|---|
+| 执行域与玩家引用 | `core.execution` | [FoliaExecutionService](../src/main/java/org/zexnocs/teaneko/mc/core/execution/FoliaExecutionService.java)、`FoliaPlayerDirectory`、在线与已知玩家引用。 |
+| 位置快照与方块坐标 | `core.world` | [FoliaLocationSnapshot](../src/main/java/org/zexnocs/teaneko/mc/core/world/FoliaLocationSnapshot.java)、`FoliaBlockPosition`。 |
+| 内容模块声明 | `core.content.api` | [IFoliaContentModule](../src/main/java/org/zexnocs/teaneko/mc/core/content/api/IFoliaContentModule.java)。 |
+| 物品声明 | `core.item.api` | [IFoliaItemDefinition](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/IFoliaItemDefinition.java)。 |
+| 方块声明与回调数据 | `core.block.api` | [IFoliaBlockDefinition](../src/main/java/org/zexnocs/teaneko/mc/core/block/api/IFoliaBlockDefinition.java)、实例身份、交互及移除数据。 |
+| 方块持久字段 | `core.block.state` | [FoliaBlockField](../src/main/java/org/zexnocs/teaneko/mc/core/block/state/FoliaBlockField.java)、`FoliaBlockState`。 |
+| 配方声明及库存视图 | `core.recipe.api` | [IFoliaRecipeProvider](../src/main/java/org/zexnocs/teaneko/mc/core/recipe/api/IFoliaRecipeProvider.java)、匹配器、原料、加工配方与库存槽位。 |
+| 菜单与普通物品批处理 | `core.menu`、`core.machine` | `FoliaMenuService`、`FoliaBatchProcessor` 及各自协作类型。 |
+
+业务扩展放入自己的 `feature.<模块>`，在模块内组织声明、服务、指令与补全；已有业务的目录示例见 [Home 模块](../src/main/java/org/zexnocs/teaneko/mc/feature/home/README.md)。
+
+## 接入与初始化
+
+将扩展放入项目根扫描包 `org.zexnocs`。一个 `IFoliaContentModule` Bean 可以通过 `items()`、`blocks()`、`recipes(items)` 批量贡献相关声明；也可以单独注册 `IFoliaItemDefinition`、`IFoliaBlockDefinition` 和 `IFoliaRecipeProvider` Bean。两种方式进入同一目录和校验流程，同一声明不要重复登记。模块与内容使用各自唯一的 `NamespacedKey`。
+
+`FoliaContentCatalog` 只在初始化阶段展开 Spring 提供器，原子发布物品定义、方块定义及配方工厂的不可变列表。运行服务构造时不展开定义，因此定义可以注入 `FoliaBlockService` 等服务；构造器及 `items()`、`blocks()` 只准备声明，不调用尚未初始化的运行入口。`recipes(items)` 在物品服务就绪后调用，可以创建带身份的产物。组件应由容器注入，不自行创建第二套服务或注册表，交互时不扫描 Bean。
+
+模块最小契约见 [IFoliaContentModule](../src/main/java/org/zexnocs/teaneko/mc/core/content/api/IFoliaContentModule.java)。[组合验证示例](../src/test/java/org/zexnocs/teaneko/mc/core/block/FoliaContentIntegrationTest.java) 使用测试模块串起物品、方块、配方、持久进度与卸载恢复，不会向生产注册示例玩法。
+
+| 基础组件 | 初始化优先级 | 依赖及职责 |
+|---|---:|---|
+| `FoliaPlayerDirectory` | 1000 | 玩家身份与连接快照 |
+| `FoliaExecutionService` | 900 | 统一执行域及可观察调度阶段 |
+| `FoliaContentCatalog` | 800 | 初始化时合并模块与独立声明，配方工厂延后执行 |
+| `FoliaItemService` | 700 | 完整校验物品声明后发布身份注册表 |
+| `FoliaRecipeService` | 650 | 在物品服务就绪后收集配方，发布按加工范围分组的索引 |
+| `FoliaBlockService` | 600 | 验证同键物品与方块载体，接入事件和已加载区块恢复 |
+| `FoliaMenuService` | 500 | 注册菜单事件，在玩家实体域管理会话 |
+
+新增初始化器用 `@TeaNekoInitializer(dependsOn = {...})` 声明具体初始化器类型，依赖先于消费者执行；优先级只比较依赖已经满足的候选。缺失、自依赖、重复或循环依赖在启动计划发布前失败。可选依赖失败会跳过消费者；必须组件不能就绪则回滚本次启动，成功组件逆序关闭。重扫失败保留上一份完整计划，不重启正在运行的组件。
+
+内容目录、物品、配方、方块和菜单服务默认是可选初始化器；服务未就绪或已关闭时入口明确失败，不能把失败当作空注册表继续使用。所有可复用声明应保持稳定，并允许不同区域并发读取。项目层次与资源归属见 [项目结构](architecture.md)。
+
+## 注册和创建自定义物品
+
+`IFoliaItemDefinition` 声明稳定的 `key()`、正整数 `version()` 和 `createStack()`。平台初始化时调用工厂校验材料，之后每次创建取得独立副本，填写数量及身份。工厂可能被不同区域并发调用，只能创建本次调用拥有的物品，不访问世界、玩家或共享库存。
+
+```java
+// itemKey 来自已注册的扩展定义；生成的物品由当前调用方独占。
+ItemStack created = items.create(itemKey, amount);
+Optional<NamespacedKey> identified = items.keyOf(created);
+```
+
+`FoliaItemService.create` 只接受已注册标识和堆叠上限内的正数数量。平台使用插件命名空间下的 `item/type` 与 `item/version` PDC 字段，物品定义不得预写这些保留字段。外观、名称和其他数据组件由扩展工厂提供，运行期间不能改变已声明的载体材料。
+
+`keyOf` 对普通物品返回空，对损坏标记、未知身份、版本不符或材料不符明确抛出。`hasIdentity` 只判断是否存在任一平台身份字段，损坏或暂未注册的物品也返回真，适合从普通原料匹配中排除。平台当前不自动升级旧物品格式；版本迁移由扩展显式处理。
+
+## 在当前区域访问已加载的方块
+
+`FoliaBlockPosition` 使用世界 UUID 和三个整数坐标标识方块，适合保存、作为集合键或传给异步业务。可在原有区域回调中用 `FoliaBlockPosition.capture(block)` 捕获位置。负坐标也按 Minecraft 的区块划分计算。
+
+`FoliaExecutionService.visitLoadedBlock(world, position, action)` 面向已经持有目标区域的调用方。它在当前回调内检查服务状态、世界身份、区域归属和高度，然后查询区块加载状态。当前区域内的区块未加载时返回 `false`；世界不符、高度越界或未持有目标区域时抛出异常。访问没有活动区域的位置也会触发归属错误。回调内使用的 `Block`、`World` 和库存活对象仅在所属执行域有效。
+
+该方法不提交调度任务，也不请求加载区块。需要切换区域时，`runAtBlock(position, action)` 从任意执行域接收位置快照，在 Global 解析世界后进入目标 Region；世界或区块不可用时以取消结束。`runAtBlockLater(block, delayTicks, action)` 从当前所属区域安排一次延迟回调，到期重新读取位置，只在回调期间借用方块。
+
+`forEachLoadedChunk(action)` 用于启动或显式恢复：先读取已加载区块坐标快照，再到各自 Region 复核加载状态并调用。它不负责识别自定义方块，区块加载期间的重复恢复由使用方去重；`FoliaBlockService` 已为自己的生命周期处理这一点。以上入口均不主动加载缺失区块。
+
+## 接入单格方块生命周期
+
+`IFoliaBlockDefinition` 使用与物品定义相同的标识，其 `carrier()` 必须是同键物品的可放置方块材料。`FoliaBlockService` 为每次放置生成 `FoliaBlockInstance`，其中包含类型、实例 UUID 和存档时的载体。迟到的工作应核对实例，避免把同一坐标后来放置的方块当作旧实例。
+
+| 回调 | 执行域 | 用途 |
+|---|---|---|
+| `onPlaced` | 方块所属 Region | 身份写入后，根据实际放置物的独立单个副本初始化字段 |
+| `onLoaded` | 方块所属 Region | 恢复已存实例，读取状态并按需重新唤醒 |
+| `onInteract` | 方块所属 Region | 处理主手右键，输入包含玩家安全引用和蹲伏快照 |
+| `drops` | 方块所属 Region | 在可取消的破坏阶段读取状态并准备全部掉落 |
+| `onRemoved` | 方块所属 Region | 身份解除后清理业务字段与实例资源 |
+| `onUnloaded` | 方块所属 Region | 释放已激活实例的运行期资源，保留持久状态 |
+| `close` | Global 生命周期 | 幂等释放定义拥有的运行期资源 |
+
+放置、交互和破坏事件尊重入口的取消结果。玩家破坏使用同键物品工厂生成默认掉落，创造模式不掉落；载体固定在当前坐标，活塞不能搬运带平台身份的方块。框架还处理区块加载/卸载、爆炸、烧毁、自然消退和实体替换等入口。爆炸保留服务端原版掉落规则，平台只清理身份，不自动返还自定义物品；其他非玩家破坏入口同样不自动生成自定义掉落。只支持单格声明，多格结构需要扩展自行编排。
+
+`attach(block, type, sourceItem)` 只给已经存在的载体登记身份，不放置原版方块，也不代做权限检查。实际物品会以数量一的独立副本进入 `onPlaced(block, instance, sourceItem)`；程序化登记没有来源时显式传 `null`。扩展在回调中提取需要的耐久、附魔或自定义数据保存为自己的状态，不长期缓存物品副本。平台不自动序列化整个来源物品。
+
+`drops(block, instance, defaultItem)` 默认返回同键工厂物品。扩展可读取自身字段并返回保留个体数据的掉落列表，空列表表示不掉落；此阶段可能被后续保护插件取消，不能消费业务状态。平台准备并校验独立副本，只有最终破坏事件确认且实例一致时才解除身份并交付。准备失败会取消破坏，创造模式和禁止掉落的事件不调用掉落工厂。
+
+`detach(block, reason)` 只解除身份并调用移除回调，实际方块改变与掉落由调用方完成。`find(block)` 能读出暂未注册类型的持久身份；损坏格式会抛出并保留原记录。直接修改世界的其他扩展应显式调用这些入口；未经事件的同材质覆盖不能仅靠材质比较识别。
+
+`onPlaced` 失败时平台撤销身份，扩展已经写入的业务字段和已创建的资源须自行回滚。方块身份、业务字段、物品消费和世界存档之间没有跨系统原子事务。定义可能同时处理多个 Region 的回调，关闭也可能与已进入的回调重叠，扩展必须协调其共享资源；`close` 不能直接访问区域世界对象。
+
+## 给普通方块保存状态
+
+`FoliaBlockField<T>` 通过扩展提供的 `NamespacedKey` 和 `PersistentDataType` 描述一个字段。可在初始化时创建并复用字段描述，读写时传入当前区域借用的已加载区块和 `FoliaBlockPosition`。字段值保存在该区块的持久数据容器（PDC）中，可以用于没有方块实体的普通方块。
+
+- `read` 返回当前位置的可选值。`write` 写入或替换该位置的字段，`remove` 只删除该字段。同一坐标可分别保存类型标识、时间等独立数据。
+- 已知坐标时直接按键读写。`positions(chunk)` 用于在区块加载等低频入口找回该字段的位置，返回不可变快照。它遍历当前区块的 PDC 键，无需遍历区块内的方块。
+- 字段随坐标保存。方块被拆除、替换或移动时，由拥有该字段的扩展删除或迁移记录；下次使用前应核对当前位置的实际方块。字段名和持久类型属于扩展的存档约定。扩展在同一命名空间下直接操作区块 PDC 时，应为这些字段保留 `block/<十位十六进制坐标>/<字段路径>` 格式的键。
+
+## 绑定一次放置的状态
+
+`FoliaBlockState<T>(blocks, fieldKey, persistentType)` 在坐标字段基础上加入实例 UUID 隔离，适用于属于某次放置的进度和个体属性。读写均在所属 Region 进行，字段描述只持有服务与类型信息。
+
+```java
+var progress = new FoliaBlockState<>(blocks, progressKey, PersistentDataType.INTEGER);
+progress.write(block, instance, completed);
+Optional<Integer> saved = progress.read(block, instance);
+```
+
+`write` 复核当前位置的身份和载体，旧实例不能写入新实例的位置。`read` 与 `remove` 只访问传入实例自己的字段，允许 `onRemoved` 在身份解除后读取并清理旧数据。扩展应在移除和放置失败时清理自己拥有的字段；卸载通常保留数据。持久类型错误明确传播，平台不把损坏数据当作空值，也不提供通用格式迁移。
+
+## 多原料与多产物加工
+
+`IFoliaRecipeProvider.recipes(items)` 在物品服务初始化后提供 `FoliaProcessingRecipe`。每条规则有全局唯一配方标识和扩展自定的加工范围 `scope`；`recipes(scope)` 返回按标识排序的不可变列表，`find(id)` 按标识查询。平台在完整验证后一次发布索引，失败的重扫保留此前完整版本。
+
+`FoliaIngredient` 声明匹配器、正数数量及是否消耗。数量可以跨槽凑齐；`consumed = false` 表示催化剂，其数量仍被占用，不能同时分给另一个输入。匹配器可组合：
+
+- `plain(material)`：匹配原版默认物品的完整组件，排除改名及平台身份。
+- `exact(stack)`：复制样本并按完整组件匹配，样本数量不参与匹配。
+- `custom(key)`：按已注册物品身份匹配并校验数据版本，未知或损坏身份明确失败。
+- `anyOf(...)`：接受多个候选条件中的任意一种。
+
+候选条件可以重叠，分配会重新安排已占用原料，避免因声明顺序误判缺料。输出列表包含全部产物及返还容器，构造和读取时均复制物品。输入列表允许为空，输出必须非空；是否允许无输入加工由扩展自己的业务规则决定。
+
+```java
+// 此提供器须由扩展注册为 Spring Bean；标识和物品样本均由扩展提供。
+IFoliaRecipeProvider provider = items -> List.of(new FoliaProcessingRecipe(
+        recipeKey, scope,
+        List.of(new FoliaIngredient(IFoliaIngredientMatcher.custom(inputKey), required, true),
+                new FoliaIngredient(IFoliaIngredientMatcher.exact(catalyst), 1, false)),
+        List.of(items.create(outputKey, produced), returnedContainer)));
+```
+
+调用方用 `FoliaInventorySlots` 明确选择输入和输出槽。同一个库存可以划分为互不重叠的两组槽；两个不同视图背后也必须是物理上互不重叠的储物空间。`storage(inventory)` 仅适用于全部槽位均可自由储物的普通容器，专用槽位由调用方显式选择并遵守其存放规则。
+
+```java
+// 两次调用都必须处于同时拥有输入和输出库存的执行域，服务不会自行切换线程。
+var inputs = FoliaInventorySlots.of(inventory, 0, 1, 2);
+var outputs = FoliaInventorySlots.of(inventory, 6, 7, 8);
+var planned = recipes.plan(scope, inputs, outputs);
+if (planned.isPresent()) {
+    boolean completed = recipes.commit(planned.get(), inputs, outputs);
+    // completed 为 false 时库存条件已变化，下次加工需要重新生成计划。
+}
+```
+
+`plan` 只计算当前范围内首条可完整加工的规则，不修改库存。全部原料、催化剂及产物空间都满足才返回计划；过量堆叠的输入保持原样。`commit` 复核注册版本、所有读取槽位及输出堆叠上限，每个计划最多尝试一次，不能重复提交。库存发生变化返回 `false`，旧版本或已使用计划则抛出；部分写入失败时逆序恢复已触碰的槽，恢复失败附在原异常中。该回滚只覆盖本次内存库存写入，不构成跨区块存档事务。
+
+计划不持有库存活对象；`FoliaInventorySlots` 只在所属执行域回调期间借用。可以之后重新进入相同库存所属执行域再尝试提交，不能在 Async 中读写库存。关闭会清空注册表并拒绝新调用；已经通过状态检查的同步提交允许完成写入或回滚，服务不关闭调用方的库存，也不阻塞 Global 等待提交。
+
+每次计划只加工一份。扩展可结合 `ElapsedPeriods` 和自己的工作量上限循环结算，不能用无上限循环占满 Region。仅需普通单原料转换时，可使用下面的 `FoliaBatchProcessor` 一次结算多份。
+
+## 在独立库存之间批量转换
+
+扩展自行声明转换关系，构造一次 `FoliaBatchProcessor`，在需要结算时调用。插件本身不注册这些配方。下面的参数由调用方提供。
+
+```java
+var rule = new FoliaBatchRecipe(inputMaterial, inputCount, outputMaterial, outputCount);
+var processor = new FoliaBatchProcessor(List.of(rule));
+
+// 在同时持有两个容器的区域回调内调用。
+int completedBatches = processor.process(inputInventory, outputInventory);
+```
+
+- 每种原料在同一处理器内对应一个结果，重复声明会在构造时报告。单份投入和产出都须为正数。
+- 输入和输出必须是普通、互不重叠的储物空间。调用方负责确认两个容器的区域归属及访问权限。熔炉、工作台等有专用槽位的界面需要各自的适配。
+- 同种原料可以跨槽凑份。不同配方按原料首次出现的槽位顺序使用剩余空间，成品优先填已有同类堆。数量受原料、物品堆叠上限和容器容量共同约束。返回值为完成份数。
+- 匹配时比较原版物品的完整组件。改名或含自定义数据的原料与成品堆会保留。输入不足或输出已满时可在下次事件重新调用。
+- `process(input, output, maxBatches)` 给本次所有配方设置总份数上限，返回实际完成数。限额为零时跳过槽位读取。
+
+## 按需唤醒一个方块实例
+
+在所属 Region 中调用 `blocks.wakeAfter(block, instance, delayTicks)`，延迟至少一 tick。同位置的新请求替换尚未开始的旧请求；到期前复核服务状态、持久实例和实际载体，再执行一次 `onWake`。实例被替换、区块卸载、显式取消或服务关闭时，尚未开始的返回阶段以取消结束。`onWake` 可以为同一实例安排下一次唤醒，本次已经开始的工作仍反馈自己的完成结果。
+
+唤醒只在扩展明确请求时创建任务，不周期扫描全部方块，也不保持区块加载。未加载期间不会执行回调，唤醒任务本身不持久化。需要停服或卸载后恢复进度时，扩展用 `FoliaBlockField` 保存检查点或截止时间，在 `onLoaded` 中结合当前时间重新计算并安排下一次工作。跨区域容器传输和具体机器耗时、能量、配方选择都由扩展定义。
+
+## 菜单、输入与前端模板
+
+菜单支持默认六行的箱子、其他普通容器布局、铁砧输入和书本确认。库存菜单通过 `FoliaMenuService.openSession` 取得安全会话句柄；可在异步业务结果返回后更新按钮，旧会话不会改写新窗口。模板外观与代码行为分离，管理员使用 `/menutemplate` 在游戏内编辑副本并保存到插件数据目录，文件变化后自动更新使用该模板的菜单。
+
+完整的菜单契约、注解接入、代码定制、管理指令、关闭语义和客户端限制统一见 [菜单与前端模板](menu.md)。
+
+## 按经过时间结算
+
+`ElapsedPeriods` 在一次调用内算出到期的完整周期，适合从已有交互或区块事件触发。初次放置或启用时写起算时间；之后在同一时钟、同一单位下计算。持久化毫秒时间适合计入停服时长，游戏 tick 时钟适合按世界实际运行时间计数。时钟回拨时，可用份数为零，直到时间重新越过原周期边界。
+
+例如，扩展可在初始化时声明一个时间字段，然后在同时持有目标区块和两个容器的区域回调里使用它。下例中的 `now`、`period`、`limit` 和 `processor` 均由扩展提供。
+
+```java
+var lastCycle = new FoliaBlockField<>(new NamespacedKey(plugin, "last_cycle"), PersistentDataType.LONG);
+
+// 首次启用该位置时写入一次。
+lastCycle.write(chunk, position, now);
+```
+
+```java
+// 后续访问已启用的位置时结算。缺失字段代表尚未启用。
+lastCycle.read(chunk, position).ifPresent(checkpoint -> {
+    var due = new ElapsedPeriods(checkpoint, now, period, limit);
+    int completed = processor.process(input, output, due.available());
+    if (completed > 0) {
+        lastCycle.write(chunk, position, due.checkpointAfter(completed));
+    }
+});
+```
+
+若起算时间为 100，第 155 个时间单位再访问，每 10 个单位一份，本次上限为 3 份，输出只容得下 2 份，则新起算时间为 120。同一时刻腾出空间后还可结算 3 份，剩下 5 个时间单位带入下一次。是否计入停机、缺料或未加载期间的时间由扩展决定；恢复时可显式重设起点。库存写入与时间字段更新分别由服务端保存，跨区块存档没有原子提交保证。
+
+## 串行化同一业务对象的操作
+
+`KeyedStageQueue<K>` 位于 Core，可用玩家 UUID、方块位置或其他稳定业务键组织异步操作。每个拥有者维护自己的队列。相同键按入队次序启动，不同键可同时执行。一个操作应返回覆盖全部副作用的完成阶段。
+
+```java
+return writes.submit(key, () -> executionService.supplyAsync(operation)
+        .thenCompose(stage -> stage));
+```
+
+队列只安排先后顺序。选择 Folia 执行域、提交数据库任务和处理失败由调用方负责。某次操作失败后，同键后续项可以继续。取消调用方拿到的结果视图不会让后项提前运行。`close()` 拒绝新提交并结束等待项，已经启动的操作仍反馈真实结果。
+
+## 绑定当前上下文的数据
+
+持久化扩展通过构造注入取得 `IEasyDataService`，用 `new GeneralEasyData(dataService, namespace)` 绑定业务命名空间，再按对象标识取得 DTO。Home 的读写、名称预加载和数量限制共用一条按玩家分组的队列。数据库表结构、写入任务与 DTO 的用法见 [Core 数据库文档](../src/main/java/org/zexnocs/teaneko/core/database/README.md)。

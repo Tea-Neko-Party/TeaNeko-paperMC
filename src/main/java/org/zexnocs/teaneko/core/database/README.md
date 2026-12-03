@@ -60,16 +60,19 @@ table(entity class) + namespace + target + key -> value
 | `EasyDataService` | 根据 `IEasyData` 和 target 获取缓存的 `EasyDataDto`。 |
 | `@EasyData` | 标注 EasyData 实现类的任务阶段 namespace；为空时使用数据库默认 namespace。 |
 
-示例：
+在业务组件的构造器中注入 `IEasyDataService` 并绑定命名空间，同一实例中的读写始终使用该上下文的服务。
 
 ```java
-IEasyDataDto dto = GeneralEasyData.of("plugin-a").get("target-id");
+var data = new GeneralEasyData(easyDataService, "plugin-a");
+IEasyDataDto dto = data.get("target-id");
 String value = dto.get("key");
 
-dto.getTaskConfig("update config")
+dto.getTaskConfig("更新配置")
         .set("key", "new-value")
         .push();
 ```
+
+既有调用仍可使用 `GeneralEasyData.of(namespace)`。该工厂从最近初始化的 Spring 上下文获取服务。
 
 内置表实现：
 

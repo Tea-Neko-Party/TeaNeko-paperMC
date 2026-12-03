@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.core.command.completion;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.command.CommandArgumentTypeHandlerRegistry;
 import org.zexnocs.teaneko.core.command.CommandMapData;
@@ -31,23 +32,14 @@ import java.util.*;
  * @version MC-1.0.0
  */
 @Service
+@RequiredArgsConstructor
 public final class FoliaCommandCompletionDefinitionCompiler
         implements IFoliaCommandCompletionDefinitionCompiler {
+    /// Core 参数类型处理器注册表
     private final CommandArgumentTypeHandlerRegistry typeHandlerRegistry;
-    private final IFoliaCommandCompletionProviderRegistry providerRegistry;
 
-    /**
-     * 创建 Folia 指令补全定义编译器。
-     *
-     * @param typeHandlerRegistry Core 参数类型处理器注册表
-     * @param providerRegistry Folia 补全提供器注册表
-     */
-    public FoliaCommandCompletionDefinitionCompiler(
-            CommandArgumentTypeHandlerRegistry typeHandlerRegistry,
-            IFoliaCommandCompletionProviderRegistry providerRegistry) {
-        this.typeHandlerRegistry = typeHandlerRegistry;
-        this.providerRegistry = providerRegistry;
-    }
+    /// Folia 补全提供器注册表
+    private final IFoliaCommandCompletionProviderRegistry providerRegistry;
 
     /**
      * 构造一个完整且不可变的指令补全定义。

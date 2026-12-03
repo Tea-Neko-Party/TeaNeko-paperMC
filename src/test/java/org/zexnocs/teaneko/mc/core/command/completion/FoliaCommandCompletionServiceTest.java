@@ -11,7 +11,7 @@ import org.zexnocs.teaneko.core.command.CommandMapData;
 import org.zexnocs.teaneko.core.command.api.*;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
-import org.zexnocs.teaneko.mc.core.FoliaCommandActor;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandActor;
 import org.zexnocs.teaneko.mc.core.command.FoliaCommandClient;
 import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.FoliaCommandConverter;
@@ -20,7 +20,8 @@ import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.api.CommandComplete;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandArgumentTypeHandler;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionProvider;
-import org.zexnocs.teaneko.mc.utils.FoliaCommandIntrospectionUtils;
+import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionContext;
+import org.zexnocs.teaneko.mc.core.command.utils.FoliaCommandIntrospectionUtils;
 
 import java.lang.reflect.Method;
 import java.util.*;

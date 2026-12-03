@@ -16,11 +16,12 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 验证 Paper 初始化器扫描顺序和默认失败策略。
+ * 验证初始化器依赖校验、就绪节点排序和重扫快照保留。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/12/03
  * @since paperMC-1.0.0alpha
+ * @version MC-1.0.0
  */
 class TeaNekoInitializerScannerTest {
     /**
@@ -56,23 +57,116 @@ class TeaNekoInitializerScannerTest {
         assertFalse(initializerDefinitions.get(1).metadata().required());
         assertEquals(100, initializerDefinitions.getFirst().metadata().priority());
         assertEquals(0, initializerDefinitions.get(1).metadata().priority());
+        assertTrue(initializerDefinitions.get(1).dependencies().isEmpty());
+    }
+
+    @Test
+    void dependenciesOverridePriorityAndNewlyReadyNodesUseTheirOwnPriority() {
+        var scanner = new TeaNekoInitializerScanner(new TestBeanScanner(
+                new HighConsumer(), new LowDependency(), new AlphaDefaultInitializer(), new MiddleConsumer()));
+        scanner.init();
+
+        assertEquals(List.of(AlphaDefaultInitializer.class, LowDependency.class,
+                        MiddleConsumer.class, HighConsumer.class),
+                scanner.getInitializerDefinitions().stream().map(definition -> definition.type()).toList());
+        assertEquals(List.of(MiddleConsumer.class), scanner.getInitializerDefinitions().getLast().dependencies());
+        assertThrows(UnsupportedOperationException.class, () -> scanner.getInitializerDefinitions().clear());
+        assertThrows(UnsupportedOperationException.class,
+                () -> scanner.getInitializerDefinitions().getLast().dependencies().clear());
+    }
+
+    @Test
+    void rejectsMissingSelfDuplicateAndCircularDependenciesBeforePublishing() {
+        List<ITeaNekoInitializer[]> invalid = List.of(
+                new ITeaNekoInitializer[]{new HighConsumer()},
+                new ITeaNekoInitializer[]{new SelfDependency()},
+                new ITeaNekoInitializer[]{new DuplicateDependency(), new LowDependency()},
+                new ITeaNekoInitializer[]{new LowDependency(), new LowDependency()},
+                new ITeaNekoInitializer[]{new CircularFirst(), new CircularSecond()});
+        for (var definitions : invalid) {
+            var scanner = new TeaNekoInitializerScanner(new TestBeanScanner(definitions));
+            assertThrows(IllegalArgumentException.class, scanner::init);
+            assertTrue(scanner.getInitializerDefinitions().isEmpty());
+        }
+    }
+
+    @Test
+    void failedReloadKeepsThePreviousCompletePlanAndCanRecoverExplicitly() {
+        var beans = new TestBeanScanner(new LowDependency(), new MiddleConsumer());
+        var scanner = new TeaNekoInitializerScanner(beans);
+        scanner.init();
+        var previous = scanner.getInitializerDefinitions();
+
+        beans.replace(new HighConsumer());
+        assertThrows(IllegalArgumentException.class, scanner::reload);
+        assertSame(previous, scanner.getInitializerDefinitions());
+        beans.replace(new HighConsumer(), new LowDependency(), new MiddleConsumer());
+        scanner.reload();
+        assertEquals(3, scanner.getInitializerDefinitions().size());
+        assertNotSame(previous, scanner.getInitializerDefinitions());
+    }
+
+    @Test
+    void failedFirstScanCanBeRetriedWithoutPublishingPartialDefinitions() {
+        var beans = new TestBeanScanner(new HighConsumer());
+        var scanner = new TeaNekoInitializerScanner(beans);
+        assertThrows(IllegalArgumentException.class, scanner::init);
+        beans.replace(new LowDependency());
+        scanner.init();
+        assertEquals(LowDependency.class, scanner.getInitializerDefinitions().getFirst().type());
+    }
+
+    @Test
+    void explicitReloadBeforeInitPublishesAReadyPlanWithoutAnotherImplicitScan() {
+        var beans = new TestBeanScanner(new LowDependency());
+        var scanner = new TeaNekoInitializerScanner(beans);
+        scanner.reload();
+        var published = scanner.getInitializerDefinitions();
+        beans.replace(new HighConsumer());
+
+        scanner.init();
+        assertSame(published, scanner.getInitializerDefinitions());
+    }
+
+    @Test
+    void explicitReloadRecoveryAfterInitialFailureAlsoMarksThePlanReady() {
+        var beans = new TestBeanScanner(new HighConsumer());
+        var scanner = new TeaNekoInitializerScanner(beans);
+        assertThrows(IllegalArgumentException.class, scanner::init);
+        beans.replace(new LowDependency());
+        scanner.reload();
+        var published = scanner.getInitializerDefinitions();
+        beans.replace(new HighConsumer());
+
+        scanner.init();
+        assertSame(published, scanner.getInitializerDefinitions());
     }
 
     /**
      * 为扫描器测试提供固定的初始化器 Bean 集合。
      *
      * @author zExNocs
-     * @date 2026/09/12
+     * @date 2026/12/03
      * @since paperMC-1.0.0alpha
+     * @version MC-1.0.0
      */
     private static final class TestBeanScanner implements IBeanScanner {
         private final Map<String, Pair<TeaNekoInitializer, ITeaNekoInitializer>> initializers;
 
         private TestBeanScanner() {
+            this(new BetaDefaultInitializer(), new RequiredHighPriorityInitializer(), new AlphaDefaultInitializer());
+        }
+
+        private TestBeanScanner(ITeaNekoInitializer... definitions) {
             initializers = new LinkedHashMap<>();
-            addInitializer("beta", new BetaDefaultInitializer());
-            addInitializer("requiredHigh", new RequiredHighPriorityInitializer());
-            addInitializer("alpha", new AlphaDefaultInitializer());
+            replace(definitions);
+        }
+
+        private void replace(ITeaNekoInitializer... definitions) {
+            initializers.clear();
+            for (int index = 0; index < definitions.length; index++) {
+                addInitializer("initializer" + index, definitions[index]);
+            }
         }
 
         /**
@@ -111,9 +205,8 @@ class TeaNekoInitializerScannerTest {
          * @return Bean 实际类型
          */
         @Override
-        @SuppressWarnings("unchecked")
         public <T> Class<? extends T> getBeanClass(Object bean, Class<T> beanInterface) {
-            return (Class<? extends T>) bean.getClass();
+            return bean.getClass().asSubclass(beanInterface);
         }
 
         /**
@@ -151,10 +244,12 @@ class TeaNekoInitializerScannerTest {
          * @return 初始化器定义映射
          */
         @Override
-        @SuppressWarnings("unchecked")
         public <A extends Annotation, T> Map<String, Pair<A, T>>
         getBeansWithAnnotationAndInterface(Class<A> annotationType, Class<T> interfaceType) {
-            return (Map<String, Pair<A, T>>) (Map<?, ?>) initializers;
+            Map<String, Pair<A, T>> result = new LinkedHashMap<>();
+            initializers.forEach((name, pair) -> result.put(name,
+                    IndependentPair.of(annotationType.cast(pair.first()), interfaceType.cast(pair.second()))));
+            return result;
         }
     }
 
@@ -213,5 +308,104 @@ class TeaNekoInitializerScannerTest {
         @Override
         public void initialize(JavaPlugin plugin) {
         }
+    }
+
+    /**
+     * 依赖图测试中无需创建资源的初始化器基类。
+     *
+     * @author zExNocs
+     * @date 2026/12/03
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    private abstract static class EmptyInitializer implements ITeaNekoInitializer {
+        /** @param plugin 测试初始化借用的插件 */
+        @Override
+        public void initialize(JavaPlugin plugin) {
+        }
+    }
+
+    /**
+     * 比消费者优先级低的依赖。
+     *
+     * @author zExNocs
+     * @date 2026/12/03
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    @TeaNekoInitializer(priority = -100)
+    private static final class LowDependency extends EmptyInitializer {
+    }
+
+    /**
+     * 依赖链中的中间消费者。
+     *
+     * @author zExNocs
+     * @date 2026/12/03
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    @TeaNekoInitializer(priority = 1000, dependsOn = LowDependency.class)
+    private static final class MiddleConsumer extends EmptyInitializer {
+    }
+
+    /**
+     * 优先级最高但必须等待传递依赖的消费者。
+     *
+     * @author zExNocs
+     * @date 2026/12/03
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    @TeaNekoInitializer(priority = 2000, dependsOn = MiddleConsumer.class)
+    private static final class HighConsumer extends EmptyInitializer {
+    }
+
+    /**
+     * 非法自依赖声明。
+     *
+     * @author zExNocs
+     * @date 2026/12/03
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    @TeaNekoInitializer(dependsOn = SelfDependency.class)
+    private static final class SelfDependency extends EmptyInitializer {
+    }
+
+    /**
+     * 非法重复依赖声明。
+     *
+     * @author zExNocs
+     * @date 2026/12/03
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    @TeaNekoInitializer(dependsOn = {LowDependency.class, LowDependency.class})
+    private static final class DuplicateDependency extends EmptyInitializer {
+    }
+
+    /**
+     * 循环依赖的第一个节点。
+     *
+     * @author zExNocs
+     * @date 2026/12/03
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    @TeaNekoInitializer(dependsOn = CircularSecond.class)
+    private static final class CircularFirst extends EmptyInitializer {
+    }
+
+    /**
+     * 循环依赖的第二个节点。
+     *
+     * @author zExNocs
+     * @date 2026/12/03
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    @TeaNekoInitializer(dependsOn = CircularFirst.class)
+    private static final class CircularSecond extends EmptyInitializer {
     }
 }

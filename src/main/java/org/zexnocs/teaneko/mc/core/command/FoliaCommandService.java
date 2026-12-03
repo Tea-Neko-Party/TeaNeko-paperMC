@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.core.command;
 
+import lombok.RequiredArgsConstructor;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.command.TabCompleter;
@@ -10,15 +11,15 @@ import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandDispatcher;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
-import org.zexnocs.teaneko.mc.core.FoliaExecutionService;
-import org.zexnocs.teaneko.mc.core.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionService;
 import org.zexnocs.teaneko.mc.core.command.interfaces.IFoliaCommandService;
+import org.zexnocs.teaneko.mc.core.command.utils.FoliaCommandIntrospectionUtils;
+import org.zexnocs.teaneko.mc.core.command.utils.FoliaCommandUtils;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
-import org.zexnocs.teaneko.mc.utils.FoliaCommandIntrospectionUtils;
-import org.zexnocs.teaneko.mc.utils.FoliaCommandUtils;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -36,13 +37,16 @@ import java.util.concurrent.ConcurrentHashMap;
  * 再统一绑定执行器，并在失败或关闭时恢复原绑定。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/03
  * @since MC-1.0.0
  * @version MC-1.0.0
  * @see CommandScanner
  * @see TeaNekoMCCommand
  */
-@TeaNekoInitializer(required = true, priority = 100)
+@RequiredArgsConstructor
+@TeaNekoInitializer(required = true, priority = 100, dependsOn = {
+        FoliaExecutionService.class, FoliaPlayerDirectory.class
+})
 public final class FoliaCommandService implements IFoliaCommandService, ITeaNekoInitializer {
     private final IBeanScanner beanScanner;
     private final CommandScanner commandScanner;
@@ -52,40 +56,16 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
     private final FoliaExecutionService executionService;
     private final FoliaPlayerDirectory playerDirectory;
     private final ILogger iLogger;
+
+    /// 保存当前已注册的 Bukkit 指令绑定，确保在服务关闭时可以恢复原有执行器和补全器。
     private final List<CommandBinding> activeBindings = new ArrayList<>();
+
+    /// 保存当前正在执行的指令分发阶段，确保在服务关闭时可以取消未完成的任务。
     private final Set<CompletableFuture<Void>> activeDispatches =
             ConcurrentHashMap.newKeySet();
-    private volatile boolean registered;
 
-    /**
-     * 创建通用 Folia 指令服务。
-     *
-     * @param beanScanner Spring Bean 扫描器
-     * @param commandScanner Core 指令扫描器
-     * @param commandDispatcher Core 指令分发器
-     * @param commandConverter Folia 上下文转换器
-     * @param completionService Folia 自动补全服务
-     * @param executionService Folia 调度服务
-     * @param playerDirectory 玩家目录
-     * @param iLogger TeaNeko 日志接口
-     */
-    public FoliaCommandService(IBeanScanner beanScanner,
-                               CommandScanner commandScanner,
-                               ICommandDispatcher commandDispatcher,
-                               FoliaCommandConverter commandConverter,
-                               IFoliaCommandCompletionService completionService,
-                               FoliaExecutionService executionService,
-                               FoliaPlayerDirectory playerDirectory,
-                               ILogger iLogger) {
-        this.beanScanner = beanScanner;
-        this.commandScanner = commandScanner;
-        this.commandDispatcher = commandDispatcher;
-        this.commandConverter = commandConverter;
-        this.completionService = completionService;
-        this.executionService = executionService;
-        this.playerDirectory = playerDirectory;
-        this.iLogger = iLogger;
-    }
+    /// 注册状态标志，确保指令注册仅执行一次，避免重复绑定和异常状态。
+    private volatile boolean registered = false;
 
     /**
      * 遍历 Spring 中同时带有 Core 与 Minecraft 指令注解的 Bean，并绑定生成的 plugin.yml 指令。
@@ -98,7 +78,7 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
         if (registered) {
             throw new IllegalStateException("Folia 指令已经完成注册，不能重复执行。");
         }
-
+        // 准备绑定计划，验证所有指令注解的合法性，避免部分注册后出现异常状态。
         List<CommandBinding> preparedBindings;
         try {
             preparedBindings = prepareBindings(plugin);
@@ -106,6 +86,7 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
             completionService.clear();
             throw exception;
         }
+        // 将验证通过的绑定计划写入 Bukkit 指令，若出现异常则回滚已注册的部分。
         List<CommandBinding> completedBindings = new ArrayList<>();
         try {
             // 所有声明均完成验证后再修改 Bukkit 指令，避免验证失败留下部分注册状态。
@@ -144,7 +125,7 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
                 new FoliaHelpSubCommandHandler(context)
         ).toCompletableFuture();
         activeDispatches.add(dispatch);
-        dispatch.whenComplete((ignored, exception) -> activeDispatches.remove(dispatch));
+        dispatch.whenComplete((ignored, _) -> activeDispatches.remove(dispatch));
         return dispatch;
     }
 
@@ -186,8 +167,6 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
      * @return 已验证的指令绑定计划
      */
     private List<CommandBinding> prepareBindings(JavaPlugin plugin) {
-        // 显式保证 Core 指令映射已经建立，不依赖 ReloadService 的隐式初始化顺序。
-        commandScanner.init();
         List<CommandBinding> bindings = new ArrayList<>();
         Set<String> primaryNames = new HashSet<>();
         var commandBeans = beanScanner.getBeansWithAnnotation(Command.class);
@@ -197,11 +176,13 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
             Class<?> commandClass = beanScanner.getBeanClass(commandBean);
             TeaNekoMCCommand minecraftMetadata = commandClass
                     .getAnnotation(TeaNekoMCCommand.class);
+            // 如果没有 Minecraft 注解，则跳过该 Bean，避免注册非 Minecraft 指令。
             if (minecraftMetadata == null) {
                 continue;
             }
             validateCommand(commandClass, coreMetadata);
 
+            // 规范化主指令名称，确保在 Bukkit 中唯一注册。
             String primaryName = FoliaCommandUtils.normalizeCommandName(coreMetadata.value()[0]);
             if (!primaryNames.add(primaryName)) {
                 throw new IllegalStateException("运行期发现重复的 Minecraft 主指令 /" + primaryName + "。");
@@ -212,6 +193,7 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
                         + "，请重新执行 processResources 或构建插件。");
             }
 
+            // 获取 Core 指令映射数据，确保在注册时可以正确绑定执行器和补全器。
             CommandMapData commandMapData = commandScanner.getPrefixCommand(
                     coreMetadata.value()[0]
             );
@@ -221,6 +203,7 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
             }
             var subCommandMetadata =
                     FoliaCommandIntrospectionUtils.getMinecraftSubCommandMetadata(commandClass);
+            // 准备指令补全器，确保在注册时可以正确绑定参数补全器。
             completionService.prepareCommand(commandMapData, subCommandMetadata);
             FoliaBukkitCommandAdapter adapter = new FoliaBukkitCommandAdapter(
                     plugin,

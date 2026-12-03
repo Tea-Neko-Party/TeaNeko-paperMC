@@ -2,9 +2,8 @@ package org.zexnocs.teaneko.mc.core.command;
 
 import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.api.CommandPermission;
-import org.zexnocs.teaneko.mc.core.FoliaCommandActor;
-import org.zexnocs.teaneko.mc.core.FoliaLocationSnapshot;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
+import org.zexnocs.teaneko.mc.core.world.FoliaLocationSnapshot;
 
 import java.util.List;
 import java.util.Objects;
