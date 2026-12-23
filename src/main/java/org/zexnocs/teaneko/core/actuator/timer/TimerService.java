@@ -1,41 +1,35 @@
 package org.zexnocs.teaneko.core.actuator.timer;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.zexnocs.teaneko.core.actuator.task.TaskConfig;
-import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskResult;
+import org.zexnocs.teaneko.core.actuator.task.api.TaskConfig;
 import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskService;
+import org.zexnocs.teaneko.core.actuator.task.result.ITaskResult;
 import org.zexnocs.teaneko.core.actuator.timer.interfaces.ITimer;
 import org.zexnocs.teaneko.core.actuator.timer.interfaces.ITimerService;
 import org.zexnocs.teaneko.core.actuator.timer.interfaces.ITimerTaskConfig;
 import org.zexnocs.teaneko.core.framework.function.MethodCallable;
+import org.zexnocs.teaneko.core.framework.lifecycle.CallbackRegistry;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 管理定时器的服务。
  *
  * @author zExNocs
- * @date 2026/02/14
+ * @date 2026/12/20
+ * @since 4.0.5
+ * @version MC-1.0.0
  */
 @Service
-public class TimerService implements ITimerService {
-    /// 定时器集合
-    private final Set<ITimer<?>> timers;
+public class TimerService implements ITimerService, AutoCloseable {
+    private final CallbackRegistry<ITimer<?>> timers = new CallbackRegistry<>();
     private final ITaskService iTaskService;
 
-    @Lazy
     @Autowired
     public TimerService(ITaskService iTaskService) {
-        this.timers = ConcurrentHashMap.newKeySet();
         this.iTaskService = iTaskService;
     }
 
@@ -47,45 +41,35 @@ public class TimerService implements ITimerService {
      */
     @Override
     public void register(ITimer<?> timer) {
-        timers.add(timer);
+        timers.register(timer);
     }
 
-    // --------------- 计时器循环 -----------------
-    @Async("timerScheduler")
-    @Scheduled(fixedDelayString = "${tea-neko.timer.update-delay-ms:10}")
+    /** 在专用调度器上按轮次检查，避免上一轮尚未结束时继续堆积异步检查。 */
+    @Scheduled(scheduler = "timerScheduler", fixedDelayString = "${tea-neko.timer.update-delay-ms:10}")
     public void timerLoop() {
-        // 获得当前的时间戳。
         var now = Instant.now();
-
-        // 遍历所有定时器，更新它们的状态。
-        List<ITimer<?>> copy = new ArrayList<>(timers);
-        List<ITimer<?>> toRemove = new ArrayList<>();
-
-        for (var timer: copy) {
-            // 如果定时器已经销毁，则删除。
-            var livable = timer.getTimerTaskConfig().getLivable();
+        timers.dispatch(timer -> {
+            var config = timer.getTimerTaskConfig();
+            var livable = config.getLivable();
             if (livable != null && !livable.isAlive()) {
-                toRemove.add(timer);
-                continue;
+                timers.remove(timer);
+                return;
             }
-            // 如果定时器已经暂停，则跳过。
-            var pausable = timer.getTimerTaskConfig().getPausable();
+            var pausable = config.getPausable();
             if (pausable != null && pausable.isPaused()) {
-                continue;
+                return;
             }
-            // 如果定时器没有到达执行时间，则跳过。
-            if (!timer.isTime(now)) {
-                continue;
+            if (timer.isTime(now)) {
+                timer.update(now);
+                timer.execute(iTaskService);
             }
-            // ----- 已通过定时器属性判断执行 ------
-            timer.update(now);
-            timer.execute(iTaskService);
-        }
+        });
+    }
 
-        // 删除已经销毁的定时器。
-        for (var key: toRemove) {
-            timers.remove(key);
-        }
+    /** 停止触发并释放登记，已提交的任务由任务服务管理。 */
+    @Override
+    public void close() {
+        timers.close();
     }
 
     // --------------- 以下为快速注册定时器的方法 ---------------

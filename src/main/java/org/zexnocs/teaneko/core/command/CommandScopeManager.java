@@ -4,12 +4,15 @@ import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.command.api.*;
 import org.zexnocs.teaneko.core.command.easydata.CommandEasyData;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandScopeManager;
+import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
+
+import java.util.concurrent.CompletionStage;
 
 /**
- * 指令范围管理器，用于判断指令是否在范围内
+ * 管理客户端支持范围、指令作用域和额外许可。显式禁止优先。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since 4.0.0
  * @version MC-1.0.0
  */
@@ -18,121 +21,63 @@ public class CommandScopeManager implements ICommandScopeManager {
     public static final String ENABLE_NAMESPACE = "command.scope.enable";
     public static final String DISABLE_NAMESPACE = "command.scope.disable";
 
-    /**
-     * 判断指令是否在范围内，先判断是否被禁止使用权限，
-     * 如果被禁止使用权限则直接返回 false，再判断原始权限，如果匹配或者范围是 ALL，则返回 true，最后判断数据库权限
-     *
-     * @param command 命令
-     * @param commandData 命令数据
-     * @return boolean
-     */
-    @Override
-    public boolean inScope(Command command, CommandData<?> commandData) {
-        return __inScope(command, commandData, command.value()[0], command.scope());
+    private final CommandEasyData grants;
+    private final CommandEasyData bans;
+
+    /** @param service 当前应用上下文的数据库服务 */
+    public CommandScopeManager(IEasyDataService service) {
+        grants = new CommandEasyData(service, ENABLE_NAMESPACE);
+        bans = new CommandEasyData(service, DISABLE_NAMESPACE);
     }
 
-    /**
-     * 判断指令是否在范围内，先判断是否被禁止使用权限，如果被禁止使用权限则直接返回 false，
-     * 再判断原始权限，如果匹配或者范围是 ALL，则返回 true，最后判断数据库权限
-     *
-     * @param command 命令
-     * @param defaultCommand 默认命令
-     * @param commandData 命令数据
-     * @return boolean
-     */
+    /** {@inheritDoc} */
     @Override
-    public boolean inScope(Command command, DefaultCommand defaultCommand, CommandData<?> commandData) {
-        var commandId = command.value()[0] + "_default";
-        CommandScope expectedScope = defaultCommand.scope();
-        if(expectedScope.equals(CommandScope.DEFAULT)) {
-            expectedScope = command.scope();
-            commandId = command.value()[0];
-        }
-        return __inScope(command, commandData, commandId, expectedScope);
+    public CompletionStage<Void> setScopeAllowed(String commandId, String scopeId, boolean allowed) {
+        return grants.setFlag(commandId, scopeId, allowed, allowed ? "添加区域" : "删除区域");
     }
 
-    /**
-     * 判断指令是否在范围内，先判断是否被禁止使用权限，如果被禁止使用权限则直接返回 false，
-     * 再判断原始权限，如果匹配或者范围是 ALL，则返回 true，最后判断数据库权限
-     *
-     * @param command 命令
-     * @param subCommand 子命令
-     * @param commandData 命令数据
-     * @return boolean
-     */
+    /** {@inheritDoc} */
     @Override
-    public boolean inScope(Command command, SubCommand subCommand, CommandData<?> commandData) {
-        var commandId = command.value()[0] + "_" + subCommand.value()[0];
-        CommandScope expectedScope = subCommand.scope();
-        if(expectedScope.equals(CommandScope.DEFAULT)) {
-            expectedScope = command.scope();
-            commandId = command.value()[0];
-        }
-        return __inScope(command, commandData, commandId, expectedScope);
+    public CompletionStage<Void> setScopeBanned(String commandId, String scopeId, boolean banned) {
+        return bans.setFlag(commandId, scopeId, banned, banned ? "禁止区域" : "取消禁止区域");
     }
 
-    /**
-     * 判断指令是否在范围内，先判断是否被禁止使用权限，如果被禁止使用权限则直接返回 false，
-     * 再判断原始权限，如果匹配或者范围是 ALL，则返回 true，最后判断数据库权限
-     *
-     * @param command       原 command 注解
-     * @param commandData   命令数据
-     * @param commandId     命令 ID
-     * @param expectedScope 预期范围
-     * @return boolean
-     */
-    private boolean __inScope(Command command,
-                              CommandData<?> commandData,
-                              String commandId,
-                              CommandScope expectedScope) {
-        // 取第一个作为指令的主 ID
-        var scopeId = commandData.getScopeId();
-        // 1. 先判断当前 client 是否支持指令，如果不支持则直接返回 false
-        // 只要 currentClinetClass 可以转化为支持的 client 任意一个，就认为支持
-        var currentClientClass = commandData.getClientClass();
-        var supportedClients = command.supportedClients();
-        boolean supported = false;
-        for(var expectedClient : supportedClients) {
-            if(expectedClient.isAssignableFrom(currentClientClass)) {
-                supported = true;
-                break;
+    /** {@inheritDoc} */
+    @Override
+    public boolean inScope(Command command, CommandData<?> data) {
+        return allows(command, data, command.value()[0], command.scope());
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean inScope(Command command, DefaultCommand method, CommandData<?> data) {
+        return method.scope() == CommandScope.DEFAULT
+                ? inScope(command, data)
+                : allows(command, data, command.value()[0] + "_default", method.scope());
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean inScope(Command command, SubCommand method, CommandData<?> data) {
+        return method.scope() == CommandScope.DEFAULT
+                ? inScope(command, data)
+                : allows(command, data, command.value()[0] + "_" + method.value()[0], method.scope());
+    }
+
+    /** 不支持的客户端直接拒绝，作用域许可只能放宽已支持客户端的范围。 */
+    private boolean allows(Command command, CommandData<?> data, String commandId, CommandScope scope) {
+        for (var supported : command.supportedClients()) {
+            if (!supported.isAssignableFrom(data.getClientClass())) {
+                continue;
             }
+            var scopeId = data.getScopeId();
+            if (bans.get(commandId).getBoolean(scopeId)) {
+                return false;
+            }
+            return scope == CommandScope.ALL || scope == data.getScope()
+                    || (scope == CommandScope.DEFAULT && data.getPermission() == CommandPermission.DEBUG)
+                    || grants.get(commandId).getBoolean(scopeId);
         }
-        // 如果不支持，则直接返回 false
-        if(!supported) {
-            return false;
-        }
-
-        // 2. 先判断是否被被取消权限，如果被禁止使用权限则直接返回 false
-        var __disableEasyData = data(DISABLE_NAMESPACE);
-        if(__disableEasyData.get(commandId).getBoolean(scopeId)) {
-            return false;
-        }
-
-        // 3. 再判断是否在范围内
-        // a. 判断是不是 DEFAULT + DEBUGGER scope 的情况，如果是则直接返回 true
-        if(expectedScope.equals(CommandScope.DEFAULT) && commandData.getPermission().equals(CommandPermission.DEBUG)) {
-            return true;
-        }
-
-        // b. 判断原始权限。如果匹配或者范围是 ALL，则返回 true
-        var actualScope = commandData.getScope();
-        if(expectedScope.equals(actualScope) || expectedScope.equals(CommandScope.ALL)) {
-            return true;
-        }
-
-        // c. 判断数据库权限
-        var __enableEasyData = data(ENABLE_NAMESPACE);
-        return __enableEasyData.get(commandId).getBoolean(scopeId);
-    }
-
-    /**
-     * 创建绑定到当前上下文的数据访问器。
-     *
-     * @param namespace 指令作用域命名空间
-     * @return 指令数据访问器
-     */
-    private CommandEasyData data(String namespace) {
-        return CommandEasyData.of(namespace);
+        return false;
     }
 }

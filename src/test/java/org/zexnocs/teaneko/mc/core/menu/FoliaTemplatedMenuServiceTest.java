@@ -7,13 +7,13 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
 import org.zexnocs.teaneko.core.framework.pair.IndependentPair;
 import org.zexnocs.teaneko.core.framework.pair.Pair;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
+import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.menu.api.FoliaMenuTemplateBinding;
-import org.zexnocs.teaneko.mc.core.menu.api.IFoliaInventoryMenu;
 import org.zexnocs.teaneko.mc.core.menu.api.IFoliaTemplatedMenu;
 import org.zexnocs.teaneko.mc.core.menu.template.FoliaMenuTemplate;
 import org.zexnocs.teaneko.mc.core.menu.template.FoliaMenuTemplateService;
@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -41,7 +42,7 @@ import static org.mockito.Mockito.*;
  * 验证模板声明缓存、响应式行为重新绑定和异步请求所属生命周期。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/21
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -126,13 +127,14 @@ class FoliaTemplatedMenuServiceTest {
     @Test
     void refreshRebindsActionsWithoutRuntimeScanning() throws Exception {
         assertSame(handle, service.open(player, ActionMenu.class).toCompletableFuture().get(1, TimeUnit.SECONDS));
-        opened.get().buttons().get(0).execute(new FoliaMenuClick(player, handle.id(), 0, ClickType.LEFT))
-                .toCompletableFuture().get(1, TimeUnit.SECONDS);
-        assertEquals(1, customizer.actions.get());
-        service.refresh(handle).toCompletableFuture().get(1, TimeUnit.SECONDS);
-        updated.get().get(0).execute(new FoliaMenuClick(player, handle.id(), 0, ClickType.LEFT))
-                .toCompletableFuture().get(1, TimeUnit.SECONDS);
-        assertEquals(3, customizer.actions.get());
+        var click = new FoliaMenuClick(player, handle.id(), 0, ClickType.LEFT);
+        try (var work = new StageScope()) {
+            opened.get().buttons().get(0).execute(click, work).toCompletableFuture().get(1, TimeUnit.SECONDS);
+            assertEquals(1, customizer.actions.get());
+            service.refresh(handle).toCompletableFuture().get(1, TimeUnit.SECONDS);
+            updated.get().get(0).execute(click, work).toCompletableFuture().get(1, TimeUnit.SECONDS);
+            assertEquals(3, customizer.actions.get());
+        }
         changes.get().accept(Set.of("actions"));
         changes.get().accept(Set.of("actions"));
         assertEquals(4, customizer.renders.get());
@@ -144,6 +146,51 @@ class FoliaTemplatedMenuServiceTest {
     }
 
     @Test
+    void customizerCannotOpenOrRefreshItsOwnRenderingBranch() throws Exception {
+        var opening = new AtomicReference<CompletableFuture<FoliaMenuSession>>();
+        customizer.duringRender = () -> {
+            if (customizer.renders.get() == 1) {
+                opening.set(service.open(player, ActionMenu.class).toCompletableFuture());
+            }
+        };
+        service.open(player, ActionMenu.class).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var openFailure = assertThrows(ExecutionException.class, () -> opening.get().get(1, TimeUnit.SECONDS));
+        assertInstanceOf(IllegalStateException.class, openFailure.getCause());
+        verify(menus).openSession(eq(player), any(IFoliaInventoryMenu.class));
+
+        var nested = new AtomicReference<CompletableFuture<Void>>();
+        customizer.duringRender = () -> {
+            if (customizer.renders.get() == 2) {
+                nested.set(service.refresh(handle).toCompletableFuture());
+            }
+        };
+        service.refresh(handle).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var refreshFailure = assertThrows(ExecutionException.class, () -> nested.get().get(1, TimeUnit.SECONDS));
+        assertInstanceOf(IllegalStateException.class, refreshFailure.getCause());
+        assertEquals(2, customizer.renders.get());
+        service.refresh(handle).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertEquals(3, customizer.renders.get());
+    }
+
+    @Test
+    void refreshDuringAnUpdateWaitsForExactlyOneFollowUp() throws Exception {
+        service.open(player, ActionMenu.class).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var firstUpdate = new CompletableFuture<Void>();
+        var lastUpdate = new CompletableFuture<Void>();
+        when(handle.update(any())).thenReturn(firstUpdate).thenReturn(lastUpdate);
+        var first = service.refresh(handle).toCompletableFuture();
+        changes.get().accept(Set.of("actions"));
+        var next = service.refresh(handle).toCompletableFuture();
+        firstUpdate.complete(null);
+        assertFalse(first.isDone());
+        assertFalse(next.isDone());
+        lastUpdate.complete(null);
+        CompletableFuture.allOf(first, next).get(1, TimeUnit.SECONDS);
+        assertEquals(3, customizer.renders.get());
+        verify(handle, times(2)).update(any());
+    }
+
+    @Test
     void retiredSessionCannotBeRefreshed() throws Exception {
         service.open(player, ActionMenu.class).toCompletableFuture().get(1, TimeUnit.SECONDS);
         closed.complete(null);
@@ -151,6 +198,38 @@ class FoliaTemplatedMenuServiceTest {
                 () -> service.refresh(handle).toCompletableFuture().get(1, TimeUnit.SECONDS));
         changes.get().accept(Set.of("actions"));
         verify(handle, never()).update(any());
+    }
+
+    @Test
+    void aRescanCannotReenterOrBlockOpeningThePublishedMenu() throws Exception {
+        try (var readers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var calls = new AtomicInteger();
+            doAnswer(invocation -> {
+                if (calls.incrementAndGet() == 1) {
+                    assertSame(handle, readers.submit(() -> service.open(player, ActionMenu.class))
+                            .get(2, TimeUnit.SECONDS).toCompletableFuture().get(2, TimeUnit.SECONDS));
+                    assertThrows(IllegalStateException.class, service::reload);
+                }
+                return Map.of();
+            }).when(scanner).getBeansWithAnnotationAndInterface(
+                    FoliaMenuTemplateBinding.class, IFoliaTemplatedMenu.class);
+            service.reload();
+            assertEquals(1, calls.get());
+            var removed = service.open(player, ActionMenu.class).toCompletableFuture();
+            assertThrows(ExecutionException.class, () -> removed.get(2, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void closingWhileResolvingDeclarationsCannotPublishANewSubscription() {
+        service.close();
+        doAnswer(invocation -> {
+            service.close();
+            return Map.of();
+        }).when(scanner).getBeansWithAnnotationAndInterface(
+                FoliaMenuTemplateBinding.class, IFoliaTemplatedMenu.class);
+        assertThrows(IllegalStateException.class, () -> service.initialize(plugin));
+        assertNull(changes.get());
     }
 
     @Test
@@ -180,6 +259,7 @@ class FoliaTemplatedMenuServiceTest {
         assertFalse(pending.isDone());
         service.close();
         assertTrue(pending.isCompletedExceptionally());
+        assertTrue(entityResult.isCancelled());
         service.initialize(plugin);
         task.get().run();
         verify(menus, never()).openSession(eq(player), any(IFoliaInventoryMenu.class));
@@ -205,7 +285,7 @@ class FoliaTemplatedMenuServiceTest {
         service.close();
         assertTrue(pending.isCompletedExceptionally());
         service.initialize(plugin);
-        delayed.complete(handle);
+        assertTrue(delayed.complete(handle));
         verify(handle, times(1)).close();
         changes.get().accept(Set.of("actions"));
         verify(handle, never()).update(any());
@@ -241,13 +321,14 @@ class FoliaTemplatedMenuServiceTest {
      * 使用每次渲染的业务版本生成动作，便于验证刷新仍重新接入代码行为。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/20
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
     @FoliaMenuTemplateBinding(template = "actions")
     private static final class ActionMenu implements IFoliaTemplatedMenu {
         private final ItemStack icon;
+        private Runnable duringRender = () -> {};
         private final AtomicInteger renders = new AtomicInteger();
         private final AtomicInteger actions = new AtomicInteger();
 
@@ -259,6 +340,7 @@ class FoliaTemplatedMenuServiceTest {
         @Override
         public void customize(FoliaOnlinePlayerRef player, FoliaMenuBuilder menu) {
             int version = renders.incrementAndGet();
+            duringRender.run();
             menu.button(0, new FoliaMenuButton(icon, ignored -> {
                 actions.addAndGet(version);
                 return CompletableFuture.completedStage(null);

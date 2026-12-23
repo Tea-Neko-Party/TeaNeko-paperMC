@@ -1,76 +1,74 @@
 package org.zexnocs.teaneko.core.event.core;
 
-import org.springframework.beans.factory.annotation.Autowired;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.event.interfaces.IEvent;
 import org.zexnocs.teaneko.core.reload.AbstractScanner;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IClassScanner;
+import org.zexnocs.teaneko.core.scanner.interfaces.IClassScanner;
 
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 扫描带有 Event 类型注解的 IEvent，且 key 不为空的类
+ * 同时发布事件标识和处理命名空间，未声明标识的事件仍可按类派发。
  *
- * @see Event
- * @see IEvent
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since 4.0.0
  * @version MC-1.0.0
  */
 @Service("eventScanner")
-public class EventScanner extends AbstractScanner {
-    /// key → 事件数据类型
-    @SuppressWarnings("rawtypes")
-    private volatile Map<String, Class<? extends IEvent>> eventMap = Map.of();
-    private final IClassScanner iClassScanner;
+public class EventScanner extends AbstractScanner<EventScanner.Index> {
+    private final IClassScanner classScanner;
 
-    @Autowired
-    public EventScanner(IClassScanner iClassScanner) {
-        this.iClassScanner = iClassScanner;
+    public EventScanner(IClassScanner classScanner) {
+        this.classScanner = classScanner;
     }
 
-    /**
-     * 扫描带有 Event 注解的 IEvent，且 key 不为空的类
-     */
+    /** 同一事件标识不能绑定多个事件类型。 */
     @Override
-    protected synchronized void _scan() {
-        var map = iClassScanner.getClassesWithAnnotationAndInterface(Event.class, IEvent.class);
-        Map<String, Class<? extends IEvent>> scannedEvents = new HashMap<>();
-        for(var entry : map.entrySet()) {
-            var clazz = entry.getKey();
-            var eventAnnotation = entry.getValue();
-            var key = eventAnnotation.value();
-            if(key == null || key.isBlank()) {
-                // 如果 key 为空，则跳过
-                continue;
+    protected Index scan() {
+        var types = classScanner.getClassesWithAnnotationAndInterface(Event.class, IEvent.class);
+        var events = new HashMap<String, Class<?>>();
+        var namespaces = new HashMap<Class<?>, String>();
+        types.forEach((type, annotation) -> {
+            var key = annotation.value();
+            if (!annotation.namespace().isEmpty()) {
+                namespaces.put(type, annotation.namespace());
             }
-            // 将事件类型和数据类型添加到 eventMap 中
-            scannedEvents.put(key, clazz);
-        }
-        eventMap = Map.copyOf(scannedEvents);
+            if (!key.isBlank() && events.putIfAbsent(key, type) != null) {
+                throw new IllegalStateException("事件标识重复：" + key);
+            }
+        });
+        return new Index(Map.copyOf(events), Map.copyOf(namespaces));
     }
 
     /**
-     * 清理原始数据的方法。
-     *
-     */
-    @Override
-    protected synchronized void _clear() {
-        eventMap = Map.of();
-    }
-
-    /**
-     * 根据 key 获取事件类型和数据类型
-     * @param key 事件类型的 key
-     * @return IEvent<?> 事件类型
+     * @param key 事件标识
+     * @return 事件类型，未注册时为空
      */
     @SuppressWarnings("rawtypes")
-    public Class<? extends IEvent> getEventType(String key) {
-        if (key == null || key.isEmpty()) {
-            return null;
-        }
-        return eventMap.get(key);
+    public @Nullable Class<? extends IEvent> getEventType(@Nullable String key) {
+        Class<?> type = key == null || key.isEmpty() ? null : snapshot().events().get(key);
+        return type == null ? null : type.asSubclass(IEvent.class);
+    }
+
+    /**
+     * @param type 事件运行时类型
+     * @return 已声明的任务命名空间，未指定时由派发服务选择默认值
+     */
+    public @Nullable String getProcessNamespace(Class<?> type) {
+        return snapshot().namespaces().get(type);
+    }
+
+    /**
+     * 同一轮扫描得到的事件名称与任务命名空间。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    record Index(Map<String, Class<?>> events, Map<Class<?>, String> namespaces) {
     }
 }

@@ -1,15 +1,12 @@
 package org.zexnocs.teaneko.core.database.itemdata;
 
-import lombok.Setter;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.cache.ConcurrentMapCacheContainer;
 import org.zexnocs.teaneko.core.cache.interfaces.ICacheService;
-import org.zexnocs.teaneko.core.database.itemdata.data.ItemDataDTO;
 import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataCacheService;
 import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataDTO;
-import org.zexnocs.teaneko.core.database.itemdata.metadata.IItemMetadata;
 import org.zexnocs.teaneko.core.framework.pair.HashPair;
 import org.zexnocs.teaneko.core.framework.pair.Pair;
 
@@ -20,19 +17,16 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 物品数据缓存服务实现类。
- * <br>更新日志：
- * <br>4.1.3: 不再手动将 dto 放入到 group 缓存中，而是在创建该缓存时自动将 dto 放入到 group 缓存中。
+ * 按拥有者保存物品视图和已加载的类型集合，读取类型时合并本地新建的物品。
  *
  * @author zExNocs
- * @date 2026/02/16
+ * @date 2026/12/20
  * @since 4.0.0
- * @version 4.1.3
+ * @version MC-1.0.0
  */
 @Service
 public class ItemDataCacheService implements IItemDataCacheService {
 
-    /// 缓存 (namespace, ownerId) → cache 的映射。
     private final ConcurrentMapCacheContainer<Pair<String, UUID>, CacheHolder> itemDataDtoCache;
 
     @Autowired
@@ -40,129 +34,63 @@ public class ItemDataCacheService implements IItemDataCacheService {
         this.itemDataDtoCache = ConcurrentMapCacheContainer.of(iCacheService);
     }
 
-    /**
-     * 创建物品数据传输对象 DTO 的缓存
-     *
-     * @param dto 物品数据对象
-     */
+    /** 将视图加入当前拥有者的缓存。单个视图无法代表该拥有者的全部类型。 */
     @Override
-    public void putCache(ItemDataDTO<? extends IItemMetadata> dto) {
+    public void putCache(IItemDataDTO<?> dto) {
         var key = new HashPair<>(dto.getNamespace(), dto.getOwnerId());
-        itemDataDtoCache.compute(key, (k, v) -> {
-            if (v == null) {
-                v = new CacheHolder();
-            }
-            v.addType2DtoCache(dto.getType(), dto);
-            return v;
+        itemDataDtoCache.compute(key, (ignored, current) -> {
+            var holder = current == null ? new CacheHolder() : current;
+            holder.views.put(dto.getType(), dto);
+            return holder;
         });
     }
 
-    /**
-     * 创建 types 集合。一般是由数据库中查询出所有的 type 来创建该集合的缓存。
-     *
-     * @param namespace 物品命名空间
-     * @param ownerId   物品拥有者 ID
-     * @param types     物品类型集合
-     */
+    /** 保留数据库查询的不可变结果，独立于后续加入的物品视图。 */
     @Override
     public void putTypes(String namespace, UUID ownerId, Set<String> types) {
         var key = new HashPair<>(namespace, ownerId);
-        itemDataDtoCache.compute(key, (k, v) -> {
-            if (v == null) {
-                v = new CacheHolder();
-            }
-            Set<String> newSet = ConcurrentHashMap.newKeySet(types.size());
-            newSet.addAll(types);
-            v.setTypesCache(newSet);
-            return v;
+        var snapshot = Set.copyOf(types);
+        itemDataDtoCache.compute(key, (ignored, current) -> {
+            var holder = current == null ? new CacheHolder() : current;
+            holder.loadedTypes = snapshot;
+            return holder;
         });
     }
 
-    /**
-     * 根据 namespace, ownerId, type 获取物品数据传输对象 DTO
-     *
-     * @param namespace 物品命名空间
-     * @param ownerId   用户 ID
-     * @param type      类型
-     * @return 物品数据传输对象
-     */
     @Override
-    public @Nullable IItemDataDTO<? extends IItemMetadata> getCache(String namespace, UUID ownerId, String type) {
-        var key = new HashPair<>(namespace, ownerId);
-        var cacheHolder = itemDataDtoCache.get(key);
-        if (cacheHolder == null) {
-            return null;
-        }
-        return cacheHolder.type2UuidCache.get(type);
+    public @Nullable IItemDataDTO<?> getCache(String namespace, UUID ownerId, String type) {
+        var holder = itemDataDtoCache.get(new HashPair<>(namespace, ownerId));
+        return holder == null ? null : holder.views.get(type);
     }
 
     /**
-     * 根据 (namespace, ownerId) 获取物品类型集合
-     *
-     * @param namespace 物品命名空间
-     * @param ownerId   物品拥有者 ID
-     * @return 物品 UUID 列表
+     * @return 合并数据库结果与本地视图的不可变副本，尚未加载完整列表时返回 {@code null}
      */
     @Override
     public @Nullable Set<String> getTypes(String namespace, UUID ownerId) {
-        var key = new HashPair<>(namespace, ownerId);
-        var cacheHolder = itemDataDtoCache.get(key);
-        if (cacheHolder == null) {
+        var holder = itemDataDtoCache.get(new HashPair<>(namespace, ownerId));
+        if (holder == null) {
             return null;
         }
-        return cacheHolder.getTypesCache();
+        var loaded = holder.loadedTypes;
+        if (loaded == null) {
+            return null;
+        }
+        var types = new HashSet<>(loaded);
+        types.addAll(holder.views.keySet());
+        return Set.copyOf(types);
     }
 
-
     /**
-     * Item Data 缓存器。
-     * 属于一个 (namespace, ownerID) 下的所有 type 物品缓存器。
+     * 同一拥有者的物品视图和最近一次完整类型查询，空集合表示查询已完成。
      *
      * @author zExNocs
-     * @date 2026/03/10
+     * @date 2026/12/20
      * @since 4.1.3
+     * @version MC-1.0.0
      */
-    private static class CacheHolder {
-        /**
-         * 根据 type 获取 dto 的缓存
-         */
-        private final Map<String, IItemDataDTO<?>> type2UuidCache = new ConcurrentHashMap<>();
-
-        /**
-         * 获取所有 type 集合。
-         * 只有当查询到 type 集合时才会创建该集合的缓存。
-         * 需要从数据库中查询出所有的 type 来创建该集合的缓存。
-         */
-        @Setter
-        private volatile Set<String> typesCache = null;
-
-        /**
-         * 添加一个 type → dto 的映射
-         *
-         * @param type 物品类型
-         * @param dto 物品数据对象
-         */
-        public void addType2DtoCache(String type, IItemDataDTO<?> dto) {
-            type2UuidCache.put(type, dto);
-            // 如果 types 集合不为空，则将该 type 添加到 types 集合中
-            if (typesCache != null) {
-                typesCache.add(type);
-            }
-        }
-
-        /**
-         * 获取所有的 type 集合
-         *
-         * @return type 集合
-         */
-        @Nullable
-        public Set<String> getTypesCache() {
-            if(typesCache == null) {
-                return null;
-            }
-            // 合并 type2UuidCache 中的 type 到 typesCache 中
-            typesCache.addAll(type2UuidCache.keySet());
-            return new HashSet<>(typesCache);
-        }
+    private static final class CacheHolder {
+        private final Map<String, IItemDataDTO<?>> views = new ConcurrentHashMap<>();
+        private volatile @Nullable Set<String> loadedTypes;
     }
 }

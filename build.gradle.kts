@@ -12,6 +12,9 @@ val versionProperties = Properties().apply {
     file("version.properties").inputStream().use { load(it) }
 }
 version = versionProperties.getProperty("version")
+val foliaVersion: String = versionProperties.getProperty("foliaVersion")
+val foliaBuild = versionProperties.getProperty("foliaBuild").toInt()
+val foliaApi = "dev.folia:folia-api:${foliaVersion}.build.${foliaBuild}-stable"
 description = "TeaNeko MC core utilities for Folia"
 
 java {
@@ -27,7 +30,7 @@ repositories {
 
 dependencies {
     // Folia 在运行时提供服务器 API，禁止将其打入插件 JAR。
-    compileOnly("dev.folia:folia-api:26.2.build.+")
+    compileOnly(foliaApi)
     // Folia API 的 Maven Resolver 传递引入该依赖；升级以修复 CVE-2025-67030。
     compileOnly("org.codehaus.plexus:plexus-utils:3.6.1") {
         because("修复 Expand.extractFile 的目录穿越漏洞")
@@ -55,20 +58,17 @@ dependencies {
     // 提供 Spring Boot 测试上下文、JUnit Jupiter、Mockito 等测试基础设施。
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     // 测试代码需要直接引用 Bukkit/Folia 类型，主源集的 compileOnly 不会自动传递至此。
-    testImplementation("dev.folia:folia-api:26.2.build.+")
+    testImplementation(foliaApi)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 sourceSets {
     test {
-        // 旧 Spring Boot 集成测试会启动完整应用或访问数据库，暂不纳入插件单元测试。
+        // 只排除启动完整应用或访问真实数据库的旧集成测试及其夹具，保留同模块的单元测试。
         java.exclude(
-            "org/zexnocs/teaneko/core/command/CommandArgumentProcessorTest.java",
-            "org/zexnocs/teaneko/core/command/CommandInheritanceTest.java",
-            "org/zexnocs/teaneko/core/database/**",
-            "org/zexnocs/teaneko/core/event/EventTest.java",
-            "org/zexnocs/teaneko/core/file_config/**",
-            "org/zexnocs/teaneko/core/task/**"
+            "org/zexnocs/teaneko/core/database/ItemDataTest.java",
+            "org/zexnocs/teaneko/core/file_config/DefaultTestFileConfig.java",
+            "org/zexnocs/teaneko/core/file_config/TestFileTest.java"
         )
     }
 }
@@ -92,12 +92,14 @@ val generatePluginYml = tasks.register<JavaExec>("generatePluginYml") {
     jvmArgs("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8")
     inputs.files(mainClasses)
     inputs.property("version", project.version)
+    inputs.property("foliaVersion", foliaVersion)
     outputs.file(generatedPluginYmlFile)
 
     doFirst {
         args = listOf(
             generatedPluginYmlFile.get().asFile.absolutePath,
-            project.version.toString()
+            project.version.toString(),
+            foliaVersion
         ) + mainClasses.files.map { it.absolutePath }
     }
 }
@@ -220,7 +222,8 @@ val prepareLocalSpringProfile = tasks.register("prepareLocalSpringProfile") {
 }
 
 runPaper.folia.registerTask {
-        minecraftVersion("26.2")
+        minecraftVersion(foliaVersion)
+        build(foliaBuild)
         runDirectory(debugServerDirectory.asFile)
         dependsOn(prepareDebugServer, prepareLocalSpringConfiguration, prepareLocalSpringProfile)
         // 将本次构建复制到 run/plugins 后再加载，避免服务器运行期间重新构建胖包破坏延迟类加载。

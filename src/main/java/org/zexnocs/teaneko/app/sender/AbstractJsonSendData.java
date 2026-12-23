@@ -4,32 +4,31 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import org.jspecify.annotations.NonNull;
-import org.zexnocs.teaneko.app.client.api.IClient;
 import org.zexnocs.teaneko.app.sender.api.ISendData;
+import org.zexnocs.teaneko.app.sender.api.ISendTransport;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.UUID;
 
 /**
- * 一个用于快速定义发送数据的抽象类，提供了默认实现与使用 JSON 进行数据转换的功能。
- * 子类可以继承这个抽象类，并添加更多的 {@link JsonProperty} 来定义需要发送的数据结构。
+ * 为 JSON 请求生成关联标识，子类可通过 {@link JsonProperty} 声明平台字段。
+ * @param <R> 响应列表的元素类型
  *
  * @author zExNocs
- * @date 2026/02/23
+ * @date 2026/12/21
  * @since 4.0.9
+ * @version MC-1.0.0
  */
 public abstract class AbstractJsonSendData<R> implements ISendData<R> {
-    /// echo
-    @Getter
-    @JsonProperty("echo")
-    private final String echo;
+    @JsonIgnore
+    private final String requestId;
+    @JsonIgnore
+    private final ScopedValue<String> serializing = ScopedValue.newInstance();
 
-    /// 发送数据的内容，可以是任何需要发送的数据结构
     @Getter
     @JsonIgnore
-    private final IClient client;
+    private final ISendTransport<ISendData<?>> client;
 
-    /// 用于翻译成 json 的 mapper
     @Getter
     @JsonIgnore
     protected final ObjectMapper objectMapper;
@@ -39,23 +38,34 @@ public abstract class AbstractJsonSendData<R> implements ISendData<R> {
     private final Class<R> responseType;
 
     /**
-     * 构造函数，初始化发送数据的内容、mapper 和响应类型，并生成一个唯一的 echo 以标识这条发送数据。
-     *
-     * @param client       发送数据的客户端
-     * @param objectMapper 用于翻译成 json 的 mapper
-     * @param responseType 响应类型的 Class 对象，用于在接收响应时进行类型转换
+     * @param client 投递请求的通道
+     * @param objectMapper 请求与响应共用的映射器
+     * @param responseType 响应列表的元素类型
      */
-    public AbstractJsonSendData(@NonNull IClient client,
+    public AbstractJsonSendData(@NonNull ISendTransport<ISendData<?>> client,
                                 @NonNull ObjectMapper objectMapper,
                                 @NonNull Class<R> responseType) {
         this.client = client;
         this.objectMapper = objectMapper;
         this.responseType = responseType;
-        this.echo = UUID.randomUUID().toString();
+        this.requestId = UUID.randomUUID().toString();
+    }
+
+    /** 只在本次序列化的同步调用范围内替换协议字段，其他线程仍读取原请求标识。 */
+    @Override
+    @JsonProperty("echo")
+    public String getEcho() {
+        return serializing.orElse(requestId);
+    }
+
+    /** @return 使用本轮标识和平台映射器生成的 JSON，不修改请求对象 */
+    @Override
+    public @NonNull String toSendString(String echo) {
+        return ScopedValue.where(serializing, echo).call(this::toSendString);
     }
 
     /**
-     * 将数据转化成字符串形式，通常是JSON字符串，以便发送给客户端。
+     * 保留平台原有序列化规则。
      *
      * @return 转化后的字符串形式数据
      */

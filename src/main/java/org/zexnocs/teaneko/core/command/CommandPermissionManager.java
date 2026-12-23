@@ -1,20 +1,18 @@
 package org.zexnocs.teaneko.core.command;
 
 import org.springframework.stereotype.Service;
-import org.zexnocs.teaneko.core.command.api.Command;
-import org.zexnocs.teaneko.core.command.api.CommandPermission;
-import org.zexnocs.teaneko.core.command.api.DefaultCommand;
-import org.zexnocs.teaneko.core.command.api.SubCommand;
+import org.zexnocs.teaneko.core.command.api.*;
 import org.zexnocs.teaneko.core.command.easydata.CommandEasyData;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandPermissionManager;
+import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
 
 import java.util.concurrent.CompletionStage;
 
 /**
- * 命令权限管理器
+ * 统一处理权限包的授权与禁止。显式禁止优先于等级和额外授权。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since 4.0.0
  * @version MC-1.0.0
  */
@@ -23,178 +21,88 @@ public class CommandPermissionManager implements ICommandPermissionManager {
     public static final String ENABLE_NAMESPACE = "command.permission.enable";
     public static final String DISABLE_NAMESPACE = "command.permission.disable";
 
-    /**
-     * 添加权限
-     *
-     * @param userId 用户 ID
-     * @param permissionId 权限 ID
-     */
+    private final CommandEasyData grants;
+    private final CommandEasyData bans;
+
+    /** @param service 当前应用上下文的数据库服务 */
+    public CommandPermissionManager(IEasyDataService service) {
+        grants = new CommandEasyData(service, ENABLE_NAMESPACE);
+        bans = new CommandEasyData(service, DISABLE_NAMESPACE);
+    }
+
+    /** {@inheritDoc} */
     @Override
     public CompletionStage<Void> addPermission(String userId, String scopeId, String permissionId) {
-        // 获取 EasyData 的任务配置
-        var task = data(ENABLE_NAMESPACE).get(scopeId + "@" + permissionId).getTaskConfig("添加权限");
-        // 设置用户的权限为 true
-        task.setBoolean(userId, true);
-        // 推送任务
-        return task.pushWithFuture().finish().thenApply(ignored -> null);
+        return grants.setFlag(permissionId, subjectKey(scopeId, userId), true, "添加权限");
     }
 
-    /**
-     * 删除权限
-     *
-     * @param userId 用户 ID
-     * @param permissionId 权限 ID
-     */
+    /** {@inheritDoc} */
     @Override
     public CompletionStage<Void> removePermission(String userId, String scopeId, String permissionId) {
-        // 获取 EasyData 的任务配置
-        var task = data(ENABLE_NAMESPACE).get(scopeId + "@" + permissionId).getTaskConfig("删除权限");
-        // 设置用户的权限为 false
-        task.setBoolean(userId, false);
-        // 推送任务
-        return task.pushWithFuture().finish().thenApply(ignored -> null);
+        return grants.setFlag(permissionId, subjectKey(scopeId, userId), false, "删除权限");
     }
 
-    /**
-     * 禁止权限
-     *
-     * @param userId 用户 ID
-     * @param permissionId 权限 ID
-     */
+    /** {@inheritDoc} */
     @Override
     public CompletionStage<Void> banPermission(String userId, String scopeId, String permissionId) {
-        // 获取 EasyData 的任务配置
-        var task = data(DISABLE_NAMESPACE).get(scopeId + "@" + permissionId).getTaskConfig("禁止权限");
-        // 设置用户的权限为 true
-        task.setBoolean(userId, true);
-        // 推送任务
-        return task.pushWithFuture().finish().thenApply(ignored -> null);
+        return bans.setFlag(permissionId, subjectKey(scopeId, userId), true, "禁止权限");
     }
 
-    /**
-     * 解除禁止权限
-     *
-     * @param userId 用户 ID
-     * @param permissionId 权限 ID
-     */
+    /** {@inheritDoc} */
     @Override
     public CompletionStage<Void> unbanPermission(String userId, String scopeId, String permissionId) {
-        // 获取 EasyData 的任务配置
-        var task = data(DISABLE_NAMESPACE).get(scopeId + "@" + permissionId).getTaskConfig("解除禁止权限");
-        // 设置用户的权限为 false
-        task.setBoolean(userId, false);
-        // 推送任务
-        return task.pushWithFuture().finish().thenApply(ignored -> null);
+        return bans.setFlag(permissionId, subjectKey(scopeId, userId), false, "解除禁止权限");
     }
 
-    /**
-     * 判断是否有权限
-     *
-     * @param command 命令
-     * @param commandData 命令数据
-     * @return boolean
-     */
+    /** {@inheritDoc} */
     @Override
-    public boolean hasPermission(Command command, CommandData<?> commandData) {
-        return __hasPermission(commandData, command.permission(), command.permissionPackage());
+    public boolean hasPermission(Command command, CommandData<?> data) {
+        return allows(command, command.permission(), command.permissionPackage(), data);
     }
 
-    /**
-     * 判断是否有权限
-     *
-     * @param command 命令
-     * @param defaultCommand 默认命令
-     * @param commandData 命令数据
-     * @return boolean
-     */
+    /** {@inheritDoc} */
     @Override
-    public boolean hasPermission(Command command, DefaultCommand defaultCommand, CommandData<?> commandData) {
-        // 获取权限包
-        var permissionPackage = defaultCommand.permissionPackage();
-        // 如果没有特殊设置权限包，则使用默认权限包
-        if(permissionPackage == null || permissionPackage.length == 0) {
-            permissionPackage = command.permissionPackage();
-        }
-        // 获取权限。如果 defaultCommand 没有设置权限，则使用 command 的权限
-        var expectedPermission = defaultCommand.permission();
-        if(expectedPermission.equals(CommandPermission.DEFAULT)) {
-            expectedPermission = command.permission();
-        }
-        return __hasPermission(commandData, expectedPermission, permissionPackage);
+    public boolean hasPermission(Command command, DefaultCommand method, CommandData<?> data) {
+        return allows(command, method.permission(), method.permissionPackage(), data);
     }
 
-    /**
-     * 判断是否有权限
-     *
-     * @param command 命令
-     * @param subCommand 子命令
-     * @param commandData 命令数据
-     * @return boolean
-     */
+    /** {@inheritDoc} */
     @Override
-    public boolean hasPermission(Command command, SubCommand subCommand, CommandData<?> commandData) {
-        // 获取权限包
-        var permissionPackage = subCommand.permissionPackage();
-        // 如果没有特殊设置权限包，则使用默认权限包
-        if(permissionPackage == null || permissionPackage.length == 0) {
-            permissionPackage = command.permissionPackage();
-        }
-        var expectedPermission = subCommand.permission();
-        // 如果 subCommand 没有设置权限，则使用 command 的权限
-        if(expectedPermission.equals(CommandPermission.DEFAULT)) {
-            expectedPermission = command.permission();
-        }
-        return __hasPermission(commandData, expectedPermission, permissionPackage);
+    public boolean hasPermission(Command command, SubCommand method, CommandData<?> data) {
+        return allows(command, method.permission(), method.permissionPackage(), data);
     }
 
-    /**
-     * 判断是否有权限
-     *
-     * @param commandData 命令数据
-     * @param expectedPermission 预期权限
-     * @param permissionPackage 权限包
-     * @return boolean
-     */
-    private boolean __hasPermission(CommandData<?> commandData, CommandPermission expectedPermission, String[] permissionPackage) {
-        // 1. 先判断是否被被取消权限，如果被禁止使用权限则直接返回 false
-        var __disableEasyData = data(DISABLE_NAMESPACE);
-        for(var permissionName: permissionPackage) {
-            if(__disableEasyData.get(permissionName)
-                    .getBoolean(commandData.getScopeId() + "@" + commandData.getSenderId())) {
+    /** 方法可分别继承指令的等级和权限包。调试指令不能通过权限包额外授权。 */
+    private boolean allows(Command command, CommandPermission level, String[] packages, CommandData<?> data) {
+        var expected = level == CommandPermission.DEFAULT ? command.permission() : level;
+        var required = packages.length == 0 ? command.permissionPackage() : packages;
+        var actual = data.getPermission();
+        if (expected == CommandPermission.DEBUG && actual != CommandPermission.DEBUG) {
+            return false;
+        }
+        boolean sufficient = expected.getLevel() >= actual.getLevel();
+        if (required.length == 0) {
+            return sufficient;
+        }
+        String key = subjectKey(data.getScopeId(), data.getSenderId());
+        for (String permission : required) {
+            if (bans.get(permission).getBoolean(key)) {
                 return false;
             }
         }
-        var actualPermission = commandData.getPermission();
-        // 2. 再判断是否有权限
-        // a. 如果是 DEBUG 指令，且用户不是 DBUG 权限，则直接返回 false
-        if(expectedPermission.equals(CommandPermission.DEBUG) &&
-           !actualPermission.equals(CommandPermission.DEBUG)) {
-            return false;
-        }
-
-        // b. 判断原始权限
-        if(expectedPermission.getLevel() >= actualPermission.getLevel()) {
+        if (sufficient) {
             return true;
         }
-        // c. 判断数据库权限
-        var __enableEasyData = data(ENABLE_NAMESPACE);
-        for(var permissionName: permissionPackage) {
-            if(__enableEasyData.get(permissionName)
-                    .getBoolean(commandData.getScopeId() + "@" + commandData.getSenderId())) {
+        for (String permission : required) {
+            if (grants.get(permission).getBoolean(key)) {
                 return true;
             }
         }
-        // c. 如果没有权限，则返回 false
         return false;
     }
 
-    /**
-     * 创建绑定到当前上下文的数据访问器。
-     *
-     * @param namespace 指令权限命名空间
-     * @return 指令数据访问器
-     */
-    private CommandEasyData data(String namespace) {
-        return CommandEasyData.of(namespace);
+    /** 沿用查询使用的键，目标固定为权限包，作用域与用户共同标识一条授权。 */
+    private static String subjectKey(String scopeId, String userId) {
+        return scopeId + "@" + userId;
     }
 }

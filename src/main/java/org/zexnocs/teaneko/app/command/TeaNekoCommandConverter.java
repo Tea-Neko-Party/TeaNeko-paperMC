@@ -1,15 +1,13 @@
 package org.zexnocs.teaneko.app.command;
 
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.app.client.api.ITeaNekoClient;
-import org.zexnocs.teaneko.app.message.TeaNekoUserData;
-import org.zexnocs.teaneko.app.message.api.ITeaNekoContent;
-import org.zexnocs.teaneko.app.message.api.ITeaNekoContentPart;
-import org.zexnocs.teaneko.app.message.api.ITeaNekoMessageData;
-import org.zexnocs.teaneko.app.message.api.TeaNekoMessageType;
+import org.zexnocs.teaneko.app.inbound.api.ITeaNekoReceivedMessage;
+import org.zexnocs.teaneko.app.message.api.*;
 import org.zexnocs.teaneko.app.utils.TeaNekoScopeService;
-import org.zexnocs.teaneko.core.command.CommandData;
+import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.command.api.CommandScope;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandConverter;
 
@@ -18,39 +16,33 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * TeaNekoApp 的指令转换器。将 ITeaNekoMessageData 转化成 CommandData。
+ * 将收件上下文转换为指令，保留来源客户端与原消息用于权限判断和回复。
  *
  * @author zExNocs
- * @date 2026/02/25
+ * @date 2026/12/20
  * @since 4.0.9
+ * @version MC-1.0.0
  */
 @Service
 @RequiredArgsConstructor
-public class TeaNekoCommandConverter implements ICommandConverter<ITeaNekoMessageData> {
+public class TeaNekoCommandConverter implements ICommandConverter<ITeaNekoReceivedMessage> {
     private final TeaNekoScopeService teaNekoScopeService;
 
     /**
      * 将数据解析成指令数据对象。
-     * 用于子类的实现。
      *
      * @param data 需要被转化的数据
-     * @return 转化后的指令数据对象
+     * @return 可分派的指令，没有有效参数时返回空值
      */
     @Override
-    public CommandData<ITeaNekoMessageData> __parse(ITeaNekoMessageData data) {
+    public @Nullable CommandData<ITeaNekoReceivedMessage> __parse(ITeaNekoReceivedMessage data) {
         var senderData = data.getUserData();
-        // 预处理消息列表
-        var messageList = _preProcessMessageList(data.getMessages());
-
-        // 根据消息列表获取解析后的字符串列表
-        var parsedList = _getParsedList(messageList);
-
-        // 如果为空则返回 null，表示没有指令
-        if(parsedList.isEmpty()) {
+        var parsedList = _getParsedList(_preProcessMessageList(data.getMessages()));
+        if (parsedList.isEmpty()) {
             return null;
         }
 
-        return CommandData.<ITeaNekoMessageData>builder()
+        return CommandData.<ITeaNekoReceivedMessage>builder()
                 .body(parsedList.getFirst())
                 .args(parsedList.subList(1, parsedList.size()).toArray(new String[0]))
                 .scope(getScope(data))
@@ -63,13 +55,8 @@ public class TeaNekoCommandConverter implements ICommandConverter<ITeaNekoMessag
     }
 
     /**
-     * 根据
-     * {@code T}
-     * 获取到
-     * {@code scope}
-     *
-     * @param data 需要被转化的数据
-     * @return {@link CommandScope }
+     * @param data 只需读取消息类型的消息数据
+     * @return 指令作用域
      */
     public CommandScope getScope(ITeaNekoMessageData data) {
         return switch (data.getMessageType()) {
@@ -124,7 +111,7 @@ public class TeaNekoCommandConverter implements ICommandConverter<ITeaNekoMessag
      * @return {@link String } 构造后的作用域 ID
      */
     public String getScopeId(TeaNekoMessageType type,
-                             TeaNekoUserData userData,
+                             ITeaNekoUserData userData,
                              ITeaNekoClient client) {
         // 构造作用域 ID
         return switch (type) {

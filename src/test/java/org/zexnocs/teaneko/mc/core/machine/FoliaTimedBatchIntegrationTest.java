@@ -7,7 +7,7 @@ import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.Test;
 import org.zexnocs.teaneko.core.actuator.timer.ElapsedPeriods;
 import org.zexnocs.teaneko.mc.core.block.FoliaChunkDataFixture;
-import org.zexnocs.teaneko.mc.core.block.state.FoliaBlockField;
+import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.util.List;

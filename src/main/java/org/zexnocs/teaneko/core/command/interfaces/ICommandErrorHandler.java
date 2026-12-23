@@ -1,15 +1,14 @@
 package org.zexnocs.teaneko.core.command.interfaces;
 
-import org.zexnocs.teaneko.core.command.CommandData;
+import org.zexnocs.teaneko.core.command.api.CommandData;
 
 import java.util.concurrent.CompletionStage;
 
 /**
- * 指令执行错误时的处理器接口。
- * <p>在调用 {@link ICommandDispatcher} 时进行注入。
+ * 指令分发期间的错误反馈。返回的完成阶段决定调用方何时收到最终结果。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since 4.0.0
  * @version MC-1.0.0
  */

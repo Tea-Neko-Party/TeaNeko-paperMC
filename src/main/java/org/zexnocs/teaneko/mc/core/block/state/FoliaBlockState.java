@@ -5,6 +5,7 @@ import org.bukkit.block.Block;
 import org.bukkit.persistence.PersistentDataType;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
+import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.util.Objects;

@@ -9,6 +9,8 @@ import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 
@@ -23,16 +25,14 @@ import java.util.concurrent.ConcurrentMap;
  * 维护在线与历史玩家的线程安全身份快照，并在内部保留实体调度所需句柄。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
 @TeaNekoInitializer(required = true, priority = 1000)
 public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
-    private final ConcurrentMap<UUID, PlayerHandle> onlinePlayers = new ConcurrentHashMap<>();
-    private final ConcurrentMap<UUID, FoliaKnownPlayerRef> knownPlayers = new ConcurrentHashMap<>();
-    private final ConcurrentMap<String, UUID> uuidByLowerName = new ConcurrentHashMap<>();
-    private volatile Listener listener;
+    private final RegistrationSlot<PlayerDirectoryListener> directory =
+            new RegistrationSlot<>("玩家目录", PlayerDirectoryListener::close);
 
     /**
      * 从服务端快照初始化目录并注册玩家生命周期监听器。
@@ -40,18 +40,17 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
      * @param plugin 当前 Folia 插件
      */
     @Override
-    public synchronized void initialize(JavaPlugin plugin) {
-        if (listener != null) {
-            throw new IllegalStateException("Folia 玩家目录已经初始化。");
-        }
-        for (OfflinePlayer player : plugin.getServer().getOfflinePlayers()) {
-            remember(player.getUniqueId(), player.getName());
-        }
-        for (Player player : plugin.getServer().getOnlinePlayers()) {
-            playerJoined(player);
-        }
-        listener = new PlayerDirectoryListener(this);
-        plugin.getServer().getPluginManager().registerEvents(listener, plugin);
+    public void initialize(JavaPlugin plugin) {
+        directory.register(() -> {
+            var current = new PlayerDirectoryListener();
+            for (OfflinePlayer player : plugin.getServer().getOfflinePlayers()) {
+                current.remember(player.getUniqueId(), player.getName());
+            }
+            for (Player player : plugin.getServer().getOnlinePlayers()) {
+                current.playerJoined(player);
+            }
+            return current;
+        }, current -> plugin.getServer().getPluginManager().registerEvents(current, plugin));
     }
 
     /**
@@ -61,8 +60,9 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
      * @return 在线玩家引用
      */
     public Optional<FoliaOnlinePlayerRef> findOnline(String input) {
-        return findUuid(input)
-                .map(onlinePlayers::get)
+        var current = directory.current();
+        return current == null ? Optional.empty() : current.findUuid(input)
+                .map(current.onlinePlayers::get)
                 .map(PlayerHandle::reference);
     }
 
@@ -73,7 +73,8 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
      * @return 历史玩家引用
      */
     public Optional<FoliaKnownPlayerRef> findKnown(String input) {
-        return findUuid(input).map(knownPlayers::get);
+        var current = directory.current();
+        return current == null ? Optional.empty() : current.findUuid(input).map(current.knownPlayers::get);
     }
 
     /**
@@ -82,7 +83,8 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
      * @return 历史玩家名称
      */
     public List<String> knownPlayerNames() {
-        return knownPlayers.values().stream()
+        var current = directory.current();
+        return current == null ? List.of() : current.knownPlayers.values().stream()
                 .map(FoliaKnownPlayerRef::name)
                 .distinct()
                 .sorted(String.CASE_INSENSITIVE_ORDER)
@@ -95,7 +97,8 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
      * @return 在线玩家名称
      */
     public List<String> onlinePlayerNames() {
-        return onlinePlayers.values().stream()
+        var current = directory.current();
+        return current == null ? List.of() : current.onlinePlayers.values().stream()
                 .map(handle -> handle.reference().name())
                 .distinct()
                 .sorted(String.CASE_INSENSITIVE_ORDER)
@@ -109,7 +112,8 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
      * @return 可见在线玩家名称
      */
     public List<String> visibleOnlinePlayerNames(Player sender) {
-        return onlinePlayers.values().stream()
+        var current = directory.current();
+        return current == null ? List.of() : current.onlinePlayers.values().stream()
                 .filter(handle -> sender.canSee(handle.player()))
                 .map(handle -> handle.reference().name())
                 .distinct()
@@ -124,49 +128,16 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
      * @return 内部玩家句柄
      */
     Optional<PlayerHandle> onlineHandle(UUID uuid) {
-        return Optional.ofNullable(onlinePlayers.get(uuid));
+        var current = directory.current();
+        return current == null ? Optional.empty() : Optional.ofNullable(current.onlinePlayers.get(uuid));
     }
 
     /**
      * 注销监听器并清空全部运行期引用。
      */
     @Override
-    public synchronized void close() {
-        Listener currentListener = listener;
-        listener = null;
-        if (currentListener != null) {
-            HandlerList.unregisterAll(currentListener);
-        }
-        onlinePlayers.clear();
-        knownPlayers.clear();
-        uuidByLowerName.clear();
-    }
-
-    private Optional<UUID> findUuid(String input) {
-        if (input == null || input.isBlank()) {
-            return Optional.empty();
-        }
-        try {
-            return Optional.of(UUID.fromString(input));
-        } catch (IllegalArgumentException ignored) {
-            return Optional.ofNullable(uuidByLowerName.get(input.toLowerCase(Locale.ROOT)));
-        }
-    }
-
-    private void playerJoined(Player player) {
-        FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(
-                player.getUniqueId(), player.getName()
-        );
-        onlinePlayers.put(reference.uuid(), new PlayerHandle(player, reference));
-        remember(reference.uuid(), reference.name());
-    }
-
-    private void remember(UUID uuid, String name) {
-        if (name == null || name.isBlank()) {
-            return;
-        }
-        knownPlayers.put(uuid, new FoliaKnownPlayerRef(uuid, name));
-        uuidByLowerName.put(name.toLowerCase(Locale.ROOT), uuid);
+    public void close() {
+        directory.close();
     }
 
     /**
@@ -183,33 +154,79 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
     }
 
     /**
-     * 将 Bukkit 玩家事件转换为目录中的不可变快照更新。
+     * 每轮监听只更新自己的玩家索引。停服时先撤下整个目录，迟到事件无法写入新一轮。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/20
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
-    private static final class PlayerDirectoryListener implements Listener {
-        private final FoliaPlayerDirectory directory;
+    private static final class PlayerDirectoryListener implements Listener, AutoCloseable {
+        private volatile boolean closed;
+        private final ConcurrentMap<UUID, PlayerHandle> onlinePlayers = new ConcurrentHashMap<>();
+        private final ConcurrentMap<UUID, FoliaKnownPlayerRef> knownPlayers = new ConcurrentHashMap<>();
+        private final ConcurrentMap<String, UUID> uuidByLowerName = new ConcurrentHashMap<>();
 
-        private PlayerDirectoryListener(FoliaPlayerDirectory directory) {
-            this.directory = directory;
+        private Optional<UUID> findUuid(String input) {
+            if (input == null || input.isBlank()) {
+                return Optional.empty();
+            }
+            try {
+                return Optional.of(UUID.fromString(input));
+            } catch (IllegalArgumentException ignored) {
+                return Optional.ofNullable(uuidByLowerName.get(input.toLowerCase(Locale.ROOT)));
+            }
         }
 
+        private void playerJoined(Player player) {
+            FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(
+                    player.getUniqueId(), player.getName()
+            );
+            onlinePlayers.put(reference.uuid(), new PlayerHandle(player, reference));
+            remember(reference.uuid(), reference.name());
+        }
+
+        private void remember(UUID uuid, @Nullable String name) {
+            if (name == null || name.isBlank()) {
+                return;
+            }
+            knownPlayers.put(uuid, new FoliaKnownPlayerRef(uuid, name));
+            uuidByLowerName.put(name.toLowerCase(Locale.ROOT), uuid);
+        }
+
+        /** 玩家进入自己的实体执行域后记录本次连接。 */
         @EventHandler
         public void onJoin(PlayerJoinEvent event) {
-            directory.playerJoined(event.getPlayer());
+            if (!closed) {
+                playerJoined(event.getPlayer());
+            }
         }
 
+        /** 退出时释放该玩家的调度句柄。 */
         @EventHandler
         public void onQuit(PlayerQuitEvent event) {
-            directory.onlinePlayers.remove(event.getPlayer().getUniqueId());
+            onlinePlayers.remove(event.getPlayer().getUniqueId());
         }
 
+        /** 异步预登录仅写入名称快照。 */
         @EventHandler
         public void onPreLogin(AsyncPlayerPreLoginEvent event) {
-            directory.remember(event.getUniqueId(), event.getName());
+            if (!closed) {
+                remember(event.getUniqueId(), event.getName());
+            }
+        }
+
+        /** 释放本轮专属的玩家引用，不触碰下一轮的目录。 */
+        @Override
+        public void close() {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            HandlerList.unregisterAll(this);
+            onlinePlayers.clear();
+            knownPlayers.clear();
+            uuidByLowerName.clear();
         }
     }
 }

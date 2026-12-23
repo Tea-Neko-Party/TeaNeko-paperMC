@@ -4,7 +4,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
 import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.Test;
-import org.zexnocs.teaneko.mc.core.block.state.FoliaBlockField;
+import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.util.Optional;
@@ -19,7 +19,7 @@ import static org.mockito.Mockito.*;
  * 验证方块字段的隔离、区块内恢复及先于 PDC 访问的执行域与加载边界。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/22
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -38,7 +38,7 @@ class FoliaBlockFieldTest {
             var chunk = fixture.chunk;
             assertTrue(field.read(chunk, first).isEmpty());
             assertFalse(field.remove(chunk, first));
-            verify(fixture.data, never()).remove(any());
+            verify(fixture.data, never()).remove(any(NamespacedKey.class));
             field.write(chunk, first, 21L);
             field.write(chunk, first, 24L);
             field.write(chunk, second, 15L);

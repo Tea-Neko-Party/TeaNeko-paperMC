@@ -1,6 +1,6 @@
 package org.zexnocs.teaneko.mc.core.command.completion.interfaces;
 
-import org.zexnocs.teaneko.core.command.CommandMapData;
+import org.zexnocs.teaneko.core.command.metadata.CommandMapData;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionDefinition;
 

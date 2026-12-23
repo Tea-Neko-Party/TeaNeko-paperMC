@@ -1,6 +1,6 @@
 package org.zexnocs.teaneko.core.command.interfaces;
 
-import org.zexnocs.teaneko.core.command.CommandData;
+import org.zexnocs.teaneko.core.command.api.CommandData;
 
 /**
  * 指令转换器接口。将数据转换成指令数据对象。

@@ -1,14 +1,19 @@
 package org.zexnocs.teaneko.app.response.exception;
 
-import org.zexnocs.teaneko.app.response.interfaces.IResponseService;
+import java.io.Serial;
 
 /**
- * 如果 echo 已经存在于 {@link IResponseService} 中，则抛出该异常。
+ * 同一个关联标识已有尚未结束的请求。
  *
  * @author zExNocs
- * @date 2026/02/23
+ * @date 2026/12/20
+ * @since 4.0.8
+ * @version MC-1.0.0
  */
 public class ResponseEchoDuplicateException extends RuntimeException {
+    @Serial
+    private static final long serialVersionUID = 1L;
+
     /**
      * 构造一个新的 ResponseEchoDuplicateException。
      *

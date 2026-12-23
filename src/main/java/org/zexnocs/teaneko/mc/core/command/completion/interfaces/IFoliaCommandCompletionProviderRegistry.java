@@ -1,10 +1,12 @@
 package org.zexnocs.teaneko.mc.core.command.completion.interfaces;
 
+import org.zexnocs.teaneko.mc.core.command.completion.api.IFoliaCommandCompletionProvider;
+
 /**
  * 定义 Folia 补全提供器 Spring Bean 的快照注册与解析能力。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -15,11 +17,11 @@ public interface IFoliaCommandCompletionProviderRegistry {
     void initialize();
 
     /**
-     * 按注解声明类型解析对应的 Spring Bean。
+     * 只从已发布快照解析对应的 Spring Bean。调用方先在编译阶段显式初始化。
      *
      * @param providerType 提供器声明类型
      * @return 对应的 Spring Bean
-     * @throws IllegalStateException 提供器没有注册时抛出
+     * @throws IllegalStateException 注册表尚未就绪或提供器没有注册时抛出
      */
     IFoliaCommandCompletionProvider resolve(
             Class<? extends IFoliaCommandCompletionProvider> providerType);

@@ -1,8 +1,5 @@
 package org.zexnocs.teaneko.mc.core.command.completion.api;
 
-import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandArgumentTypeHandler;
-import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionProvider;
-
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;

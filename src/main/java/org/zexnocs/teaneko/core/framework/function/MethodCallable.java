@@ -1,18 +1,16 @@
 package org.zexnocs.teaneko.core.framework.function;
 
-import org.zexnocs.teaneko.core.actuator.task.api.SetTaskStage;
-import org.zexnocs.teaneko.core.utils.MethodCallableUtils;
-
 import java.io.Serializable;
 import java.util.concurrent.Callable;
 
 /**
- * 支持从方法中提取注解信息的接口。
- * 使用 {@link MethodCallableUtils} 提取出方法注解
+ * 可序列化的方法引用，调用方可在注册阶段取得目标方法的声明信息。
  *
- * @see SetTaskStage
+ * @param <T> 调用结果类型
  * @author zExNocs
- * @date 2026/02/18
+ * @date 2026/12/20
+ * @since 4.0.8
+ * @version MC-1.0.0
  */
 @FunctionalInterface
 public interface MethodCallable<T> extends Callable<T>, Serializable {

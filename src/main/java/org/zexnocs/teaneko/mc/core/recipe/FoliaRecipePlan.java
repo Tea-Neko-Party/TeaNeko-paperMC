@@ -1,12 +1,11 @@
 package org.zexnocs.teaneko.mc.core.recipe;
 
 import org.bukkit.NamespacedKey;
-import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryChanges;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaInventorySlots;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -15,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 提交由配方服务复核注册版本、所有观察槽及输出容量上限后执行。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -76,28 +75,10 @@ public final class FoliaRecipePlan {
                 || !unchanged(input, inputBefore) || !unchanged(output, outputBefore)) {
             return false;
         }
-        List<Change> changes = new ArrayList<>();
+        var changes = new FoliaInventoryChanges();
         collectChanges(changes, input, inputBefore, inputAfter);
         collectChanges(changes, output, outputBefore, outputAfter);
-        int touched = 0;
-        try {
-            for (Change change : changes) {
-                touched++;
-                change.inventory().setItem(change.slot(), copy(change.after()));
-            }
-        } catch (RuntimeException failure) {
-            for (int index = touched - 1; index >= 0; index--) {
-                Change change = changes.get(index);
-                try {
-                    change.inventory().setItem(change.slot(), copy(change.before()));
-                } catch (RuntimeException restoreFailure) {
-                    if (restoreFailure != failure) {
-                        failure.addSuppressed(restoreFailure);
-                    }
-                }
-            }
-            throw failure;
-        }
+        changes.commit();
         return true;
     }
 
@@ -110,11 +91,11 @@ public final class FoliaRecipePlan {
         return true;
     }
 
-    private static void collectChanges(List<Change> changes, FoliaInventorySlots view,
+    private static void collectChanges(FoliaInventoryChanges changes, FoliaInventorySlots view,
                                        @Nullable ItemStack[] before, @Nullable ItemStack[] after) {
         for (int index = 0; index < before.length; index++) {
             if (!same(before[index], after[index])) {
-                changes.add(new Change(view.inventory(), view.slots().get(index), before[index], after[index]));
+                changes.add(view.inventory(), view.slots().get(index), copy(before[index]), copy(after[index]));
             }
         }
     }
@@ -128,16 +109,5 @@ public final class FoliaRecipePlan {
 
     private static @Nullable ItemStack copy(@Nullable ItemStack stack) {
         return stack == null ? null : stack.clone();
-    }
-
-    /**
-     * 提交期间短暂借用的单槽修改，恢复时使用读取阶段的独立副本。
-     *
-     * @author zExNocs
-     * @date 2026/12/03
-     * @since MC-1.0.0
-     * @version MC-1.0.0
-     */
-    private record Change(Inventory inventory, int slot, @Nullable ItemStack before, @Nullable ItemStack after) {
     }
 }

@@ -1,92 +1,188 @@
 package org.zexnocs.teaneko.core.reload;
 
-import jakarta.annotation.PostConstruct;
+import org.springframework.context.event.ContextRefreshedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.reload.api.IReloadable;
 import org.zexnocs.teaneko.core.reload.interfaces.IReloadService;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
+import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
 
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.*;
 
 /**
- * 将所有的 IReloadable 实现类进行管理，并提供一个统一的 reload 方法来调用它们的 reload 方法。
+ * 按优先级初始化和重载各模块，单个模块失败时仍允许后续显式恢复。
  *
  * @author zExNocs
- * @date 2026/02/11
+ * @date 2026/12/20
+ * @since 4.0.2
+ * @version MC-1.0.0
  */
 @Service
-public class ReloadService implements IReloadService {
-    /// 管理所有 IReloadable 实现类的集合。
-    private final List<IReloadable> reloadableSet;
-    private final IBeanScanner iBeanScanner;
-    private final ILogger logger;
+public class ReloadService implements IReloadService, AutoCloseable {
+    private static final Comparator<Registration> PRIORITY =
+            Comparator.comparingInt(Registration::priority).reversed();
 
-    public ReloadService(IBeanScanner iBeanScanner, ILogger logger) {
-        this.reloadableSet = new CopyOnWriteArrayList<>();
-        this.iBeanScanner = iBeanScanner;
+    private final IBeanScanner beanScanner;
+    private final ILogger logger;
+    private final Set<IReloadable> members = Collections.newSetFromMap(new IdentityHashMap<>());
+    private List<Registration> published = List.of();
+    private boolean initialized;
+    private boolean inBatch;
+    private volatile boolean closed;
+
+    public ReloadService(IBeanScanner beanScanner, ILogger logger) {
+        this.beanScanner = beanScanner;
         this.logger = logger;
     }
 
     /**
-     * 添加一个 IReloadable 实现类到管理列表中。
-     * 并调用一次该实现类的 init 方法，以确保它在添加时已经被正确加载。
-     * @param reloadable 需要添加的 IReloadable 实现类。
+     * 等待容器完成单例创建后再发现组件，允许扩展构造器直接注入重载服务。
+     * 首次初始化失败的容器组件仍参加显式重载。子上下文刷新不会重复初始化。
      */
-    @Override
-    public void addReloadable(IReloadable reloadable) {
-        reloadable.init();
-        this.reloadableSet.add(reloadable);
-    }
-
-    /**
-     * 调用所有 IReloadable 实现类的 reload 方法。
-     */
-    @Override
-    public void reloadAll() {
-        for (IReloadable reloadable : this.reloadableSet) {
-            try {
-                reloadable.reload();
-            } catch (Exception e) {
-                // 如果 reload 失败，记录错误日志
-                logger.errorWithReport(this.getClass().getSimpleName(), """
-                        reloadable %s reload 出现异常""".formatted(reloadable.getClass().getName()), e);
+    @EventListener(ContextRefreshedEvent.class)
+    public void init() {
+        synchronized (this) {
+            if (initialized) {
+                return;
+            }
+            beginBatch();
+        }
+        var claimed = new ArrayList<IReloadable>();
+        var discovered = new ArrayList<Registration>();
+        try {
+            for (var component : beanScanner.getBeansOfType(IReloadable.class).values()) {
+                synchronized (this) {
+                    ensureOpen();
+                    if (!members.add(component)) {
+                        continue;
+                    }
+                }
+                claimed.add(component);
+                discovered.add(new Registration(component, component.getPriority()));
+            }
+            discovered.sort(PRIORITY);
+            runBatch(discovered, true);
+            synchronized (this) {
+                if (closed) {
+                    return;
+                }
+                publish(discovered);
+                initialized = true;
+            }
+        } finally {
+            synchronized (this) {
+                if (!initialized) {
+                    // 只撤销本轮发现的占位，保留回调中已独立完成的注册。
+                    claimed.forEach(members::remove);
+                }
+                inBatch = false;
             }
         }
     }
 
-    /**
-     * 在服务初始化时扫描所有 IReloadable 实现类，并将它们添加到管理列表中。
-     */
-    @PostConstruct
-    public void init() {
-        __scan();
+    /** 先按实例认领，再在锁外初始化。失败的动态注册可以重试。 */
+    @Override
+    public void addReloadable(IReloadable reloadable) {
+        Objects.requireNonNull(reloadable, "重载组件不能为空。");
+        synchronized (this) {
+            ensureOpen();
+            if (!members.add(reloadable)) {
+                throw new IllegalStateException("组件已注册或正在初始化：" + reloadable.getClass().getName());
+            }
+        }
+        try {
+            var registration = new Registration(reloadable, reloadable.getPriority());
+            reloadable.init();
+            synchronized (this) {
+                publish(List.of(registration));
+            }
+        } catch (RuntimeException | Error failure) {
+            synchronized (this) {
+                members.remove(reloadable);
+            }
+            throw failure;
+        }
+    }
+
+    /** 合并初始化期间加入的组件。优先级在锁外读取，同优先级保持登记顺序。 */
+    private void publish(List<Registration> additions) {
+        ensureOpen();
+        var next = new ArrayList<>(published);
+        next.addAll(additions);
+        next.sort(PRIORITY);
+        published = List.copyOf(next);
+    }
+
+    /** 本轮只处理开始时已经发布的组件，组件回调不能开启嵌套批次。 */
+    @Override
+    public void reloadAll() {
+        List<Registration> batch;
+        synchronized (this) {
+            beginBatch();
+            batch = published;
+        }
+        try {
+            runBatch(batch, false);
+        } finally {
+            synchronized (this) {
+                inBatch = false;
+            }
+        }
+    }
+
+    /** 回调在锁外运行。单个组件失败仍保留登记，以便显式重载时恢复。 */
+    private void runBatch(List<Registration> batch, boolean initial) {
+        for (var registration : batch) {
+            if (closed) {
+                return;
+            }
+            var component = registration.component();
+            try {
+                if (initial) {
+                    component.init();
+                } else {
+                    component.reload();
+                }
+            } catch (RuntimeException failure) {
+                String message = initial
+                        ? "组件初始化失败：" + beanScanner.getBeanClass(component).getName()
+                        : "组件重载失败：" + component.getClass().getName();
+                logger.errorWithReport(getClass().getSimpleName(), message, failure);
+            }
+        }
+    }
+
+    private void beginBatch() {
+        ensureOpen();
+        if (inBatch) {
+            throw new IllegalStateException("组件初始化或重载正在进行，不能重复进入。");
+        }
+        inBatch = true;
+    }
+
+    private void ensureOpen() {
+        if (closed) {
+            throw new IllegalStateException("重载服务已经关闭。");
+        }
+    }
+
+    /** 停止派发并释放登记，组件本身由创建它的容器或调用方关闭。 */
+    @Override
+    public synchronized void close() {
+        closed = true;
+        published = List.of();
+        members.clear();
     }
 
     /**
-     * 扫描所有 IReloadable 实现类，并将它们添加到管理列表中。
+     * 登记时固定组件优先级，发布快照时不再回调组件。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
      */
-    private synchronized void __scan() {
-        // 清理之前的扫描结果
-        reloadableSet.clear();
-
-        // 获取所有 IReloadable 实现类的 Bean，并将它们添加到管理列表中
-        var beanPairs = iBeanScanner.getBeansOfType(IReloadable.class);
-        // 根据 reloadable 的优先级进行排序，优先级高的先添加
-        beanPairs.entrySet().stream().sorted((e1, e2) -> {
-            var p1 = e1.getValue().getPriority();
-            var p2 = e2.getValue().getPriority();
-            return Integer.compare(p2, p1);
-        }).forEachOrdered(beanPair -> {
-            var bean = beanPair.getValue();
-            try {
-                addReloadable(bean);
-            } catch (Exception e) {
-                // 如果添加失败，记录错误日志
-                logger.errorWithReport(this.getClass().getSimpleName(), """
-                        bean %s 扫描出现异常""".formatted(iBeanScanner.getBeanClass(bean).getName()), e);
-            }
-        });
+    private record Registration(IReloadable component, int priority) {
     }
 }

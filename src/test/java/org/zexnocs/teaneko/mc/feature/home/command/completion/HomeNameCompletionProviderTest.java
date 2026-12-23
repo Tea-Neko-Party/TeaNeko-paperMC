@@ -1,16 +1,16 @@
 package org.zexnocs.teaneko.mc.feature.home.command.completion;
 
 import org.junit.jupiter.api.Test;
-import org.zexnocs.teaneko.core.command.CommandData;
 import org.zexnocs.teaneko.core.command.api.Command;
+import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.command.api.CommandPermission;
 import org.zexnocs.teaneko.core.command.api.CommandScope;
 import org.zexnocs.teaneko.core.logger.ILogger;
-import org.zexnocs.teaneko.mc.core.command.FoliaCommandActor;
-import org.zexnocs.teaneko.mc.core.command.FoliaCommandClient;
-import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandClient;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
-import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionContext;
+import org.zexnocs.teaneko.mc.core.command.completion.api.FoliaCommandCompletionContext;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.feature.home.HomeService;
 

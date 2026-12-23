@@ -2,118 +2,91 @@ package org.zexnocs.teaneko.core.command;
 
 import lombok.Builder;
 import lombok.Getter;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.api.SubCommand;
 import org.zexnocs.teaneko.core.framework.description.Description;
 import org.zexnocs.teaneko.core.reload.AbstractScanner;
 
-import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 指令描述扫描器。
+ * 根据已发布的前缀指令索引构建只读帮助信息。
  *
- * @see Command
- * @see Description
  * @author zExNocs
- * @date 2026/02/18
+ * @date 2026/12/20
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 @Service("descriptionScanner")
-public class CommandDescriptionScanner extends AbstractScanner {
-    /// command scanner
+public class CommandDescriptionScanner
+        extends AbstractScanner<Map<Command, CommandDescriptionScanner.DescriptionMapData>> {
     private final CommandScanner commandScanner;
 
-    /// 指令描述数据map
-    private final Map<Command, DescriptionMapData> descriptionDataMap = new ConcurrentHashMap<>();
+    public CommandDescriptionScanner(CommandScanner commandScanner) {
+        this.commandScanner = commandScanner;
+    }
 
-    /// 修改优先级
+    /** 在指令扫描器完成之后读取其快照。 */
     @Override
     public int getPriority() {
         return -1;
     }
 
-    @Autowired
-    public CommandDescriptionScanner(CommandScanner commandScanner) {
-        this.commandScanner = commandScanner;
-    }
-
+    /** 同一指令的多个别名共用一份描述。 */
     @Override
-    protected synchronized void _scan() {
-        // 获取所有前缀指令集
-        var commandMap = commandScanner.getPrefixCommandMap();
-        for(var data: commandMap.values()) {
-            var defaultCommandMethod = data.getDefaultCommandMethod();
-            var defaultCommandDescription = defaultCommandMethod == null ? null : defaultCommandMethod.getAnnotation(Description.class);
-            descriptionDataMap.put(data.getCommandAnnotation(), DescriptionMapData.builder()
-                    .commandDescription(data.getCommand().getClass().getAnnotation(Description.class))
-                    .subCommandDescriptionMap(getSubCommandDescriptionConcurrentHashMap(data))
-                    .defaultCommandDescription(defaultCommandDescription)
+    protected Map<Command, DescriptionMapData> scan() {
+        var descriptions = new HashMap<Command, DescriptionMapData>();
+        for (var data : commandScanner.getCommands()) {
+            if (data.getCommandAnnotation().mode() != Command.CommandMode.PREFIX) {
+                continue;
+            }
+            var subCommands = new HashMap<SubCommand, Description>();
+            for (var pair : data.getSubCommands().values()) {
+                var description = pair.getSecond().getAnnotation(Description.class);
+                if (description != null) {
+                    subCommands.put(pair.getFirst(), description);
+                }
+            }
+            var method = data.getDefaultCommandMethod();
+            descriptions.put(data.getCommandAnnotation(), DescriptionMapData.builder()
+                    .commandDescription(data.getCommandType().getAnnotation(Description.class))
+                    .subCommandDescriptionMap(Map.copyOf(subCommands))
+                    .defaultCommandDescription(method == null ? null : method.getAnnotation(Description.class))
                     .build());
         }
+        return Map.copyOf(descriptions);
     }
 
     /**
-     * 清理原始数据的方法。
-     *
+     * @param command 指令声明
+     * @return 帮助信息，未注册时为空
      */
-    @Override
-    protected void _clear() {
-        descriptionDataMap.clear();
+    public @Nullable DescriptionMapData getDescriptionData(@Nullable Command command) {
+        return command == null ? null : snapshot().get(command);
     }
 
-    /**
-     * 获取指令描述数据
-     * @param command 指令
-     * @return 指令描述数据
-     */
-    public DescriptionMapData getDescriptionData(Command command) {
-        if(command == null) {
-            return null;
-        }
-        return descriptionDataMap.get(command);
-    }
-
-    /**
-     * 获取 keySet
-     * @return keySet
-     */
+    /** @return 有帮助信息的只读指令集合 */
     public Set<Command> getDescriptionDataKeySet() {
-        return descriptionDataMap.keySet();
+        return snapshot().keySet();
     }
 
     /**
-     * 构造子指令描述map
-     * @param data 指令数据
-     * @return 子指令描述map
+     * 主指令、子指令及默认方法的描述。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since 4.0.0
+     * @version MC-1.0.0
      */
-    private static ConcurrentHashMap<SubCommand, Description> getSubCommandDescriptionConcurrentHashMap(CommandMapData data) {
-        var subCommandDescriptionMap = new ConcurrentHashMap<SubCommand, Description>();
-        for(var subCommandPair: data.getSubCommandMap().values()) {
-            SubCommand subCommand = subCommandPair.getFirst();
-            Method method = subCommandPair.getSecond();
-            var subCommandDescription = method.getAnnotation(Description.class);
-            if (subCommandDescription != null) {
-                subCommandDescriptionMap.put(subCommand, subCommandDescription);
-            }
-        }
-        return subCommandDescriptionMap;
-    }
-
     @Builder
     @Getter
     public static class DescriptionMapData {
-        // 主指令描述
-        private Description commandDescription;
-
-        // 子指令描述
-        private Map<SubCommand, Description> subCommandDescriptionMap;
-
-        // 默认子指令描述
-        private Description defaultCommandDescription;
+        private final @Nullable Description commandDescription;
+        private final Map<SubCommand, Description> subCommandDescriptionMap;
+        private final @Nullable Description defaultCommandDescription;
     }
 }

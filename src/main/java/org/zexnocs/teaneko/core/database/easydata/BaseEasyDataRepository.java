@@ -3,6 +3,7 @@ package org.zexnocs.teaneko.core.database.easydata;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.repository.NoRepositoryBean;
 import org.springframework.transaction.annotation.Transactional;
+import org.zexnocs.teaneko.core.database.easydata.api.BaseEasyDataObject;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataFactory;
 
 import java.util.List;

@@ -1,7 +1,7 @@
 package org.zexnocs.teaneko.app.sender.api.sender_box;
 
 import org.zexnocs.teaneko.app.response.api.IGroupMemberResponseData;
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 
 /**
  * 获取群成员信息的发送器。

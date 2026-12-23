@@ -17,7 +17,7 @@ import java.util.logging.Logger;
  * 调用位于 Global 生命周期；Spring 上下文由外层处理器拥有，本组件仅管理初始化器资源。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -26,8 +26,19 @@ public final class FoliaInitializerLifecycle implements AutoCloseable {
     private final TeaNekoInitializerScanner scanner;
     private final List<InitializerDefinition> initialized = new ArrayList<>();
     private Logger logger = Logger.getLogger(FoliaInitializerLifecycle.class.getName());
-    private boolean started;
-    private boolean closed;
+    private volatile Phase phase = Phase.NEW;
+
+    /**
+     * 启动中收到关闭请求时，由持有资源栈的启动流程完成逆序清理。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    private enum Phase {
+        NEW, STARTING, STARTED, CLOSE_REQUESTED, CLOSED
+    }
 
     /** @param scanner 发布完整依赖计划的扫描器 */
     public FoliaInitializerLifecycle(TeaNekoInitializerScanner scanner) {
@@ -41,18 +52,22 @@ public final class FoliaInitializerLifecycle implements AutoCloseable {
      * @param plugin 当前插件，供本次初始化调用借用
      * @throws IllegalStateException 重复启动、已关闭或必须组件无法就绪时抛出
      */
-    public synchronized void start(JavaPlugin plugin) {
-        if (started || closed) {
-            throw new IllegalStateException("初始化器生命周期已经启动或结束。");
+    public void start(JavaPlugin plugin) {
+        synchronized (this) {
+            if (phase != Phase.NEW) {
+                throw new IllegalStateException("初始化器生命周期已经启动或结束。");
+            }
+            phase = Phase.STARTING;
         }
-        started = true;
-        logger = plugin.getLogger();
+        int enabled;
         try {
+            logger = plugin.getLogger();
             scanner.init();
             var definitions = scanner.getInitializerDefinitions();
             Set<Class<? extends ITeaNekoInitializer>> successful = new HashSet<>();
             logger.info("发现 " + definitions.size() + " 个初始化器，正在按依赖初始化。");
             for (var definition : definitions) {
+                requireStarting();
                 var unavailable = definition.dependencies().stream()
                         .filter(dependency -> !successful.contains(dependency))
                         .map(Class::getName).toList();
@@ -93,16 +108,30 @@ public final class FoliaInitializerLifecycle implements AutoCloseable {
                 successful.add(definition.type());
                 initialized.add(definition);
             }
-            logger.info("初始化完成，共启用 " + initialized.size() + " 个初始化器。");
+            synchronized (this) {
+                requireStarting();
+                enabled = initialized.size();
+                phase = Phase.STARTED;
+            }
         } catch (RuntimeException | Error failure) {
+            synchronized (this) {
+                phase = Phase.CLOSED;
+            }
             try {
-                close();
+                releaseInitialized();
             } catch (Error closeFailure) {
                 if (closeFailure != failure) {
                     failure.addSuppressed(closeFailure);
                 }
             }
             throw failure;
+        }
+        logger.info("初始化完成，共启用 " + enabled + " 个初始化器。");
+    }
+
+    private void requireStarting() {
+        if (phase == Phase.CLOSE_REQUESTED) {
+            throw new IllegalStateException("启动过程中已请求关闭，终止后续初始化。");
         }
     }
 
@@ -111,11 +140,22 @@ public final class FoliaInitializerLifecycle implements AutoCloseable {
      * 单个关闭异常不会中断其他资源释放；严重错误在完成全部清理后继续传播。
      */
     @Override
-    public synchronized void close() {
-        if (closed) {
-            return;
+    public void close() {
+        synchronized (this) {
+            if (phase == Phase.CLOSED || phase == Phase.CLOSE_REQUESTED) {
+                return;
+            }
+            if (phase == Phase.STARTING) {
+                phase = Phase.CLOSE_REQUESTED;
+                return;
+            }
+            phase = Phase.CLOSED;
         }
-        closed = true;
+        releaseInitialized();
+    }
+
+    /** 锁外逐一关闭成功启动的组件，即使单个组件关闭失败也继续清理。 */
+    private void releaseInitialized() {
         Error fatal = null;
         while (!initialized.isEmpty()) {
             var definition = initialized.removeLast();

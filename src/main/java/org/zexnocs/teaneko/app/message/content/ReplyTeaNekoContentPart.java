@@ -6,24 +6,23 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import lombok.experimental.SuperBuilder;
-import org.zexnocs.teaneko.app.message.TeaNekoContent;
 import org.zexnocs.teaneko.app.message.api.TeaNekoContentPart;
 import org.zexnocs.teaneko.app.message.api.content.IReplyTeaNekoContentPart;
 
 /**
- * 回复消息内容类，表示一个回复消息的内容。
- * <p>如果 api 不同，则平台自行实现 {@link IReplyTeaNekoContentPart}</p>
+ * 内置的回复引用消息片段。
  *
  * @author zExNocs
- * @date 2026/02/27
+ * @date 2026/12/20
  * @since 4.0.10
+ * @version MC-1.0.0
  */
 @Getter
 @Setter
 @SuperBuilder
 @NoArgsConstructor
 @AllArgsConstructor
-@TeaNekoContentPart(TeaNekoContent.PREFIX + IReplyTeaNekoContentPart.TYPE)
+@TeaNekoContentPart(TeaNekoContentPart.PREFIX + IReplyTeaNekoContentPart.TYPE)
 public class ReplyTeaNekoContentPart implements IReplyTeaNekoContentPart {
     /// 回复的消息 ID
     @JsonProperty("id")

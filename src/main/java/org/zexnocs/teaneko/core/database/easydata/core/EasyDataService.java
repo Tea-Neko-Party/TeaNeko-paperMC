@@ -6,12 +6,11 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.cache.ConcurrentMapCacheContainer;
 import org.zexnocs.teaneko.core.cache.interfaces.ICacheService;
-import org.zexnocs.teaneko.core.database.base.DatabaseService;
 import org.zexnocs.teaneko.core.database.base.interfaces.IDatabaseService;
-import org.zexnocs.teaneko.core.database.easydata.BaseEasyDataObject;
 import org.zexnocs.teaneko.core.database.easydata.BaseEasyDataRepository;
+import org.zexnocs.teaneko.core.database.easydata.api.BaseEasyDataObject;
 import org.zexnocs.teaneko.core.database.easydata.api.IEasyData;
-import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataDto;
+import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDto;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
 import org.zexnocs.teaneko.core.framework.pair.HashPair;
 import org.zexnocs.teaneko.core.framework.pair.Pair;
@@ -21,11 +20,12 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * EasyData 服务类。
- * 用于通过 table 和 命名空间储存、获取相应的 EasyData 对象。
+ * 按实体和命名空间隔离 EasyData 缓存，绑定当前上下文的数据库服务。
  *
  * @author zExNocs
- * @date 2026/02/15
+ * @date 2026/12/20
+ * @since 4.0.8
+ * @version MC-1.0.0
  */
 @Service("easyDataService")
 public class EasyDataService implements IEasyDataService {
@@ -35,16 +35,19 @@ public class EasyDataService implements IEasyDataService {
     /// 数据库服务
     private final IDatabaseService databaseService;
 
-    /// EasyData 缓存; (entity name, namespace) → EasyDataCache
+    /// 同一实体的不同命名空间各自维护目标缓存。
     private final ConcurrentMapCacheContainer<Pair<String, String>, EasyDataCache> easyDataCache;
 
-    /// EasyData 的 task stage chain 执行缓存
+    /// 按实体缓存任务阶段命名空间。
     private final Map<Class<? extends BaseEasyDataObject>, String> taskStageNamespaceCache = new ConcurrentHashMap<>();
 
     private final ObjectMapper objectMapper;
 
     /**
-     * 构造函数。
+     * @param cacheService 统一缓存管理器
+     * @param databaseService 当前上下文的数据库服务
+     * @param easyDataRepositoryScanner 数据仓库索引
+     * @param objectMapper 业务数据序列化器
      */
     @Autowired
     public EasyDataService(ICacheService cacheService,
@@ -57,77 +60,58 @@ public class EasyDataService implements IEasyDataService {
         this.easyDataCache = ConcurrentMapCacheContainer.of(cacheService);
     }
 
-    /**
-     * 根据 EasyData 获取数据对象。
-     * 优先从缓存中获取。
-     * @return EasyData 数据对象
-     */
+    /** {@inheritDoc} */
     @Override
     @NonNull
     public IEasyDataDto getEasyData(IEasyData easyData, String target) {
-        // 构造 key
-        var key = HashPair.of(easyData.getEntityClass().getName(), easyData.getNamespace());
-        // 尝试获取任务阶段链命名空间
-        String taskStageNamespace = taskStageNamespaceCache.computeIfAbsent(easyData.getEntityClass(),
-                k -> {
-                    // 如果没有，则尝试从注解里获取
-                    var clazz = easyData.getClass();
-                    if (clazz.isAnnotationPresent(EasyData.class)) {
-                        var __stageNamespace = clazz.getAnnotation(EasyData.class).value();
-                        // 如果不为空，则返回
-                        if (__stageNamespace != null && !__stageNamespace.isEmpty()) {
-                            return __stageNamespace;
-                        }
-                    }
-                    return DatabaseService.TASK_STAGE_NAMESPACE;
-                });
-        var cache = easyDataCache.computeIfAbsent(key, k ->
-                new EasyDataCache(easyDataRepositoryScanner.getRepository(easyData.getEntityClass()),
-                        taskStageNamespace,
-                        easyData.getNamespace()));
+        var entity = easyData.getEntityClass();
+        var namespace = easyData.getNamespace();
+        var key = HashPair.of(entity.getName(), namespace);
+        var cache = easyDataCache.computeIfAbsent(key, ignored -> {
+            String stage = taskStageNamespaceCache.computeIfAbsent(entity, type -> {
+                var annotation = easyData.getClass().getAnnotation(EasyData.class);
+                return annotation == null || annotation.value().isEmpty()
+                        ? IDatabaseService.TASK_STAGE_NAMESPACE : annotation.value();
+            });
+            return new EasyDataCache(databaseService, easyDataRepositoryScanner.getRepository(entity),
+                    stage, namespace, objectMapper);
+        });
         return cache.get(target);
     }
 
     /**
-     * EasyData 数据对象的缓存类。
+     * 一个命名空间内的目标缓存。首次读取各目标时才创建数据视图。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since 4.0.8
+     * @version MC-1.0.0
      */
-    public class EasyDataCache {
-        /// target → 数据对象
+    public static class EasyDataCache {
         private final Map<String, IEasyDataDto> data = new ConcurrentHashMap<>();
-
-        /// 数据库引用
+        private final IDatabaseService databaseService;
         private final BaseEasyDataRepository<?> repository;
-
-        /// 任务阶段链命名空间
         private final String taskStageNamespace;
-
-        /// 命名空间
         private final String namespace;
+        private final ObjectMapper objectMapper;
 
-        /**
-         * 构造函数。
-         */
-        private EasyDataCache(BaseEasyDataRepository<?> repository,
-                              String taskStageNamespace,
-                              String namespace) {
+        private EasyDataCache(IDatabaseService databaseService, BaseEasyDataRepository<?> repository,
+                              String taskStageNamespace, String namespace, ObjectMapper objectMapper) {
+            this.databaseService = databaseService;
             this.repository = repository;
             this.taskStageNamespace = taskStageNamespace;
             this.namespace = namespace;
+            this.objectMapper = objectMapper;
         }
 
         /**
-         * 根据 target 获取数据对象。
+         * @param target 命名空间内的目标
+         * @return 当前缓存中的目标数据视图
          */
         @NonNull
         public IEasyDataDto get(String target) {
-            return data.computeIfAbsent(target,
-                    key -> new EasyDataDto(
-                            databaseService,
-                            repository,
-                            taskStageNamespace,
-                            namespace,
-                            target,
-                            objectMapper));
+            return data.computeIfAbsent(target, key ->
+                    new EasyDataDto(databaseService, repository, taskStageNamespace, namespace, key, objectMapper));
         }
     }
 }

@@ -6,28 +6,28 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.database.base.DatabaseTaskConfig;
 import org.zexnocs.teaneko.core.database.base.interfaces.IDatabaseService;
 import org.zexnocs.teaneko.core.database.easydata.BaseEasyDataRepository;
+import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDto;
+import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDtoTaskConfig;
 import org.zexnocs.teaneko.core.database.easydata.core.exception.JsonSerializationFailedException;
-import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataDto;
-import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataDtoTaskConfig;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 /**
- * EasyData 数据传输对象。
- * <br> 4.4.0: 加锁
+ * 单个目标的 EasyData 读写视图。刷新后原子替换缓存，写任务在事务提交后更新当前视图。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since 4.0.0
  * @version MC-1.0.0
  */
 @Getter
 public class EasyDataDto implements IEasyDataDto {
-    /// databaseService
+    /// 当前上下文的数据库服务。
     private final IDatabaseService databaseService;
 
     /// 数据库类
@@ -39,32 +39,28 @@ public class EasyDataDto implements IEasyDataDto {
     /// 命名空间
     private final String namespace;
 
-    /// target
+    /// 命名空间内的目标。
     private final String target;
 
-    /// 数据。如果为 null，表示需要从数据库中获取。
-    private volatile Map<String, String> data = null;
+    /// 首次读取时再从仓库加载数据。
+    private volatile Map<String, String> data;
 
-    /// objectMapper
+    /// 与读取端共用的序列化器。
     private final ObjectMapper objectMapper;
 
     /// 锁，防止多线程同时刷新数据导致重复刷新和数据不一致
     private final ReentrantLock lock = new ReentrantLock();
 
     /**
-     * 构造函数。
-     * 不能私自创建 EasyDataDto 对象。
-     * @param databaseService 数据库服务。
-     * @param taskStageNamespace 任务阶段链命名空间。
-     * @param namespace 命名空间。
-     * @param target 目标。
+     * @param databaseService 当前上下文的数据库服务
+     * @param repository 目标实体的仓库
+     * @param taskStageNamespace 任务阶段命名空间
+     * @param namespace 数据命名空间
+     * @param target 数据所属目标
+     * @param objectMapper 读写共用的序列化器
      */
-    protected EasyDataDto(IDatabaseService databaseService,
-                BaseEasyDataRepository<?> repository,
-                String taskStageNamespace,
-                String namespace,
-                String target,
-                ObjectMapper objectMapper) {
+    protected EasyDataDto(IDatabaseService databaseService, BaseEasyDataRepository<?> repository,
+                          String taskStageNamespace, String namespace, String target, ObjectMapper objectMapper) {
         this.databaseService = databaseService;
         this.repository = repository;
         this.taskStageNamespace = taskStageNamespace;
@@ -95,8 +91,7 @@ public class EasyDataDto implements IEasyDataDto {
     }
 
     /**
-     * 懒加载数据。
-     * 如果数据为null，刷新数据。
+     * 锁内复核首次加载，避免同一目标被多个读者重复查询。
      */
     protected void refreshIfNecessary() {
         lock.lock();
@@ -109,122 +104,63 @@ public class EasyDataDto implements IEasyDataDto {
         }
     }
 
-    /**
-     * 判断是否存在键。
-     *
-     * @param key 键。
-     * @return 是否存在。
-     */
+    /** {@inheritDoc} */
     @Override
     public boolean has(String key) {
-        // 如果数据为null，刷新数据。
-        refreshIfNecessary();
-        // 判断是否存在键。
-        return data.containsKey(key);
+        return currentData().containsKey(key);
     }
 
-    /**
-     * 根据键获取字符串值。
-     * 如果不存在则返回null。
-     *
-     * @param key 键。
-     * @return 字符串值。
-     */
-    @Nullable
+    /** {@inheritDoc} */
     @Override
-    public String get(String key) {
-        // 如果数据为null，刷新数据。
-        refreshIfNecessary();
-        return data.get(key);
+    public @Nullable String get(String key) {
+        return currentData().get(key);
     }
 
-    /**
-     * 根据键尝试解析 Json 字符串为指定类型。
-     *
-     * @param key 键。
-     * @param clazz 类型。
-     * @param defaultValue 默认值。
-     * @return 解析后的值。
-     * @param <T> 类型。
-     */
-    @Nullable
+    /** {@inheritDoc} */
     @Override
-    public <T> T get(String key, @NonNull Class<T> clazz, T defaultValue) {
-        // 如果数据为null，刷新数据。
-        refreshIfNecessary();
-        // 如果键不存在，返回默认值
+    public <T> @Nullable T get(String key, @NonNull Class<T> clazz, @Nullable T defaultValue) {
+        var values = currentData();
         if (key == null) {
             return defaultValue;
         }
-        // 如果 clazz 为 Void，则返回 null
-        if (clazz.equals(Void.class)) {
+        if (clazz == Void.class) {
             return null;
         }
-        // 从缓存中获取值
-        String value = data.get(key);
-        // 如果不存在，返回默认值
+        String value = values.get(key);
         if (value == null) {
             return defaultValue;
         }
-        // 如果是String，直接返回
         if (clazz == String.class) {
             return clazz.cast(value);
         }
-        // 如果不是String，尝试用Json解析
         try {
             return objectMapper.readValue(value, clazz);
-        } catch (Exception e) {
-            throw new JsonSerializationFailedException("""
-                    Json 反序列化失败。
-                    键：%s
-                    要求的类型：%s
-                    提供的类型：%s""".formatted(key, clazz.getName(), value.getClass().getName()),
-                    e);
+        } catch (JacksonException exception) {
+            throw new JsonSerializationFailedException(
+                    "键 %s 的值无法解析为 %s。".formatted(key, clazz.getName()), exception);
         }
     }
 
-    /**
-     * 根据键获取 List 值
-     *
-     * @param key   键
-     * @param clazz List 中元素的类型
-     */
+    /** {@inheritDoc} */
     @Override
     public <T> List<T> getList(String key, @NonNull Class<T> clazz) throws JsonSerializationFailedException {
-        // 如果数据为null，刷新数据。
-        refreshIfNecessary();
-        // 从缓存中获取值
-        String value = data.get(key);
-        // 如果不存在，返回空列表
+        String value = currentData().get(key);
         if (value == null) {
             return List.of();
         }
-        // 尝试用Json解析
         try {
             return objectMapper.readerForListOf(clazz).readValue(value);
-        } catch (Exception e) {
-            throw new JsonSerializationFailedException("""
-                    Json 反序列化失败。
-                    键：%s
-                    要求的类型：List<%s>
-                    提供的类型：%s""".formatted(key, clazz.getName(), value.getClass().getName()),
-                    e);
+        } catch (JacksonException exception) {
+            throw new JsonSerializationFailedException(
+                    "键 %s 的值无法解析为 List<%s>。".formatted(key, clazz.getName()), exception);
         }
     }
 
-    /**
-     * 获取所有值为 value 的 key。
-     *
-     * @param value 值。
-     * @return 包含所有 key 的集合。
-     */
+    /** {@inheritDoc} */
     @Override
     public List<String> getKeysByValue(String value) {
-        // 如果数据为null，刷新数据。
-        refreshIfNecessary();
-        // 遍历所有键值对，找到值为 value 的键
         List<String> keys = new ArrayList<>();
-        for (var entry : data.entrySet()) {
+        for (var entry : currentData().entrySet()) {
             if (entry.getValue().equals(value)) {
                 keys.add(entry.getKey());
             }
@@ -239,10 +175,8 @@ public class EasyDataDto implements IEasyDataDto {
     @NonNull
     @Override
     public Collection<String> keySet() {
-        // 如果数据为null，刷新数据。
-        refreshIfNecessary();
-        // 返回不可变快照，避免与刷新或写入任务并发遍历同一个实时视图。
-        return Set.copyOf(data.keySet());
+        // 返回不可变快照，避免与并发写入共享实时视图。
+        return Set.copyOf(currentData().keySet());
     }
 
     /**
@@ -253,78 +187,72 @@ public class EasyDataDto implements IEasyDataDto {
      */
     @Override
     public IEasyDataDtoTaskConfig getTaskConfig(String taskName) {
-        return new EasyDataDtoTaskConfig(taskName);
+        return new EasyDataDtoTaskConfig(databaseService, taskName, repository, namespace, target,
+                objectMapper, this::currentData);
     }
 
     /**
-     * EasyDataDto 任务配置类。
+     * 每次操作取最新的缓存，避免创建写任务后刷新视图导致提交结果写入旧映射。
+     *
+     * @return 当前目标已加载的键值
      */
-    public class EasyDataDtoTaskConfig extends DatabaseTaskConfig implements IEasyDataDtoTaskConfig {
-        /**
-         * 构造函数。
-         * 不准私自创建。
-         * @param taskName        任务名称
-         */
-        private EasyDataDtoTaskConfig(String taskName) {
+    private Map<String, String> currentData() {
+        refreshIfNecessary();
+        return data;
+    }
+
+    /**
+     * 将目标的写入分成持久化和提交后缓存更新两步，合并任务时也保留这一顺序。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since 4.0.8
+     * @version MC-1.0.0
+     */
+    public static class EasyDataDtoTaskConfig extends DatabaseTaskConfig implements IEasyDataDtoTaskConfig {
+        private final BaseEasyDataRepository<?> repository;
+        private final String namespace;
+        private final String target;
+        private final ObjectMapper objectMapper;
+        private final Supplier<Map<String, String>> cache;
+
+        private EasyDataDtoTaskConfig(IDatabaseService databaseService, String taskName,
+                                      BaseEasyDataRepository<?> repository, String namespace, String target,
+                                      ObjectMapper objectMapper, Supplier<Map<String, String>> cache) {
             super(databaseService, taskName);
+            this.repository = repository;
+            this.namespace = namespace;
+            this.target = target;
+            this.objectMapper = objectMapper;
+            this.cache = cache;
         }
 
-        /**
-         * 设置值，并在数据库中进行更新。
-         * 如果值为 null，则删除该键。
-         * 是异步更新，不是实时的，所以如果有任何 callback 请直接使用 add() 方法添加。
-         * @param key 键。
-         * @param value 值。
-         * @param <T> 类型。
-         */
+        /** {@inheritDoc} */
         @Override
         public <T> IEasyDataDtoTaskConfig set(String key, @Nullable T value) {
-            // 如果数据为null，刷新数据。
-            refreshIfNecessary();
-            // 如果值为null，删除键
             if (value == null) {
                 return remove(key);
             }
-            // 如果值是String，直接存储
-            if (value instanceof String str) {
-                // 数据库写入
-                addTransactionTask(() -> repository.updateDataObjectData(namespace, target, key, str));
-                // 缓存写入
-                addCacheTask(() -> data.put(key, str));
-                return this;
-            }
-            // 如果不是String，尝试用Json序列化
+            // 在组装任务时完成首次加载，提交后的缓存更新不再查询数据库。
+            cache.get();
+            String stored;
             try {
-                // 序列化
-                String str = objectMapper.writeValueAsString(value);
-                // 数据库写入
-                addTransactionTask(() -> repository.updateDataObjectData(namespace, target, key, str));
-                // 缓存写入
-                addCacheTask(() -> data.put(key, str));
-            } catch (JacksonException e) {
-                throw new JsonSerializationFailedException("""
-                        Json 序列化失败。
-                        键：%s
-                        类型：%s
-                        值：%s""".formatted(key, value.getClass().getName(), value.toString()),
-                        e);
+                stored = value instanceof String text ? text : objectMapper.writeValueAsString(value);
+            } catch (JacksonException exception) {
+                throw new JsonSerializationFailedException(
+                        "键 %s 的值序列化失败，类型为 %s。".formatted(key, value.getClass().getName()), exception);
             }
+            addTransactionTask(() -> repository.updateDataObjectData(namespace, target, key, stored));
+            addCacheTask(() -> cache.get().put(key, stored));
             return this;
         }
 
-        /**
-         * 删除键。
-         * 如果直接操作数据库则应该加上事务注解。
-         * @param key 键。
-         */
+        /** {@inheritDoc} */
         @Override
         public IEasyDataDtoTaskConfig remove(String key) {
-            // 如果数据为null，刷新数据。
-            refreshIfNecessary();
-            // 数据库写入
+            cache.get();
             addTransactionTask(() -> repository.deleteByNamespaceAndTargetAndKey(namespace, target, key));
-            // 缓存写入
-            addCacheTask(() -> data.remove(key));
+            addCacheTask(() -> cache.get().remove(key));
             return this;
         }
     }

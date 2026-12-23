@@ -6,6 +6,8 @@
 
 | 模块 | 主要职责 | 阅读入口 |
 |---|---|---|
+| `menueditor` | 维护模板草稿、管理员窗口、指令与 ID 补全。 | [模板编辑器](menueditor/README.md) |
+| `status` | 查询插件运行状态。 | [状态指令](status/command/TeaNekoStatusCommand.java) |
 | `home` | 维护已有 Home 位置、数量上限、指令与名称补全。 | [Home 模块](home/README.md) |
 
 ## 组织方式

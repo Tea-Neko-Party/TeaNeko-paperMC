@@ -5,7 +5,8 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.zexnocs.teaneko.core.framework.pair.IndependentPair;
 import org.zexnocs.teaneko.core.framework.pair.Pair;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
+import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
+import org.zexnocs.teaneko.mc.core.initializer.api.IFoliaInitializerDependency;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 
@@ -23,7 +24,7 @@ import static org.mockito.Mockito.when;
  * 通过真实扫描和启停入口验证依赖失败传播、部分资源清理及逆序关闭。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -139,6 +140,17 @@ class FoliaInitializerLifecycleTest {
     }
 
     @Test
+    void shutdownDuringInitializationStopsTheBatchAndClosesTheCurrentComponentFirst() {
+        var dependency = new OptionalDependency(events);
+        var lifecycle = lifecycle(new Independent(events), dependency, new OptionalConsumer(events));
+        dependency.duringStart = lifecycle::close;
+        try (lifecycle) {
+            assertThrows(IllegalStateException.class, () -> lifecycle.start(plugin()));
+        }
+        assertEquals(List.of("独立启动", "依赖启动", "依赖关闭", "独立关闭"), events);
+    }
+
+    @Test
     void invalidPlanDoesNotStartOrCloseAnyInitializer() {
         var lifecycle = lifecycle(new OptionalConsumer(events));
         try {
@@ -175,13 +187,14 @@ class FoliaInitializerLifecycleTest {
      * 记录公开生命周期带来的副作用，异常可在部分资源已产生后触发。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/20
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
     private abstract static class RecordingInitializer implements ITeaNekoInitializer {
         private final List<String> events;
         private final String label;
+        Runnable duringStart = () -> {};
         @Nullable RuntimeException startFailure;
         @Nullable RuntimeException closeFailure;
         @Nullable Error startError;
@@ -196,6 +209,7 @@ class FoliaInitializerLifecycleTest {
         @Override
         public void initialize(JavaPlugin plugin) {
             events.add(label + "启动");
+            duringStart.run();
             if (startFailure != null) {
                 throw startFailure;
             }
@@ -233,15 +247,26 @@ class FoliaInitializerLifecycleTest {
     }
 
     /**
+     * 验证通过接口声明的依赖也参与失败传播和逆序关闭。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    private interface IOptionalDependency extends IFoliaInitializerDependency {
+    }
+
+    /**
      * 可以模拟启动失败的可选基础组件。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/20
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
     @TeaNekoInitializer(priority = 100)
-    private static final class OptionalDependency extends RecordingInitializer {
+    private static final class OptionalDependency extends RecordingInitializer implements IOptionalDependency {
         private OptionalDependency(List<String> events) {
             super(events, "依赖");
         }
@@ -251,11 +276,11 @@ class FoliaInitializerLifecycleTest {
      * 依赖基础组件的可选消费者。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/20
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
-    @TeaNekoInitializer(priority = 1000, dependsOn = OptionalDependency.class)
+    @TeaNekoInitializer(priority = 1000, dependsOn = IOptionalDependency.class)
     private static final class OptionalConsumer extends RecordingInitializer {
         private OptionalConsumer(List<String> events) {
             super(events, "消费者");

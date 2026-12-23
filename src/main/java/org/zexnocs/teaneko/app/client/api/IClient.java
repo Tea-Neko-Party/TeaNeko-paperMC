@@ -1,16 +1,18 @@
 package org.zexnocs.teaneko.app.client.api;
 
 import org.zexnocs.teaneko.app.sender.api.ISendData;
+import org.zexnocs.teaneko.app.sender.api.ISendTransport;
 import org.zexnocs.teaneko.core.event.interfaces.IEvent;
 
 /**
- * 客户端接口，具有发送和接收 String 消息的能力。
+ * 负责收发平台消息的客户端。
  *
  * @author zExNocs
- * @date 2026/02/20
+ * @date 2026/12/20
  * @since 4.0.8
+ * @version MC-1.0.0
  */
-public interface IClient {
+public interface IClient extends ISendTransport<ISendData<?>> {
     /**
      * 发送消息到服务器。
      *
@@ -19,22 +21,18 @@ public interface IClient {
     void send(String message);
 
     /**
-     * 根据发送消息发送到服务器种
+     * 默认按协议序列化请求，支持直接发送结构化数据的客户端可以覆盖此方法。
      *
      * @param data 发送数据对象
      */
+    @Override
     default void send(ISendData<?> data) {
         send(data.toSendString());
     }
 
     /**
-     * 从客户端接收消息并处理。
-     * 一般就是将 message 解析后包装成事件对象并推送到事件总线中。
-     * 一般分为两个主要事件：
-     * 1. 消息事件 MessageEvent：用于处理用户发送的消息
-     * 2. 响应事件 ResponseEvent：用于处理客户端的响应信息
-     *
-     * @param message 接收到的消息
+     * @param message 接收到的原始消息
+     * @return 解析得到的收件事件或响应事件
      */
     IEvent<?> handle(String message);
 }

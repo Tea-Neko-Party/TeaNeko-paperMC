@@ -2,19 +2,19 @@ package org.zexnocs.teaneko.core.database.itemdata;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.zexnocs.teaneko.core.database.itemdata.data.ItemDataDTO;
 import org.zexnocs.teaneko.core.database.itemdata.data.ItemDataObject;
 import org.zexnocs.teaneko.core.database.itemdata.exception.InvalidMetadataTypeException;
 import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataCreateService;
+import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataDTO;
 import org.zexnocs.teaneko.core.database.itemdata.metadata.ItemMetadataScanner;
 
 /**
- * 物品数据创建服务实现类。
+ * 在同一数据库事务内查找或创建物品记录，复用命名空间、拥有者和物品类型的唯一约束。
  *
  * @author zExNocs
- * @date 2026/02/16
+ * @date 2026/12/20
  * @since 4.0.0
- * @version 4.1.3
+ * @version MC-1.0.0
  */
 @Service
 public class ItemDataCreateService implements IItemDataCreateService {
@@ -28,29 +28,24 @@ public class ItemDataCreateService implements IItemDataCreateService {
     }
 
     /**
-     * 在数据库事务中创建一个新的物品数据记录。
-     * <br>默认数量为 0，metadata 为 null。
+     * 按拥有者、命名空间和物品类型查找记录。只有缺失时才在当前事务中创建。
      *
-     * @param dto 物品数据传输对象，包含了物品的 uuid、数量和元数据等信息。
-     * @return 新创建的物品数据传输对象
-     * @throws InvalidMetadataTypeException 无效的物品元数据类型异常
+     * @param dto 提供物品标识、初始数量和元数据类型的视图
+     * @return 已有或刚创建的持久化记录
      */
     @Override
     @Transactional
-    public ItemDataObject createIfAbsent(ItemDataDTO<?> dto) throws InvalidMetadataTypeException {
-        // 判断数据库里是否已经存在该物品数据
+    public ItemDataObject createIfAbsent(IItemDataDTO<?> dto) throws InvalidMetadataTypeException {
         var ownerId = dto.getOwnerId();
         var namespace = dto.getNamespace();
         var type = dto.getType();
         var clazz = dto.getMetadataClass();
 
-        // 优先从数据库中查找，如果已经存在则直接返回，不存在才创建新的记录。
         var existing = itemDataRepository.findByOwnerIdAndNamespaceAndType(ownerId, namespace, type);
-        if(existing != null) {
+        if (existing != null) {
             return existing;
         }
         var metadataType = itemMetadataScanner.getTypeFromClass(clazz);
-        // 构造并保存物品数据对象
         var itemDataObject =
                 ItemDataObject.builder()
                         .ownerId(ownerId)

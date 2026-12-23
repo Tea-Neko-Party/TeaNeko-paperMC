@@ -1,6 +1,6 @@
 # TeaNeko MC
 
-TeaNeko MC 面向普通生存养老服，运行于 Folia 26.2。TeaNeko Core 提供异步任务、持久化与指令能力，MC 层负责按 Folia 的区域线程模型访问游戏状态。
+TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提供异步任务、持久化与指令能力，MC 层负责按 Folia 的区域线程模型访问游戏状态。
 
 开发农业、机器和自动化扩展时，可用一个内容模块批量声明物品、单格方块及多原料加工规则，使用菜单和按实例唤醒组合交互。状态可按坐标或放置实例持久化，工作量可按经过时间和剩余库存空间结算。当前交付这些底层入口，不内置具体机器、种子或玩法配方；职责划分见 [项目结构](docs/architecture.md)，接入方式与限制见 [扩展基础 API](docs/extension-foundations.md)。
 
@@ -18,7 +18,7 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.2。TeaNeko Core 提
 | 插件入口 | `org.zexnocs.teaneko.mc.TeaNekoMCPlugin` |
 | 数据目录 | `plugins/TeaNekoMC` |
 | 构建产物 | `TeaNeko-MC-1.0.0.jar` |
-| 支持服务端 | Folia 26.2 |
+| 支持服务端 | Folia 26.3 稳定版 #31，Java 25 |
 
 本项目不提供 Paper 兼容层。代码中出现的 PaperMC Maven 仓库和 `xyz.jpenilla.run-paper` 是第三方官方名称，不属于插件平台兼容承诺。
 
@@ -28,12 +28,12 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.2。TeaNeko Core 提
 
 | 模块 | 职责 | 阅读入口 |
 |---|---|---|
-| `core` | 异步任务、持久化、配置与通用指令能力。 | [Core 模块总览](src/main/java/org/zexnocs/teaneko/core/README.md) |
+| `core` | 任务、持久化、配置、扫描、事件与通用指令。 | [Core 模块总览](src/main/java/org/zexnocs/teaneko/core/README.md) |
 | `app` | Spring 应用装配与已有应用服务。 | [App 模块总览](src/main/java/org/zexnocs/teaneko/app/README.md) |
 | `mc.core` | Folia 执行域、玩家引用、内容声明与平台运行服务。 | [MC 平台核心模块](src/main/java/org/zexnocs/teaneko/mc/core/README.md) |
-| `mc.feature` | 按业务组织服务、指令、补全与扩展定义。 | [MC 业务扩展模块](src/main/java/org/zexnocs/teaneko/mc/feature/README.md) |
+| `mc.feature` | Home、状态指令和菜单模板编辑器。 | [MC 业务扩展模块](src/main/java/org/zexnocs/teaneko/mc/feature/README.md) |
 
-完整入口见 [MC 模块总览](src/main/java/org/zexnocs/teaneko/mc/README.md)。目录边界见 [项目结构](docs/architecture.md)，接口用法见 [扩展基础 API](docs/extension-foundations.md)。
+开发入口见 [MC 模块总览](src/main/java/org/zexnocs/teaneko/mc/README.md)、[项目结构](docs/architecture.md) 和 [扩展基础 API](docs/extension-foundations.md)。使用旧包名、任务或响应接口、平台指令适配器、数据库任务或原料匹配工厂的扩展请按[迁移表](docs/review/MC-1.0.0/completed.md#扩展迁移)调整调用并重新编译。部署验收见 [MC-1.0.0 模块审查](docs/review/MC-1.0.0/README.md)。
 
 ## 启动架构
 
@@ -42,11 +42,11 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.2。TeaNeko Core 提
 主要启动顺序如下：
 
 1. 在 `plugins/TeaNekoMC` 准备默认配置。
-2. 启动 Spring Boot，自动扫描 `org.zexnocs` 下的 Bean。
+2. 启动 Spring Boot，在 `org.zexnocs` 下发现 Bean 与扩展声明，建立各模块的索引。
 3. 初始化玩家快照目录与 Folia 执行域服务。
-4. 收集内容模块与独立声明（800），再初始化物品身份（700）、加工配方（650）、方块生命周期与唤醒（600）、菜单会话（500）。
-5. 初始化 Home 补全缓存。
-6. 扫描、验证并绑定所有 Minecraft 指令。
+4. 收集内容模块与独立声明（800），再初始化物品身份（700）、加工配方（650）和方块生命周期（600）。
+5. 启动模板文件服务、菜单会话、模板绑定、编辑器及 Home 补全缓存。
+6. 使用 Core 指令清单验证并绑定 Minecraft 指令和补全。
 
 插件关闭时顺序相反：先停止接收指令并解除绑定，再取消补全与 Folia 调度任务，最后关闭 Spring 上下文、数据库连接池、线程池和 Reactor Scheduler。所有 `close()` 均按可重复调用设计。
 
@@ -75,6 +75,8 @@ Core 异步链中只传递以下不可变数据：
 - `FoliaCommandContext`：权限、作用域、参数和入口快照。
 
 不要把 Bukkit 的 `Player`、`OfflinePlayer`、`CommandSender`、`World` 或 `Location` 保存到异步任务、数据库回调或业务缓存中。不要在 Folia 回调中调用阻塞式 `join()` 或 `get()`。
+
+扩展需要接入第三方回调或跨队列组合时，参见[异步调用与上下文传递](src/main/java/org/zexnocs/teaneko/core/actuator/README.md#跨线程交接)和[取消与期限](src/main/java/org/zexnocs/teaneko/core/actuator/README.md#取消与期限)。外部消息适配器请核对[发送与回执的迁移要求](docs/review/MC-1.0.0/completed.md#扩展迁移)。
 
 ## Spring 配置与数据库
 
@@ -107,7 +109,7 @@ Spring 启动参数提供 `teaneko.mc.data-directory`，同时保留 `teaneko.pa
 
 只有同时带有 Core `@Command` 和 `@TeaNekoMCCommand` 的 Spring Bean 会注册为 Minecraft 指令。构建时扫描器自动生成 `plugin.yml`，运行时 `FoliaCommandService` 使用同一份声明完成验证和绑定。
 
-所有 `@DefaultCommand` 与 `@SubCommand` 方法必须返回 `CompletionStage<?>`：
+[指令扩展](src/main/java/org/zexnocs/teaneko/mc/core/command/README.md)使用 `core.command.api.CommandData` 和 `mc.core.command.api.FoliaCommandContext`。所有 `@DefaultCommand` 与 `@SubCommand` 方法必须返回 `CompletionStage<?>`。
 
 ```java
 @Command(
@@ -230,6 +232,8 @@ build/libs/TeaNeko-MC-1.0.0.jar
 ```
 
 也可以手动将 JAR 复制到目标服务器的 `plugins/`，首次启动后在 `plugins/TeaNekoMC/application-prod.properties` 配置数据库并重启。不要使用热重载插件替代完整重启。
+
+[版本配置](version.properties)统一指定 Folia 的游戏版本和稳定构建号，供编译、测试、`plugin.yml` 生成和本地 `runFolia` 使用。Linux 服务器的启动、稳定版更新、离线启动和回退步骤见 [Folia 部署说明](deploy/folia/README.md)。需要让 26.4 客户端加入 26.3 服务器时，可配套安装 ViaVersion 和 ViaBackwards 5.13.2。世界生成与服务端玩法仍以实际运行的 Folia 版本为准。
 
 ## JavaDoc 版本规则
 

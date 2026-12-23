@@ -6,7 +6,7 @@ import org.zexnocs.teaneko.app.teauser.TeaUserService;
 import org.zexnocs.teaneko.core.cache.interfaces.ICacheService;
 import org.zexnocs.teaneko.core.database.configdata.ConfigDataRegisterService;
 import org.zexnocs.teaneko.core.database.configdata.scanner.ConfigManager;
-import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataDto;
+import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDto;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
 import org.zexnocs.teaneko.core.database.easydata.general.GeneralEasyDataObject;
 import org.zexnocs.teaneko.core.logger.ILogger;

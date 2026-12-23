@@ -5,7 +5,7 @@ import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.app.client.api.ITeaNekoClient;
 import org.zexnocs.teaneko.app.teauser.interfaces.ITeaUserCoinService;
 import org.zexnocs.teaneko.app.teauser.interfaces.ITeaUserService;
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataDTO;
 import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataService;
 

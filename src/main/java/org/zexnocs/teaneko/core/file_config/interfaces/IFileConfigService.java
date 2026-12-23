@@ -4,19 +4,19 @@ import org.jspecify.annotations.NonNull;
 import org.zexnocs.teaneko.core.file_config.api.IFileConfigData;
 import org.zexnocs.teaneko.core.file_config.exception.FileConfigDataNotFoundException;
 import org.zexnocs.teaneko.core.reload.api.IReloadable;
-import org.zexnocs.teaneko.core.reload.interfaces.IReloadService;
 
 import java.io.IOException;
 
 /**
  * 使用 {@link IFileConfigData} 的类来获取实例。
- * <br>如果要在构造器里寻找 config，需要依赖类 {@link IReloadService}
- * <br>或者使用 {@code @EventListener(ApplicationReadyEvent.class)}
+ * 容器完成单例创建后才初始化配置。需要配置的扩展应在初始化阶段或
+ * {@code ApplicationReadyEvent} 回调中读取。
  *
- * @see IFileConfigData
  * @author zExNocs
- * @date 2026/03/12
+ * @date 2026/12/20
  * @since 4.2.0
+ * @version MC-1.0.0
+ * @see IFileConfigData
  */
 public interface IFileConfigService extends IReloadable {
     /**

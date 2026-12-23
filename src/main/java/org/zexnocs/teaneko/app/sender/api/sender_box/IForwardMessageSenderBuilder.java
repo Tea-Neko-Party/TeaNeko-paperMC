@@ -2,78 +2,31 @@ package org.zexnocs.teaneko.app.sender.api.sender_box;
 
 import org.zexnocs.teaneko.app.message.api.ITeaNekoContent;
 import org.zexnocs.teaneko.app.response.api.IMessageSendResponseData;
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 
-import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletionStage;
 
 /**
- * 用于构建 node 信息的接口。
+ * 组织转发节点、显示信息和分段发送。
  *
  * @author zExNocs
- * @date 2026/02/24
+ * @date 2026/12/20
  * @since 4.0.9
+ * @version MC-1.0.0
  */
-public interface IForwardMessageSenderBuilder {
-    /**
-     * 发送转发消息。
-     *
-     */
-    default void send() {
-        sendWithFuture().finish();
-    }
-
-    /**
-     * 发送转发信息 with future
-     *
-     * @return 发送结果的 future
-     */
+public interface IForwardMessageSenderBuilder extends IMessageSenderBuilder<IForwardMessageSenderBuilder> {
+    @Override
     TaskFuture<IMessageSendResponseData> sendWithFuture();
 
     /**
-     * 以分段的方式发送消息。
-     *
-     * @param partSize 每段的大小
+     * @param partSize 每段包含的最大节点数
+     * @return 所有分段的发送完成阶段，任一分段失败时传播异常
      */
-    void sendByPart(int partSize);
-
+    CompletionStage<Void> sendByPart(int partSize);
 
     /**
-     * 配置发送延迟。
-     * 默认没有延迟，即立即发送。
-     *
-     * @param delay 发送延迟
-     */
-    IForwardMessageSenderBuilder setDelay(Duration delay);
-
-    /**
-     * 设置 retry 次数。
-     * 默认 8 次。
-     *
-     * @param count retry 次数
-     */
-    IForwardMessageSenderBuilder setRetryCount(int count);
-
-    /**
-     * 设置 retry 间隔。
-     * 默认 200ms
-     *
-     * @param interval retry 间隔
-     */
-    IForwardMessageSenderBuilder setRetryInterval(Duration interval);
-
-    /**
-     * 是否启用发送失败后记录到数据库中。
-     * 默认开启
-     *
-     * @param recordFailed 是否记录发送失败的消息到数据库中，默认为 true
-     */
-    IForwardMessageSenderBuilder setRecordFailed(boolean recordFailed);
-
-    /**
-     * 获取 bot name
-     *
-     * @return bot name
+     * @return 机器人名称
      */
     String getBotName();
 
@@ -191,7 +144,8 @@ public interface IForwardMessageSenderBuilder {
      * @param messageListList 消息内容列表
      * @return {@link IForwardMessageSenderBuilder }
      */
-    default IForwardMessageSenderBuilder addAllList(String userId, String nickname, List<List<ITeaNekoContent>> messageListList) {
+    default IForwardMessageSenderBuilder addAllList(
+            String userId, String nickname, List<List<ITeaNekoContent>> messageListList) {
         for (var item : messageListList) {
             addList(userId, nickname, item);
         }

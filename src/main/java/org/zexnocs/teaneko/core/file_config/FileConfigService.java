@@ -10,7 +10,7 @@ import org.zexnocs.teaneko.core.file_config.exception.FileConfigDataNotFoundExce
 import org.zexnocs.teaneko.core.file_config.interfaces.IFileConfigService;
 import org.zexnocs.teaneko.core.file_config.interfaces.IFileTypeParser;
 import org.zexnocs.teaneko.core.logger.ILogger;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IClassScanner;
+import org.zexnocs.teaneko.core.scanner.interfaces.IClassScanner;
 
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;

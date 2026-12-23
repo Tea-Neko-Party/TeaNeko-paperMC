@@ -7,15 +7,16 @@ import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.event.ClickEvent;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
-import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerQuitEvent;
-import org.bukkit.plugin.java.JavaPlugin;
+import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
+import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
-import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuListener;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Objects;
 import java.util.UUID;
@@ -27,44 +28,27 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 服务仅保存身份与结果；原生点击回调也只捕获身份，不持有玩家或书本会话。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/21
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
 @TeaNekoInitializer(priority = 500, dependsOn = FoliaExecutionService.class)
-public final class FoliaBookMenuService implements ITeaNekoInitializer, Listener {
+public final class FoliaBookMenuService extends FoliaMenuListener {
     private final FoliaExecutionService execution;
     private final ConcurrentMap<UUID, Session> sessions = new ConcurrentHashMap<>();
-    private volatile boolean accepting;
-    private ScheduledThreadPoolExecutor expiry;
+    private @Nullable ScheduledThreadPoolExecutor expiry;
 
     /** @param execution 玩家实体域服务 */
     public FoliaBookMenuService(FoliaExecutionService execution) {
         this.execution = Objects.requireNonNull(execution, "书本菜单执行域服务不能为空。");
     }
 
-    /**
-     * 注册退出监听器并创建只处理期限的受管理虚拟线程。
-     *
-     * @param plugin 当前插件
-     */
+    /** 创建只处理确认期限的受管理虚拟线程。 */
     @Override
-    public synchronized void initialize(JavaPlugin plugin) {
-        if (expiry != null) {
-            throw new IllegalStateException("书本菜单服务已经初始化。");
-        }
-        var created = new ScheduledThreadPoolExecutor(
+    protected void prepareSessions() {
+        expiry = new ScheduledThreadPoolExecutor(
                 1, Thread.ofVirtual().name("teaneko-book-expiry-", 0).factory());
-        created.setRemoveOnCancelPolicy(true);
-        try {
-            plugin.getServer().getPluginManager().registerEvents(this, plugin);
-            expiry = created;
-            accepting = true;
-        } catch (RuntimeException exception) {
-            created.shutdownNow();
-            HandlerList.unregisterAll(this);
-            throw exception;
-        }
+        expiry.setRemoveOnCancelPolicy(true);
     }
 
     /**
@@ -81,15 +65,17 @@ public final class FoliaBookMenuService implements ITeaNekoInitializer, Listener
         var session = new Session(player, menu.lifetime().toNanos());
         Session previous;
         synchronized (this) {
-            if (!accepting) {
+            var timer = expiry;
+            if (!accepting() || timer == null) {
                 return CompletableFuture.failedStage(new IllegalStateException("书本菜单服务尚未启动或正在关闭。"));
             }
             previous = sessions.put(player.uuid(), session);
-            var timeout = expiry.schedule(
+            var timeout = timer.schedule(
                     () -> finish(session, new TimeoutException("书本确认已经过期。")),
                     menu.lifetime().toNanos(), TimeUnit.NANOSECONDS);
             session.result.whenComplete((ignored, failure) -> {
                 timeout.cancel(false);
+                session.work.close();
                 sessions.remove(player.uuid(), session);
             });
         }
@@ -97,15 +83,16 @@ public final class FoliaBookMenuService implements ITeaNekoInitializer, Listener
             previous.result.completeExceptionally(new CancellationException("书本确认已被新请求替换。"));
         }
         try {
-            execution.runForPlayer(player, borrowed -> {
-                if (!accepting || sessions.get(player.uuid()) != session || session.result.isDone()) {
+            var scheduled = execution.runForPlayer(player, borrowed -> {
+                if (!accepting() || sessions.get(player.uuid()) != session || session.result.isDone()) {
                     throw new CancellationException("书本打开请求已经失效。");
                 }
                 var pages = new ArrayList<>(menu.pages());
                 Component confirmation = menu.confirmLabel().clickEvent(confirmation(player.uuid(), session.id, menu));
                 pages.add(confirmation);
                 borrowed.openBook(Book.book(menu.title(), menu.author(), pages));
-            }).whenComplete((ignored, failure) -> {
+            });
+            session.work.track(scheduled).whenComplete((ignored, failure) -> {
                 if (failure != null) {
                     finish(session, failure);
                 }
@@ -113,7 +100,7 @@ public final class FoliaBookMenuService implements ITeaNekoInitializer, Listener
         } catch (RuntimeException exception) {
             finish(session, exception);
         }
-        return session.result.minimalCompletionStage();
+        return ScopedStage.readOnly(session.result);
     }
 
     /**
@@ -137,10 +124,9 @@ public final class FoliaBookMenuService implements ITeaNekoInitializer, Listener
         }
     }
 
-    /** 结束所有确认阶段、注销监听器并取消期限任务；重复调用没有副作用。 */
+    /** 结束所有确认阶段并取消期限任务。 */
     @Override
-    public synchronized void close() {
-        accepting = false;
+    protected void closeSessions() {
         for (Session session : sessions.values()) {
             session.result.completeExceptionally(new CancellationException("书本菜单服务已经关闭。"));
         }
@@ -149,35 +135,38 @@ public final class FoliaBookMenuService implements ITeaNekoInitializer, Listener
             expiry.shutdownNow();
             expiry = null;
         }
-        HandlerList.unregisterAll(this);
     }
 
-    /** 原生回调只保存会话身份，有限寿命之外仍由服务结果阶段保证单次消费。 */
+    /** 平台保留原生回调直到期限结束，旧回调不能强引用已卸载的菜单服务。 */
     private ClickEvent<?> confirmation(UUID owner, UUID sessionId, FoliaBookMenu menu) {
-        return ClickEvent.callback(audience -> confirm(owner, sessionId, audience),
-                ClickCallback.Options.builder().lifetime(menu.lifetime()).uses(ClickCallback.UNLIMITED_USES).build());
+        var target = new WeakReference<>(this);
+        return ClickEvent.callback(audience -> {
+            var service = target.get();
+            if (service != null) {
+                service.confirm(owner, sessionId, audience);
+            }
+        }, ClickCallback.Options.builder().lifetime(menu.lifetime()).uses(ClickCallback.UNLIMITED_USES).build());
     }
 
     /** 在回调入口只捕获玩家身份，再进入 Entity 校验会话并发布结果。 */
     private void confirm(UUID owner, UUID sessionId, Audience audience) {
-        if (!(audience instanceof Player player) || !owner.equals(player.getUniqueId())) {
-            return;
-        }
         Session session = sessions.get(owner);
-        if (!accepting || session == null || !session.id.equals(sessionId) || session.result.isDone()
+        if (!accepting() || session == null || !session.id.equals(sessionId) || session.result.isDone()
+                || !(audience instanceof Player player) || !owner.equals(player.getUniqueId())
                 || !session.submitted.compareAndSet(false, true)) {
             return;
         }
         try {
-            execution.runForPlayer(session.player, borrowed -> {
-                if (accepting && sessions.get(owner) == session && !session.result.isDone()) {
+            var scheduled = execution.runForPlayer(session.player, borrowed -> {
+                if (accepting() && sessions.get(owner) == session && !session.result.isDone()) {
                     if (System.nanoTime() - session.started >= session.lifetimeNanos) {
                         finish(session, new TimeoutException("书本确认已经过期。"));
                     } else {
                         session.result.complete(new FoliaBookSubmit(session.player, session.id));
                     }
                 }
-            }).whenComplete((ignored, failure) -> {
+            });
+            session.work.track(scheduled).whenComplete((ignored, failure) -> {
                 if (failure != null) {
                     finish(session, failure);
                 }
@@ -197,7 +186,7 @@ public final class FoliaBookMenuService implements ITeaNekoInitializer, Listener
      * 不包含 Bukkit 活对象的确认状态。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/21
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
@@ -205,6 +194,7 @@ public final class FoliaBookMenuService implements ITeaNekoInitializer, Listener
         private final UUID id = UUID.randomUUID();
         private final FoliaOnlinePlayerRef player;
         private final CompletableFuture<FoliaBookSubmit> result = new CompletableFuture<>();
+        private final StageScope work = new StageScope();
         private final AtomicBoolean submitted = new AtomicBoolean();
         private final long started = System.nanoTime();
         private final long lifetimeNanos;

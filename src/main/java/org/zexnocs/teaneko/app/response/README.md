@@ -1,66 +1,39 @@
-# 一. Response 模块结构介绍
+# 响应登记与解码
 
-`response` 模块处理外部平台对发送请求的响应。它通过 `echo` 找到发送时注册的 `TaskFuture`，把平台原始响应解析为调用方声明的响应类型，并完成对应任务。
+平台将响应解析为 [ResponseData](ResponseData.java)，通过 [ResponseEvent](ResponseEvent.java) 投递。`success` 表示平台处理结果，`echo` 为收到的本轮协议标识，`rawData` 是原始数据行列表。单条记录也使用列表承载。
 
-| 类或接口 | 作用 |
-|:---:|---|
-| `ResponseData` | 客户端响应 DTO，包含 `success`、`echo` 和 `rawData`。 |
-| `ResponseEvent` | 客户端收到响应后推入事件系统的事件。 |
-| `IResponseService` / `ResponseService` | 管理 `echo -> (task key, sendData)` 注册表，并监听 `ResponseEvent` 完成 task。 |
-| `ResponseEchoDuplicateException` | 重复注册 echo 时抛出。 |
-| `IMessageSendResponseData` | 消息发送响应接口，至少提供 `getMessageId()`。 |
-| `IPlatformUserResponseData` | 平台用户信息响应接口。 |
-| `IGroupMemberResponseData` | 群成员信息响应接口。 |
+## 登记生命周期
 
-# 二. 响应流程
-
-```markdown
-1. SenderService 发送前调用 ResponseService.register(echo, key, sendData)。
-2. 外部平台返回响应，客户端适配器构造 ResponseData 并推送 ResponseEvent。
-3. ResponseService.onResponseEvent(...) 读取 echo、success 和 rawData。
-4. 如果 echo 未注册，记录错误日志并忽略该响应。
-5. 如果 sendData.responseType 有效且 rawData 非空，使用 object mapper 转为 List<responseType>。
-6. 调用 ITaskService.complete(key, new TaskResult<>(success, parsedData))。
-7. 如果转换失败，调用 forceCompleteExceptionally(key, exception) 并记录报告日志。
-8. SenderService 在 future 完成后 unregister echo。
-```
-
-# 三. 数据结构
-
-| 字段 | 类型 | 说明 |
+| 标识 | 作用 | 有效期 |
 |---|---|---|
-| `success` | `boolean` | 平台响应是否成功。常见平台可从 `status == "ok"` 转换而来。 |
-| `echo` | `String` | 匹配发送请求的唯一标识。 |
-| `rawData` | `List<Map<String, Object>>` | 平台响应原始数据，由 `ResponseService` 转换成调用方声明的响应类型列表。 |
+| [ResponseRegistration](api/ResponseRegistration.java) 的 `echo()` | 在本机拒绝同一标识的并发请求。冲突抛出 `ResponseEchoDuplicateException` | 一次请求，含多次重试 |
+| 订阅凭据 | 按实例撤回整次任务，避免误伤复用同一 UUID 的新订阅 | 成功订阅到结束 |
+| 单次 [TaskRegistration](../../core/actuator/task/api/TaskRegistration.java) | 把本轮回执的最终提交与超时处理关联起来，只允许一方认领 | 每轮尝试 |
+| 发给平台的 `echo` | 每次实际投递生成新的 UUID 字符串。仅接收此值，平台需要原样返回 | 本轮首份回执、重发或撤回之前 |
 
-# 四. 核心 API
+- 标准发送使用 [IResponseService.dispatch](interfaces/IResponseService.java)。投递函数的参数是协议 `echo`，返回值是实际投递任务。见[发送适配器](../sender/README.md#平台适配器)。请求接管本次投递的取消权，并在收到投递句柄时检查是否反过来等待响应所在的队列。事件、实际写入和回执属于同一尝试。标准写入沿用五分钟等待上限，适配器可声明更短的协议期限。共享传输仅交付独立观察阶段，见[取消与期限](../../core/actuator/README.md#取消与期限)。
+- 自管投递使用 `register(registration, task)`。在任务体每轮实际发送前用同一个登记实例调用一次 `beginAttempt(registration)`，将返回值传给协议编码器。不要在登记前或重试计时期间复用旧值。任务体返回 `null` 等待回执。
+- 收到首帧后立即移除本轮外部索引，按请求的原上下文解码。提交前复核登记、尝试和凭据。即使旧帧在超时前已开始解码，迟到结果和异常也不能结束新尝试。
+- 用本次原登记实例调用 `abort`。调用方取消、设置的超时到达或服务关闭时，释放本地标识和本轮协议标识，并撤回未完成或迟到的投递句柄。关闭后拒绝新登记。独立请求创建新登记，即使字段相同。
+- 未投递、未知、重复、缺失和过期标识均不解码。无需永久保留已结束请求的历史标识。
+
+## 解码与重试
+
+| 情形 | 结果 |
+|---|---|
+| 未指定类型、类型为 `Void` 或没有数据行 | 保留成功状态，返回空列表 |
+| 正常数据行 | 使用登记的映射器转换为 `List<R>`，缺省使用启用 `ACCEPT_SINGLE_VALUE_AS_ARRAY` 的 `JsonMapper` |
+| 标准投递期间收到回执 | 每轮仅采纳第一份，事件通知与实际写入都成功后才提交。写入失败、写入超时或事件取消直接结束等待 |
+| 平台返回失败状态 | 任务服务按重试预算执行，上一轮投递退出前不开始下一轮 |
+| 过期后投递仍未结束 | 后续尝试发现旧投递未退出时停止重试，撤回原句柄，避免并行重发 |
+| 读取或类型转换异常 | 终止所属尝试并传播异常，旧尝试的迟到解码不影响新的投递 |
+
+## 平台响应接口
 
 | API | 说明 |
 |---|---|
-| `IResponseService.register(String, UUID, ISendData<?>)` | 注册一个待响应的发送请求。 |
-| `IResponseService.unregister(String)` | 删除一个 echo 的注册信息，通常由发送 future 完成回调执行。 |
-| `ResponseService.onResponseEvent(ResponseEvent)` | 事件监听入口，优先级为 `Integer.MIN_VALUE`。 |
 | `IMessageSendResponseData.getMessageId()` | 获取发送成功后的平台消息 ID。 |
 | `IPlatformUserResponseData.getPlatformUserId()` | 获取平台用户唯一 ID。 |
 | `IPlatformUserResponseData.getLevel()` | 获取平台用户等级。 |
 | `IPlatformUserResponseData.getNickname()` | 获取平台用户昵称。 |
 | `IGroupMemberResponseData` getter | 获取群成员昵称、用户 ID、群名片、入群时间、最后发言时间、等级、头衔和角色。 |
-
-# 五. 解析规则
-
-| 条件 | 行为 |
-|---|---|
-| `responseType == null` | 完成空列表结果。 |
-| `responseType == Void.class` | 完成空列表结果。 |
-| `rawData == null` 或为空 | 完成空列表结果。 |
-| `sendData.getObjectMapper() != null` | 优先使用发送数据自带 mapper。 |
-| 未提供 mapper | 使用默认 `JsonMapper`，并启用 `ACCEPT_SINGLE_VALUE_AS_ARRAY`。 |
-| 解析异常 | 强制异常完成 task，并写入 `ILogger#errorWithReport`。 |
-
-# 六. 注意事项
-
-| 项 | 说明 |
-|---|---|
-| 不建议外部直接调用 | 业务代码通常通过 `sender` 发送并等待 future，不直接操作 `ResponseService`。 |
-| echo 必须可匹配 | 平台响应必须原样带回发送时的 echo，否则响应会被记录为未注册并忽略。 |
-| rawData 形态 | 当前实现把 rawData 转为 `List<responseType>`，即使单对象响应也会按列表处理。 |

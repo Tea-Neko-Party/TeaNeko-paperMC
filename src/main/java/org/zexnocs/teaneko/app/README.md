@@ -5,8 +5,9 @@
 | 模块 | 作用 |
 |:---:|---|
 | `client` | 客户端适配器抽象、客户端扫描注册、平台工具箱接口。 |
-| `message` | 统一消息模型、消息内容片段、消息接收事件和内容片段扫描。 |
-| `sender` | 统一发送模型，负责发送事件、异步响应 future 和发送器构建器接口。 |
+| `message` | 统一消息数据、内容片段、列表构建器和内容片段扫描。 |
+| [inbound](inbound/README.md) | 将消息与来源客户端组合为收件上下文，提供收件事件、普通回复和转发。 |
+| `sender` | 请求、投递通道、发送事件和发送器构建器接口。 |
 | `response` | 客户端响应数据模型，通过 `echo` 关联发送请求与异步任务结果。 |
 | `command` | 将消息转换为 core 命令数据，并提供帮助、权限、作用域相关内置命令。 |
 | `config` | 面向聊天作用域的配置命令、配置命名空间和配置 key。 |
@@ -16,20 +17,18 @@
 
 # 二. 运行入口
 
-`TeaNekoAppApplication` 是 Spring Boot 入口：
-
-| 类 | 作用 |
-|:---:|---|
-| `TeaNekoAppApplication` | 使用 `@SpringBootApplication(scanBasePackages = {"org.zexnocs"})` 扫描整个 `org.zexnocs` 包，并在 JVM 关闭时关闭 Spring context。 |
+[TeaNekoAppApplication](TeaNekoAppApplication.java) 是 Spring Boot 配置入口。`ROOT_SCAN_PACKAGE` 统一组件、普通类型、JPA 与构建期指令扫描范围。插件启动时创建上下文并禁用 JVM 自动关闭钩子，停服时由插件负责关闭。详见 [项目结构](../../../../../../../docs/architecture.md)。
 
 # 三. 主流程
+
+下图展示运行时的数据流。代码依赖沿 `inbound → client → sender` 传递，发送器读取 `message` 的数据并通过 `response` 登记结果。消息数据与响应登记各自独立，均可在没有客户端实现的环境使用。
 
 ```mermaid
 flowchart TB
     subgraph RECEIVE["接收与分发"]
         direction LR
         A["外部平台消息"] --> B["client: IClient.handle"]
-        B --> C["message: TeaNekoMessageReceiveEvent"]
+        B --> C["inbound · TeaNekoMessageReceiveEvent"]
         C --> D["command: TeaNekoCommandReceiver"]
         D --> E["TeaNeko Core 指令调度器"]
     end
@@ -37,7 +36,7 @@ flowchart TB
     subgraph SEND["发送链路"]
         direction LR
         F["sender: IEasyMessageSenderBuilder"] --> G["sender: SenderService"]
-        G --> H["event: SentEvent"]
+        G --> R["登记 ResponseRegistration"] --> H["sender.api · SentEvent"]
         H --> I["client: IClient.send"]
     end
 
@@ -57,8 +56,8 @@ flowchart TB
 | 顺序 | 导航 | 说明 |
 |---|---|---|
 | $1$ | [client/README.md](client/README.md) | 平台适配器如何接入、客户端如何注册和暴露工具箱能力。 |
-| $2$ | [message/README.md](message/README.md) | 消息数据、内容片段、接收事件和消息扫描机制。 |
-| $3$ | [sender/README.md](sender/README.md) | 发送数据模型、发送器注册、发送事件和 easy sender builder。 |
+| $2$ | [message/README.md](message/README.md) | 消息数据、内容片段和消息扫描机制。收件事件见 [inbound](inbound/README.md)。 |
+| $3$ | [sender/README.md](sender/README.md) | 发送请求、单向投递通道、事件和消息构建器。 |
 | $4$ | [response/README.md](response/README.md) | 发送请求与异步响应如何通过 `echo` 和 `TaskFuture` 对接。 |
 | $5$ | [command/README.md](command/README.md) | 应用层如何把消息转换为 core 命令并提供内置命令。 |
 | $6$ | [config/README.md](config/README.md) | 聊天作用域配置命令、配置 namespace 和配置 key 约定。 |
@@ -71,6 +70,6 @@ flowchart TB
 |---|---|
 | Client ID | `ITeaNekoClient.getClientId()` 是平台适配器的稳定标识，会参与 group scope 和配置 key 生成。修改后旧作用域数据可能失效。 |
 | scope ID | 私聊使用 `private@<uuid>`，群聊使用 `<clientId>-group@<groupId>`。 |
-| echo | 发送数据的响应匹配键。建议使用 UUID 字符串，`SenderService` 会优先把它作为 task key。 |
+| `echo` | 本地标识用于请求去重。每次实际投递使用独立的协议 `echo`，平台需原样返回。重试保留本次订阅并更换协议标识。 |
 | 消息内容片段 | 默认内容片段使用 `TeaNeko-` 前缀注册，例如 `TeaNeko-text`、`TeaNeko-image`。平台可自定义实现并使用自己的前缀。 |
 | API 分层 | `org.zexnocs.teaneko.app` 定义平台无关协议；具体 OneBot、Telegram 等平台应在适配器包中实现这些接口。 |

@@ -3,7 +3,7 @@ package org.zexnocs.teaneko.app.teauser.interfaces;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.app.client.api.ITeaNekoClient;
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 
 import java.util.List;
 import java.util.UUID;

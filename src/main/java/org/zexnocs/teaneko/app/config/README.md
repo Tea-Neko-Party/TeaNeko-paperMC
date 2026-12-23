@@ -5,13 +5,14 @@
 | 类或注解 | 作用 |
 |:---:|---|
 | `@ConfigNamespace` | 标注在 `ITeaNekoClient` 实现类上，为该客户端声明 general/private/group 可用配置命名空间。 |
+| [TeaNekoConfigNamespaceScanner](TeaNekoConfigNamespaceScanner.java) | 按客户端 Bean 和作用域发布命名空间快照。 |
 | `TeaNekoConfigNamespaces` | 提供内置命名空间常量：`teaneko-general`、`teaneko-private`、`teaneko-group`。 |
 | `TeaNekoConfigKey` | `IConfigKey` 实现，根据 scope ID、用户 UUID 或客户端 + 群 ID 生成配置 key。 |
 | `TeaNekoConfigCommand` | `/config`、`/cfg`、`/配置` 命令，提供配置查询、注册、注销和字段修改。 |
 
 # 二. 命名空间规则
 
-`TeaNekoConfigCommand` 会根据当前命令上下文构造可访问命名空间：
+`TeaNekoConfigNamespaceScanner` 在初始化和显式重扫时读取客户端注解。私聊和群聊分别继承通用范围，重复声明按首次出现的顺序保留。没有额外声明的客户端使用内置范围。指令执行时按收件客户端实例和当前作用域读取已发布的不可变列表。
 
 | 场景 | 加入的命名空间 |
 |---|---|
@@ -19,7 +20,7 @@
 | 私聊 | `TeaNekoConfigNamespaces.PRIVATE` 和客户端注解中的 `privateNamespace()`。 |
 | 群聊 | `TeaNekoConfigNamespaces.GROUP` 和客户端注解中的 `groupNamespace()`。 |
 
-注册配置时，命令会检查目标配置的 namespaces 是否与当前可访问 namespaces 有交集。没有交集时会拒绝注册。
+注册时检查配置与当前作用域是否至少共享一个命名空间。字段变更统一映射配置错误，在操作结束后发送反馈。查询列表选择转发构建器，已注册配置每段最多 10 条。指令的完成阶段跟随回复或全部分段的发送结果。
 
 # 三. 配置命令
 

@@ -3,21 +3,19 @@ package org.zexnocs.teaneko.mc.core.command.completion;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.command.CommandArgumentTypeHandlerRegistry;
-import org.zexnocs.teaneko.core.command.CommandMapData;
+import org.zexnocs.teaneko.core.command.metadata.CommandArgumentPlan.Argument;
+import org.zexnocs.teaneko.core.command.metadata.CommandMapData;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.api.CommandComplete;
-import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandArgumentTypeHandler;
+import org.zexnocs.teaneko.mc.core.command.completion.api.IFoliaCommandArgumentTypeHandler;
+import org.zexnocs.teaneko.mc.core.command.completion.api.IFoliaCommandCompletionProvider;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionDefinitionCompiler;
-import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionProvider;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionProviderRegistry;
 import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionDefinition;
 import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionDefinition.ParameterDefinition;
 import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionDefinition.SubCommandDefinition;
 
-import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
-import java.lang.reflect.ParameterizedType;
-import java.lang.reflect.Type;
 import java.util.*;
 
 /**
@@ -27,7 +25,7 @@ import java.util.*;
  * 提供器注册校验。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -49,15 +47,11 @@ public final class FoliaCommandCompletionDefinitionCompiler
      * @return 已完成校验的补全定义
      */
     @Override
-    public synchronized FoliaCommandCompletionDefinition compile(
+    public FoliaCommandCompletionDefinition compile(
             CommandMapData commandMapData,
             Map<String, TeaNekoMCSubCommand> minecraftSubCommands) {
         providerRegistry.initialize();
         Map<String, SubCommandDefinition> subCommands = new LinkedHashMap<>();
-        Set<Method> methods = new LinkedHashSet<>();
-        if (commandMapData.getDefaultCommandMethod() != null) {
-            methods.add(commandMapData.getDefaultCommandMethod());
-        }
         commandMapData.getSubCommands().forEach((name, pair) -> {
             String normalizedName = name.toLowerCase(Locale.ROOT);
             SubCommandDefinition definition = new SubCommandDefinition(
@@ -72,43 +66,37 @@ public final class FoliaCommandCompletionDefinitionCompiler
             if (previous != null && !previous.method().equals(definition.method())) {
                 throw new IllegalStateException("补全系统发现重复的子指令名称：" + name);
             }
-            methods.add(pair.getSecond());
         });
 
         Map<Parameter, ParameterDefinition> parameters = new LinkedHashMap<>();
-        for (Method method : methods) {
-            for (Parameter parameter : method.getParameters()) {
-                parameters.put(parameter, compileParameter(parameter));
+        for (var plan : commandMapData.getArgumentPlans().values()) {
+            for (var argument : plan.arguments()) {
+                parameters.put(argument.parameter(), compileParameter(argument));
             }
         }
-        return new FoliaCommandCompletionDefinition(
-                commandMapData.getCommand(),
-                commandMapData.getDefaultCommandMethod(),
-                subCommands,
-                parameters
-        );
+        return new FoliaCommandCompletionDefinition(commandMapData, subCommands, parameters);
     }
 
     /**
      * 释放提供器注册表持有的 Spring Bean 快照。
      */
     @Override
-    public synchronized void clear() {
+    public void clear() {
         providerRegistry.clear();
     }
 
     /**
      * 合并一个参数声明的固定、显式和类型补全来源。
      *
-     * @param parameter 待编译的反射参数
+     * @param argument Core 在注册时解析的参数声明
      * @return 参数补全定义
      */
-    private ParameterDefinition compileParameter(Parameter parameter) {
-        CommandComplete metadata = parameter.getAnnotation(CommandComplete.class);
+    private ParameterDefinition compileParameter(Argument argument) {
+        CommandComplete metadata = argument.parameter().getAnnotation(CommandComplete.class);
         List<String> staticValues = metadata == null
                 ? List.of()
                 : List.of(metadata.value());
-        List<IFoliaCommandCompletionProvider> providers = new ArrayList<>();
+        var providers = new LinkedHashSet<IFoliaCommandCompletionProvider>();
         if (metadata != null) {
             for (Class<? extends IFoliaCommandCompletionProvider> providerType
                     : metadata.providers()) {
@@ -116,37 +104,19 @@ public final class FoliaCommandCompletionDefinitionCompiler
             }
         }
 
-        Class<?> targetType = getParameterValueType(parameter);
-        boolean useTypeProvider = metadata == null || metadata.useTypeProvider();
-        if (useTypeProvider) {
+        List<String> typeValues = List.of();
+        if (metadata == null || metadata.useTypeProvider()) {
+            Class<?> targetType = argument.valueType();
             typeHandlerRegistry.findHandler(targetType)
                     .filter(IFoliaCommandArgumentTypeHandler.class::isInstance)
                     .map(IFoliaCommandArgumentTypeHandler.class::cast)
                     .ifPresent(providers::add);
+            if (targetType == boolean.class || targetType == Boolean.class) {
+                typeValues = List.of("true", "false");
+            } else if (targetType.isEnum()) {
+                typeValues = List.copyOf(argument.enumValues().keySet());
+            }
         }
-        return new ParameterDefinition(
-                staticValues,
-                List.copyOf(new LinkedHashSet<>(providers)),
-                targetType,
-                useTypeProvider
-        );
-    }
-
-    /**
-     * 获取 List 元素类型或普通参数类型。
-     *
-     * @param parameter 指令方法参数
-     * @return 用于匹配类型处理器和内置候选的值类型
-     */
-    private Class<?> getParameterValueType(Parameter parameter) {
-        if (!List.class.isAssignableFrom(parameter.getType())) {
-            return parameter.getType();
-        }
-        Type genericType = parameter.getParameterizedType();
-        if (genericType instanceof ParameterizedType parameterizedType
-                && parameterizedType.getActualTypeArguments()[0] instanceof Class<?> elementType) {
-            return elementType;
-        }
-        return String.class;
+        return new ParameterDefinition(argument.index(), staticValues, List.copyOf(providers), typeValues);
     }
 }

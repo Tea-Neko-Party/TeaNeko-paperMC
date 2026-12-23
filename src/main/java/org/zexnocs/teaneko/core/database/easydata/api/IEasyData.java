@@ -1,8 +1,5 @@
 package org.zexnocs.teaneko.core.database.easydata.api;
 
-import org.zexnocs.teaneko.core.database.easydata.BaseEasyDataObject;
-import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataDto;
-
 /**
  * 是获取某一个 EasyData 数据库和命名空间下数据对象的接口。
  *

@@ -5,7 +5,6 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import lombok.experimental.SuperBuilder;
-import org.zexnocs.teaneko.app.client.api.ITeaNekoClient;
 import org.zexnocs.teaneko.app.message.api.ITeaNekoContent;
 import org.zexnocs.teaneko.app.message.api.ITeaNekoMessageData;
 import org.zexnocs.teaneko.app.message.api.ITeaNekoUserData;
@@ -15,11 +14,12 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * TeaNekoMessageData 的一个实现类。
+ * 通用消息数据，保存消息内容、作用域和发送者信息。
  *
  * @author zExNocs
- * @date 2026/02/26
+ * @date 2026/12/20
  * @since 4.0.9
+ * @version MC-1.0.0
  */
 @Getter
 @Setter
@@ -45,8 +45,4 @@ public class TeaNekoMessageData implements ITeaNekoMessageData {
 
     /// 消息发送者的元信息
     protected ITeaNekoUserData userData;
-
-    /// 获取消息来源客户端信息。
-    /// 包括客户端支持的信息发送器。
-    protected ITeaNekoClient client;
 }

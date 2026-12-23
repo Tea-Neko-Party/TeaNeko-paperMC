@@ -1,9 +1,6 @@
 package org.zexnocs.teaneko.core.command.api;
 
 import org.springframework.stereotype.Component;
-import org.zexnocs.teaneko.core.command.interfaces.ICommandClient;
-import org.zexnocs.teaneko.core.command.interfaces.ICommandPermissionManager;
-import org.zexnocs.teaneko.core.command.interfaces.ICommandScopeManager;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
@@ -11,32 +8,26 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * 指令注解，用于标记一个类为指令解释器。
+ * 声明指令名称、客户端范围、访问条件与匹配模式。
  *
  * @author zExNocs
- * @date 2026/02/18
+ * @date 2026/12/20
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 @Component
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.TYPE)
 public @interface Command {
     /**
-     * 指令名称，例如 "{/help, /帮助}"
-     * <p>取第一个元素作为主要指令名称。
+     * 首个名称用于匹配和保存权限与作用域配置，改名时需核对已有配置。
      *
-     * <p>如果指令名称第一个元素改变，则
-     * {@link ICommandPermissionManager}
-     * 与
-     * {@link ICommandScopeManager}
-     * 中与该指令相关的权限需要重新设置
-     *
-     * @return 指令名称
+     * @return 主名称和别名
      */
     String[] value();
 
     /**
-     * 指令的作用范围。
+     * 指令所需的最低权限。
      * <p>默认为 DEBUG，表示只有调试权限的用户可以使用该指令。
      * <p>不要设置为 DEFAULT，否则所有用户都无法使用该指令。
      *
@@ -54,11 +45,7 @@ public @interface Command {
     CommandScope scope() default CommandScope.ALL;
 
     /**
-     * 该 command 支持的 tea neko client。
-     * <br>如果包含多个 client，则在这些 client 中都可以使用该 command。
-     * <br>如果包含 {@link ICommandClient}，则表示支持所有 client。
-     *
-     * @return {@link ICommandClient } 的 class 数组
+     * @return 支持的客户端类型，包含 {@link ICommandClient} 时对所有客户端开放
      */
     Class<? extends ICommandClient>[] supportedClients() default {ICommandClient.class};
 
@@ -82,7 +69,7 @@ public @interface Command {
      * 拥有其中任意一个指令包的用户都可以使用该指令。
      * 是指令的作用范围的一个额外补充。
      *
-     * @return {@link String[] }
+     * @return 授权包标识
      */
     String[] permissionPackage() default {};
 
@@ -94,9 +81,12 @@ public @interface Command {
     String taskNamespace() default "";
 
     /**
-     * 指令模式枚举类，定义了指令的两种模式：前缀模式和正则模式。
+     * 声明默认入口按指令前缀或正则表达式匹配。
      *
      * @author zExNocs
+     * @date 2026/12/20
+     * @since 4.0.8
+     * @version MC-1.0.0
      */
     enum CommandMode {
         /**
@@ -104,7 +94,6 @@ public @interface Command {
          * 指令以前缀开头，例如 "/help"。
          */
         PREFIX,
-
 
         /**
          * 正则模式。

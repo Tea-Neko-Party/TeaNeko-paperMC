@@ -1,8 +1,8 @@
 package org.zexnocs.teaneko.core.event.interfaces;
 
 import org.jspecify.annotations.NonNull;
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
-import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskResult;
+import org.zexnocs.teaneko.core.actuator.task.result.ITaskResult;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 
 /**
  * 事件服务接口。

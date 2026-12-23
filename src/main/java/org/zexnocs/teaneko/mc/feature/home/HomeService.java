@@ -2,7 +2,7 @@ package org.zexnocs.teaneko.mc.feature.home;
 
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.actuator.task.KeyedStageQueue;
-import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataDto;
+import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDto;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
 import org.zexnocs.teaneko.core.database.easydata.general.GeneralEasyData;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
@@ -18,7 +18,7 @@ import java.util.function.Supplier;
  * 使用 GeneralEasyData 异步管理玩家家的位置、数量上限和补全快照。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/21
  * @since paperMC-1.0.0alpha
  * @version MC-1.0.0
  */
@@ -34,6 +34,7 @@ public class HomeService implements AutoCloseable {
     private final KeyedStageQueue<UUID> playerQueues = new KeyedStageQueue<>();
     private final ConcurrentMap<UUID, List<String>> cachedHomeNames =
             new ConcurrentHashMap<>();
+    private volatile long cacheGeneration;
     private boolean closed;
 
     /**
@@ -82,9 +83,9 @@ public class HomeService implements AutoCloseable {
             return data.getTaskConfig("保存玩家家位置")
                     .set(key, snapshot)
                     .pushWithFuture()
-                    .finish()
+                    .finishStage()
                     .thenApply(ignored -> {
-                        cacheHomeNames(playerUuid, data);
+                        cacheHomeNames(playerUuid, data, cacheGeneration);
                         return new SaveResult(
                                 updating ? SaveStatus.UPDATED : SaveStatus.CREATED, limit
                         );
@@ -103,7 +104,7 @@ public class HomeService implements AutoCloseable {
         return enqueue(playerUuid, () -> {
             IEasyDataDto data = getPlayerData(playerUuid);
             HomeSnapshot snapshot = data.get(getHomeKey(homeName), HomeSnapshot.class);
-            cacheHomeNames(playerUuid, data);
+            cacheHomeNames(playerUuid, data, cacheGeneration);
             return CompletableFuture.completedFuture(Optional.ofNullable(snapshot));
         });
     }
@@ -123,7 +124,7 @@ public class HomeService implements AutoCloseable {
                     .filter(Objects::nonNull)
                     .sorted(Comparator.comparing(HomeSnapshot::homeName))
                     .toList();
-            cacheHomeNames(playerUuid, data);
+            cacheHomeNames(playerUuid, data, cacheGeneration);
             return CompletableFuture.completedFuture(homes);
         });
     }
@@ -145,9 +146,9 @@ public class HomeService implements AutoCloseable {
             return data.getTaskConfig("删除玩家家位置")
                     .remove(key)
                     .pushWithFuture()
-                    .finish()
+                    .finishStage()
                     .thenApply(ignored -> {
-                        cacheHomeNames(playerUuid, data);
+                        cacheHomeNames(playerUuid, data, cacheGeneration);
                         return true;
                     });
         });
@@ -170,16 +171,18 @@ public class HomeService implements AutoCloseable {
      * @return 预加载完成阶段
      */
     public CompletionStage<Void> preloadHomeNames(UUID playerUuid) {
+        long generation = cacheGeneration;
         return enqueue(playerUuid, () -> {
-            cacheHomeNames(playerUuid, getPlayerData(playerUuid));
+            cacheHomeNames(playerUuid, getPlayerData(playerUuid), generation);
             return CompletableFuture.completedFuture(null);
         });
     }
 
     /**
-     * 清理全部 Home 补全缓存。
+     * 清理全部 Home 补全缓存，并撤销已排队的旧预加载对本轮缓存的写入权限。
      */
-    public void clearCachedHomeNames() {
+    public synchronized void clearCachedHomeNames() {
+        cacheGeneration++;
         cachedHomeNames.clear();
     }
 
@@ -212,7 +215,7 @@ public class HomeService implements AutoCloseable {
                 .getTaskConfig("修改玩家家数量上限")
                 .set(HOME_LIMIT_KEY, maxHomes)
                 .pushWithFuture()
-                .finish()
+                .finishStage()
                 .thenApply(ignored -> null));
     }
 
@@ -233,14 +236,15 @@ public class HomeService implements AutoCloseable {
         return HOME_KEY_PREFIX + homeName;
     }
 
-    private void cacheHomeNames(UUID playerUuid, IEasyDataDto data) {
+    /** 预加载绑定提交时的轮次，普通读写完成后按当前轮次刷新。 */
+    private void cacheHomeNames(UUID playerUuid, IEasyDataDto data, long generation) {
         List<String> names = data.keySet().stream()
                 .filter(key -> key.startsWith(HOME_KEY_PREFIX))
                 .map(key -> key.substring(HOME_KEY_PREFIX.length()))
                 .sorted(String.CASE_INSENSITIVE_ORDER)
                 .toList();
         synchronized (this) {
-            if (!closed) {
+            if (!closed && cacheGeneration == generation) {
                 cachedHomeNames.put(playerUuid, names);
             }
         }

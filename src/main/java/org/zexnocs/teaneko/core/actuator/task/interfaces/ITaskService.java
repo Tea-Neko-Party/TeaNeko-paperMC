@@ -1,30 +1,27 @@
 package org.zexnocs.teaneko.core.actuator.task.interfaces;
 
 import lombok.NonNull;
-import org.zexnocs.teaneko.core.actuator.task.TaskConfig;
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
+import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.core.actuator.task.api.ITaskConfig;
+import org.zexnocs.teaneko.core.actuator.task.api.TaskConfig;
+import org.zexnocs.teaneko.core.actuator.task.api.TaskRegistration;
 import org.zexnocs.teaneko.core.actuator.task.exception.TaskDuplicateKeyException;
 import org.zexnocs.teaneko.core.actuator.task.exception.TaskIllegalStateException;
 import org.zexnocs.teaneko.core.actuator.task.exception.TaskNotFoundException;
+import org.zexnocs.teaneko.core.actuator.task.result.ITaskResult;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.framework.function.MethodCallable;
 
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
- * 任务服务接口。
- * 用于注册任务、提交任务结果。
- *
- * <p>间接完成一个任务：
- * 1. 手动指定 {@code key} 并自行记录
- * 2. 使用 {@code complete()} 或 {@code completeExceptionally()} 方法完成任务
- *
- * <p>主动完成一个任务：
- * 1. 在 {@code callable} 中直接返回结果
- * 2. 可以使用随机 key
+ * 按唯一标识订阅任务。任务体可以直接返回结果，也可以由响应处理器按原标识完成订阅。
  *
  * @author zExNocs
- * @date 2026/02/13
+ * @date 2026/12/21
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 public interface ITaskService {
     // -------------- 注册任务 --------------
@@ -38,8 +35,25 @@ public interface ITaskService {
      * @return TaskFuture，用于获取任务结果；TaskFuture 务必调用 .finish() 函数来保证处理异常。
      * @throws TaskDuplicateKeyException 如果指定的 key 已经被使用
      */
-    <T> TaskFuture<ITaskResult<T>> subscribeWithFuture(UUID key, @NonNull ITaskConfig<T> config, Class<T> clazz)
-            throws TaskDuplicateKeyException;
+    default <T> TaskFuture<ITaskResult<T>> subscribeWithFuture(UUID key, @NonNull ITaskConfig<T> config, Class<T> clazz)
+            throws TaskDuplicateKeyException {
+        return subscribeWithFuture(key, config, clazz, null);
+    }
+
+    /**
+     * 成功占用标识后、首次执行前交付回执凭据。登记回调在锁外执行，可立即撤回。
+     *
+     * @param key 任务标识
+     * @param config 任务配置
+     * @param clazz 任务结果类型
+     * @param registered 绑定回执的回调，无外部回执时可为空
+     * @param <T> 任务结果类型
+     * @return 覆盖全部尝试的订阅
+     * @throws TaskDuplicateKeyException 标识仍被其他任务占用，回调不会运行
+     * @since MC-1.0.0
+     */
+    <T> TaskFuture<ITaskResult<T>> subscribeWithFuture(UUID key, @NonNull ITaskConfig<T> config, Class<T> clazz,
+            @Nullable Consumer<TaskRegistration> registered) throws TaskDuplicateKeyException;
 
     /**
      * 随机一个 key 来注册一个任务。
@@ -158,9 +172,9 @@ public interface ITaskService {
      * @param <T> 任务结果的类型
      * @throws TaskDuplicateKeyException 如果指定的 key 已经被使用
      */
-    default  <T> void subscribe(UUID key, @NonNull ITaskConfig<T> config, Class<T> clazz) throws TaskDuplicateKeyException {
-        subscribeWithFuture(key, config, clazz)
-                .finish();
+    default <T> void subscribe(UUID key, @NonNull ITaskConfig<T> config, Class<T> clazz)
+            throws TaskDuplicateKeyException {
+        subscribeWithFuture(key, config, clazz).finish();
     }
 
     /**
@@ -194,12 +208,7 @@ public interface ITaskService {
             String taskStage,
             MethodCallable<ITaskResult<T>> callable,
             Class<T> clazz) throws TaskDuplicateKeyException {
-        var config = TaskConfig.<T>builder()
-                .name(name)
-                .taskStageNamespace(taskStage)
-                .callable(callable)
-                .build();
-        subscribe(key, config, clazz);
+        subscribeWithFuture(key, name, taskStage, callable, clazz).finish();
     }
 
     /**
@@ -305,4 +314,33 @@ public interface ITaskService {
      */
     void forceCompleteExceptionally(UUID key, Throwable exception)
             throws TaskNotFoundException, TaskIllegalStateException;
+
+    /**
+     * 取得本轮执行的单次回执凭据。只应在实际投递时获取并与外部关联标识一起保存。
+     * 超时与回执只允许一方认领该凭据，重试等待期间旧凭据已经失效。
+     *
+     * @param subscription 登记订阅时取得的原始凭据
+     * @return 当前执行凭据，订阅结束或本轮已经结算时为空
+     * @since MC-1.0.0
+     */
+    @Nullable TaskRegistration currentAttempt(TaskRegistration subscription);
+
+    /**
+     * 只结算与登记实例相符的订阅，迟到的回执不影响复用同一标识的新请求。
+     *
+     * @param registration 订阅凭据或本次投递的单次凭据
+     * @param result 本次回执
+     * @return 是否结束了原订阅，失效或安排重试时返回 false
+     * @throws ClassCastException 回执值与声明类型不符
+     * @since MC-1.0.0
+     */
+    boolean complete(TaskRegistration registration, @NonNull ITaskResult<?> result);
+
+    /**
+     * @param registration 订阅凭据或本次投递的单次凭据
+     * @param failure 撤回原因，不再重试
+     * @return 是否由本次撤回结束订阅，凭据失效时返回 false
+     * @since MC-1.0.0
+     */
+    boolean forceCompleteExceptionally(TaskRegistration registration, @NonNull Throwable failure);
 }

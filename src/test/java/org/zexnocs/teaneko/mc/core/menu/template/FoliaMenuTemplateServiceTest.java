@@ -1,11 +1,17 @@
 package org.zexnocs.teaneko.mc.core.menu.template;
 
+import io.papermc.paper.threadedregions.scheduler.AsyncScheduler;
+import io.papermc.paper.threadedregions.scheduler.GlobalRegionScheduler;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import org.bukkit.Server;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.zexnocs.teaneko.core.actuator.task.KeyedStageQueue;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Files;
@@ -13,7 +19,11 @@ import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -25,7 +35,7 @@ import static org.mockito.Mockito.*;
  * 通过模板服务入口验证文件保存、编辑冲突、完整快照重载与资源关闭。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/21
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -33,6 +43,7 @@ class FoliaMenuTemplateServiceTest {
     @TempDir
     Path directory;
     private ExecutorService worker;
+    private AsyncScheduler async;
     private FoliaExecutionService execution;
     private FoliaMenuTemplateService templates;
     private JavaPlugin plugin;
@@ -40,10 +51,20 @@ class FoliaMenuTemplateServiceTest {
     @BeforeEach
     void setUp() {
         worker = Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
-        execution = mock(FoliaExecutionService.class);
-        doAnswer(call -> CompletableFuture.runAsync(call.getArgument(0), worker))
-                .when(execution).runAsync(any());
         plugin = mock(JavaPlugin.class);
+        Server server = mock();
+        async = mock(AsyncScheduler.class);
+        when(plugin.getServer()).thenReturn(server);
+        when(server.getGlobalRegionScheduler()).thenReturn(mock(GlobalRegionScheduler.class));
+        when(server.getAsyncScheduler()).thenReturn(async);
+        doAnswer(call -> {
+            ScheduledTask task = mock();
+            Consumer<ScheduledTask> callback = call.getArgument(1);
+            worker.execute(() -> callback.accept(task));
+            return task;
+        }).when(async).runNow(eq(plugin), any());
+        execution = new FoliaExecutionService(mock(FoliaPlayerDirectory.class));
+        execution.initialize(plugin);
         when(plugin.getDataFolder()).thenReturn(directory.toFile());
         Logger logger = Logger.getLogger("菜单模板文件测试");
         logger.setLevel(Level.OFF);
@@ -54,6 +75,7 @@ class FoliaMenuTemplateServiceTest {
     @AfterEach
     void tearDown() {
         templates.close();
+        execution.close();
         worker.close();
     }
 
@@ -75,6 +97,23 @@ class FoliaMenuTemplateServiceTest {
         assertThrows(UnsupportedOperationException.class, () -> templates.ids().add("other"));
         assertThrows(UnsupportedOperationException.class,
                 () -> templates.find("workbench").orElseThrow().slots().clear());
+    }
+
+    @Test
+    void sortedIdsFollowPublicationWithoutChangingEarlierResults() throws Exception {
+        templates.initialize(plugin);
+        templates.ready().toCompletableFuture().get(3, TimeUnit.SECONDS);
+        for (String id : List.of("zoo", "alpha", "beta")) {
+            templates.save(new FoliaMenuTemplate(id, id, Map.of()), null)
+                    .toCompletableFuture().get(3, TimeUnit.SECONDS);
+        }
+        var previous = templates.ids();
+        assertEquals(List.of("alpha", "beta", "zoo"), previous);
+        Files.delete(directory.resolve("menus/beta.json"));
+        templates.reload().toCompletableFuture().get(3, TimeUnit.SECONDS);
+        assertEquals(List.of("alpha", "zoo"), templates.ids());
+        assertTrue(templates.find("beta").isEmpty());
+        assertEquals(List.of("alpha", "beta", "zoo"), previous);
     }
 
     @Test
@@ -176,18 +215,45 @@ class FoliaMenuTemplateServiceTest {
     @Test
     void closingEndsQueuedReadinessWithoutWaitingForAsyncTask() throws Exception {
         var scheduled = new CompletableFuture<Runnable>();
+        ScheduledTask task = mock();
         doAnswer(call -> {
-            scheduled.complete(call.getArgument(0));
-            return new CompletableFuture<Void>();
-        }).when(execution).runAsync(any());
+            Consumer<ScheduledTask> callback = call.getArgument(1);
+            scheduled.complete(() -> callback.accept(task));
+            return task;
+        }).when(async).runNow(eq(plugin), any());
         templates.initialize(plugin);
         var ready = templates.ready().toCompletableFuture();
-        assertNotNull(scheduled.get(3, TimeUnit.SECONDS));
+        var late = scheduled.get(3, TimeUnit.SECONDS);
         assertFalse(ready.isDone());
         templates.close();
         assertTrue(ready.isCompletedExceptionally());
+        verify(task).cancel();
         assertThrows(IllegalStateException.class, templates::ids);
+        late.run();
         assertFalse(Files.exists(directory.resolve("menus")));
+    }
+
+    @Test
+    void delayedFileReadCannotWaitForAQueuedSuccessorOfItsCaller() throws Exception {
+        var scheduled = new CompletableFuture<Runnable>();
+        doAnswer(call -> {
+            ScheduledTask task = mock();
+            Consumer<ScheduledTask> callback = call.getArgument(1);
+            scheduled.complete(() -> callback.accept(task));
+            return task;
+        }).when(async).runNow(eq(plugin), any());
+        try (var players = new KeyedStageQueue<String>()) {
+            var blocked = players.submit("玩家", () -> {
+                templates.initialize(plugin);
+                return templates.ready().thenCompose(ignored -> players.submit("玩家",
+                        () -> CompletableFuture.completedStage(1)));
+            });
+            scheduled.get(2, TimeUnit.SECONDS).run();
+            var failure = assertThrows(ExecutionException.class,
+                    () -> blocked.toCompletableFuture().get(2, TimeUnit.SECONDS));
+            assertInstanceOf(IllegalStateException.class, failure.getCause());
+            assertEquals(List.of(), templates.ids());
+        }
     }
 
     @Test
@@ -213,5 +279,77 @@ class FoliaMenuTemplateServiceTest {
         }
         assertThrows(IllegalArgumentException.class,
                 () -> new FoliaMenuTemplate(2, "future", "无效版本", 6, Map.of()));
+    }
+
+    @Test
+    void closingAnOldSubscriptionCannotRemoveTheNextRegistration() throws Exception {
+        templates.initialize(plugin);
+        templates.ready().toCompletableFuture().get(3, TimeUnit.SECONDS);
+        var notifications = new AtomicInteger();
+        Consumer<Set<String>> listener = changed -> notifications.incrementAndGet();
+        var previous = templates.onReload(listener);
+        previous.close();
+        try (var current = templates.onReload(listener)) {
+            previous.close();
+            templates.save(new FoliaMenuTemplate("new", "新模板", Map.of()), null)
+                    .toCompletableFuture().get(3, TimeUnit.SECONDS);
+            assertEquals(1, notifications.get());
+            assertThrows(IllegalStateException.class, () -> templates.onReload(listener));
+        }
+    }
+
+    @Test
+    void removingAnotherListenerDuringPublicationSkipsTheRetiredCallback() throws Exception {
+        templates.initialize(plugin);
+        templates.ready().toCompletableFuture().get(3, TimeUnit.SECONDS);
+        var retired = new AtomicReference<AutoCloseable>();
+        var calls = new AtomicInteger();
+        try (var first = templates.onReload(changed -> {
+            try {
+                retired.get().close();
+            } catch (Exception failure) {
+                throw new AssertionError(failure);
+            }
+        }); var second = templates.onReload(changed -> calls.incrementAndGet())) {
+            retired.set(second);
+            templates.save(new FoliaMenuTemplate("close", "注销", Map.of()), null)
+                    .toCompletableFuture().get(3, TimeUnit.SECONDS);
+            assertEquals(0, calls.get());
+        }
+    }
+
+    @Test
+    void rejectsFeedbackAcrossTwoTemplatesAndAllowsLaterIndependentEdits() throws Exception {
+        templates.initialize(plugin);
+        templates.ready().toCompletableFuture().get(3, TimeUnit.SECONDS);
+        var first = new FoliaMenuTemplate("first", "初版", Map.of());
+        var next = new FoliaMenuTemplate("first", "独立修改", Map.of());
+        var second = new FoliaMenuTemplate("second", "关联模板", Map.of());
+        var feedback = new CompletableFuture<Void>();
+        var calls = new AtomicInteger();
+        try (var subscription = templates.onReload(changed -> {
+            if (calls.incrementAndGet() == 1) {
+                templates.save(second, null).exceptionally(failure -> {
+                    feedback.completeExceptionally(failure);
+                    return null;
+                });
+            } else if (changed.contains(second.id())) {
+                templates.save(next, first).whenComplete((ignored, failure) -> {
+                    if (failure != null) {
+                        feedback.completeExceptionally(failure);
+                    } else {
+                        feedback.complete(null);
+                    }
+                });
+            }
+        })) {
+            templates.save(first, null).toCompletableFuture().get(3, TimeUnit.SECONDS);
+            var failure = assertThrows(ExecutionException.class, () -> feedback.get(3, TimeUnit.SECONDS));
+            assertInstanceOf(IllegalStateException.class, failure.getCause());
+            assertEquals(2, calls.get());
+            assertEquals(first, templates.find(first.id()).orElseThrow());
+        }
+        templates.save(next, first).toCompletableFuture().get(3, TimeUnit.SECONDS);
+        assertEquals(next, templates.find(first.id()).orElseThrow());
     }
 }

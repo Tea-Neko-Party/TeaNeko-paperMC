@@ -3,13 +3,11 @@ package org.zexnocs.teaneko.core.command.event;
 import lombok.Getter;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
-import org.zexnocs.teaneko.core.command.CommandData;
-import org.zexnocs.teaneko.core.command.CommandMapData;
+import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandExecutor;
-import org.zexnocs.teaneko.core.event.AbstractEvent;
+import org.zexnocs.teaneko.core.command.metadata.CommandMapData;
 
 import java.lang.reflect.Method;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
 /**
@@ -18,12 +16,12 @@ import java.util.concurrent.CompletionStage;
  * <br>如果取消该事件，则不会执行该命令
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/21
  * @since 4.3.1
  * @version MC-1.0.0
  */
 @Getter
-public class CommandExecuteEvent extends AbstractEvent<CommandData<?>> {
+public class CommandExecuteEvent extends AbstractCommandEvent {
     /// 执行器
     private final ICommandExecutor executor;
 
@@ -40,14 +38,13 @@ public class CommandExecuteEvent extends AbstractEvent<CommandData<?>> {
     /// 方法执行的方法参数
     private final Object[] args;
 
-    /// 执行结果的 CompletionStage；在事件通知完监听器后才会被赋值
-    private volatile CompletionStage<Void> completionStage = CompletableFuture.completedFuture(null);
-
     /**
      * 事件的构造函数。
      *
+     * @param executor      执行指令方法的服务
      * @param data          事件数据
      * @param mapData       command 的原始数据
+     * @param subCommandKey 子指令标识，默认指令为空
      * @param method        执行的方法
      * @param args          方法执行的方法参数
      */
@@ -69,9 +66,9 @@ public class CommandExecuteEvent extends AbstractEvent<CommandData<?>> {
      * 通知完监听器后，执行该方法。
      */
     @Override
-    public void _afterNotify() {
+    CompletionStage<Void> continueCommand() {
         var commandAnnotation = mapData.getCommandAnnotation();
-        completionStage = executor.execute(
+        return executor.execute(
                 mapData.getCommand(),
                 method,
                 args,

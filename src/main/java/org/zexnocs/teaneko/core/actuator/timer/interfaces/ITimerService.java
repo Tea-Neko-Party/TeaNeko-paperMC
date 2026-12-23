@@ -1,44 +1,34 @@
 package org.zexnocs.teaneko.core.actuator.timer.interfaces;
 
-import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskResult;
-import org.zexnocs.teaneko.core.actuator.timer.CronTimer;
-import org.zexnocs.teaneko.core.actuator.timer.FixedDelayTimer;
-import org.zexnocs.teaneko.core.actuator.timer.FixedRateTimer;
-import org.zexnocs.teaneko.core.actuator.timer.SmartRateTimer;
+import org.zexnocs.teaneko.core.actuator.task.result.ITaskResult;
 import org.zexnocs.teaneko.core.framework.function.MethodCallable;
 
 import java.time.Duration;
 
 /**
- * 管理定时器的服务。
+ * 按触发规则注册定时器，返回的配置可绑定任务完成链、生命周期与暂停条件。
  *
- * @see ITimerTaskConfig
  * @author zExNocs
- * @date 2026/02/14
+ * @date 2026/12/20
+ * @since 4.0.5
+ * @version MC-1.0.0
  */
 public interface ITimerService {
     /**
-     * 注册一个定时器。
-     * 自行选择定时器和配置任务 config。
-     * @param timer 定时器。
+     * @param timer 已指定触发规则与任务配置的定时器
      */
     void register(ITimer<?> timer);
 
     /**
-     * 使用一个 rate 和一个 callable 注册一个默认规则的定时器。
-     * 每次 rate 都会生成一个 task 来执行，无论上一个任务是否完成。
-     * 不保证任务只有一个线程执行。
-     * 默认规则：
-     * 1. 不进行重试和错误处理
-     * 2. 10min 没有返回结果会过期
+     * 到达周期就提交新任务，允许与上次执行重叠。
      *
-     * @see FixedRateTimer
+     * @param <T> 任务结果类型
      * @param taskName 任务名称
-     * @param taskStage 任务阶段
-     * @param callable 任务执行的 Callable
+     * @param taskStage 任务阶段命名空间
+     * @param callable 定时触发的任务
      * @param rate 定时器的周期
      * @param resultType 任务结果类型
-     * @return {@link ITimerTaskConfig }<{@link T }> 定时器任务配置对象，用于设置任务的 Future 执行链与生命周期
+     * @return 可继续配置的定时任务
      */
     <T> ITimerTaskConfig<T> registerByRate(String taskName,
                                            String taskStage,
@@ -47,21 +37,15 @@ public interface ITimerService {
                                            Class<T> resultType);
 
     /**
-     * 使用一个 delay 和一个 callable 注册一个默认规则的定时器。
-     * 每次 task 完成后都会经过该 delay 来生成一个新的 task 来执行。
-     * 因此执行时间为 上一次 task 执行时间 + delay。
-     * 保证任务永远只有一个线程执行。
-     * 默认规则：
-     * 1. 不进行重试和错误处理
-     * 2. 10min 没有返回结果会过期
+     * 上一次任务结束后，再等待指定时长提交下一次任务。
      *
-     * @see FixedDelayTimer
+     * @param <T> 任务结果类型
      * @param taskName 任务名称
-     * @param taskStage 任务阶段
-     * @param callable 任务执行的 Callable
-     * @param delay 定时器的周期
+     * @param taskStage 任务阶段命名空间
+     * @param callable 定时触发的任务
+     * @param delay 任务结束后的等待时间
      * @param resultType 任务结果类型
-     * @return {@link ITimerTaskConfig }<{@link T }> 定时器任务配置对象，用于设置任务的 Future 执行链与生命周期
+     * @return 可继续配置的定时任务
      */
     <T> ITimerTaskConfig<T> registerByDelay(String taskName,
                                             String taskStage,
@@ -70,21 +54,15 @@ public interface ITimerService {
                                             Class<T> resultType);
 
     /**
-     * 使用一个 rate 和一个 callable 注册一个默认规则的智能定时器。
-     * 每个 rate 都会尝试生成一个 task 来执行；如果上次的 task 没有完成则会一直等待上次 task 完成。
-     * 执行时间为 max(rate, 上一次 task 执行时间)。
-     * 保证任务永远只有一个线程执行。
-     * 默认规则：
-     * 1. 不进行重试和错误处理
-     * 2. 10min 没有返回结果会过期
+     * 达到周期间隔且上次任务结束后提交下一次任务。
      *
-     * @see SmartRateTimer
+     * @param <T> 任务结果类型
      * @param taskName 任务名称
-     * @param taskStage 任务阶段
-     * @param callable 任务执行的 Callable
+     * @param taskStage 任务阶段命名空间
+     * @param callable 定时触发的任务
      * @param rate 定时器的周期
      * @param resultType 任务结果类型
-     * @return {@link ITimerTaskConfig }<{@link T }> 定时器任务配置对象，用于设置任务的 Future 执行链与生命周期
+     * @return 可继续配置的定时任务
      */
     <T> ITimerTaskConfig<T> registerBySmartRate(String taskName,
                                                 String taskStage,
@@ -93,15 +71,15 @@ public interface ITimerService {
                                                 Class<T> resultType);
 
     /**
-     * 使用一个 cron 表达式和一个 callable 注册一个默认规则的定时器。
+     * 按 Cron 表达式计算触发时间。
      *
-     * @see CronTimer
+     * @param <T> 任务结果类型
      * @param taskName 任务名称
-     * @param taskStage 任务阶段
-     * @param callable 任务执行的 Callable
-     * @param cronExpression 定时器的 cron 表达式
+     * @param taskStage 任务阶段命名空间
+     * @param callable 定时触发的任务
+     * @param cronExpression 触发时间的 Cron 表达式
      * @param resultType 任务结果类型
-     * @return {@link ITimerTaskConfig }<{@link T }> 定时器任务配置对象，用于设置任务的 Future 执行链与生命周期
+     * @return 可继续配置的定时任务
      */
     <T> ITimerTaskConfig<T> registerByCron(String taskName,
                                            String taskStage,

@@ -19,7 +19,7 @@ import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInteraction;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
-import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
+import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.util.ArrayList;
@@ -29,20 +29,20 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
 /**
- * 把已通过 Bukkit 取消与交互检查的事件分派到方块服务。
+ * 把已通过 Bukkit 取消与交互检查的事件分派到本次启用的方块运行实例。
  * 玩家破坏先准备独立掉落，事件确认后解除身份并交付，避免重复原版掉落。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
 final class FoliaBlockListener implements Listener, AutoCloseable {
-    private final FoliaBlockService blocks;
-    private final FoliaItemService items;
+    private final FoliaBlockRuntime blocks;
+    private final IFoliaItemRegistry items;
     private final ConcurrentMap<FoliaBlockPosition, BreakPlan> breaks = new ConcurrentHashMap<>();
 
-    FoliaBlockListener(FoliaBlockService blocks, FoliaItemService items) {
+    FoliaBlockListener(FoliaBlockRuntime blocks, IFoliaItemRegistry items) {
         this.blocks = blocks;
         this.items = items;
     }

@@ -1,0 +1,60 @@
+package org.zexnocs.teaneko.mc.core.item.api;
+
+import org.bukkit.NamespacedKey;
+import org.bukkit.inventory.ItemStack;
+import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.mc.core.initializer.api.IFoliaInitializerDependency;
+
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * 向方块、内容模块和加工规则提供物品创建与身份查询。注册、初始化和关闭由平台统一负责。
+ * 库存中的物品只能在所属实体或区域执行域内借用，注册表不持有传入的物品。
+ *
+ * @author zExNocs
+ * @date 2026/12/20
+ * @since MC-1.0.0
+ * @version MC-1.0.0
+ */
+public interface IFoliaItemRegistry extends IFoliaInitializerDependency {
+    /**
+     * 创建指定数量的物品。创建后由调用方在相应实体或区域线程中放入库存。
+     *
+     * @param key 已注册的物品标识
+     * @param amount 物品数量，范围为一至该物品的堆叠上限
+     * @return 带身份和版本的独立物品
+     * @throws IllegalArgumentException 标识未注册或数量超出堆叠范围时抛出
+     * @throws IllegalStateException 服务未就绪，或工厂在初始化后改变了材料声明时抛出
+     */
+    ItemStack create(NamespacedKey key, int amount);
+
+    /**
+     * 判断物品是否携带任一平台身份字段。未知标识和损坏数据同样返回真，供普通材料匹配排除。
+     *
+     * @param stack 当前执行域借用的物品，空槽允许为 null
+     * @return 是否携带平台身份字段
+     * @throws IllegalStateException 服务尚未就绪或已经关闭时抛出
+     */
+    boolean hasIdentity(@Nullable ItemStack stack);
+
+    /**
+     * 解析并校验物品身份。版本和材料必须符合当前定义；显示名称与外观不参与判定。
+     *
+     * @param stack 当前执行域借用的物品，空槽允许为 null
+     * @return 当前已注册身份，普通物品为空
+     * @throws IllegalArgumentException 标记损坏、身份未知、版本或材料不匹配时抛出
+     * @throws IllegalStateException 服务尚未就绪或已经关闭时抛出
+     */
+    Optional<NamespacedKey> keyOf(@Nullable ItemStack stack);
+
+    /** @return 已注册物品标识的不可变快照 */
+    Set<NamespacedKey> keys();
+
+    /**
+     * @param key 需要查询的物品标识
+     * @return 当前注册定义的数据格式版本
+     * @throws IllegalArgumentException 标识未注册时抛出
+     */
+    int definitionVersion(NamespacedKey key);
+}

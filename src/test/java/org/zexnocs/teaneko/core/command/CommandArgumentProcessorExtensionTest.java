@@ -1,6 +1,7 @@
 package org.zexnocs.teaneko.core.command;
 
 import org.junit.jupiter.api.Test;
+import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.command.api.CommandPermission;
 import org.zexnocs.teaneko.core.command.api.CommandScope;
 import org.zexnocs.teaneko.core.command.api.DefaultValue;

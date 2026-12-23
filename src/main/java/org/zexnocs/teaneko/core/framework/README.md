@@ -7,7 +7,7 @@
 | `bimap` | 双向映射接口和线程安全实现。 |
 | `description` | 描述、忽略、掩码注解，用于反射描述或安全展示。 |
 | `function` | 可序列化 callable 和无返回值 callable。 |
-| `lifescycle` | 生命周期与暂停控制接口。 |
+| `lifecycle` | 生命周期、暂停控制、回调登记与实例发布。 |
 | `pair` | pair 数据结构。 |
 | `state` | 状态机接口和带锁实现。 |
 
@@ -38,13 +38,15 @@
 | `MethodCallable<T>` | 继承 `Callable<T>` 和 `Serializable`，用于从 lambda 或方法引用中提取方法注解。 |
 | `VoidCallable` | `void call() throws Exception`，用于数据库事务任务和缓存任务。 |
 
-## 4. lifescycle
+## 4. lifecycle
 
 | API | 说明 |
 |---|---|
 | `ILivable.isAlive()` | 生命周期判断。返回 `false` 后对象可被外部移除。 |
+| [CallbackRegistry](lifecycle/CallbackRegistry.java) | 按实例注册并返回只注销本次登记的句柄。锁外顺序派发，新增登记从下一批生效，已注销且尚未读取的条目跳过，批次不可重入或重叠。 |
+| [RegistrationSlot](lifecycle/RegistrationSlot.java) | 管理单个已发布实例。先占用登记位置，再在锁外创建与绑定。关闭会撤销未完成的登记，绑定失败由原登记者释放本次实例。无独占资源的快照可用 `refresh` 替换，构建失败时沿用旧值。容器借用的兼容服务用 `bindBorrowed` 发布，返回的撤销操作只解除本次绑定，不关闭服务。 |
 | `IPausable.pause()` / `resume()` / `isPaused()` | 暂停控制接口。 |
-| `LambdaPausable` | 只要求实现 `isPaused()` 的函数式接口，默认不支持主动 `pause/resume`。 |
+| `ILambdaPausable` | 只要求实现 `isPaused()` 的函数式接口，默认不支持主动 `pause/resume`。 |
 
 ## 5. pair
 
@@ -90,6 +92,5 @@ machine.switchState(new ClosedState());
 
 | 场景 | 说明 |
 |---|---|
-| 包名 | `lifescycle` 目录名按当前代码拼写保留。 |
 | `LockBiMap.put` | 新 key 或 value 与已有映射冲突时，会维护双向唯一关系。 |
 | `LockStateMachine` | 状态替换在锁内完成，`onExit/onEnter` 在锁外调用，避免钩子阻塞状态锁。 |

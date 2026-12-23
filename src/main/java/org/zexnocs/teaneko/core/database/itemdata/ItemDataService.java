@@ -3,7 +3,6 @@ package org.zexnocs.teaneko.core.database.itemdata;
 import lombok.NonNull;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.zexnocs.teaneko.core.database.itemdata.data.ItemDataDTO;
 import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataCacheService;
 import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataDTO;
 import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataDtoService;
@@ -16,17 +15,12 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 物品数据服务类，提供对物品数据的获取和创建功能。
+ * 按物品标识查询缓存与数据库，通过物品视图契约返回查询结果。
  *
- * <br>更新日志：
- * <br>4.1.3: 重构数据，不再使用 <@code TaskFuture> 形式来获取数据，而是直接返回数据对象。创建对象会在第一次设置值时真正创建。
- * @see ItemDataDTO 一个实现了 IItemDataDTO 接口的物品数据传输对象类
- * @see IItemDataDTO
- * @see IItemMetadata
  * @author zExNocs
- * @date 2026/02/16
+ * @date 2026/12/20
  * @since 4.0.0
- * @version 4.1.3
+ * @version MC-1.0.0
  */
 @Service
 public class ItemDataService implements IItemDataService {
@@ -55,15 +49,16 @@ public class ItemDataService implements IItemDataService {
     @SuppressWarnings("unchecked")
     @Override
     @NonNull
-    public <T extends IItemMetadata> IItemDataDTO<? extends T> get(String namespace, UUID ownerId, String type, Class<T> clazz) {
+    public <T extends IItemMetadata> IItemDataDTO<? extends T> get(
+            String namespace, UUID ownerId, String type, Class<T> clazz) {
         // 先从已有的缓存获取
         var cache = iItemDataCacheService.getCache(namespace, ownerId, type);
-        if(cache != null) {
+        if (cache != null) {
             return (IItemDataDTO<? extends T>) cache;
         }
         // 缓存没有，则尝试从数据库中获取并写入缓存
         var itemDataOptional = itemDataRepository.findByOwnerIdAndNamespaceAndType(ownerId, namespace, type);
-        if(itemDataOptional != null) {
+        if (itemDataOptional != null) {
             var dto = iItemDataDtoService.createItemDataDto(itemDataOptional, clazz);
             iItemDataCacheService.putCache(dto);
             return dto;
@@ -85,7 +80,7 @@ public class ItemDataService implements IItemDataService {
     public @NonNull Map<String, IItemDataDTO<? extends IItemMetadata>> getByOwner(String namespace, UUID ownerId) {
         // 尝试从缓存中获取该 (ownerId, namespace) 下的 type 列表
         var types = iItemDataCacheService.getTypes(namespace, ownerId);
-        if(types != null) {
+        if (types != null) {
             Map<String, IItemDataDTO<? extends IItemMetadata>> result = new ConcurrentHashMap<>();
             for (var type : types) {
                 var dto = get(namespace, ownerId, type);
@@ -99,7 +94,7 @@ public class ItemDataService implements IItemDataService {
         // 构建 UUID 列表缓存和输出列表
         var caches = new HashSet<String>();
         var result = new ConcurrentHashMap<String, IItemDataDTO<? extends IItemMetadata>>();
-        for(var object: itemDataObjects) {
+        for (var object: itemDataObjects) {
             caches.add(object.getType());
             // 从缓存或者数据库中获取 DTO
             var dto = get(namespace, ownerId, object.getType());
@@ -122,7 +117,7 @@ public class ItemDataService implements IItemDataService {
     public @NonNull Map<UUID, IItemDataDTO<? extends IItemMetadata>> getByType(String namespace, String type) {
         var itemDataObjects = itemDataRepository.findAllByNamespaceAndType(namespace, type);
         var result = new ConcurrentHashMap<UUID, IItemDataDTO<? extends IItemMetadata>>();
-        for(var object: itemDataObjects) {
+        for (var object: itemDataObjects) {
             var dto = get(namespace, object.getOwnerId(), type);
             result.put(object.getOwnerId(), dto);
         }

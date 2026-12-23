@@ -8,22 +8,31 @@ import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.zexnocs.teaneko.SpringBeanGraph;
+import org.zexnocs.teaneko.core.scanner.BeanScanner;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
 import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
+import org.zexnocs.teaneko.mc.core.block.interfaces.IFoliaBlockDeclarations;
 import org.zexnocs.teaneko.mc.core.content.api.IFoliaContentModule;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
+import org.zexnocs.teaneko.mc.core.initializer.FoliaInitializerLifecycle;
+import org.zexnocs.teaneko.mc.core.initializer.TeaNekoInitializerScanner;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
+import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.core.item.interfaces.IFoliaItemDeclarations;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaProcessingRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeProvider;
+import org.zexnocs.teaneko.mc.core.recipe.interfaces.IFoliaRecipeDeclarations;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -32,7 +41,7 @@ import static org.mockito.Mockito.*;
  * 验证模块与独立定义的完整收集、配方延迟创建和真实 Spring 构造依赖。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/22
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -79,23 +88,46 @@ class FoliaContentCatalogTest {
     }
 
     @Test
+    void moduleCannotReenterCollectionOrRepublishAfterClosingItsCatalog() {
+        var module = mock(IFoliaContentModule.class, CALLS_REAL_METHODS);
+        when(module.key()).thenReturn(MODULE);
+        var loader = FoliaContentTestFixture.loader(module);
+        var plugin = mock(JavaPlugin.class);
+        var calls = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (calls.incrementAndGet() == 1) {
+                assertThrows(IllegalStateException.class, () -> loader.initialize(plugin));
+                loader.close();
+            }
+            return List.of();
+        }).when(module).items();
+        try {
+            assertThrows(IllegalStateException.class, () -> loader.initialize(plugin));
+            assertThrows(IllegalStateException.class, loader.publication()::moduleKeys);
+            assertEquals(1, calls.get());
+            loader.initialize(plugin);
+            assertEquals(Set.of(MODULE), loader.publication().moduleKeys());
+        } finally {
+            loader.close();
+        }
+    }
+
+    @Test
     void duplicateModuleIdsNeverPublishPartialDeclarations() {
         var first = mock(IFoliaContentModule.class, CALLS_REAL_METHODS);
         var second = mock(IFoliaContentModule.class, CALLS_REAL_METHODS);
         when(first.key()).thenReturn(MODULE);
         when(second.key()).thenReturn(MODULE);
-        var beans = new DefaultListableBeanFactory();
-        beans.registerSingleton("first", first);
-        beans.registerSingleton("second", second);
-        var catalog = uninitializedCatalog(beans);
+        var loader = FoliaContentTestFixture.loader(first, second);
+        var catalog = loader.publication();
         try {
-            assertThrows(IllegalStateException.class, () -> catalog.initialize(mock(JavaPlugin.class)));
+            assertThrows(IllegalStateException.class, () -> loader.initialize(mock(JavaPlugin.class)));
             assertThrows(IllegalStateException.class, catalog::itemDefinitions);
             assertThrows(IllegalStateException.class, catalog::blockDefinitions);
             assertThrows(IllegalStateException.class, catalog::recipeProviders);
             assertThrows(IllegalStateException.class, catalog::moduleKeys);
         } finally {
-            catalog.close();
+            loader.close();
         }
     }
 
@@ -104,17 +136,16 @@ class FoliaContentCatalogTest {
         var module = mock(IFoliaContentModule.class, CALLS_REAL_METHODS);
         when(module.key()).thenReturn(MODULE);
         when(module.items()).thenThrow(new IllegalStateException("读取模块声明失败。"));
-        var beans = new DefaultListableBeanFactory();
-        beans.registerSingleton("module", module);
-        var catalog = uninitializedCatalog(beans);
+        var loader = FoliaContentTestFixture.loader(module);
+        var catalog = loader.publication();
         try {
-            assertThrows(IllegalStateException.class, () -> catalog.initialize(mock(JavaPlugin.class)));
+            assertThrows(IllegalStateException.class, () -> loader.initialize(mock(JavaPlugin.class)));
             assertThrows(IllegalStateException.class, catalog::moduleKeys);
             doReturn(List.of()).when(module).items();
-            catalog.initialize(mock(JavaPlugin.class));
+            loader.initialize(mock(JavaPlugin.class));
             assertEquals(Set.of(MODULE), catalog.moduleKeys());
         } finally {
-            catalog.close();
+            loader.close();
         }
     }
 
@@ -123,20 +154,19 @@ class FoliaContentCatalogTest {
         var module = mock(IFoliaContentModule.class, CALLS_REAL_METHODS);
         when(module.key()).thenReturn(MODULE);
         when(module.blocks()).thenReturn(null);
-        var beans = new DefaultListableBeanFactory();
-        beans.registerSingleton("module", module);
-        var catalog = uninitializedCatalog(beans);
+        var loader = FoliaContentTestFixture.loader(module);
+        var catalog = loader.publication();
         try {
-            assertThrows(IllegalStateException.class, () -> catalog.initialize(mock(JavaPlugin.class)));
+            assertThrows(IllegalStateException.class, () -> loader.initialize(mock(JavaPlugin.class)));
             assertThrows(IllegalStateException.class, catalog::blockDefinitions);
             when(module.blocks()).thenReturn(List.of());
-            catalog.initialize(mock(JavaPlugin.class));
-            assertThrows(IllegalStateException.class, () -> catalog.initialize(mock(JavaPlugin.class)));
-            catalog.close();
-            catalog.close();
+            loader.initialize(mock(JavaPlugin.class));
+            assertThrows(IllegalStateException.class, () -> loader.initialize(mock(JavaPlugin.class)));
+            loader.close();
+            loader.close();
             assertThrows(IllegalStateException.class, catalog::moduleKeys);
         } finally {
-            catalog.close();
+            loader.close();
         }
     }
 
@@ -154,16 +184,64 @@ class FoliaContentCatalogTest {
     }
 
     @Test
+    void invalidItemStopsBothConsumersButLeavesTheSharedDeclarationsAvailableUntilShutdown() {
+        try (var context = new AnnotationConfigApplicationContext()) {
+            var execution = mock(FoliaExecutionService.class);
+            var invalid = mock(IFoliaItemDefinition.class);
+            var provider = mock(IFoliaRecipeProvider.class);
+            when(invalid.key()).thenReturn(ITEM);
+            when(invalid.version()).thenReturn(0);
+            var directory = mock(FoliaPlayerDirectory.class);
+            when(directory.publication()).thenCallRealMethod();
+            when(execution.publication()).thenCallRealMethod();
+            context.registerBean(FoliaPlayerDirectory.class, () -> directory);
+            context.registerBean(FoliaExecutionService.class, () -> execution);
+            context.registerBean(IFoliaItemDefinition.class, () -> invalid);
+            context.registerBean(IFoliaRecipeProvider.class, () -> provider);
+            context.register(BeanScanner.class, TeaNekoInitializerScanner.class, FoliaContentLoader.class,
+                    FoliaContentCatalog.class,
+                    FoliaItemService.class, FoliaRecipeService.class, FoliaBlockService.class);
+            SpringBeanGraph.requireDirectInjection(context.getDefaultListableBeanFactory());
+            context.refresh();
+            var plugin = mock(JavaPlugin.class);
+            when(plugin.namespace()).thenReturn("teanekomc");
+            when(plugin.getLogger()).thenReturn(mock(Logger.class));
+            var declarations = context.getBean(IFoliaItemDeclarations.class);
+            var items = context.getBean(IFoliaItemRegistry.class);
+            var recipes = context.getBean(FoliaRecipeService.class);
+            var blocks = context.getBean(FoliaBlockService.class);
+            try (var lifecycle = new FoliaInitializerLifecycle(context.getBean(TeaNekoInitializerScanner.class))) {
+                lifecycle.start(plugin);
+                assertEquals(List.of(invalid), declarations.itemDefinitions());
+                verify(invalid).version();
+                assertThrows(IllegalStateException.class, items::keys);
+                assertThrows(IllegalStateException.class, () -> recipes.recipes(MODULE));
+                assertThrows(IllegalStateException.class, blocks::keys);
+                verify(provider, never()).recipes(any());
+                verify(execution, never()).forEachLoadedChunk(any());
+            }
+            assertThrows(IllegalStateException.class, declarations::itemDefinitions);
+        }
+    }
+
+    @Test
     void springCanCreateDefinitionsAndModulesThatInjectTheirRuntimeServices() {
         try (var context = new AnnotationConfigApplicationContext()) {
             var execution = mock(FoliaExecutionService.class);
             when(execution.forEachLoadedChunk(any())).thenReturn(CompletableFuture.completedFuture(null));
             context.registerBean(FoliaExecutionService.class, () -> execution);
-            context.register(FoliaContentCatalog.class, FoliaItemService.class, FoliaRecipeService.class,
-                    FoliaBlockService.class, ServiceAwareItem.class, ServiceAwareRecipes.class,
-                    ServiceAwareBlock.class, ServiceAwareModule.class);
+            context.register(FoliaContentLoader.class, FoliaContentCatalog.class, FoliaItemService.class,
+                    FoliaRecipeService.class, FoliaBlockService.class, ServiceAwareItem.class,
+                    ServiceAwareRecipes.class, ServiceAwareBlock.class, ServiceAwareModule.class);
+            var beans = context.getDefaultListableBeanFactory();
+            SpringBeanGraph.requireDirectInjection(beans);
             context.refresh();
+            SpringBeanGraph.assertAcyclic(beans, FoliaContentLoader.class, FoliaContentCatalog.class,
+                    ServiceAwareItem.class, ServiceAwareBlock.class,
+                    ServiceAwareRecipes.class, ServiceAwareModule.class);
+            var loader = context.getBean(FoliaContentLoader.class);
             var catalog = context.getBean(FoliaContentCatalog.class);
+            assertSame(catalog, loader.publication());
             var items = context.getBean(FoliaItemService.class);
             var recipes = context.getBean(FoliaRecipeService.class);
             var blocks = context.getBean(FoliaBlockService.class);
@@ -171,6 +249,10 @@ class FoliaContentCatalogTest {
             var provider = context.getBean(ServiceAwareRecipes.class);
             var blockDefinition = context.getBean(ServiceAwareBlock.class);
             var module = context.getBean(ServiceAwareModule.class);
+            assertSame(catalog, context.getBean(IFoliaItemDeclarations.class));
+            assertSame(catalog, context.getBean(IFoliaBlockDeclarations.class));
+            assertSame(catalog, context.getBean(IFoliaRecipeDeclarations.class));
+            assertSame(items, context.getBean(IFoliaItemRegistry.class));
             assertSame(items, definition.items);
             assertSame(recipes, provider.recipes);
             assertSame(blocks, blockDefinition.blocks);
@@ -184,7 +266,7 @@ class FoliaContentCatalogTest {
             when(plugin.getServer()).thenReturn(server);
             when(server.getPluginManager()).thenReturn(pluginManager);
             try {
-                catalog.initialize(plugin);
+                loader.initialize(plugin);
                 assertEquals(List.of(blockDefinition), catalog.blockDefinitions());
                 assertEquals(0, module.recipeCalls);
                 assertThrows(IllegalStateException.class, items::keys);
@@ -201,22 +283,16 @@ class FoliaContentCatalogTest {
                 blocks.close();
                 recipes.close();
                 items.close();
-                catalog.close();
+                loader.close();
             }
         }
-    }
-
-    private static FoliaContentCatalog uninitializedCatalog(DefaultListableBeanFactory beans) {
-        return new FoliaContentCatalog(beans.getBeanProvider(IFoliaContentModule.class),
-                beans.getBeanProvider(IFoliaItemDefinition.class), beans.getBeanProvider(IFoliaBlockDefinition.class),
-                beans.getBeanProvider(IFoliaRecipeProvider.class));
     }
 
     /**
      * 真实构造注入运行服务的独立物品声明，用于复现原有列表注入的创建循环。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/22
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
@@ -243,7 +319,8 @@ class FoliaContentCatalogTest {
         /** 物品副本独立持有数量和持久字段，供真实服务验证载体并写入身份。 */
         private ItemStack stack(int initialAmount, Map<NamespacedKey, Object> values) {
             var data = mock(PersistentDataContainer.class);
-            when(data.has(any())).thenAnswer(call -> values.containsKey(call.getArgument(0, NamespacedKey.class)));
+            when(data.has(any(NamespacedKey.class)))
+                    .thenAnswer(call -> values.containsKey(call.getArgument(0, NamespacedKey.class)));
             when(data.get(any(), any())).thenAnswer(call -> values.get(call.getArgument(0, NamespacedKey.class)));
             doAnswer(call -> {
                 values.put(call.getArgument(0), call.getArgument(2));
@@ -302,7 +379,7 @@ class FoliaContentCatalogTest {
      * 真实构造注入配方服务的独立提供器，不在构造期间调用尚未就绪的服务。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/20
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
@@ -315,7 +392,7 @@ class FoliaContentCatalogTest {
         }
 
         @Override
-        public Collection<FoliaProcessingRecipe> recipes(FoliaItemService items) {
+        public Collection<FoliaProcessingRecipe> recipes(IFoliaItemRegistry items) {
             recipeCalls++;
             return List.of();
         }
@@ -325,7 +402,7 @@ class FoliaContentCatalogTest {
      * 在统一内容目录中贡献声明，并验证配方工厂到物品就绪之后才被调用。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/20
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
@@ -348,7 +425,7 @@ class FoliaContentCatalogTest {
         }
 
         @Override
-        public Collection<FoliaProcessingRecipe> recipes(FoliaItemService items) {
+        public Collection<FoliaProcessingRecipe> recipes(IFoliaItemRegistry items) {
             visibleItems = items.keys();
             recipeCalls++;
             return List.of();

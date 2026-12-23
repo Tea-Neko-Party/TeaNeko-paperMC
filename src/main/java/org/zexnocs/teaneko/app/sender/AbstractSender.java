@@ -3,8 +3,8 @@ package org.zexnocs.teaneko.app.sender;
 import org.zexnocs.teaneko.app.sender.api.ISendData;
 import org.zexnocs.teaneko.app.sender.api.ISender;
 import org.zexnocs.teaneko.app.sender.interfaces.ISenderService;
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
-import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskResult;
+import org.zexnocs.teaneko.core.actuator.task.result.ITaskResult;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.event.interfaces.IEvent;
 
 import java.time.Duration;

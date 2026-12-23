@@ -3,16 +3,12 @@ package org.zexnocs.teaneko.core.file_config.api;
 import java.io.Serializable;
 
 /**
- * 文件配置数据接口，所有文件配置数据类都必须实现此接口。
- * <br>需要提供一个默认值，用于在本地保存没有数据时使用。
- * <br>需要加上
- * {@link FileConfig}
- * 注解
- * <br>需要提供无参数构造器来构造一个默认值。
+ * 标记可持久化的文件配置。实现类需声明配置文件的位置和格式，并提供无参构造器以创建默认值。
  *
  * @author zExNocs
- * @date 2026/03/12
- *
+ * @date 2026/12/20
+ * @since 4.2.0
+ * @version MC-1.0.0
  */
 public interface IFileConfigData extends Serializable {
 }

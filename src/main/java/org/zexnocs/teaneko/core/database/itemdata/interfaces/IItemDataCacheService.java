@@ -1,17 +1,17 @@
 package org.zexnocs.teaneko.core.database.itemdata.interfaces;
 
 import org.jspecify.annotations.Nullable;
-import org.zexnocs.teaneko.core.database.itemdata.data.ItemDataDTO;
-import org.zexnocs.teaneko.core.database.itemdata.metadata.IItemMetadata;
 
 import java.util.Set;
 import java.util.UUID;
 
 /**
- * 物品数据缓存服务接口，提供了创建、获取和删除物品数据缓存的方法。
+ * 按命名空间、拥有者和类型缓存物品视图。
  *
  * @author zExNocs
- * @date 2026/02/16
+ * @date 2026/12/20
+ * @since 4.0.8
+ * @version MC-1.0.0
  */
 public interface IItemDataCacheService {
     /**
@@ -19,10 +19,10 @@ public interface IItemDataCacheService {
      *
      * @param dto 物品数据对象
      */
-    void putCache(ItemDataDTO<? extends IItemMetadata> dto);
+    void putCache(IItemDataDTO<?> dto);
 
     /**
-     * 创建 types 集合。一般是由数据库中查询出所有的 type 来创建该集合的缓存。
+     * 保存本次查询得到的完整物品类型列表。
      *
      * @param namespace 物品命名空间
      * @param ownerId   物品拥有者 ID
@@ -31,21 +31,21 @@ public interface IItemDataCacheService {
     void putTypes(String namespace, UUID ownerId, Set<String> types);
 
     /**
-     * 根据 namespace, ownerId, type 获取物品数据传输对象 DTO
+     * 按拥有者和类型查找已缓存的物品视图。
      *
      * @param namespace 物品命名空间
      * @param ownerId   用户 ID
      * @param type      类型
      * @return 物品数据传输对象
      */
-    @Nullable IItemDataDTO<? extends IItemMetadata> getCache(String namespace, UUID ownerId, String type);
+    @Nullable IItemDataDTO<?> getCache(String namespace, UUID ownerId, String type);
 
     /**
      * 根据 (namespace, ownerId) 获取物品类型集合
      *
      * @param namespace 物品命名空间
      * @param ownerId   物品拥有者 ID
-     * @return 物品 UUID 列表
+     * @return 当前类型集合的不可变副本，尚未加载完整列表时返回 {@code null}
      */
     @Nullable Set<String> getTypes(String namespace, UUID ownerId);
 }

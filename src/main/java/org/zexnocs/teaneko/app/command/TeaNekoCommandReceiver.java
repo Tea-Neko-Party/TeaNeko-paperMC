@@ -1,52 +1,43 @@
 package org.zexnocs.teaneko.app.command;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.zexnocs.teaneko.app.message.TeaNekoMessageReceiveEvent;
+import org.zexnocs.teaneko.app.inbound.TeaNekoMessageReceiveEvent;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandDispatcher;
 import org.zexnocs.teaneko.core.event.core.EventHandler;
 import org.zexnocs.teaneko.core.event.core.EventListener;
 
 /**
- * 用于事件将 message 处理成指令的接收器。
+ * 将收到的消息交给指令转换器和分派器。
  *
  * @author zExNocs
- * @date 2026/02/25
+ * @date 2026/12/20
  * @since 4.0.9
+ * @version MC-1.0.0
  */
 @EventListener
 public class TeaNekoCommandReceiver {
-    /// 指令转换器
-    private final TeaNekoCommandConverter teaNekoCommandConverter;
-
-    /// 指令调度器
-    private final ICommandDispatcher iCommandDispatcher;
-
-    /// 指令错误处理器
-    private final TeaNekoCommandErrorHandler teaNekoCommandErrorHandler;
-
-    /// 帮助子指令处理器
-    private final TeaNekoHelpSubCommandHandler teaNekoHelpSubCommandHandler;
+    private final TeaNekoCommandConverter converter;
+    private final ICommandDispatcher dispatcher;
+    private final TeaNekoCommandErrorHandler errorHandler;
+    private final TeaNekoHelpSubCommandHandler helpHandler;
 
     @Autowired
-    public TeaNekoCommandReceiver(TeaNekoCommandConverter teaNekoCommandConverter,
-                                  ICommandDispatcher iCommandDispatcher, TeaNekoCommandErrorHandler teaNekoCommandErrorHandler, TeaNekoHelpSubCommandHandler teaNekoHelpSubCommandHandler) {
-        this.teaNekoCommandConverter = teaNekoCommandConverter;
-        this.iCommandDispatcher = iCommandDispatcher;
-        this.teaNekoCommandErrorHandler = teaNekoCommandErrorHandler;
-        this.teaNekoHelpSubCommandHandler = teaNekoHelpSubCommandHandler;
+    public TeaNekoCommandReceiver(TeaNekoCommandConverter converter, ICommandDispatcher dispatcher,
+                                  TeaNekoCommandErrorHandler errorHandler, TeaNekoHelpSubCommandHandler helpHandler) {
+        this.converter = converter;
+        this.dispatcher = dispatcher;
+        this.errorHandler = errorHandler;
+        this.helpHandler = helpHandler;
     }
 
     /**
-     * 接收 MessageReceivedEvent 事件
+     * @param event 客户端投递的收件事件
      */
     @EventHandler(priority = Integer.MIN_VALUE)
     public void handle(TeaNekoMessageReceiveEvent<?> event) {
-        var data = event.getData();
-        var commandData = teaNekoCommandConverter.parse(data);
-        if(commandData == null) {
-            // 解析失败，不处理
-            return;
+        var command = converter.parse(event.getData());
+        if (command != null) {
+            dispatcher.dispatch(command, errorHandler, helpHandler);
         }
-        iCommandDispatcher.dispatch(commandData, teaNekoCommandErrorHandler, teaNekoHelpSubCommandHandler);
     }
 }

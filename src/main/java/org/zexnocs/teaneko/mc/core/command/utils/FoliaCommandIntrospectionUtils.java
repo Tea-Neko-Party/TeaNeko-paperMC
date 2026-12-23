@@ -1,11 +1,11 @@
 package org.zexnocs.teaneko.mc.core.command.utils;
 
-import org.zexnocs.teaneko.core.command.CommandData;
+import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.command.api.DefaultCommand;
+import org.zexnocs.teaneko.core.command.api.ICommandClient;
 import org.zexnocs.teaneko.core.command.api.SubCommand;
-import org.zexnocs.teaneko.core.command.interfaces.ICommandClient;
-import org.zexnocs.teaneko.mc.core.command.FoliaCommandClient;
-import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandClient;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
 
 import java.lang.reflect.*;

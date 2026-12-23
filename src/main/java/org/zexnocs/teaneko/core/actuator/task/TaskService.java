@@ -2,54 +2,70 @@ package org.zexnocs.teaneko.core.actuator.task;
 
 import lombok.AllArgsConstructor;
 import lombok.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.zexnocs.teaneko.core.actuator.task.api.ITaskConfig;
+import org.zexnocs.teaneko.core.actuator.task.api.TaskRegistration;
 import org.zexnocs.teaneko.core.actuator.task.exception.TaskDuplicateKeyException;
 import org.zexnocs.teaneko.core.actuator.task.exception.TaskExpirationException;
 import org.zexnocs.teaneko.core.actuator.task.exception.TaskIllegalStateException;
 import org.zexnocs.teaneko.core.actuator.task.exception.TaskNotFoundException;
-import org.zexnocs.teaneko.core.actuator.task.interfaces.*;
+import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskExecuteService;
+import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskRetryService;
+import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskService;
+import org.zexnocs.teaneko.core.actuator.task.result.ITaskResult;
+import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
+import org.zexnocs.teaneko.core.actuator.task.state.TaskCreatedState;
+import org.zexnocs.teaneko.core.actuator.task.state.TaskExecutedState;
 import org.zexnocs.teaneko.core.actuator.task.state.TaskFinishedState;
+import org.zexnocs.teaneko.core.actuator.task.state.TaskSubmittedState;
 import org.zexnocs.teaneko.core.cache.ConcurrentMapCacheContainer;
 import org.zexnocs.teaneko.core.cache.interfaces.ICacheData;
-import org.zexnocs.teaneko.core.cache.interfaces.ICacheDataFactory;
 import org.zexnocs.teaneko.core.cache.interfaces.ICacheService;
 import org.zexnocs.teaneko.core.logger.ILogger;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /**
- * 任务服务。
- * 用于注册任务、提交任务结果。
+ * 按标识登记任务，协调重试和过期处理，并完成调用方订阅的结果链。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/21
+ * @since 4.0.2
  * @version MC-1.0.0
  */
 @Service
-public class TaskService implements ITaskService {
-    private final ConcurrentMapCacheContainer<UUID, ITask<?>> taskMap;
+public class TaskService implements ITaskService, AutoCloseable {
+    private final ConcurrentMapCacheContainer<UUID, Task<?>> taskMap;
     private final ILogger logger;
-    private final ITaskExecuteService iTaskExecuteService;
-    private final ITaskRetryService iTaskRetryService;
+    private final ITaskExecuteService executionService;
+    private final ITaskRetryService retryPolicy;
+    private volatile boolean closed;
 
-    @Lazy
+    /**
+     * @param cacheService 统一过期检查入口
+     * @param logger 订阅结果链使用的日志接口
+     * @param executionService 单次执行器
+     * @param retryPolicy 结果和异常共用的重试策略
+     */
     @Autowired
-    public TaskService(ICacheService iCacheService,
-                       ILogger logger,
-                       ITaskExecuteService iTaskExecuteService,
-                       ITaskRetryService iTaskRetryService) {
-        this.taskMap = ConcurrentMapCacheContainer.of(iCacheService,
-                Duration.ofSeconds(1),             // 清理间隔，1s
-                new TaskCacheFactory(),         // CacheData 工厂
-                false);                         // 不参与自动清理
+    public TaskService(ICacheService cacheService, ILogger logger,
+                       ITaskExecuteService executionService, ITaskRetryService retryPolicy) {
         this.logger = logger;
-        this.iTaskExecuteService = iTaskExecuteService;
-        this.iTaskRetryService = iTaskRetryService;
+        this.executionService = executionService;
+        this.retryPolicy = retryPolicy;
+        this.taskMap = ConcurrentMapCacheContainer.of(cacheService, Duration.ofSeconds(1),
+                task -> new TaskCache(task, this::expire), false);
     }
 
     /**
@@ -58,201 +74,339 @@ public class TaskService implements ITaskService {
      * @param key    任务的唯一标识符
      * @param config 任务的配置
      * @param clazz  任务结果的类型
+     * @param registered 标识占用成功后接收本次订阅的回执凭据
      * @return TaskFuture，用于获取任务结果；TaskFuture 务必调用 .finish() 函数来保证处理异常。
      * @throws TaskDuplicateKeyException 如果指定的 key 已经被使用
+     * @throws IllegalStateException 任务服务已经关闭
      */
     @Override
-    public <T> TaskFuture<ITaskResult<T>> subscribeWithFuture(UUID key, @NonNull ITaskConfig<T> config, Class<T> clazz)
-            throws TaskDuplicateKeyException {
-        // 创建一个新的 Task 对象
-        var future = new TaskFuture<>(logger, config.getName(), new CompletableFuture<ITaskResult<T>>());
+    public <T> TaskFuture<ITaskResult<T>> subscribeWithFuture(UUID key, @NonNull ITaskConfig<T> config, Class<T> clazz,
+            @Nullable Consumer<TaskRegistration> registered) throws TaskDuplicateKeyException {
+        var terminal = new CompletableFuture<ITaskResult<T>>();
+        var future = new TaskFuture<>(logger, config.getName(), terminal);
         var task = new Task<>(key, config, future, clazz);
-        // 原子注册，避免多个区域同时提交相同键时覆盖彼此的任务。
-        if (taskMap.putIfAbsent(key, task) != null) {
-            throw new TaskDuplicateKeyException(key.toString());
+        while (true) {
+            Task<?> previous;
+            synchronized (this) {
+                if (closed) {
+                    throw new IllegalStateException("任务服务已经关闭。");
+                }
+                previous = taskMap.putIfAbsent(key, task);
+            }
+            if (previous == null) {
+                break;
+            }
+            if (!previous.getFuture().isDone()) {
+                throw new TaskDuplicateKeyException(key.toString());
+            }
+            // 外部取消时，调用方的回调可能先于清理回调执行。仅回收观察到的已结束实例。
+            retire(previous, true);
         }
-        // 执行任务
-        iTaskExecuteService.__executeTask(task);
+        terminal.whenComplete((ignored, failure) -> {
+            if (!task.isInState(TaskFinishedState.class)) {
+                retire(task, failure != null);
+            }
+        });
+        if (registered != null) {
+            try {
+                registered.accept(task.getRegistration());
+            } catch (RuntimeException | Error failure) {
+                finishExceptionally(task, failure);
+                throw failure;
+            }
+        }
+        if (!terminal.isDone()) {
+            task.requestExecution(() -> submit(task));
+        }
         return future;
     }
 
-    /**
-     * 使用一个 result 来完成一个订阅任务。
-     * 如果 result 的 isSuccess() 返回 false，则会重试该任务直到达到最大重试次数。
-     *
-     * @param key    订阅任务的唯一标识符
-     * @param result 订阅任务的结果
-     * @return 此次是否成功完成任务。如果返回 false，则表示任务已被重新加入队列等待重试
-     * @throws TaskNotFoundException     如果没有找到对应的订阅任务
-     * @throws ClassCastException        如果 result 的类型与订阅任务的类型不匹配
-     * @throws TaskIllegalStateException 如果该任务没有 executed 则抛出此异常
-     */
+    /** 订阅服务独占状态转换。执行器可以同步返回结果，也可以等待外部资源完成。 */
+    private void submit(Task<?> task) {
+        if (closed) {
+            finishExceptionally(task, new CancellationException("任务服务已经关闭。"));
+            return;
+        }
+        var exited = new CompletableFuture<TaskExecutedState>();
+        var submitted = new TaskSubmittedState(exited);
+        if (!task.switchStateUnderExpected(TaskCreatedState.class, submitted)) {
+            return;
+        }
+        try {
+            var attempt = executionService.execute(task);
+            task.setExecutingFuture(attempt);
+            if (task.isInState(TaskFinishedState.class) || task.getFuture().isDone()) {
+                // 订阅可能先于执行器返回而结束。按真实终态撤回迟到的句柄，正常回执不打断任务收尾。
+                task.getFuture().whenComplete((ignored, failure) -> cancelExecution(attempt, failure != null));
+                exited.cancel(false);
+                return;
+            }
+            ScopedStage.from(attempt).whenComplete((result, failure) -> {
+                var executed = new TaskExecutedState();
+                if (!task.switchStateUnderExpected(TaskSubmittedState.class, executed)) {
+                    exited.cancel(false);
+                    return;
+                }
+                // 提前收到的回执只可重试本次尝试，执行异常优先交由异常策略判断。
+                if (failure == null) {
+                    exited.complete(executed);
+                } else {
+                    exited.cancel(false);
+                }
+                if (task.getCurrentState() != executed) {
+                    return;
+                }
+                if (failure != null) {
+                    var cause = failure instanceof CompletionException && failure.getCause() != null
+                            ? failure.getCause() : failure;
+                    completeFailure(task, cause);
+                } else if (result != null) {
+                    try {
+                        completeChecked(task, result, null);
+                    } catch (RuntimeException invalid) {
+                        completeFailure(task, invalid);
+                    }
+                }
+            });
+        } catch (RuntimeException failure) {
+            exited.cancel(false);
+            finishExceptionally(task, failure);
+        }
+    }
+
+    /** 直接结果和外部回执在同一位置核对订阅的声明类型与重试策略。 */
     @Override
-    @SuppressWarnings("unchecked")
     public boolean complete(UUID key, @NonNull ITaskResult<?> result)
             throws TaskNotFoundException, ClassCastException, TaskIllegalStateException {
-        var task = taskMap.get(key);
-        if(task == null) {
-            // 没有找到对应的任务，抛出异常
-            throw new TaskNotFoundException(key);
-        }
-        // 检测结果类型是否匹配
-        var clazz = task.getResultType();
-        var resultValue = result.getResult();
-        if(!clazz.isInstance(resultValue) && resultValue != null) {
-            // 如果 resultValue 不为 null 且类型不匹配，则抛出异常
+        return completeChecked(requireTask(key), result, null);
+    }
+
+    /** 校验实际值后捕获订阅的泛型，保留调用方传入的结果对象及其附加信息。 */
+    private <T> boolean completeChecked(Task<T> task, ITaskResult<?> result, @Nullable TaskRegistration credential) {
+        var type = task.getResultType();
+        var value = task.getSubmissionScope().call(result::getResult);
+        if (value != null && !type.isInstance(value)) {
             throw new ClassCastException("""
                     结果类型与任务配置的类型不匹配：
                     目标任务名称：%s
                     目标类型：%s
                     传入类型：%s"""
-                    .formatted(task.getConfig().getName(),
-                            clazz.getName(),
-                            resultValue.getClass().getName()));
+                    .formatted(task.getConfig().getName(), type.getName(), value.getClass().getName()));
         }
-        // 尝试 retry 任务，是否符合由 retry service 判断
-        if(iTaskRetryService.__retryTaskWithResult(task, result)) {
-            // 如果 retry 成功，则返回 false
+        if (credential != null && credential != task.getRegistration() && !task.claimAttempt(credential)) {
             return false;
         }
-        // 否则，完成任务并返回 true
-        taskMap.remove(key);
-        task.switchState(new TaskFinishedState());
-        return _forceComplete((ITask<Object>) task, (ITaskResult<Object>) result);
+        boolean retryable;
+        try {
+            retryable = task.getSubmissionScope().call(() -> retryPolicy.shouldRetry(task, result));
+        } catch (RuntimeException failure) {
+            return finishExceptionally(task, failure);
+        }
+        if (retryable && retry(task)) {
+            return false;
+        }
+        if (!retire(task, false)) {
+            return false;
+        }
+        @SuppressWarnings("unchecked")
+        var checked = (ITaskResult<T>) result;
+        return task.getFuture().complete(checked);
     }
 
-    /// 强制进行类型转化使得 task 与 result 的类型一致
-    private <T> boolean _forceComplete(ITask<T> task, ITaskResult<T> result) {
-        return task.getFuture().complete(result);
-    }
-
-    /**
-     * 使用一个异常来完成一个订阅任务。
-     * 会重试该任务直到达到最大重试次数。
-     *
-     * @param key       订阅任务的唯一标识符
-     * @param exception 订阅任务的异常
-     * @return 此次是否成功完成任务。如果返回 false，则表示任务已被重新加入队列等待重试
-     * @throws TaskNotFoundException     如果没有找到对应的订阅任务
-     * @throws TaskIllegalStateException 如果该任务没有 executed 则抛出此异常
-     */
+    /** 可重试异常留在原订阅中，最终失败与强制结束共用清理路径。 */
     @Override
-    public boolean completeExceptionally(UUID key, Throwable exception) throws TaskNotFoundException, TaskIllegalStateException {
-        var task = taskMap.get(key);
-        if(task == null) {
-            // 没有找到对应的任务，抛出异常
-            throw new TaskNotFoundException(key);
+    public boolean completeExceptionally(UUID key, Throwable exception)
+            throws TaskNotFoundException, TaskIllegalStateException {
+        return completeFailure(requireTask(key), exception);
+    }
+
+    /** 异常和回执共享重试预算，只有最终失败会释放订阅。 */
+    private boolean completeFailure(Task<?> task, Throwable exception) {
+        if (exception instanceof CancellationException) {
+            return finishExceptionally(task, exception);
         }
-        // 尝试 retry 任务，是否符合由 retry service 判断
-        if(iTaskRetryService.__retryTaskWithException(task, exception)) {
-            // 如果 retry 成功，则返回 false
+        boolean retryable;
+        try {
+            retryable = task.getSubmissionScope().call(() -> retryPolicy.shouldRetry(task, exception));
+        } catch (RuntimeException failure) {
+            // 策略自身的异常必须结束原订阅，不能再交回同一策略。
+            return finishExceptionally(task, failure);
+        }
+        if (retryable && retry(task)) {
             return false;
         }
-        // 否则，完成任务并返回 true
-        taskMap.remove(key);
-        task.switchState(new TaskFinishedState());
-        return task.getFuture().completeExceptionally(exception);
+        return finishExceptionally(task, exception);
+    }
+
+    /** 由状态机占用下一次重试机会，提交时保留原订阅及其结果链。 */
+    private boolean retry(Task<?> task) {
+        if (task.getCurrentState() instanceof TaskSubmittedState submitted) {
+            submitted.execution().whenComplete((executed, failure) -> {
+                if (failure instanceof TaskExpirationException) {
+                    finishExceptionally(task, failure);
+                } else if (failure == null && task.getCurrentState() == executed) {
+                    retry(task);
+                }
+            });
+            return true;
+        }
+        if (!task.switchToRetryState()) {
+            return false;
+        }
+        task.requestExecution(() -> submit(task));
+        return true;
     }
 
     /**
-     * 强制使用一个异常来完成一个订阅任务。
-     * 不会再重试该任务。
+     * 跳过重试策略，直接结束订阅。
      *
-     * @param key       订阅任务的唯一标识符
-     * @param exception 订阅任务的异常
-     * @throws TaskNotFoundException     如果没有找到对应的订阅任务
-     * @throws TaskIllegalStateException 如果该任务没有 executed 则抛出此
+     * @param key 订阅标识
+     * @param exception 订阅终止的原因
+     * @throws TaskNotFoundException 订阅已移除或不存在
      * @since 4.0.8
      */
     @Override
-    public void forceCompleteExceptionally(UUID key, Throwable exception) throws TaskNotFoundException, TaskIllegalStateException {
-        var task = taskMap.get(key);
-        if(task == null) {
-            // 没有找到对应的任务，抛出异常
-            throw new TaskNotFoundException(key);
-        }
-        taskMap.remove(key);
-        task.switchState(new TaskFinishedState());
-        task.getFuture().completeExceptionally(exception);
+    public void forceCompleteExceptionally(UUID key, Throwable exception)
+            throws TaskNotFoundException, TaskIllegalStateException {
+        finishExceptionally(requireTask(key), exception);
     }
 
-    // ---------- Task 专用的 TaskCache -------------
-    /// TaskCache 用于包装 Task 对象，使其能够存储在 taskMap 中。
-    @AllArgsConstructor
-    private class TaskCache implements ICacheData<ITask<?>> {
-        /// task 对象
-        private final ITask<?> task;
+    @Override
+    public @Nullable TaskRegistration currentAttempt(TaskRegistration subscription) {
+        var task = taskMap.get(subscription.key());
+        return task != null && task.getRegistration() == subscription && !task.getFuture().isDone()
+                ? task.currentAttempt() : null;
+    }
 
-        /**
-         * 获取缓存的值
-         */
+    @Override
+    public boolean complete(TaskRegistration registration, @NonNull ITaskResult<?> result) {
+        var task = findActive(registration);
+        return task != null && completeChecked(task, result, registration);
+    }
+
+    @Override
+    public boolean forceCompleteExceptionally(TaskRegistration registration, @NonNull Throwable failure) {
+        var task = findActive(registration);
+        return task != null && (task.getRegistration() == registration || task.claimAttempt(registration))
+                && finishExceptionally(task, failure);
+    }
+
+    /** 在解析结果前排除旧凭据。真正结算前仍需与超时清理原子竞争。 */
+    private @Nullable Task<?> findActive(TaskRegistration registration) {
+        var task = taskMap.get(registration.key());
+        return task != null && !task.getFuture().isDone()
+                && (task.getRegistration() == registration || task.currentAttempt() == registration) ? task : null;
+    }
+
+    /** @throws TaskNotFoundException 未注册或已完成的标识不能再次提交结果 */
+    private Task<?> requireTask(UUID key) throws TaskNotFoundException {
+        var task = taskMap.get(key);
+        if (task == null) {
+            throw new TaskNotFoundException(key);
+        }
+        return task;
+    }
+
+    /** 完成订阅前先释放标识，执行回调只持有原任务，不能移除新登记。 */
+    private boolean retire(Task<?> task, boolean interrupt) {
+        if (!taskMap.remove(task.getKey(), task)) {
+            return false;
+        }
+        task.switchState(new TaskFinishedState());
+        var execution = task.getExecutingFuture();
+        if (execution != null) {
+            cancelExecution(execution, interrupt);
+        }
+        return true;
+    }
+
+    /** 替换执行器撤销失败时保留订阅原本的终态，并继续结束其他任务。 */
+    private void cancelExecution(CompletableFuture<?> execution, boolean interrupt) {
+        try {
+            execution.cancel(interrupt);
+        } catch (RuntimeException failure) {
+            logger.errorWithReport(getClass().getSimpleName(), "执行器撤销任务失败。", failure);
+        }
+    }
+
+    private boolean finishExceptionally(Task<?> task, Throwable exception) {
+        return retire(task, true) && task.getFuture().completeExceptionally(exception);
+    }
+
+    /** 只对已退出且仍在等待回执的尝试安排重试，仍在执行的超时任务直接结束。 */
+    private void expire(Task<?> task, Instant checkedAt) {
+        var state = task.getCurrentState();
+        var attempt = task.currentAttempt();
+        if (!task.isExpired(checkedAt)) {
+            return;
+        }
+        var failure = new TaskExpirationException("任务过期：" + task.getConfig().getName());
+        if (attempt == null) {
+            // 失败回执已认领凭据时，超时仍须唤醒等待投递退出的重试。只结算本轮退出信号。
+            if (state instanceof TaskSubmittedState submitted) {
+                submitted.execution().toCompletableFuture().completeExceptionally(failure);
+            }
+            return;
+        }
+        if (!task.claimAttempt(attempt)) {
+            return;
+        }
+        if (task.isInState(TaskExecutedState.class)) {
+            completeFailure(task, failure);
+            return;
+        }
+        finishExceptionally(task, failure);
+    }
+
+    /** 先停止登记，再在锁外结束延迟任务、在途任务和等待外部回执的订阅。 */
+    @Override
+    public void close() {
+        List<Task<?>> remaining;
+        synchronized (this) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            remaining = taskMap.valuesSnapshot();
+        }
+        for (var task : remaining) {
+            finishExceptionally(task, new CancellationException("任务服务已经关闭。"));
+        }
+    }
+
+    /**
+     * 缓存按任务自己的尝试时间过期，读取结果不会延长任务寿命。
+     *
+     * @author zExNocs
+     * @date 2026/12/21
+     * @since 4.0.5
+     * @version MC-1.0.0
+     */
+    @AllArgsConstructor
+    private static final class TaskCache implements ICacheData<Task<?>> {
+        private final Task<?> task;
+        private final BiConsumer<Task<?>, Instant> onTimeout;
+
         @Override
-        public ITask<?> getValue() {
+        public Task<?> getValue() {
             return task;
         }
 
-        /**
-         * 更新缓存的访问时间
-         * @param currentTime 当前时间点
-         */
         @Override
         public void updateAccessTime(Instant currentTime) {
-            // 什么也不做，因为访问不会改变过期时间。
+            // 查询订阅不延长执行期限。
         }
 
-        /**
-         * 是否过期
-         * @param currentTime 当前时间点
-         * @return 是否过期
-         */
         @Override
         public boolean isExpired(Instant currentTime) {
             return task.isExpired(currentTime);
         }
 
-        /**
-         * 过期后任务将会以异常形式完成。
-         * @param currentTime 当前时间点
-         * @param value         当前缓存的值，过期后可能需要进行一些清理或其他操作
-         * @return 是否需要删除该缓存。返回 true 则会删除，返回 false 则不会删除。
-         */
+        /** 由订阅方按实例删除旧条目，清理器不能再次按键移除完成回调新建的订阅。 */
         @Override
-        public boolean onExpire(Instant currentTime, ITask<?> value) {
-            // 以异常的形式完成任务
-            try {
-                var e = new TaskExpirationException("任务过期：" + task.getConfig().getName());
-                // 尝试使用过期异常 retry 任务，是否符合由 retry service 判断
-                if(iTaskRetryService.__retryTaskWithException(task, e)) {
-                    // 如果 retry 成功，则返回 false，暂时不进行删除
-                    return false;
-                } else {
-                    // 否则，完成任务并返回 true，进行删除
-                    task.getFuture().completeExceptionally(e);
-                    task.switchState(new TaskFinishedState());
-                    return true;
-                }
-            } catch (TaskIllegalStateException e) {
-                // 说明该任务没有执行完却过期了，任务执行时间过长，可能发生了死锁或者死循环
-                task.getExecutingFuture().cancel(true);
-                task.getFuture().completeExceptionally(new TaskExpirationException(
-                        "任务执行时间过长，可能出现了死锁或死循环，已取消任务并完成异常：" + task.getConfig().getName()));
-                task.switchState(new TaskFinishedState());
-                return true;
-            }
-        }
-    }
-
-    /// TaskCache 的工厂类
-    private class TaskCacheFactory implements ICacheDataFactory<ITask<?>> {
-        /**
-         * 创建一个 ICacheData 对象。
-         *
-         * @param value ICacheData 中存储的值
-         * @return 创建好的 ICacheData 对象
-         */
-        @Override
-        public ICacheData<ITask<?>> createCacheData(ITask<?> value) {
-            return new TaskCache(value);
+        public boolean onExpire(Instant currentTime, Task<?> value) {
+            onTimeout.accept(value, currentTime);
+            return false;
         }
     }
 }

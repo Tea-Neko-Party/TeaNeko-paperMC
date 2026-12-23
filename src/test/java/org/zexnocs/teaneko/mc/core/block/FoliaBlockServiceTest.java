@@ -8,6 +8,8 @@ import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.world.ChunkLoadEvent;
+import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.PluginManager;
@@ -17,20 +19,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
+import org.zexnocs.teaneko.core.actuator.task.TaskScope;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
 import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
-import org.zexnocs.teaneko.mc.core.block.state.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.block.state.FoliaBlockState;
+import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -45,7 +44,7 @@ import static org.mockito.Mockito.*;
  * 通过注册、持久字段恢复及受控区域任务验证实例生命周期，不依赖真实服务器 tick。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/21
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -63,6 +62,7 @@ class FoliaBlockServiceTest {
     private FoliaChunkDataFixture fixture;
     private MockedStatic<Material> materials;
     private FoliaBlockService service;
+    private FoliaBlockListener listener;
     private Block block;
 
     @BeforeEach
@@ -96,6 +96,7 @@ class FoliaBlockServiceTest {
         });
         service = new FoliaBlockService(FoliaContentTestFixture.catalog(definition), items, execution);
         service.initialize(plugin);
+        listener = FoliaChunkDataFixture.registeredListener(plugin);
     }
 
     @AfterEach
@@ -106,20 +107,56 @@ class FoliaBlockServiceTest {
     }
 
     @Test
+    void identityCallbacksCannotReplaceTheSamePositionBeforeTheTransitionEnds() {
+        doAnswer(invocation -> {
+            assertThrows(IllegalStateException.class,
+                    () -> service.detach(block, FoliaBlockRemoval.PROGRAMMATIC));
+            return null;
+        }).when(definition).onPlaced(eq(block), any(), isNull());
+        var instance = service.attach(block, TYPE, null);
+        assertEquals(instance, service.find(block).orElseThrow());
+
+        doAnswer(invocation -> {
+            assertThrows(IllegalStateException.class, () -> service.attach(block, TYPE, null));
+            return null;
+        }).when(definition).onRemoved(block, instance, FoliaBlockRemoval.PROGRAMMATIC);
+        service.detach(block, FoliaBlockRemoval.PROGRAMMATIC);
+        assertTrue(service.find(block).isEmpty());
+        assertNotEquals(instance, service.attach(block, TYPE, null));
+    }
+
+    @Test
     void placementUnloadAndRecoveryKeepIdentityWithOneCallbackPerActivePeriod() {
         var instance = service.attach(block, TYPE, null);
         verify(definition).onPlaced(block, instance, null);
         assertEquals(instance, service.find(block).orElseThrow());
         recoveryAction.get().accept(fixture.chunk);
-        service.loaded(fixture.chunk);
+        listener.loaded(new ChunkLoadEvent(fixture.chunk, false));
         verify(definition, never()).onLoaded(any(), any());
-        service.unloaded(fixture.chunk);
-        service.unloaded(fixture.chunk);
+        listener.unloaded(new ChunkUnloadEvent(fixture.chunk, true));
+        listener.unloaded(new ChunkUnloadEvent(fixture.chunk, true));
         verify(definition).onUnloaded(FoliaBlockPosition.capture(block), instance);
         assertEquals(instance, service.find(block).orElseThrow());
-        service.loaded(fixture.chunk);
-        service.loaded(fixture.chunk);
+        listener.loaded(new ChunkLoadEvent(fixture.chunk, false));
+        listener.loaded(new ChunkLoadEvent(fixture.chunk, false));
         verify(definition).onLoaded(block, instance);
+    }
+
+    @Test
+    void staleRecoveryAndListenerCannotActivateTheNextRun() {
+        var instance = service.attach(block, TYPE, null);
+        var firstRecovery = recoveryAction.get();
+        service.close();
+        clearInvocations(definition);
+        service.initialize(plugin);
+        firstRecovery.accept(fixture.chunk);
+        listener.loaded(new ChunkLoadEvent(fixture.chunk, false));
+        verify(definition, never()).onLoaded(any(), any());
+
+        recoveryAction.get().accept(fixture.chunk);
+        verify(definition).onLoaded(block, instance);
+        listener.unloaded(new ChunkUnloadEvent(fixture.chunk, true));
+        verify(definition, never()).onUnloaded(any(), any());
     }
 
     @Test
@@ -139,9 +176,9 @@ class FoliaBlockServiceTest {
     @Test
     void carrierReplacementRemovesTheOldIdentityAndFailedPlacementRollsBack() {
         var instance = service.attach(block, TYPE, null);
-        service.unloaded(fixture.chunk);
+        listener.unloaded(new ChunkUnloadEvent(fixture.chunk, true));
         when(block.getType()).thenReturn(mock(Material.class));
-        service.loaded(fixture.chunk);
+        listener.loaded(new ChunkLoadEvent(fixture.chunk, false));
         assertTrue(service.find(block).isEmpty());
         verify(definition).onRemoved(block, instance, FoliaBlockRemoval.REPLACED);
 
@@ -162,7 +199,7 @@ class FoliaBlockServiceTest {
         var damagedPosition = FoliaBlockPosition.capture(damagedBlock);
         identities.write(fixture.chunk, position, unknown);
         identities.write(fixture.chunk, damagedPosition, "无法识别的旧记录");
-        service.loaded(fixture.chunk);
+        listener.loaded(new ChunkLoadEvent(fixture.chunk, false));
         assertEquals(new NamespacedKey("missing", "component"), service.find(block).orElseThrow().type());
         assertThrows(IllegalStateException.class, () -> service.find(damagedBlock));
         assertEquals(unknown, identities.read(fixture.chunk, position).orElseThrow());
@@ -179,8 +216,8 @@ class FoliaBlockServiceTest {
                 PersistentDataType.STRING);
         var position = FoliaBlockPosition.capture(block);
         identities.write(fixture.chunk, position, "损坏的身份");
-        service.unloaded(fixture.chunk);
-        service.unloaded(fixture.chunk);
+        listener.unloaded(new ChunkUnloadEvent(fixture.chunk, true));
+        listener.unloaded(new ChunkUnloadEvent(fixture.chunk, true));
         assertTrue(pending.isCompletedExceptionally());
         verify(definition).onUnloaded(position, instance);
         assertEquals("损坏的身份", identities.read(fixture.chunk, position).orElseThrow());
@@ -228,13 +265,30 @@ class FoliaBlockServiceTest {
     }
 
     @Test
+    void aReplacedWakeEndsInItsOriginalBranchInsteadOfTheNextRequest() throws Exception {
+        var branch = new TaskScope<String>();
+        var instance = service.attach(block, TYPE, null);
+        var prior = branch.where("原唤醒").call(() -> service.wakeAfter(block, instance, 1))
+                .handle((ignored, failure) -> {
+                    assertNotNull(failure);
+                    return branch.orElse("空");
+                });
+        var current = branch.where("新唤醒").call(() -> service.wakeAfter(block, instance, 2))
+                .thenApply(ignored -> branch.orElse("空"));
+        assertEquals("原唤醒", prior.toCompletableFuture().get(2, TimeUnit.SECONDS));
+        assertTrue(scheduled.getFirst().result().isCancelled());
+        branch.where("区域线程").run(scheduled.getLast()::run);
+        assertEquals("新唤醒", current.toCompletableFuture().get(2, TimeUnit.SECONDS));
+    }
+
+    @Test
     void unloadingAndClosingCancelPendingWorkWithoutDeletingSavedState() {
         var instance = service.attach(block, TYPE, null);
         var unloaded = service.wakeAfter(block, instance, 10).toCompletableFuture();
-        service.unloaded(fixture.chunk);
+        listener.unloaded(new ChunkUnloadEvent(fixture.chunk, true));
         assertTrue(unloaded.isCompletedExceptionally());
         assertTrue(scheduled.getFirst().result().isCancelled());
-        service.loaded(fixture.chunk);
+        listener.loaded(new ChunkLoadEvent(fixture.chunk, false));
         var stopped = service.wakeAfter(block, instance, 10).toCompletableFuture();
         service.close();
         service.close();
@@ -246,6 +300,20 @@ class FoliaBlockServiceTest {
                 PersistentDataType.STRING);
         assertTrue(identities.read(fixture.chunk, FoliaBlockPosition.capture(block)).isPresent());
         assertThrows(IllegalStateException.class, service::keys);
+    }
+
+    @Test
+    void closingInsideListenerRegistrationMustNotLeaveLateRecoveryRunning() {
+        service.close();
+        clearInvocations(execution, definition);
+        doAnswer(invocation -> {
+            service.close();
+            return null;
+        }).when(manager).registerEvents(any(FoliaBlockListener.class), eq(plugin));
+        assertThrows(IllegalStateException.class, () -> service.initialize(plugin));
+        assertThrows(IllegalStateException.class, service::keys);
+        verify(execution, never()).forEachLoadedChunk(any());
+        verify(definition).close();
     }
 
     @Test
@@ -299,11 +367,11 @@ class FoliaBlockServiceTest {
                 PersistentDataType.INTEGER);
         var first = service.attach(block, TYPE, null);
         state.write(block, first, 12);
-        service.unloaded(fixture.chunk);
+        listener.unloaded(new ChunkUnloadEvent(fixture.chunk, true));
         when(fixture.chunk.isLoaded()).thenReturn(false);
         assertThrows(IllegalStateException.class, () -> state.write(block, first, 13));
         when(fixture.chunk.isLoaded()).thenReturn(true);
-        service.loaded(fixture.chunk);
+        listener.loaded(new ChunkLoadEvent(fixture.chunk, false));
         assertEquals(12, state.read(block, first).orElseThrow());
 
         service.detach(block, FoliaBlockRemoval.REPLACED);

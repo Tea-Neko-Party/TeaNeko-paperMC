@@ -5,10 +5,16 @@ import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.command.BlockCommandSender;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.ProxiedCommandSender;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
-import org.zexnocs.teaneko.mc.core.command.FoliaCommandActor;
+import org.zexnocs.teaneko.core.actuator.task.TaskScope;
+import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
@@ -18,21 +24,19 @@ import java.util.ArrayList;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.logging.Level;
 
 /**
  * 统一管理 Folia 全局、异步、区域和实体执行域，并跟踪插件拥有的任务。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/21
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -71,22 +75,26 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
      * @return 任务完成阶段
      */
     public <T> CompletionStage<T> supplyGlobal(Supplier<T> action) {
-        RuntimeState current = requireRunning();
-        JavaPlugin currentPlugin = current.plugin;
+        return scheduleGlobal(requireRunning(), future -> future.complete(action.get()));
+    }
+
+    /**
+     * 绑定本次启动的全局调度器。回调可直接结束阶段，也可以把同一阶段交给后续区域任务。
+     */
+    private <T> CompletionStage<T> scheduleGlobal(RuntimeState current, Consumer<CompletableFuture<T>> action) {
         CompletableFuture<T> future = newTrackedFuture(current);
         if (future.isDone()) {
-            return future;
+            return ScopedStage.from(future);
         }
         try {
-            ScheduledTask task = currentPlugin.getServer().getGlobalRegionScheduler().run(
-                    currentPlugin,
-                    scheduledTask -> complete(current, future, action)
+            var task = current.plugin.getServer().getGlobalRegionScheduler().run(
+                    current.plugin, scheduledAction(current, future, () -> action.accept(future))
             );
             track(current, task, future);
         } catch (RuntimeException exception) {
             future.completeExceptionally(exception);
         }
-        return future;
+        return ScopedStage.from(future);
     }
 
     /**
@@ -114,18 +122,18 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
         JavaPlugin currentPlugin = current.plugin;
         CompletableFuture<T> future = newTrackedFuture(current);
         if (future.isDone()) {
-            return future;
+            return ScopedStage.from(future);
         }
         try {
             ScheduledTask task = currentPlugin.getServer().getAsyncScheduler().runNow(
                     currentPlugin,
-                    scheduledTask -> complete(current, future, action)
+                    scheduledAction(current, future, () -> future.complete(action.get()))
             );
             track(current, task, future);
         } catch (RuntimeException exception) {
             future.completeExceptionally(exception);
         }
-        return future;
+        return ScopedStage.from(future);
     }
 
     /**
@@ -153,37 +161,88 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
             FoliaOnlinePlayerRef playerRef,
             Function<Player, T> action) {
         RuntimeState current = requireRunning();
-        JavaPlugin currentPlugin = current.plugin;
         CompletableFuture<T> future = newTrackedFuture(current);
-        if (future.isDone()) {
-            return future;
+        schedulePlayer(current, playerRef, future, player -> future.complete(action.apply(player)));
+        return ScopedStage.from(future);
+    }
+
+    /** 在请求所属的生命周期中取得在线句柄，玩家离线或服务已关闭时结束阶段。 */
+    private void schedulePlayer(RuntimeState current, FoliaOnlinePlayerRef playerRef,
+                                CompletableFuture<?> future, Consumer<Player> action) {
+        if (!canExecute(current, future)) {
+            return;
         }
-        FoliaPlayerDirectory.PlayerHandle handle = playerDirectory
-                .onlineHandle(playerRef.uuid())
-                .orElse(null);
+        var handle = playerDirectory.onlineHandle(playerRef.uuid()).orElse(null);
         if (handle == null) {
             future.completeExceptionally(new CancellationException("玩家已经离线。"));
-            return future;
+            return;
         }
+        scheduleEntity(current, handle.player(), future, () -> action.accept(handle.player()));
+    }
+
+    /**
+     * 为一次非玩家指令借用发送者。调用者只持有回复句柄，发送者和调度所需的活对象留在本次生命周期内。
+     *
+     * @param sender 当前指令回调中的发送者
+     * @return 指令和反馈完成后必须关闭的句柄
+     */
+    public FoliaSenderReply openSenderReply(CommandSender sender) {
+        RuntimeState current = requireRunning();
+        var reply = new FoliaSenderReply(current.replies);
+        CommandSender owner = sender instanceof ProxiedCommandSender proxy ? proxy.getCaller() : sender;
+        Function<String, CompletionStage<Void>> delivery;
+        if (owner instanceof BlockCommandSender source) {
+            var position = FoliaBlockPosition.capture(source.getBlock());
+            delivery = message -> scheduleAtBlock(current, position, ignored -> sender.sendMessage(message));
+        } else if (owner instanceof Entity entity) {
+            delivery = message -> {
+                CompletableFuture<Void> future = newTrackedFuture(current);
+                if (!future.isDone()) {
+                    scheduleEntity(current, entity, future, () -> {
+                        sender.sendMessage(message);
+                        future.complete(null);
+                    });
+                }
+                return ScopedStage.from(future);
+            };
+        } else {
+            delivery = message -> scheduleGlobal(current, future -> {
+                sender.sendMessage(message);
+                future.complete(null);
+            });
+        }
+        current.replies.put(reply, delivery);
+        if (!current.accepting.get()) {
+            current.replies.remove(reply);
+            throw new CancellationException("指令反馈所属的执行域已经关闭。");
+        }
+        return reply;
+    }
+
+    /**
+     * 保留下一个游戏刻的调度句柄，撤销玩家操作或发送者反馈时可以取消排队中的实体任务。
+     */
+    private void scheduleEntity(RuntimeState current, Entity entity, CompletableFuture<?> future, Runnable action) {
         try {
-            boolean accepted = handle.player().getScheduler().execute(
-                    currentPlugin,
-                    () -> complete(current, future, () -> {
-                        assertPlayerOwned(handle.player());
-                        return action.apply(handle.player());
+            var task = entity.getScheduler().runDelayed(
+                    current.plugin,
+                    scheduledAction(current, future, () -> {
+                        if (!current.plugin.getServer().isOwnedByCurrentRegion(entity)) {
+                            throw new IllegalStateException("实体操作未运行在所属 Folia 实体执行域。");
+                        }
+                        action.run();
                     }),
-                    () -> future.completeExceptionally(
-                            new CancellationException("玩家实体已经退休。")
-                    ),
+                    TaskScope.capture(() -> future.completeExceptionally(new CancellationException("实体已经退休。"))),
                     1L
             );
-            if (!accepted) {
-                future.completeExceptionally(new CancellationException("玩家实体不再可调度。"));
+            if (task == null) {
+                future.completeExceptionally(new CancellationException("实体不再可调度。"));
+            } else {
+                track(current, task, future);
             }
         } catch (RuntimeException exception) {
             future.completeExceptionally(exception);
         }
-        return future;
     }
 
     /**
@@ -194,7 +253,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
      * @return 任务完成阶段
      */
     public CompletionStage<Void> runForPlayer(FoliaOnlinePlayerRef playerRef,
-                                               java.util.function.Consumer<Player> action) {
+                                               Consumer<Player> action) {
         return supplyForPlayer(playerRef, player -> {
             action.accept(player);
             return null;
@@ -203,6 +262,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
 
     /**
      * 在全局执行域解析世界，再在玩家实体线程发起 Folia 异步传送。
+     * 关闭时取消本插件的等待，已经提交给服务端的传送仍由服务端负责。
      *
      * @param playerRef 目标玩家安全引用
      * @param destination 目标位置快照
@@ -211,22 +271,36 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
     public CompletionStage<Boolean> teleportPlayer(
             FoliaOnlinePlayerRef playerRef,
             FoliaLocationSnapshot destination) {
-        JavaPlugin currentPlugin = requireRunning().plugin;
-        return supplyGlobal(() -> currentPlugin.getServer().getWorld(destination.worldName()))
-                .thenCompose(world -> {
-                    if (world == null) {
-                        return CompletableFuture.failedFuture(
-                                new IllegalStateException("世界未加载：" + destination.worldName())
-                        );
+        RuntimeState current = requireRunning();
+        return scheduleGlobal(current, future -> {
+            Location target = resolveLocation(current, destination);
+            schedulePlayer(current, playerRef, future, player -> {
+                var scope = TaskScope.current();
+                // 服务端持有原传送。撤回本次观察时摘除转发回调，迟到结果不再持有请求上下文。
+                var observer = ScopedStage.observe(player.teleportAsync(target));
+                future.whenComplete((ignored, failure) -> {
+                    if (!observer.isDone()) {
+                        observer.cancel(false);
                     }
-                    return supplyForPlayer(playerRef, player -> player.teleportAsync(
-                            new Location(
-                                    world,
-                                    destination.x(), destination.y(), destination.z(),
-                                    destination.yaw(), destination.pitch()
-                            )
-                    )).thenCompose(stage -> stage);
                 });
+                observer.whenComplete((success, failure) -> scope.run(() -> {
+                    if (failure == null) {
+                        future.complete(success);
+                    } else {
+                        future.completeExceptionally(TaskFuture.unwrapException(failure));
+                    }
+                }));
+            });
+        });
+    }
+
+    /** 只在全局执行域解析世界，位置仅供紧随其后的实体或区域调度使用。 */
+    private Location resolveLocation(RuntimeState current, FoliaLocationSnapshot snapshot) {
+        World world = current.plugin.getServer().getWorld(snapshot.worldName());
+        if (world == null) {
+            throw new IllegalStateException("世界未加载：" + snapshot.worldName());
+        }
+        return new Location(world, snapshot.x(), snapshot.y(), snapshot.z(), snapshot.yaw(), snapshot.pitch());
     }
 
     /**
@@ -241,9 +315,18 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
             FoliaLocationSnapshot snapshot,
             Function<Location, T> action) {
         RuntimeState current = requireRunning();
-        JavaPlugin currentPlugin = current.plugin;
-        return supplyGlobal(() -> currentPlugin.getServer().getWorld(snapshot.worldName()))
-                .thenCompose(world -> scheduleAtRegion(current, world, snapshot, action));
+        return scheduleGlobal(current, future -> {
+            Location location = resolveLocation(current, snapshot);
+            var task = current.plugin.getServer().getRegionScheduler().run(
+                    current.plugin, location, scheduledAction(current, future, () -> {
+                        if (!current.plugin.getServer().isOwnedByCurrentRegion(location)) {
+                            throw new IllegalStateException("世界操作未运行在所属 Folia 区域执行域。");
+                        }
+                        future.complete(action.apply(location));
+                    })
+            );
+            track(current, task, future);
+        });
     }
 
     /**
@@ -274,16 +357,14 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
      * @throws IllegalStateException 执行域服务未运行，或当前线程未持有目标区域
      */
     public boolean visitLoadedBlock(World world, FoliaBlockPosition position, Consumer<Block> action) {
-        JavaPlugin currentPlugin = requireRunning().plugin;
+        RuntimeState current = requireRunning();
         Objects.requireNonNull(action, "方块操作不能为空。");
         if (!world.getUID().equals(position.worldId())) {
             throw new IllegalArgumentException("方块位置与当前世界不一致。");
         }
         int chunkX = position.chunkX();
         int chunkZ = position.chunkZ();
-        if (!currentPlugin.getServer().isOwnedByCurrentRegion(world, chunkX, chunkZ)) {
-            throw new IllegalStateException("当前线程未持有方块所属的 Folia 区域。");
-        }
+        assertChunkOwned(current, world, chunkX, chunkZ);
         if (position.y() < world.getMinHeight() || position.y() >= world.getMaxHeight()) {
             throw new IllegalArgumentException("方块 Y 坐标超出世界高度：" + position.y());
         }
@@ -305,33 +386,19 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
     public CompletionStage<Void> runAtBlock(FoliaBlockPosition position, Consumer<Block> action) {
         Objects.requireNonNull(position, "方块位置不能为空。");
         Objects.requireNonNull(action, "方块操作不能为空。");
-        RuntimeState current = requireRunning();
-        CompletableFuture<Void> future = newTrackedFuture(current);
-        if (future.isDone()) {
-            return future;
-        }
-        try {
-            ScheduledTask task = current.plugin.getServer().getGlobalRegionScheduler().run(
-                    current.plugin, ignored -> {
-                        if (!canExecute(current, future)) {
-                            return;
-                        }
-                        try {
-                            World world = current.plugin.getServer().getWorld(position.worldId());
-                            if (world == null) {
-                                throw new CancellationException("方块所属世界已经卸载。");
-                            }
-                            scheduleBlock(current, world, position, 1L, action, future);
-                        } catch (Throwable throwable) {
-                            future.completeExceptionally(throwable);
-                        }
-                    }
-            );
-            track(current, task, future);
-        } catch (RuntimeException exception) {
-            future.completeExceptionally(exception);
-        }
-        return future;
+        return scheduleAtBlock(requireRunning(), position, action);
+    }
+
+    /** 方块操作和命令方块反馈都先在所属生命周期内解析世界，再进入目标区域。 */
+    private CompletionStage<Void> scheduleAtBlock(RuntimeState current, FoliaBlockPosition position,
+                                                   Consumer<Block> action) {
+        return scheduleGlobal(current, future -> {
+            World world = current.plugin.getServer().getWorld(position.worldId());
+            if (world == null) {
+                throw new CancellationException("方块所属世界已经卸载。");
+            }
+            scheduleBlock(current, world, position, 1L, action, future);
+        });
     }
 
     /**
@@ -355,7 +422,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
         assertChunkOwned(current, world, position.chunkX(), position.chunkZ());
         CompletableFuture<Void> future = newTrackedFuture(current);
         scheduleBlock(current, world, position, delayTicks, action, future);
-        return future;
+        return ScopedStage.from(future);
     }
 
     /**
@@ -368,86 +435,45 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
     public CompletionStage<Void> forEachLoadedChunk(Consumer<Chunk> action) {
         Objects.requireNonNull(action, "区块操作不能为空。");
         RuntimeState current = requireRunning();
-        CompletableFuture<Void> future = newTrackedFuture(current);
-        if (future.isDone()) {
-            return future;
-        }
-        try {
-            ScheduledTask task = current.plugin.getServer().getGlobalRegionScheduler().run(
-                    current.plugin, ignored -> {
-                        if (!canExecute(current, future)) {
-                            return;
-                        }
-                        try {
-                            var positions = new ArrayList<ChunkPosition>();
-                            for (World world : current.plugin.getServer().getWorlds()) {
-                                UUID worldId = world.getUID();
-                                for (Chunk chunk : world.getLoadedChunks()) {
-                                    positions.add(new ChunkPosition(worldId, chunk.getX(), chunk.getZ()));
-                                }
+        return scheduleGlobal(current, future -> {
+            var positions = new ArrayList<ChunkPosition>();
+            for (World world : current.plugin.getServer().getWorlds()) {
+                UUID worldId = world.getUID();
+                for (Chunk chunk : world.getLoadedChunks()) {
+                    positions.add(new ChunkPosition(worldId, chunk.getX(), chunk.getZ()));
+                }
+            }
+            var remaining = new AtomicInteger(positions.size());
+            if (positions.isEmpty()) {
+                future.complete(null);
+                return;
+            }
+            for (ChunkPosition position : positions) {
+                if (!canExecute(current, future)) {
+                    return;
+                }
+                World world = current.plugin.getServer().getWorld(position.worldId());
+                if (world == null) {
+                    if (remaining.decrementAndGet() == 0) {
+                        future.complete(null);
+                    }
+                    continue;
+                }
+                ScheduledTask regionTask = current.plugin.getServer().getRegionScheduler().run(
+                        current.plugin, world, position.x(), position.z(),
+                        scheduledAction(current, future, () -> {
+                            assertChunkOwned(current, world, position.x(), position.z());
+                            if (world.isChunkLoaded(position.x(), position.z())) {
+                                action.accept(world.getChunkAt(position.x(), position.z()));
                             }
-                            var remaining = new AtomicInteger(positions.size());
-                            if (positions.isEmpty()) {
+                            if (remaining.decrementAndGet() == 0) {
                                 future.complete(null);
                             }
-                            for (ChunkPosition position : positions) {
-                                if (!canExecute(current, future)) {
-                                    return;
-                                }
-                                World world = current.plugin.getServer().getWorld(position.worldId());
-                                if (world == null) {
-                                    if (remaining.decrementAndGet() == 0) {
-                                        future.complete(null);
-                                    }
-                                    continue;
-                                }
-                                ScheduledTask regionTask = current.plugin.getServer().getRegionScheduler().run(
-                                        current.plugin, world, position.x(), position.z(), regionIgnored -> {
-                                            if (!canExecute(current, future)) {
-                                                return;
-                                            }
-                                            try {
-                                                assertChunkOwned(current, world, position.x(), position.z());
-                                                if (world.isChunkLoaded(position.x(), position.z())) {
-                                                    action.accept(world.getChunkAt(position.x(), position.z()));
-                                                }
-                                                if (remaining.decrementAndGet() == 0) {
-                                                    future.complete(null);
-                                                }
-                                            } catch (Throwable throwable) {
-                                                future.completeExceptionally(throwable);
-                                            }
-                                        }
-                                );
-                                track(current, regionTask, future);
-                            }
-                        } catch (Throwable throwable) {
-                            future.completeExceptionally(throwable);
-                        }
-                    }
-            );
-            track(current, task, future);
-        } catch (RuntimeException exception) {
-            future.completeExceptionally(exception);
-        }
-        return future;
-    }
-
-    /**
-     * 在正确执行域发送消息，不向异步业务代码泄露 Bukkit 发送者。
-     *
-     * @param actor 指令发送者
-     * @param message 消息
-     * @return 消息发送完成阶段
-     */
-    public CompletionStage<Void> sendMessage(FoliaCommandActor actor, String message) {
-        return actor.player()
-                .<CompletionStage<Void>>map(player -> runForPlayer(
-                        player, bukkitPlayer -> bukkitPlayer.sendMessage(message)
-                ))
-                .orElseGet(() -> CompletableFuture.failedFuture(
-                        new IllegalStateException("非玩家消息必须使用创建发送者时绑定的全局消息函数。")
-                ));
+                        })
+                );
+                track(current, regionTask, future);
+            }
+        });
     }
 
     /**
@@ -479,10 +505,10 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
                     future.completeExceptionally(exception);
                 }
                 current.pendingStages.clear();
+                current.replies.clear();
                 for (ScheduledTask task : current.scheduledTasks) {
-                    task.cancel();
+                    cancel(current, task);
                 }
-                current.scheduledTasks.clear();
             } finally {
                 synchronized (this) {
                     runtime = null;
@@ -507,7 +533,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
         try {
             ScheduledTask task = current.plugin.getServer().getRegionScheduler().runDelayed(
                     current.plugin, world, position.chunkX(), position.chunkZ(),
-                    ignored -> complete(current, future, () -> {
+                    scheduledAction(current, future, () -> {
                         assertChunkOwned(current, world, position.chunkX(), position.chunkZ());
                         if (position.y() < world.getMinHeight() || position.y() >= world.getMaxHeight()) {
                             throw new IllegalArgumentException("方块 Y 坐标超出世界高度：" + position.y());
@@ -516,7 +542,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
                             throw new CancellationException("方块所属区块已经卸载。");
                         }
                         action.accept(world.getBlockAt(position.x(), position.y(), position.z()));
-                        return null;
+                        future.complete(null);
                     }),
                     delayTicks
             );
@@ -524,43 +550,6 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
         } catch (RuntimeException exception) {
             future.completeExceptionally(exception);
         }
-    }
-
-    /**
-     * 在同一次初始化的执行域中提交位置回调，避免重启后复用旧任务。
-     */
-    private <T> CompletionStage<T> scheduleAtRegion(
-            RuntimeState current,
-            @Nullable World world,
-            FoliaLocationSnapshot snapshot,
-            Function<Location, T> action) {
-        if (world == null) {
-            return CompletableFuture.failedFuture(
-                    new IllegalStateException("世界未加载：" + snapshot.worldName())
-            );
-        }
-        JavaPlugin currentPlugin = current.plugin;
-        CompletableFuture<T> future = newTrackedFuture(current);
-        if (future.isDone()) {
-            return future;
-        }
-        Location location = new Location(
-                world, snapshot.x(), snapshot.y(), snapshot.z(), snapshot.yaw(), snapshot.pitch()
-        );
-        try {
-            ScheduledTask task = currentPlugin.getServer().getRegionScheduler().run(
-                    currentPlugin,
-                    location,
-                    scheduledTask -> complete(current, future, () -> {
-                        assertLocationOwned(location);
-                        return action.apply(location);
-                    })
-            );
-            track(current, task, future);
-        } catch (RuntimeException exception) {
-            future.completeExceptionally(exception);
-        }
-        return future;
     }
 
     private RuntimeState requireRunning() {
@@ -590,9 +579,10 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
     private void track(RuntimeState current, ScheduledTask task, CompletableFuture<?> future) {
         current.scheduledTasks.add(task);
         future.whenComplete((ignored, exception) -> {
-            current.scheduledTasks.remove(task);
-            if (exception != null) {
-                task.cancel();
+            if (exception == null) {
+                current.scheduledTasks.remove(task);
+            } else {
+                cancel(current, task);
             }
         });
         if (!current.accepting.get()) {
@@ -600,15 +590,36 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
         }
     }
 
+    /** 完成回调和关闭清理只由一方撤销句柄。单个调度器失败不应中断整轮关闭。 */
+    private void cancel(RuntimeState current, ScheduledTask task) {
+        if (!current.scheduledTasks.remove(task)) {
+            return;
+        }
+        try {
+            task.cancel();
+        } catch (RuntimeException failure) {
+            current.plugin.getLogger().log(Level.WARNING, "撤销 Folia 调度任务失败。", failure);
+        }
+    }
+
+    /**
+     * 在交给 Folia 前保存提交分支，使业务回调和同步触发的后续阶段共用原事件路径。
+     */
+    private Consumer<ScheduledTask> scheduledAction(
+            RuntimeState current, CompletableFuture<?> future, Runnable action) {
+        var callback = TaskScope.capture(() -> executeTracked(current, future, action));
+        return ignored -> callback.run();
+    }
+
     /**
      * 只执行尚未结束的阶段，并将回调错误传入同一个可观察结果。
      */
-    private <T> void complete(RuntimeState current, CompletableFuture<T> future, Supplier<T> action) {
+    private void executeTracked(RuntimeState current, CompletableFuture<?> future, Runnable action) {
         if (!canExecute(current, future)) {
             return;
         }
         try {
-            future.complete(action.get());
+            action.run();
         } catch (Throwable throwable) {
             future.completeExceptionally(throwable);
         }
@@ -625,28 +636,6 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
     }
 
     /**
-     * 检查玩家回调是否位于正确实体执行域。
-     *
-     * @param player 当前玩家
-     */
-    private void assertPlayerOwned(Player player) {
-        if (!org.bukkit.Bukkit.isOwnedByCurrentRegion(player)) {
-            throw new IllegalStateException("玩家操作未运行在所属 Folia 实体执行域。");
-        }
-    }
-
-    /**
-     * 检查区域回调是否位于目标位置执行域。
-     *
-     * @param location 目标位置
-     */
-    private void assertLocationOwned(Location location) {
-        if (!org.bukkit.Bukkit.isOwnedByCurrentRegion(location)) {
-            throw new IllegalStateException("世界操作未运行在所属 Folia 区域执行域。");
-        }
-    }
-
-    /**
      * 在读取区块加载状态前检查 Region 归属。
      */
     private void assertChunkOwned(RuntimeState current, World world, int chunkX, int chunkZ) {
@@ -656,10 +645,44 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
     }
 
     /**
-     * 一次初始化独占的任务集合；旧回调不能进入再次初始化后的任务集合。
+     * 一条指令的反馈身份。仅借用创建时的回复表，关闭后旧句柄无法访问下一轮的发送者。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    public static final class FoliaSenderReply implements AutoCloseable {
+        private final ConcurrentMap<FoliaSenderReply, Function<String, CompletionStage<Void>>> replies;
+
+        private FoliaSenderReply(ConcurrentMap<FoliaSenderReply, Function<String, CompletionStage<Void>>> replies) {
+            this.replies = replies;
+        }
+
+        /**
+         * @param message 要发送的文字
+         * @return 对应执行域的反馈结果，指令已结束或插件已关闭时取消
+         */
+        public CompletionStage<Void> sendMessage(String message) {
+            var delivery = replies.get(this);
+            if (delivery == null) {
+                return CompletableFuture.failedFuture(new CancellationException("指令反馈已经结束。"));
+            }
+            return delivery.apply(message);
+        }
+
+        /** 结束这次借用，已提交的消息仍由执行域服务负责完成或取消。 */
+        @Override
+        public void close() {
+            replies.remove(this);
+        }
+    }
+
+    /**
+     * 一次初始化独占的任务与回复集合，旧回调不能进入再次初始化后的集合。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
@@ -668,6 +691,8 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
         private final AtomicBoolean accepting = new AtomicBoolean(true);
         private final Set<ScheduledTask> scheduledTasks = ConcurrentHashMap.newKeySet();
         private final Set<CompletableFuture<?>> pendingStages = ConcurrentHashMap.newKeySet();
+        private final ConcurrentMap<FoliaSenderReply, Function<String, CompletionStage<Void>>> replies =
+                new ConcurrentHashMap<>();
 
         private RuntimeState(JavaPlugin plugin) {
             this.plugin = plugin;

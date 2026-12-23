@@ -9,11 +9,21 @@ import org.bukkit.plugin.java.JavaPlugin;
  * {@code @Component} 语义，无需重复标注组件注解。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since paperMC-1.0.0alpha
  * @version MC-1.0.0
  */
-public interface ITeaNekoInitializer {
+public interface ITeaNekoInitializer extends IFoliaInitializerDependency {
+    /**
+     * 声明由当前初始化器发布的业务接口。只返回已有实例，扫描期间不能初始化或读取运行状态。
+     * 默认由初始化器自己提供接口，独立的只读目录可在这里返回供依赖解析使用。
+     *
+     * @return 初始化成功后就绪、随当前组件关闭的接口提供者
+     */
+    default IFoliaInitializerDependency publication() {
+        return this;
+    }
+
     /**
      * 初始化方法，用于在插件启动时进行必要的初始化操作。
      *

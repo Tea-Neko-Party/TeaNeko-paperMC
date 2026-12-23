@@ -1,7 +1,7 @@
 package org.zexnocs.teaneko.app.client.api;
 
 import org.zexnocs.teaneko.app.client.tools.ITeaNekoToolbox;
-import org.zexnocs.teaneko.core.command.interfaces.ICommandClient;
+import org.zexnocs.teaneko.core.command.api.ICommandClient;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandScopeManager;
 
 /**

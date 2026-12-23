@@ -5,32 +5,39 @@ import org.bukkit.command.*;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
-import org.zexnocs.teaneko.core.command.CommandMapData;
+import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.command.api.CommandPermission;
+import org.zexnocs.teaneko.core.command.metadata.CommandMapData;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionService;
-import org.zexnocs.teaneko.mc.core.command.interfaces.IFoliaCommandService;
+import org.zexnocs.teaneko.mc.core.command.interfaces.IFoliaCommandDispatcher;
 import org.zexnocs.teaneko.mc.core.command.utils.FoliaCommandUtils;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService.FoliaSenderReply;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.world.FoliaLocationSnapshot;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.logging.Level;
 
 /**
  * 将 Bukkit 指令回调转换为不携带 Bukkit 活对象的 Folia 指令上下文。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
 public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabCompleter {
     private final JavaPlugin plugin;
-    private final IFoliaCommandService commandService;
+    private final IFoliaCommandDispatcher dispatcher;
     private final org.zexnocs.teaneko.core.command.api.Command coreMetadata;
     private final TeaNekoMCCommand minecraftMetadata;
     private final Map<String, String> coreNamesByBukkitName;
@@ -44,7 +51,7 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
      * 创建 Bukkit 回调到 Folia 安全指令上下文的适配器。
      *
      * @param plugin 当前 Folia 插件
-     * @param commandService Folia 指令服务
+     * @param dispatcher 本次绑定的指令分发入口
      * @param coreMetadata Core 指令元数据
      * @param minecraftMetadata Minecraft 指令元数据
      * @param minecraftSubCommands 子指令权限元数据
@@ -55,7 +62,7 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
      */
     public FoliaBukkitCommandAdapter(
             JavaPlugin plugin,
-            IFoliaCommandService commandService,
+            IFoliaCommandDispatcher dispatcher,
             org.zexnocs.teaneko.core.command.api.Command coreMetadata,
             TeaNekoMCCommand minecraftMetadata,
             Map<String, TeaNekoMCSubCommand> minecraftSubCommands,
@@ -64,7 +71,7 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
             FoliaExecutionService executionService,
             FoliaPlayerDirectory playerDirectory) {
         this.plugin = plugin;
-        this.commandService = commandService;
+        this.dispatcher = dispatcher;
         this.coreMetadata = coreMetadata;
         this.minecraftMetadata = minecraftMetadata;
         this.minecraftSubCommands = minecraftSubCommands;
@@ -82,25 +89,40 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
      * @param command Bukkit 指令对象
      * @param label Bukkit 指令标签
      * @param args Bukkit 指令参数
-     * @return boolean
+     * @return 已接管该指令时返回真
      */
     @Override
     public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command,
                              @NotNull String label, @NotNull String @NotNull [] args) {
-        FoliaCommandContext context = createContext(sender, label, args);
-        // 手动判断权限
-        if (!context.hasPermission(minecraftMetadata.permission())
-                || !hasSubCommandPermission(context, args)) {
-            context.actor().sendMessage("你没有执行该指令的权限。");
-            return true;
+        if (!dispatcher.isActive()) {
+            return false;
         }
-        commandService.dispatch(context).whenComplete((ignored, exception) -> {
-            if (exception != null) {
-                plugin.getLogger().log(Level.SEVERE, "异步执行指令失败：/" + label, exception);
-                context.actor().sendMessage("执行指令时发生异常，请稍后重试。");
+        var reply = sender instanceof Player ? null : executionService.openSenderReply(sender);
+        try {
+            var context = createContext(sender, label, args, reply);
+            CompletionStage<Void> result;
+            if (!context.hasPermission(minecraftMetadata.permission()) || !hasSubCommandPermission(context, args)) {
+                result = context.actor().sendMessage("你没有执行该指令的权限。");
+            } else {
+                result = dispatcher.dispatch(context).exceptionallyCompose(exception -> {
+                    if (!dispatcher.isActive()) {
+                        return CompletableFuture.completedStage(null);
+                    }
+                    plugin.getLogger().log(Level.SEVERE, "异步执行指令失败：/" + label,
+                            TaskFuture.unwrapException(exception));
+                    return context.actor().sendMessage("执行指令时发生异常，请稍后重试。");
+                });
             }
-        });
-        return true;
+            if (reply != null) {
+                result.whenComplete((ignored, failure) -> reply.close());
+            }
+            return true;
+        } catch (RuntimeException | Error failure) {
+            if (reply != null) {
+                reply.close();
+            }
+            throw failure;
+        }
     }
 
     /**
@@ -117,7 +139,12 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
                                                 @NotNull Command command,
                                                 @NotNull String alias,
                                                 @NotNull String @NotNull [] args) {
-        return completionService.complete(createContext(sender, alias, args), commandMapData);
+        if (!dispatcher.isActive()) {
+            return List.of();
+        }
+        try (var reply = sender instanceof Player ? null : executionService.openSenderReply(sender)) {
+            return completionService.complete(createContext(sender, alias, args, reply), commandMapData);
+        }
     }
 
     /**
@@ -143,22 +170,24 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
      * @param sender Bukkit 指令发送者
      * @param label Bukkit 指令标签
      * @param args Bukkit 指令参数
+     * @param reply 非玩家发送者在当前回调或指令期间的回复句柄
      * @return {@link FoliaCommandContext }
      */
-    private FoliaCommandContext createContext(CommandSender sender, String label, String[] args) {
+    private FoliaCommandContext createContext(CommandSender sender, String label, String[] args,
+                                              @Nullable FoliaSenderReply reply) {
         String normalizedLabel = FoliaCommandUtils.normalizeCommandName(label);
         String coreName = coreNamesByBukkitName.getOrDefault(
                 normalizedLabel, coreMetadata.value()[0]
         );
+        if (sender instanceof Player player && !Bukkit.isOwnedByCurrentRegion(player)) {
+            throw new IllegalStateException("玩家指令回调不在玩家所属 Folia 区域。");
+        }
         Set<String> permissions = capturePermissions(sender);
         FoliaLocationSnapshot location = null;
         FoliaCommandActor actor;
         List<String> visibleOnlineNames;
         List<String> onlineNames = playerDirectory.onlinePlayerNames();
         if (sender instanceof Player player) {
-            if (!Bukkit.isOwnedByCurrentRegion(player)) {
-                throw new IllegalStateException("玩家指令回调不在玩家所属 Folia 区域。");
-            }
             FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(
                     player.getUniqueId(), player.getName()
             );
@@ -178,7 +207,7 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
                     : FoliaCommandActor.ActorType.OTHER;
             actor = new FoliaCommandActor(
                     null, sender.getName(), type, null,
-                    message -> executionService.runGlobal(() -> sender.sendMessage(message))
+                    Objects.requireNonNull(reply)::sendMessage
             );
         }
         return new FoliaCommandContext(

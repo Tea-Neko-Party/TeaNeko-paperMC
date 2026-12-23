@@ -6,27 +6,24 @@ import org.junit.jupiter.api.Test;
 import org.springframework.data.util.Pair;
 import org.zexnocs.teaneko.core.command.CommandArgumentProcessor;
 import org.zexnocs.teaneko.core.command.CommandArgumentTypeHandlerRegistry;
-import org.zexnocs.teaneko.core.command.CommandData;
-import org.zexnocs.teaneko.core.command.CommandMapData;
 import org.zexnocs.teaneko.core.command.api.*;
+import org.zexnocs.teaneko.core.command.metadata.CommandMapData;
 import org.zexnocs.teaneko.core.logger.ILogger;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
-import org.zexnocs.teaneko.mc.core.command.FoliaCommandActor;
-import org.zexnocs.teaneko.mc.core.command.FoliaCommandClient;
-import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
+import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
 import org.zexnocs.teaneko.mc.core.command.FoliaCommandConverter;
-import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
-import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
+import org.zexnocs.teaneko.mc.core.command.api.*;
 import org.zexnocs.teaneko.mc.core.command.completion.api.CommandComplete;
-import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandArgumentTypeHandler;
-import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionProvider;
-import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionContext;
+import org.zexnocs.teaneko.mc.core.command.completion.api.FoliaCommandCompletionContext;
+import org.zexnocs.teaneko.mc.core.command.completion.api.IFoliaCommandArgumentTypeHandler;
+import org.zexnocs.teaneko.mc.core.command.completion.api.IFoliaCommandCompletionProvider;
 import org.zexnocs.teaneko.mc.core.command.utils.FoliaCommandIntrospectionUtils;
 
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -35,7 +32,7 @@ import static org.mockito.Mockito.*;
  * 验证 Folia 自动补全服务对注解、类型、权限和前缀的统一处理。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since paperMC-1.0.0alpha
  * @version MC-1.0.0
  */
@@ -133,6 +130,48 @@ class FoliaCommandCompletionServiceTest {
         );
     }
 
+    @Test
+    void closingDuringProviderDiscoveryDoesNotBlockOrRepublishCancelledDefinitions() {
+        var scanner = mock(IBeanScanner.class);
+        var logger = mock(ILogger.class);
+        var registry = new CommandArgumentTypeHandlerRegistry(List.of(typeHandler));
+        var service = createCompletionService(
+                scanner, new CommandArgumentProcessor(logger, registry), registry, logger);
+        doReturn(TestCompletionProvider.class).when(scanner).getBeanClass(explicitProvider);
+        try (var worker = Executors.newVirtualThreadPerTaskExecutor()) {
+            when(scanner.getBeansOfType(IFoliaCommandCompletionProvider.class))
+                    .thenAnswer(call -> {
+                        worker.submit(service::clear).get(2, TimeUnit.SECONDS);
+                        return Map.of("test", explicitProvider);
+                    }).thenReturn(Map.of("test", explicitProvider));
+            assertThrows(IllegalStateException.class, () -> service.prepareCommand(commandMapData, Map.of()));
+            assertTrue(service.complete(mock(FoliaCommandContext.class), commandMapData).isEmpty());
+            service.prepareCommand(commandMapData, Map.of());
+            verify(scanner, times(2)).getBeansOfType(IFoliaCommandCompletionProvider.class);
+        } finally {
+            service.clear();
+        }
+    }
+
+    @Test
+    void providerResolutionNeverScansAndRecursiveRegistrationCannotEnterTheCurrentBatch() {
+        var scanner = mock(IBeanScanner.class);
+        var providers = new FoliaCommandCompletionProviderRegistry(scanner);
+        assertThrows(IllegalStateException.class, () -> providers.resolve(TestCompletionProvider.class));
+        verifyNoInteractions(scanner);
+        doReturn(TestCompletionProvider.class).when(scanner).getBeanClass(explicitProvider);
+        when(scanner.getBeansOfType(IFoliaCommandCompletionProvider.class))
+                .thenAnswer(call -> {
+                    assertThrows(IllegalStateException.class, providers::initialize);
+                    return Map.of("test", explicitProvider);
+                }).thenReturn(Map.of("test", explicitProvider));
+        providers.initialize();
+        assertSame(explicitProvider, providers.resolve(TestCompletionProvider.class));
+        providers.clear();
+        assertThrows(IllegalStateException.class, () -> providers.resolve(TestCompletionProvider.class));
+        verify(scanner).getBeansOfType(IFoliaCommandCompletionProvider.class);
+    }
+
     /**
      * 执行一次指定参数序列的补全。
      */
@@ -217,6 +256,7 @@ class FoliaCommandCompletionServiceTest {
         }
         return CommandMapData.builder()
                 .command(commandBean)
+                .commandType(TestCommand.class)
                 .commandAnnotation(TestCommand.class.getAnnotation(Command.class))
                 .defaultCommandMethod(defaultMethod)
                 .defaultCommandAnnotation(defaultMethod.getAnnotation(DefaultCommand.class))

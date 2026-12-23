@@ -3,11 +3,11 @@ package org.zexnocs.teaneko.core.database.configdata;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.NonNull;
 import org.springframework.stereotype.Service;
-import org.zexnocs.teaneko.core.database.configdata.api.IConfigFieldChecker;
 import org.zexnocs.teaneko.core.database.configdata.exception.ConfigDataNotFoundException;
 import org.zexnocs.teaneko.core.database.configdata.exception.ConfigFieldCheckerFailureException;
 import org.zexnocs.teaneko.core.database.configdata.interfaces.IConfigDataGetService;
 import org.zexnocs.teaneko.core.database.configdata.interfaces.IConfigDataSetService;
+import org.zexnocs.teaneko.core.database.configdata.scanner.ConfigFieldCheckerScanner;
 import org.zexnocs.teaneko.core.database.configdata.scanner.ConfigManager;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.utils.ObjectFieldUtil;
@@ -18,9 +18,9 @@ import tools.jackson.databind.ObjectMapper;
  * <br>4.3.4: 支持 checker 检测域设置，并自定义失败语言。
  *
  * @author zExNocs
- * @date 2026/02/16
+ * @date 2026/12/20
  * @since 4.0.0
- * @version 4.3.4
+ * @version MC-1.0.0
  */
 @Service
 @RequiredArgsConstructor
@@ -29,7 +29,7 @@ public class ConfigDataSetService implements IConfigDataSetService {
     private final IConfigDataGetService iConfigDataGetService;
     private final ILogger logger;
     private final ObjectMapper objectMapper;
-    private final IConfigFieldCheckerScanner iConfigFieldCheckerScanner;
+    private final ConfigFieldCheckerScanner checkerScanner;
     private final ConfigDataRegisterService configDataRegisterService;
 
     /**
@@ -201,28 +201,19 @@ public class ConfigDataSetService implements IConfigDataSetService {
     }
 
     /**
-     * 检测 filed 设置设置是否合理
+     * 修改配置前执行声明的检查器，检查器不可用时中止本次写入。
      *
-     * @param configManager 配置管理器
-     * @param fieldName     域名
-     * @param value         尝试修改的值
+     * @param configManager 配置声明
+     * @param fieldName 字段名
+     * @param value 待写入的值
+     * @throws ConfigFieldCheckerFailureException 检查器拒绝该值时抛出
      */
-    private void checkField(@NonNull ConfigManager configManager, String fieldName, String value)
-            throws ConfigFieldCheckerFailureException {
-        final IConfigFieldChecker checker;
-        try {
-            checker = iConfigFieldCheckerScanner.get(configManager.fieldChecker());
-        } catch (RuntimeException e) {
-            logger.errorWithReport(this.getClass().getName(),
-                    "获取 filed checker 失败，没有注册为 bean 或者 不存在合理的无参构造器", e);
-            return;
-        }
-
-        if(checker != null) {
-            var str = checker.isValid(fieldName, value);
-            // 检测失败，抛出
-            if(str != null) {
-                throw new ConfigFieldCheckerFailureException(str);
+    private void checkField(ConfigManager configManager, String fieldName, String value) {
+        var checker = checkerScanner.get(configManager.fieldChecker());
+        if (checker != null) {
+            String message = checker.isValid(fieldName, value);
+            if (message != null) {
+                throw new ConfigFieldCheckerFailureException(message);
             }
         }
     }

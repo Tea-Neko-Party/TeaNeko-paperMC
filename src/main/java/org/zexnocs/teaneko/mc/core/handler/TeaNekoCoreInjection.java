@@ -6,7 +6,6 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.StandardEnvironment;
-import org.springframework.core.io.DefaultResourceLoader;
 import org.zexnocs.teaneko.app.TeaNekoAppApplication;
 
 import java.io.*;
@@ -21,7 +20,7 @@ import java.util.Properties;
  * 并在插件停用时关闭 Spring 管理的 Web 服务、数据库连接池和任务资源。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/03
  * @since paperMC-1.0.0alpha
  * @version MC-1.0.0
  * @see TeaNekoAppApplication
@@ -87,7 +86,7 @@ public final class TeaNekoCoreInjection implements AutoCloseable {
      * 否则 Spring Boot 无法读取 {@code META-INF/spring} 下的自动配置资源。
      *
      * @return 已启动的 Spring Boot 应用上下文
-     * @see DefaultResourceLoader
+     * @see FoliaSpringResourceLoader
      */
     private ConfigurableApplicationContext startApplicationContext() {
         // 使用插件类作为资源加载器，确保 Spring Boot 能够读取插件 JAR 中的自动配置资源
@@ -109,7 +108,7 @@ public final class TeaNekoCoreInjection implements AutoCloseable {
         try {
             plugin.getLogger().info("正在以 Spring Profile " + activeProfile + " 启动应用上下文。");
             return new SpringApplicationBuilder(TeaNekoAppApplication.class)
-                    .resourceLoader(new DefaultResourceLoader(pluginClassLoader))
+                    .resourceLoader(new FoliaSpringResourceLoader(pluginClassLoader))
                     // 在 Spring 准备启动日志前写入 Profile，避免嵌入式上下文误报 default。
                     .environment(springEnvironment)
                     .properties(springProperties)

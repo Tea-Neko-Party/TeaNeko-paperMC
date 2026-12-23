@@ -3,7 +3,8 @@ package org.zexnocs.teaneko.mc.core.machine;
 import org.bukkit.Material;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
-import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryChanges;
+import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryPacking;
 
 import java.util.*;
 
@@ -11,7 +12,7 @@ import java.util.*;
  * 在两个独立容器共同所属的区域线程上按完整配方份数转换普通物品。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -87,7 +88,7 @@ public final class FoliaBatchProcessor {
             return 0;
         }
 
-        List<SlotChange> changes = new ArrayList<>();
+        var changes = new FoliaInventoryChanges();
         ItemStack[] outputs = storageSlots(output);
         ItemStack[] plannedOutput = outputs.clone();
         int outputLimit = output.getMaxStackSize();
@@ -108,8 +109,9 @@ public final class FoliaBatchProcessor {
                 continue;
             }
             ItemStack product = plainItems.computeIfAbsent(recipe.output(), ItemStack::of);
-            int batches = fitOutput(plannedOutput, product, outputLimit,
-                    recipe.outputAmount(), Math.min(budget, available / recipe.inputAmount()));
+            int supplied = Math.toIntExact(Math.min(budget, available / recipe.inputAmount()));
+            int batches = FoliaInventoryPacking.fitBatches(plannedOutput, product, outputLimit,
+                    recipe.outputAmount(), supplied);
             long remaining = (long) batches * recipe.inputAmount();
             for (int slot : slots) {
                 if (remaining == 0) {
@@ -118,7 +120,7 @@ public final class FoliaBatchProcessor {
                 ItemStack stack = inputs[slot];
                 int used = (int) Math.min(remaining, stack.getAmount());
                 int left = stack.getAmount() - used;
-                changes.add(new SlotChange(input, slot, stack, left == 0 ? null : stack.asQuantity(left)));
+                changes.add(input, slot, stack, left == 0 ? null : stack.asQuantity(left));
                 remaining -= used;
             }
             totalBatches += batches;
@@ -128,10 +130,10 @@ public final class FoliaBatchProcessor {
         }
         for (int slot = 0; slot < outputs.length; slot++) {
             if (outputs[slot] != plannedOutput[slot]) {
-                changes.add(new SlotChange(output, slot, outputs[slot], plannedOutput[slot]));
+                changes.add(output, slot, outputs[slot], plannedOutput[slot]);
             }
         }
-        commit(changes);
+        changes.commit();
         return totalBatches;
     }
 
@@ -148,95 +150,5 @@ public final class FoliaBatchProcessor {
             throw new IllegalArgumentException("批量转换仅适用于所有槽位均可自由储物的普通容器");
         }
         return slots;
-    }
-
-    /**
-     * 先复用已有成品堆，再使用空槽。仅在计划副本中写入能够完整容纳的产量。
-     *
-     * @param contents 已纳入其他配方产出的槽位计划
-     * @param product 普通成品样本
-     * @param inventoryLimit 容器堆叠上限
-     * @param yieldPerBatch 每份配方的产量
-     * @param suppliedBatches 原料可以支持的份数
-     * @return 输出空间允许完成的份数
-     */
-    private static int fitOutput(ItemStack[] contents, ItemStack product, int inventoryLimit,
-                                 int yieldPerBatch, long suppliedBatches) {
-        int limit = Math.min(inventoryLimit, product.getMaxStackSize());
-        if (limit <= 0) {
-            return 0;
-        }
-        List<Integer> partialSlots = new ArrayList<>();
-        List<Integer> emptySlots = new ArrayList<>();
-        long capacity = 0;
-        for (int slot = 0; slot < contents.length; slot++) {
-            ItemStack stack = contents[slot];
-            if (stack == null || stack.isEmpty()) {
-                emptySlots.add(slot);
-                capacity += limit;
-            } else if (stack.getAmount() < limit && product.isSimilar(stack)) {
-                partialSlots.add(slot);
-                capacity += limit - stack.getAmount();
-            }
-        }
-        int batches = Math.toIntExact(Math.min(suppliedBatches, capacity / yieldPerBatch));
-        if (batches == 0) {
-            return 0;
-        }
-        long remaining = (long) batches * yieldPerBatch;
-        partialSlots.addAll(emptySlots);
-        for (int slot : partialSlots) {
-            if (remaining == 0) {
-                break;
-            }
-            ItemStack stack = contents[slot];
-            int present = stack == null || stack.isEmpty() ? 0 : stack.getAmount();
-            int added = (int) Math.min(remaining, limit - present);
-            contents[slot] = product.asQuantity(present + added);
-            remaining -= added;
-        }
-        return batches;
-    }
-
-    /**
-     * 按槽提交。在写入中断时逆序恢复已触碰的槽位，保留原始异常与恢复异常。
-     *
-     * @param changes 需要写入的原料槽和成品槽
-     */
-    private static void commit(List<SlotChange> changes) {
-        int index = 0;
-        try {
-            for (; index < changes.size(); index++) {
-                SlotChange change = changes.get(index);
-                change.inventory().setItem(change.slot(), change.after());
-            }
-        } catch (RuntimeException failure) {
-            for (; index >= 0; index--) {
-                SlotChange change = changes.get(index);
-                try {
-                    change.inventory().setItem(change.slot(), change.before());
-                } catch (RuntimeException restoreFailure) {
-                    if (restoreFailure != failure) {
-                        failure.addSuppressed(restoreFailure);
-                    }
-                }
-            }
-            throw failure;
-        }
-    }
-
-    /**
-     * 区域回调内单个槽位的原值和提交值。
-     *
-     * @param inventory 所属容器
-     * @param slot 储物槽号
-     * @param before 写入前的物品
-     * @param after 写入后的物品
-     * @author zExNocs
-     * @date 2026/12/03
-     * @since MC-1.0.0
-     * @version MC-1.0.0
-     */
-    private record SlotChange(Inventory inventory, int slot, @Nullable ItemStack before, @Nullable ItemStack after) {
     }
 }

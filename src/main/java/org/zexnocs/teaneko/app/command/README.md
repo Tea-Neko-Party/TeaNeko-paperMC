@@ -1,12 +1,12 @@
 # 一. Command 模块结构介绍
 
-`command` 模块把 `message` 模块中的 `ITeaNekoMessageData` 转换为 `org.zexnocs.teaneko.core.command.CommandData`，并接入 Core 命令调度器。它还提供 TeaNeko App 的帮助、权限、作用域等内置命令。
+`command` 模块把 [收件上下文](../inbound/README.md)中的 `ITeaNekoReceivedMessage` 转换为 `org.zexnocs.teaneko.core.command.api.CommandData`，并接入 Core 命令调度器。它还提供 TeaNeko App 的帮助、权限、作用域等内置命令。
 
 | 类 | 作用 |
 |:---:|---|
-| `TeaNekoCommandConverter` | 将 `ITeaNekoMessageData` 解析为 `CommandData<ITeaNekoMessageData>`。 |
+| `TeaNekoCommandConverter` | 将 `ITeaNekoReceivedMessage` 解析为 `CommandData<ITeaNekoReceivedMessage>`。 |
 | `TeaNekoCommandReceiver` | 监听 `TeaNekoMessageReceiveEvent<?>`，解析后交给 `ICommandDispatcher`。 |
-| `TeaNekoCommandErrorHandler` | 把命令错误回复给消息发送者。 |
+| `TeaNekoCommandErrorHandler` | 通过原客户端回复显式命令错误，返回反馈的完成阶段。 |
 | `TeaNekoHelpSubCommandHandler` | 处理 core 命令系统的子命令帮助输出。 |
 | `TeaNekoHelpCommand` | `/help` 命令，分页输出当前用户可见命令。 |
 | `TeaNekoPermissionCommand` | `/permission` / `/权限` 命令，管理群作用域内用户权限。 |
@@ -15,7 +15,7 @@
 # 二. 命令解析流程
 
 ```markdown
-1. 客户端推送 TeaNekoMessageReceiveEvent<?>。
+1. 客户端推送 app.inbound.TeaNekoMessageReceiveEvent<?>。
 2. TeaNekoCommandReceiver.handle(...) 在事件末尾阶段处理消息。
 3. TeaNekoCommandConverter.parse(...) 读取消息内容片段。
 4. 如果开头是 reply，先移除 reply；如果后面紧跟 at，也一并移除。
@@ -23,7 +23,7 @@
 6. 第一个字符串成为 CommandData.body，其余字符串成为 CommandData.args。
 7. 根据 TeaNekoMessageType 转换 CommandScope。
 8. 设置 scopeId、permission、senderId、rawData 和 clientClass。
-9. ICommandDispatcher.dispatch(...) 执行命令。
+9. ICommandDispatcher.dispatch(...) 执行命令。普通回复和转发指令将发送完成阶段返回给分派器。
 ```
 
 # 三. CommandData 映射
@@ -33,10 +33,10 @@
 | `body` | 消息解析后第一个参数。 |
 | `args` | 消息解析后除第一个参数外的剩余参数。 |
 | `scope` | `PRIVATE`、`PRIVATE_TEMP` -> `CommandScope.PRIVATE`；`GROUP` -> `CommandScope.GROUP`；其他 -> `CommandScope.OTHER`。 |
-| `scopeId` | `ITeaNekoMessageData.getScopeId()`。 |
+| `scopeId` | `ITeaNekoReceivedMessage.getScopeId()`。 |
 | `permission` | `ITeaNekoUserData.getRole()`。 |
 | `senderId` | `ITeaNekoUserData.getUuid().toString()`。 |
-| `rawData` | 原始 `ITeaNekoMessageData`。 |
+| `rawData` | 原始 `ITeaNekoReceivedMessage`。 |
 | `clientClass` | `data.getClient().getClass()`。 |
 
 # 四. 内置命令

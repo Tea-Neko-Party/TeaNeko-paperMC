@@ -3,8 +3,6 @@ package org.zexnocs.teaneko.mc.core.menu;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
-import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
@@ -13,20 +11,18 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
+import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
+import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
-import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
-import org.zexnocs.teaneko.mc.core.menu.api.IFoliaInventoryMenu;
 
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
-import java.util.logging.Logger;
 
 /**
  * 管理每名玩家的只读菜单与异步按钮动作。玩家和库存仅在实体回调期间借用，
@@ -34,44 +30,20 @@ import java.util.logging.Logger;
  * 会话仅保存身份、定义和完成阶段。依赖优先级为 900 的执行域服务。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/21
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
 @TeaNekoInitializer(priority = 500, dependsOn = FoliaExecutionService.class)
-public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
+public final class FoliaMenuService extends FoliaMenuListener {
     private final FoliaExecutionService execution;
     private final UUID serviceId = UUID.randomUUID();
     private final ConcurrentMap<UUID, Session> sessions = new ConcurrentHashMap<>();
     private final Set<Session> ownedSessions = ConcurrentHashMap.newKeySet();
-    private volatile boolean accepting;
-    private boolean registered;
-    private Logger logger = Logger.getLogger(FoliaMenuService.class.getName());
 
     /** @param execution 玩家实体域调度服务 */
     public FoliaMenuService(FoliaExecutionService execution) {
         this.execution = Objects.requireNonNull(execution, "菜单执行域服务不能为空。");
-    }
-
-    /**
-     * 在 Global Region 注册库存和退出监听器。
-     *
-     * @param plugin 当前插件
-     */
-    @Override
-    public synchronized void initialize(JavaPlugin plugin) {
-        if (registered) {
-            throw new IllegalStateException("菜单服务已经初始化。");
-        }
-        logger = plugin.getLogger();
-        try {
-            plugin.getServer().getPluginManager().registerEvents(this, plugin);
-            registered = true;
-            accepting = true;
-        } catch (RuntimeException exception) {
-            HandlerList.unregisterAll(this);
-            throw exception;
-        }
     }
 
     /**
@@ -103,7 +75,7 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
         Session session = new Session(player, menu);
         Session previous;
         synchronized (this) {
-            if (!accepting) {
+            if (!accepting()) {
                 return CompletableFuture.failedStage(new IllegalStateException("菜单服务尚未启动或正在关闭。"));
             }
             Session current = sessions.get(player.uuid());
@@ -119,8 +91,8 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
             previous.stopAction();
         }
         try {
-            execution.runForPlayer(player, borrowed -> {
-                if (!accepting || sessions.get(player.uuid()) != session || session.closing.get()) {
+            var opening = execution.runForPlayer(player, borrowed -> {
+                if (!accepting() || sessions.get(player.uuid()) != session || session.closing.get()) {
                     throw new CancellationException("菜单打开请求已失效。");
                 }
                 var holder = new MenuHolder(serviceId, session);
@@ -136,7 +108,8 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
                     throw new CancellationException("菜单打开被服务端或其他扩展取消。");
                 }
                 session.opened.complete(null);
-            }).whenComplete((ignored, failure) -> {
+            });
+            session.work.track(opening).whenComplete((ignored, failure) -> {
                 if (failure != null) {
                     sessions.remove(player.uuid(), session);
                     session.opened.completeExceptionally(failure);
@@ -148,8 +121,14 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
             session.opened.completeExceptionally(exception);
             session.retire();
         }
-        return session.opened.thenApply(ignored -> new FoliaMenuSession(
-                this, player, session.id, session.closed.minimalCompletionStage())).minimalCompletionStage();
+        // 句柄操作仅绑定玩家快照与会话标识，避免闭包长期持有窗口、按钮和动作。
+        UUID id = session.id;
+        var closed = ScopedStage.readOnly(session.closed);
+        return ScopedStage.readOnly(session.opened).thenApply(ignored -> new FoliaMenuSession(
+                player, id, closed,
+                buttons -> update(player, id, buttons),
+                replacement -> openSession(player, replacement, id),
+                () -> close(player, id)));
     }
 
     /**
@@ -162,9 +141,12 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
     public CompletionStage<Void> update(FoliaOnlinePlayerRef player, UUID sessionId,
                                         Map<Integer, FoliaMenuButton> buttons) {
         Map<Integer, FoliaMenuButton> snapshot = Map.copyOf(buttons);
-        return execution.runForPlayer(player, borrowed -> {
-            Session session = sessions.get(player.uuid());
-            if (session == null || !session.id.equals(sessionId) || !current(session, borrowed)) {
+        Session session = sessions.get(player.uuid());
+        if (session == null || !session.id.equals(sessionId) || session.work.isClosed()) {
+            return CompletableFuture.failedFuture(new CancellationException("待更新的菜单会话已失效。"));
+        }
+        var update = execution.runForPlayer(player, borrowed -> {
+            if (!current(session, borrowed)) {
                 throw new CancellationException("待更新的菜单会话已失效。");
             }
             ItemStack[] contents = new ItemStack[session.menu.size()];
@@ -179,15 +161,11 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
             session.buttons = snapshot;
             session.revision++;
         });
-    }
-
-    /** 按句柄替换窗口，旧句柄不能替换新的玩家会话。 */
-    CompletionStage<FoliaMenuSession> replace(FoliaOnlinePlayerRef player, UUID sessionId, IFoliaInventoryMenu menu) {
-        return openSession(player, menu, sessionId);
+        return ScopedStage.from(session.work.track(update));
     }
 
     /** 只关闭对应标识的会话；已退休的句柄立即完成。 */
-    CompletionStage<Void> close(FoliaOnlinePlayerRef player, UUID sessionId) {
+    private CompletionStage<Void> close(FoliaOnlinePlayerRef player, UUID sessionId) {
         return ownedSessions.stream()
                 .filter(session -> session.player.uuid().equals(player.uuid()) && session.id.equals(sessionId))
                 .findFirst().map(this::closeSession).orElseGet(() -> CompletableFuture.completedFuture(null));
@@ -207,10 +185,10 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
             snapshot = ownedSessions.stream()
                     .filter(session -> session.player.uuid().equals(player.uuid())).toList();
         }
-        CompletableFuture<?>[] closing = snapshot.stream()
-                .map(session -> closeSession(session).toCompletableFuture())
-                .toArray(CompletableFuture<?>[]::new);
-        return CompletableFuture.allOf(closing).minimalCompletionStage();
+        var closing = snapshot.stream()
+                .map(this::closeSession)
+                .toArray(CompletionStage<?>[]::new);
+        return ScopedStage.allOf(closing);
     }
 
     /**
@@ -223,13 +201,13 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
     public CompletionStage<Void> closeAll() {
         List<Session> snapshot;
         synchronized (this) {
-            accepting = false;
+            stopAccepting();
             snapshot = List.copyOf(ownedSessions);
         }
-        CompletableFuture<?>[] closing = snapshot.stream()
-                .map(session -> closeSession(session).toCompletableFuture())
-                .toArray(CompletableFuture<?>[]::new);
-        return CompletableFuture.allOf(closing).minimalCompletionStage();
+        var closing = snapshot.stream()
+                .map(this::closeSession)
+                .toArray(CompletionStage<?>[]::new);
+        return ScopedStage.allOf(closing);
     }
 
     /**
@@ -238,23 +216,17 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
      * 运行期间停用组件须先完成 {@link #closeAll()}。
      */
     @Override
-    public synchronized void close() {
-        accepting = false;
-        if (!registered) {
-            return;
-        }
+    protected void closeSessions() {
         for (Session session : List.copyOf(ownedSessions)) {
             closeSession(session).whenComplete((ignored, failure) -> {
                 if (failure != null) {
-                    logger.log(Level.FINE, "插件关闭期间菜单窗口结束调度。", failure);
+                    logger().log(Level.FINE, "插件关闭期间菜单窗口结束调度。", failure);
                 }
             });
             session.retire();
         }
         sessions.clear();
         ownedSessions.clear();
-        HandlerList.unregisterAll(this);
-        registered = false;
     }
 
     /**
@@ -270,7 +242,7 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
         }
         boolean denied = event.isCancelled();
         event.setCancelled(true);
-        if (denied || !accepting || !(event.getWhoClicked() instanceof Player player)
+        if (denied || !accepting() || !(event.getWhoClicked() instanceof Player player)
                 || !holder.owner.equals(player.getUniqueId())) {
             return;
         }
@@ -287,32 +259,21 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
         if (button == null || !session.busy.compareAndSet(false, true)) {
             return;
         }
-        var result = new CompletableFuture<Void>();
-        session.action = result;
-        if (session.closing.get()) {
-            result.completeExceptionally(new CancellationException("菜单动作所属会话已经关闭。"));
-            return;
-        }
         var request = new FoliaMenuClick(session.player, session.id, slot, click);
         long revision = session.revision;
         try {
-            // 库存事件内直接改变窗口不受服务端支持，下一次 Entity 回调再启动扩展动作。
-            execution.supplyForPlayer(session.player, borrowed -> {
+            // 库存事件内不能改变窗口，实体回调启动后仍须复核布局和会话身份。
+            var launch = execution.supplyForPlayer(session.player, borrowed -> {
                 if (!current(session, borrowed) || session.revision != revision) {
                     throw new CancellationException("菜单按钮所属会话已失效。");
                 }
-                return button.execute(request);
-            }).thenCompose(stage -> stage).whenComplete((ignored, failure) -> {
-                if (failure == null) {
-                    result.complete(null);
-                } else {
-                    result.completeExceptionally(failure);
-                }
+                return button.execute(request, session.work);
             });
+            ScopedStage.from(session.work.track(launch)).thenCompose(stage -> stage)
+                    .whenComplete((ignored, failure) -> finishAction(session, failure));
         } catch (RuntimeException exception) {
-            result.completeExceptionally(exception);
+            finishAction(session, exception);
         }
-        result.whenComplete((ignored, failure) -> finishAction(session, failure));
     }
 
     /** @param event 菜单视图中的拖拽 */
@@ -354,10 +315,10 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
         CompletableFuture<Void> attempt;
         synchronized (session) {
             if (session.closed.isDone()) {
-                return session.closed.minimalCompletionStage();
+                return ScopedStage.readOnly(session.closed);
             }
             if (session.closeAttempt != null) {
-                return session.closeAttempt.minimalCompletionStage();
+                return ScopedStage.readOnly(session.closeAttempt);
             }
             session.closing.set(true);
             attempt = new CompletableFuture<>();
@@ -374,7 +335,7 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
         } catch (RuntimeException exception) {
             finishClose(session, attempt, exception);
         }
-        return attempt.minimalCompletionStage();
+        return ScopedStage.readOnly(attempt);
     }
 
     /** 只在确认窗口已关闭或不再显示时释放所有权，失败仅结束本次关闭尝试。 */
@@ -396,35 +357,36 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
      * 动作完成后再次进入玩家域，只有原会话仍显示时才解除忙碌并反馈错误。
      */
     private void finishAction(Session session, @Nullable Throwable failure) {
-        if (session.closing.get()) {
+        if (session.work.isClosed()) {
             return;
         }
         try {
-            execution.runForPlayer(session.player, borrowed -> {
+            var feedback = execution.runForPlayer(session.player, borrowed -> {
                 if (!current(session, borrowed)) {
                     return;
                 }
                 session.busy.set(false);
                 if (failure != null && !(TaskFuture.unwrapException(failure) instanceof CancellationException)) {
-                    logger.log(Level.WARNING, "执行菜单按钮失败。", TaskFuture.unwrapException(failure));
+                    logger().log(Level.WARNING, "执行菜单按钮失败。", TaskFuture.unwrapException(failure));
                     borrowed.sendMessage("菜单操作失败，请稍后重试。");
                 }
-            }).whenComplete((ignored, dispatchFailure) -> {
+            });
+            ScopedStage.from(session.work.track(feedback)).whenComplete((ignored, dispatchFailure) -> {
                 if (dispatchFailure != null && sessions.remove(session.player.uuid(), session)) {
-                    logger.log(Level.FINE, "菜单动作结束后无法继续访问玩家实体，已停止接收按钮。", dispatchFailure);
+                    logger().log(Level.FINE, "菜单动作结束后无法继续访问玩家实体，已停止接收按钮。", dispatchFailure);
                     session.stopAction();
                 }
             });
         } catch (RuntimeException exception) {
             sessions.remove(session.player.uuid(), session);
-            logger.log(Level.FINE, "菜单动作结束后的实体调度未能提交，已停止接收按钮。", exception);
+            logger().log(Level.FINE, "菜单动作结束后的实体调度未能提交，已停止接收按钮。", exception);
             session.stopAction();
         }
     }
 
     /** 当前回调位于玩家实体域，重新确认会话和打开的库存身份。 */
     private boolean current(Session session, Player player) {
-        return accepting && !session.closing.get() && sessions.get(session.player.uuid()) == session
+        return accepting() && !session.closing.get() && sessions.get(session.player.uuid()) == session
                 && player.getOpenInventory().getTopInventory().getHolder(false) instanceof MenuHolder holder
                 && holder.serviceId.equals(serviceId) && holder.sessionId.equals(session.id);
     }
@@ -465,7 +427,7 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
      * 跨执行域可见的单次打开状态，所有玩家状态读取均在外部实体回调执行。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/21
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
@@ -480,29 +442,18 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
         private final CompletableFuture<Void> opened = new CompletableFuture<>();
         private final CompletableFuture<Void> closed = new CompletableFuture<>();
         private @Nullable CompletableFuture<Void> closeAttempt;
-        private volatile @Nullable CompletableFuture<Void> action;
+        private final StageScope work = new StageScope();
 
         private Session(FoliaOnlinePlayerRef player, IFoliaInventoryMenu menu) {
             this.player = player;
             this.menu = menu;
-            this.buttons = Map.copyOf(menu.buttons());
-            if (menu.size() < 1) {
-                throw new IllegalArgumentException("菜单必须至少声明一个槽位。");
-            }
-            for (int slot : buttons.keySet()) {
-                if (slot < 0 || slot >= menu.size()) {
-                    throw new IllegalArgumentException("菜单按钮槽位超出范围：" + slot);
-                }
-            }
+            this.buttons = IFoliaInventoryMenu.snapshotSlots(menu.size(), menu.buttons());
         }
 
-        /** 终止框架持有的动作观察阶段，扩展持有的实际异步资源由扩展收尾。 */
+        /** 只撤回窗口工作与按钮观察，实际关闭库存的调度独立于此范围。 */
         private void stopAction() {
             opened.completeExceptionally(new CancellationException("菜单会话已经关闭。"));
-            CompletableFuture<Void> pending = action;
-            if (pending != null) {
-                pending.completeExceptionally(new CancellationException("菜单动作所属会话已经关闭。"));
-            }
+            work.close();
         }
 
         /** 关闭事件、退出和替换都汇入相同的幂等结束操作。 */
@@ -510,8 +461,8 @@ public final class FoliaMenuService implements ITeaNekoInitializer, Listener {
             closing.set(true);
             stopAction();
             CompletableFuture<Void> pendingClose;
+            closed.complete(null);
             synchronized (this) {
-                closed.complete(null);
                 pendingClose = closeAttempt;
             }
             if (pendingClose != null) {

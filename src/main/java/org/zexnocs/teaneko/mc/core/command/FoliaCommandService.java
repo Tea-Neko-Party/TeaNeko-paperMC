@@ -5,12 +5,12 @@ import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.zexnocs.teaneko.core.command.CommandMapData;
+import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.command.CommandScanner;
 import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandDispatcher;
 import org.zexnocs.teaneko.core.logger.ILogger;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionService;
 import org.zexnocs.teaneko.mc.core.command.interfaces.IFoliaCommandService;
@@ -27,17 +27,16 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 扫描 Spring 指令 Bean，将 Minecraft 指令绑定到 Core 的完整分发链。
+ * 从 Core 已发布的指令快照绑定 Minecraft 指令及补全回调。
  * <p>
  * Core 继续负责注解扫描、参数转换、作用域、权限、事件和异步执行；
  * 本服务负责 Folia 生命周期接入与 Bukkit 回调适配。注册过程会先完成全部验证，
  * 再统一绑定执行器，并在失败或关闭时恢复原绑定。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  * @see CommandScanner
@@ -48,7 +47,6 @@ import java.util.concurrent.ConcurrentHashMap;
         FoliaExecutionService.class, FoliaPlayerDirectory.class
 })
 public final class FoliaCommandService implements IFoliaCommandService, ITeaNekoInitializer {
-    private final IBeanScanner beanScanner;
     private final CommandScanner commandScanner;
     private final ICommandDispatcher commandDispatcher;
     private final FoliaCommandConverter commandConverter;
@@ -57,15 +55,9 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
     private final FoliaPlayerDirectory playerDirectory;
     private final ILogger iLogger;
 
-    /// 保存当前已注册的 Bukkit 指令绑定，确保在服务关闭时可以恢复原有执行器和补全器。
-    private final List<CommandBinding> activeBindings = new ArrayList<>();
-
-    /// 保存当前正在执行的指令分发阶段，确保在服务关闭时可以取消未完成的任务。
-    private final Set<CompletableFuture<Void>> activeDispatches =
-            ConcurrentHashMap.newKeySet();
-
-    /// 注册状态标志，确保指令注册仅执行一次，避免重复绑定和异常状态。
-    private volatile boolean registered = false;
+    private List<CommandBinding> activeBindings = List.of();
+    private volatile @Nullable FoliaCommandRuntime runtime;
+    private boolean changing;
 
     /**
      * 遍历 Spring 中同时带有 Core 与 Minecraft 指令注解的 Bean，并绑定生成的 plugin.yml 指令。
@@ -74,59 +66,64 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
      * @throws IllegalStateException 重复注册、注解无效或 plugin.yml 尚未重新生成时抛出
      */
     @Override
-    public synchronized void registerAll(JavaPlugin plugin) {
-        if (registered) {
-            throw new IllegalStateException("Folia 指令已经完成注册，不能重复执行。");
+    public void registerAll(JavaPlugin plugin) {
+        var next = new FoliaCommandRuntime(commandDispatcher, commandConverter);
+        synchronized (this) {
+            if (runtime != null || changing) {
+                throw new IllegalStateException("Folia 指令已注册或正在切换绑定。");
+            }
+            changing = true;
+            runtime = next;
         }
-        // 准备绑定计划，验证所有指令注解的合法性，避免部分注册后出现异常状态。
-        List<CommandBinding> preparedBindings;
+        var bound = new ArrayList<CommandBinding>();
         try {
-            preparedBindings = prepareBindings(plugin);
-        } catch (RuntimeException exception) {
-            completionService.clear();
-            throw exception;
-        }
-        // 将验证通过的绑定计划写入 Bukkit 指令，若出现异常则回滚已注册的部分。
-        List<CommandBinding> completedBindings = new ArrayList<>();
-        try {
-            // 所有声明均完成验证后再修改 Bukkit 指令，避免验证失败留下部分注册状态。
-            for (CommandBinding binding : preparedBindings) {
-                completedBindings.add(binding);
+            var prepared = prepareBindings(plugin, next);
+            for (var binding : prepared) {
+                if (runtime != next) {
+                    throw new IllegalStateException("指令注册已被关闭流程中止。");
+                }
+                bound.add(binding);
                 binding.command().setExecutor(binding.adapter());
                 binding.command().setTabCompleter(binding.adapter());
             }
-        } catch (RuntimeException exception) {
-            rollbackBindings(completedBindings);
-            completionService.clear();
-            throw exception;
+            synchronized (this) {
+                if (runtime != next) {
+                    throw new IllegalStateException("指令注册已被关闭流程中止。");
+                }
+                activeBindings = prepared;
+                next.activate();
+                changing = false;
+            }
+        } catch (RuntimeException | Error failure) {
+            try {
+                next.close();
+                rollbackBindings(bound);
+                completionService.clear();
+            } finally {
+                synchronized (this) {
+                    runtime = null;
+                    changing = false;
+                }
+            }
+            throw failure;
         }
-        activeBindings.addAll(completedBindings);
-        registered = true;
-        iLogger.info(this.getClass().getName(),
-                "已从 Spring Boot 自动注册 " + activeBindings.size() + " 个 Minecraft 指令。");
+        iLogger.info(getClass().getName(), "已从 Spring Boot 自动注册 " + bound.size() + " 个 Minecraft 指令。");
     }
 
-    /**
-     * 将 Folia 上下文转换后交给 Core 的错误、帮助、事件与执行器链。
-     *
-     * @param context Folia 指令上下文
-     * @return 指令执行完成阶段
-     */
+    @Override
+    public boolean isActive() {
+        var current = runtime;
+        return current != null && current.isActive();
+    }
+
+    /** 外部调用使用当前绑定，Bukkit 适配器则始终使用创建它时的分发入口。 */
     @Override
     public CompletionStage<Void> dispatch(FoliaCommandContext context) {
-        if (!registered) {
-            return CompletableFuture.failedFuture(
-                    new IllegalStateException("Folia 指令服务尚未启动或正在关闭。")
-            );
+        var current = runtime;
+        if (current == null) {
+            return CompletableFuture.failedStage(new IllegalStateException("Folia 指令服务尚未启动或正在关闭。"));
         }
-        CompletableFuture<Void> dispatch = commandDispatcher.dispatch(
-                commandConverter.__parse(context),
-                new FoliaCommandErrorHandler(context),
-                new FoliaHelpSubCommandHandler(context)
-        ).toCompletableFuture();
-        activeDispatches.add(dispatch);
-        dispatch.whenComplete((ignored, _) -> activeDispatches.remove(dispatch));
-        return dispatch;
+        return current.dispatch(context);
     }
 
     /**
@@ -153,27 +150,21 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
             throw new IllegalStateException("Minecraft 指令没有兼容 FoliaCommandContext 的执行方法："
                     + commandClass.getName());
         }
-        for (String coreName : coreMetadata.value()) {
-            if (commandScanner.getPrefixCommand(coreName) == null) {
-                throw new IllegalStateException("Core 指令扫描器中缺少指令：" + coreName);
-            }
-        }
     }
 
     /**
-     * 扫描并完整验证待注册指令，生成尚未写入 Bukkit 的绑定计划。
+     * 从同一轮指令扫描结果验证待注册指令，生成尚未写入 Bukkit 的绑定计划。
      *
      * @param plugin Folia 插件实例
+     * @param target 本次注册独享的分发入口
      * @return 已验证的指令绑定计划
      */
-    private List<CommandBinding> prepareBindings(JavaPlugin plugin) {
+    private List<CommandBinding> prepareBindings(JavaPlugin plugin, FoliaCommandRuntime target) {
         List<CommandBinding> bindings = new ArrayList<>();
         Set<String> primaryNames = new HashSet<>();
-        var commandBeans = beanScanner.getBeansWithAnnotation(Command.class);
-        for (var commandPair : commandBeans.values()) {
-            Command coreMetadata = commandPair.first();
-            Object commandBean = commandPair.second();
-            Class<?> commandClass = beanScanner.getBeanClass(commandBean);
+        for (var commandMapData : commandScanner.getCommands()) {
+            Command coreMetadata = commandMapData.getCommandAnnotation();
+            Class<?> commandClass = commandMapData.getCommandType();
             TeaNekoMCCommand minecraftMetadata = commandClass
                     .getAnnotation(TeaNekoMCCommand.class);
             // 如果没有 Minecraft 注解，则跳过该 Bean，避免注册非 Minecraft 指令。
@@ -193,21 +184,13 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
                         + "，请重新执行 processResources 或构建插件。");
             }
 
-            // 获取 Core 指令映射数据，确保在注册时可以正确绑定执行器和补全器。
-            CommandMapData commandMapData = commandScanner.getPrefixCommand(
-                    coreMetadata.value()[0]
-            );
-            if (commandMapData == null) {
-                throw new IllegalStateException("Core 指令扫描器中缺少主指令："
-                        + coreMetadata.value()[0]);
-            }
             var subCommandMetadata =
                     FoliaCommandIntrospectionUtils.getMinecraftSubCommandMetadata(commandClass);
             // 准备指令补全器，确保在注册时可以正确绑定参数补全器。
             completionService.prepareCommand(commandMapData, subCommandMetadata);
             FoliaBukkitCommandAdapter adapter = new FoliaBukkitCommandAdapter(
                     plugin,
-                    this,
+                    target,
                     coreMetadata,
                     minecraftMetadata,
                     subCommandMetadata,
@@ -276,16 +259,30 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
      * 恢复本服务接管前的 Bukkit 指令绑定。
      */
     @Override
-    public synchronized void close() {
-        registered = false;
-        rollbackBindings(activeBindings);
-        int commandCount = activeBindings.size();
-        activeBindings.clear();
-        completionService.clear();
-        activeDispatches.forEach(stage -> stage.cancel(false));
-        activeDispatches.clear();
-        iLogger.info(this.getClass().getName(),
-                "已释放 " + commandCount + " 个 Minecraft 指令绑定。");
+    public void close() {
+        FoliaCommandRuntime previous;
+        List<CommandBinding> bindings;
+        synchronized (this) {
+            previous = runtime;
+            runtime = null;
+            if (previous == null || changing) {
+                // 注册尚未结束时，已写入的部分由注册流程持有并回滚。
+                return;
+            }
+            changing = true;
+            bindings = activeBindings;
+            activeBindings = List.of();
+        }
+        try {
+            previous.close();
+            rollbackBindings(bindings);
+            completionService.clear();
+        } finally {
+            synchronized (this) {
+                changing = false;
+            }
+        }
+        iLogger.info(getClass().getName(), "已释放 " + bindings.size() + " 个 Minecraft 指令绑定。");
     }
 
     /**

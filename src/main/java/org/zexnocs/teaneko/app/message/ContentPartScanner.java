@@ -4,80 +4,53 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.app.message.api.ITeaNekoContentPart;
 import org.zexnocs.teaneko.app.message.api.TeaNekoContentPart;
-import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.reload.AbstractScanner;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IClassScanner;
+import org.zexnocs.teaneko.core.scanner.interfaces.IClassScanner;
 
+import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 用于扫描带有 {@link TeaNekoContentPart} 和实现了 {@link ITeaNekoContentPart} 的类。
+ * 按消息片段标识索引实现类，解码消息时只读已校验的映射。
  *
- * @see TeaNekoContentPart
  * @author zExNocs
- * @date 2026/02/27
+ * @date 2026/12/20
  * @since 4.0.10
+ * @version MC-1.0.0
  */
 @Service
-public class ContentPartScanner extends AbstractScanner {
-    /// key → contentType
-    private final Map<String, Class<? extends ITeaNekoContentPart>> contentClassMap = new ConcurrentHashMap<>();
+public class ContentPartScanner extends AbstractScanner<Map<String, Class<? extends ITeaNekoContentPart>>> {
+    private final IClassScanner classScanner;
 
-    /// 类扫描器
-    private final IClassScanner iClassScanner;
-    private final ILogger logger;
-
-    public ContentPartScanner(IClassScanner iClassScanner, ILogger logger) {
-        super();
-        this.iClassScanner = iClassScanner;
-        this.logger = logger;
+    public ContentPartScanner(IClassScanner classScanner) {
+        this.classScanner = classScanner;
     }
 
-    /**
-     * 扫描方法。
-     *
-     */
+    /** 不允许空标识或多个实现竞争同一消息片段标识。 */
     @Override
-    protected void _scan() {
-        var map = iClassScanner.getClassesWithAnnotationAndInterface(TeaNekoContentPart.class, ITeaNekoContentPart.class);
-        for (var entry : map.entrySet()) {
-            var clazz = entry.getKey();
-            var annotation = entry.getValue();
-            var key = annotation.value();
-            // 鲁棒性
-            if(key == null || key.isEmpty()) {
-                logger.warn(this.getClass().getName(), """
-                                %s 其 @TeaNekoContent 注解的 value 为空，请检查该类是否正确使用了注解。"""
-                                .formatted(clazz.getName()));
+    protected Map<String, Class<? extends ITeaNekoContentPart>> scan() {
+        var types = classScanner.getClassesWithAnnotationAndInterface(
+                TeaNekoContentPart.class, ITeaNekoContentPart.class);
+        var parts = new HashMap<String, Class<? extends ITeaNekoContentPart>>();
+        types.forEach((type, declaration) -> {
+            String key = declaration.value();
+            if (key.isBlank()) {
+                throw new IllegalStateException("消息片段标识为空：" + type.getName());
             }
-            var existing = contentClassMap.put(key, clazz);
-            if(existing != null) {
-                logger.warn(this.getClass().getName(), """
-                                %s 和 %s 的 @TeaNekoContent 注解的 value 都是 %s，存在冲突，请检查这两个类是否正确使用了注解。"""
-                                .formatted(existing.getName(), clazz.getName(), key));
+            var previous = parts.putIfAbsent(key, type);
+            if (previous != null) {
+                throw new IllegalStateException("消息片段标识重复：" + key + "，"
+                        + previous.getName() + "、" + type.getName());
             }
-        }
+        });
+        return Map.copyOf(parts);
     }
 
     /**
-     * 清理原始数据的方法。
-     *
+     * @param key 消息片段标识
+     * @return 对应实现类，未注册时为空
      */
-    @Override
-    protected void _clear() {
-        contentClassMap.clear();
-    }
-
-    /**
-     * 根据 key 获取到对应的内容类。
-     *
-     * @param key 内容类型
-     * @return 对应的内容类，如果不存在则返回 null。
-     */
-    @Nullable
-    public Class<? extends ITeaNekoContentPart> getContentClass(String key) {
-        if(key == null) return null;
-        return contentClassMap.get(key);
+    public @Nullable Class<? extends ITeaNekoContentPart> getContentClass(@Nullable String key) {
+        return key == null ? null : snapshot().get(key);
     }
 }

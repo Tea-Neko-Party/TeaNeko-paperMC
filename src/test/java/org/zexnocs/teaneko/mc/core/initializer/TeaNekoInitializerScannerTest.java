@@ -4,7 +4,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.Test;
 import org.zexnocs.teaneko.core.framework.pair.IndependentPair;
 import org.zexnocs.teaneko.core.framework.pair.Pair;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
+import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
+import org.zexnocs.teaneko.mc.core.initializer.api.IFoliaInitializerDependency;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 
@@ -12,18 +13,40 @@ import java.lang.annotation.Annotation;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 
 /**
  * 验证初始化器依赖校验、就绪节点排序和重扫快照保留。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since paperMC-1.0.0alpha
  * @version MC-1.0.0
  */
 class TeaNekoInitializerScannerTest {
+    @Test
+    void publicationCannotReenterTheScannerOrReplaceAReadyPlan() {
+        var publisher = spy(new LowDependency());
+        var scanner = new TeaNekoInitializerScanner(new TestBeanScanner(publisher));
+        scanner.init();
+        var previous = scanner.getInitializerDefinitions();
+        var calls = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (calls.incrementAndGet() == 1) {
+                scanner.reload();
+            }
+            return publisher;
+        }).when(publisher).publication();
+        assertThrows(IllegalStateException.class, scanner::reload);
+        assertSame(previous, scanner.getInitializerDefinitions());
+        scanner.reload();
+        assertEquals(2, calls.get());
+    }
+
     /**
      * 验证优先级降序以及相同优先级下的稳定类名顺序。
      */
@@ -73,6 +96,47 @@ class TeaNekoInitializerScannerTest {
         assertThrows(UnsupportedOperationException.class, () -> scanner.getInitializerDefinitions().clear());
         assertThrows(UnsupportedOperationException.class,
                 () -> scanner.getInitializerDefinitions().getLast().dependencies().clear());
+    }
+
+    @Test
+    void twoContractsFromOneProviderShareOneDependencyAndAmbiguityPreservesThePlan() {
+        var beans = new TestBeanScanner(new ContractConsumer(), new LowDependency());
+        var scanner = new TeaNekoInitializerScanner(beans);
+        scanner.init();
+        var plan = scanner.getInitializerDefinitions();
+        assertEquals(List.of(LowDependency.class, ContractConsumer.class),
+                plan.stream().map(definition -> definition.type()).toList());
+        assertEquals(List.of(LowDependency.class), plan.getLast().dependencies());
+
+        beans.replace(new ContractConsumer(), new LowDependency(), new OtherProvider());
+        var failure = assertThrows(IllegalArgumentException.class, scanner::reload);
+        assertTrue(failure.getMessage().contains(IFirstContract.class.getName()));
+        assertTrue(failure.getMessage().contains(LowDependency.class.getName()));
+        assertTrue(failure.getMessage().contains(OtherProvider.class.getName()));
+        assertSame(plan, scanner.getInitializerDefinitions());
+
+        beans.replace(new ContractConsumer(), new OtherProvider());
+        var missing = assertThrows(IllegalArgumentException.class, scanner::reload);
+        assertTrue(missing.getMessage().contains(ISecondContract.class.getName()));
+        assertSame(plan, scanner.getInitializerDefinitions());
+    }
+
+    @Test
+    void publishedContractsResolveToTheirInitializerAndAmbiguityPreservesThePlan() {
+        var publisher = new Publisher();
+        var beans = new TestBeanScanner(new ContractConsumer(), publisher);
+        var scanner = new TeaNekoInitializerScanner(beans);
+        scanner.init();
+        var plan = scanner.getInitializerDefinitions();
+        assertEquals(List.of(Publisher.class), plan.getLast().dependencies());
+        assertEquals(1, publisher.reads);
+
+        beans.replace(new ContractConsumer(), publisher, new OtherProvider());
+        var failure = assertThrows(IllegalArgumentException.class, scanner::reload);
+        assertTrue(failure.getMessage().contains(Publisher.class.getName()));
+        assertTrue(failure.getMessage().contains(OtherProvider.class.getName()));
+        assertSame(plan, scanner.getInitializerDefinitions());
+        assertEquals(2, publisher.reads);
     }
 
     @Test
@@ -326,15 +390,82 @@ class TeaNekoInitializerScannerTest {
     }
 
     /**
+     * 两个提供者都可提供的业务契约。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    private interface IFirstContract extends IFoliaInitializerDependency {
+    }
+
+    /**
+     * 只有低优先级组件提供的业务契约。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    private interface ISecondContract extends IFoliaInitializerDependency {
+    }
+
+    /**
+     * 初始化与读取由不同对象负责，消费者等待发布者完成。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    @TeaNekoInitializer
+    private static final class Publisher extends EmptyInitializer {
+        private final LowDependency contracts = new LowDependency();
+        private int reads;
+
+        /** @return 本轮扫描复用的两个契约的实现 */
+        @Override
+        public IFoliaInitializerDependency publication() {
+            reads++;
+            return contracts;
+        }
+    }
+
+    /**
+     * 仅实现第一个契约，用于构造提供者冲突和缺失。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    @TeaNekoInitializer
+    private static final class OtherProvider extends EmptyInitializer implements IFirstContract {
+    }
+
+    /**
+     * 同时使用两个契约，实际只等待一个初始化器。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    @TeaNekoInitializer(priority = 1000, dependsOn = {IFirstContract.class, ISecondContract.class})
+    private static final class ContractConsumer extends EmptyInitializer {
+    }
+
+    /**
      * 比消费者优先级低的依赖。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/20
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
     @TeaNekoInitializer(priority = -100)
-    private static final class LowDependency extends EmptyInitializer {
+    private static final class LowDependency extends EmptyInitializer implements IFirstContract, ISecondContract {
     }
 
     /**

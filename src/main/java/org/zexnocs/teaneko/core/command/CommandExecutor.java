@@ -1,6 +1,8 @@
 package org.zexnocs.teaneko.core.command;
 
 import org.springframework.stereotype.Service;
+import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
+import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandExecutor;
 
 import java.lang.reflect.InvocationTargetException;
@@ -12,7 +14,7 @@ import java.util.concurrent.CompletionStage;
  * 调用返回 {@link CompletionStage} 的指令方法，并将其完成状态传递给调用方。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/12/21
  * @since 4.0.0
  * @version MC-1.0.0
  */
@@ -21,7 +23,7 @@ public class CommandExecutor implements ICommandExecutor {
     public static final String DEFAULT_TASK_NAMESPACE = "command-executor-task-namespace";
 
     /**
-     * 在当前受控异步线程调用指令方法，不再进行第二次异步提交。
+     * 在当前受控异步线程调用指令方法。指令交付本次操作的取消权，共享输入应返回只读视图。
      *
      * @param object 指令执行对象
      * @param method 指令方法
@@ -39,7 +41,9 @@ public class CommandExecutor implements ICommandExecutor {
                         "指令方法必须返回 CompletionStage：" + method.toGenericString()
                 ));
             }
-            return stage.thenApply(ignored -> null);
+            var work = new StageScope();
+            var operation = work.track(stage);
+            return ScopedStage.from(work.bind(operation.<Void>thenApply(ignored -> null)));
         } catch (InvocationTargetException exception) {
             Throwable cause = exception.getCause() == null ? exception : exception.getCause();
             return CompletableFuture.failedFuture(cause);

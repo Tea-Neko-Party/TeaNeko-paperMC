@@ -1,9 +1,11 @@
 package org.zexnocs.teaneko.mc.core.command;
 
 import org.springframework.stereotype.Component;
-import org.zexnocs.teaneko.core.command.CommandData;
+import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.command.api.CommandScope;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandConverter;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandClient;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 
 /**
  * 将 Folia 指令上下文转换为 Core 通用指令数据。

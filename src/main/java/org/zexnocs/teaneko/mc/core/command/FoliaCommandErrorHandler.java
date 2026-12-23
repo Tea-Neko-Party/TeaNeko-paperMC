@@ -1,7 +1,8 @@
 package org.zexnocs.teaneko.mc.core.command;
 
-import org.zexnocs.teaneko.core.command.CommandData;
+import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandErrorHandler;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 
 import java.util.concurrent.CompletionStage;
 

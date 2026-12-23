@@ -6,10 +6,12 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
-import org.zexnocs.teaneko.mc.core.content.FoliaContentCatalog;
+import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
+import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.core.item.interfaces.IFoliaItemDeclarations;
 
 import java.util.*;
 
@@ -19,20 +21,20 @@ import java.util.*;
  * 查询和创建使用调用开始时取得的完整快照；关闭拒绝后续调用，已取得快照的操作可以完成。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
-@TeaNekoInitializer(priority = 700, dependsOn = FoliaContentCatalog.class)
-public final class FoliaItemService implements ITeaNekoInitializer {
-    private final FoliaContentCatalog catalog;
-    private volatile @Nullable Registry registry;
+@TeaNekoInitializer(priority = 700, dependsOn = IFoliaItemDeclarations.class)
+public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRegistry {
+    private final IFoliaItemDeclarations declarations;
+    private final RegistrationSlot<Registry> registry = new RegistrationSlot<>("物品服务");
 
     /**
-     * @param catalog 统一内容目录，构造时不展开具体定义
+     * @param declarations 初始化时读取的物品定义来源
      */
-    public FoliaItemService(FoliaContentCatalog catalog) {
-        this.catalog = catalog;
+    public FoliaItemService(IFoliaItemDeclarations declarations) {
+        this.declarations = declarations;
     }
 
     /**
@@ -42,14 +44,16 @@ public final class FoliaItemService implements ITeaNekoInitializer {
      * @throws IllegalStateException 服务已启动，或某个物品重复声明、材料无效、版本无效时抛出
      */
     @Override
-    public synchronized void initialize(JavaPlugin plugin) {
-        if (registry != null) {
-            throw new IllegalStateException("物品服务已经初始化。");
-        }
+    public void initialize(JavaPlugin plugin) {
+        registry.register(() -> collectItems(plugin));
+    }
+
+    /** @return 已按样品验证身份字段、版本和材料的完整注册表 */
+    private Registry collectItems(JavaPlugin plugin) {
         var identityKey = new NamespacedKey(plugin, "item/type");
         var versionKey = new NamespacedKey(plugin, "item/version");
         Map<NamespacedKey, RegisteredItem> items = new HashMap<>();
-        for (IFoliaItemDefinition definition : catalog.itemDefinitions()) {
+        for (IFoliaItemDefinition definition : declarations.itemDefinitions()) {
             NamespacedKey key = Objects.requireNonNull(definition.key(), "物品标识不能为空。");
             int version = definition.version();
             if (version < 1) {
@@ -63,25 +67,18 @@ public final class FoliaItemService implements ITeaNekoInitializer {
             if (data.has(identityKey) || data.has(versionKey)) {
                 throw new IllegalStateException("物品定义使用了平台保留的身份字段：" + key);
             }
-            var item = new RegisteredItem(version, sample.getType(), definition);
+            var item = new RegisteredItem(version, sample.getType(), definition, ScopedValue.newInstance());
             if (items.putIfAbsent(key, item) != null) {
                 throw new IllegalStateException("物品标识重复声明：" + key);
             }
         }
-        registry = new Registry(identityKey, versionKey, Map.copyOf(items));
+        return new Registry(identityKey, versionKey, Map.copyOf(items));
     }
 
-    /**
-     * 创建指定数量的物品。创建后由调用方在相应实体或区域线程中放入库存。
-     *
-     * @param key 已注册的物品标识
-     * @param amount 物品数量，范围为一至该物品的堆叠上限
-     * @return 带身份和版本的独立物品
-     * @throws IllegalArgumentException 标识未注册或数量超出堆叠范围时抛出
-     * @throws IllegalStateException 服务未就绪，或工厂在初始化后改变了材料声明时抛出
-     */
+    /** {@inheritDoc} */
+    @Override
     public ItemStack create(NamespacedKey key, int amount) {
-        Registry current = requireReady();
+        Registry current = registry.requireReady();
         RegisteredItem item = current.items().get(key);
         if (item == null) {
             throw new IllegalArgumentException("物品尚未注册：" + key);
@@ -89,8 +86,11 @@ public final class FoliaItemService implements ITeaNekoInitializer {
         if (amount < 1) {
             throw new IllegalArgumentException("物品数量必须为正数。");
         }
-        ItemStack stack = Objects.requireNonNull(item.definition().createStack(), "物品工厂不能返回空值：" + key)
-                .clone();
+        if (item.creating().isBound()) {
+            throw new IllegalStateException("物品工厂循环创建同一物品：" + key);
+        }
+        ItemStack produced = ScopedValue.where(item.creating(), true).call(item.definition()::createStack);
+        ItemStack stack = Objects.requireNonNull(produced, "物品工厂不能返回空值：" + key).clone();
         if (stack.isEmpty() || stack.getType() != item.material()) {
             throw new IllegalStateException("物品工厂返回值与初始化时的材料不一致：" + key);
         }
@@ -108,15 +108,10 @@ public final class FoliaItemService implements ITeaNekoInitializer {
         return stack;
     }
 
-    /**
-     * 判断物品是否携带任一平台身份字段。未知标识和损坏数据同样返回真，供普通材料匹配排除。
-     *
-     * @param stack 当前执行域借用的物品，空槽允许为 null
-     * @return 是否携带平台身份字段
-     * @throws IllegalStateException 服务尚未就绪或已经关闭时抛出
-     */
+    /** {@inheritDoc} */
+    @Override
     public boolean hasIdentity(@Nullable ItemStack stack) {
-        Registry current = requireReady();
+        Registry current = registry.requireReady();
         if (stack == null || stack.isEmpty()) {
             return false;
         }
@@ -124,16 +119,10 @@ public final class FoliaItemService implements ITeaNekoInitializer {
         return data.has(current.identityKey()) || data.has(current.versionKey());
     }
 
-    /**
-     * 解析并校验物品身份。版本和材料必须符合当前定义；显示名称与外观不参与判定。
-     *
-     * @param stack 当前执行域借用的物品，空槽允许为 null
-     * @return 当前已注册身份，普通物品为空
-     * @throws IllegalArgumentException 标记损坏、身份未知、版本或材料不匹配时抛出
-     * @throws IllegalStateException 服务尚未就绪或已经关闭时抛出
-     */
+    /** {@inheritDoc} */
+    @Override
     public Optional<NamespacedKey> keyOf(@Nullable ItemStack stack) {
-        Registry current = requireReady();
+        Registry current = registry.requireReady();
         if (stack == null || stack.isEmpty()) {
             return Optional.empty();
         }
@@ -166,18 +155,16 @@ public final class FoliaItemService implements ITeaNekoInitializer {
         return Optional.of(key);
     }
 
-    /** @return 已注册物品标识的不可变快照 */
+    /** {@inheritDoc} */
+    @Override
     public Set<NamespacedKey> keys() {
-        return requireReady().items().keySet();
+        return registry.requireReady().items().keySet();
     }
 
-    /**
-     * @param key 需要查询的物品标识
-     * @return 当前注册定义的数据格式版本
-     * @throws IllegalArgumentException 标识未注册时抛出
-     */
+    /** {@inheritDoc} */
+    @Override
     public int definitionVersion(NamespacedKey key) {
-        RegisteredItem item = requireReady().items().get(key);
+        RegisteredItem item = registry.requireReady().items().get(key);
         if (item == null) {
             throw new IllegalArgumentException("物品尚未注册：" + key);
         }
@@ -186,28 +173,20 @@ public final class FoliaItemService implements ITeaNekoInitializer {
 
     /** 清空发布的注册表，之后的创建和身份查询均明确报告未就绪。 */
     @Override
-    public synchronized void close() {
-        registry = null;
-    }
-
-    /** @return 当前完整注册表，未初始化或关闭时抛出异常 */
-    private Registry requireReady() {
-        Registry current = registry;
-        if (current == null) {
-            throw new IllegalStateException("物品服务尚未初始化或已经关闭。");
-        }
-        return current;
+    public void close() {
+        registry.close();
     }
 
     /**
-     * 初始化后固定的物品声明，避免工厂后续变动身份信息。
+     * 固定声明的版本和材料。每个物品在自己的调用分支标记工厂执行，允许其他区域并发创建。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/20
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
-    private record RegisteredItem(int version, Material material, IFoliaItemDefinition definition) {
+    private record RegisteredItem(int version, Material material, IFoliaItemDefinition definition,
+                                  ScopedValue<Boolean> creating) {
     }
 
     /**

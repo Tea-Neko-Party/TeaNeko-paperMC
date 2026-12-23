@@ -1,11 +1,16 @@
 package org.zexnocs.teaneko.core.actuator.task.state;
 
+import java.util.concurrent.CompletionStage;
+
 /**
- * 提交给 TaskExecuteService 执行，但是并没有执行完毕的状态。
- * 也可以说是 Executing 状态，正在执行中。
+ * 标识一次已提交的执行。提前收到的失败回执只等待这次执行退出，不读取其业务结果。
+ *
+ * @param execution 本次执行退出后发布的状态，便于回执识别对应的尝试
  *
  * @author zExNocs
- * @date 2026/02/12
+ * @date 2026/12/20
+ * @since 4.0.5
+ * @version MC-1.0.0
  */
-public class TaskSubmittedState implements ITaskState {
+public record TaskSubmittedState(CompletionStage<TaskExecutedState> execution) implements ITaskState {
 }

@@ -18,8 +18,8 @@
 | 参数提取 | 从请求对象字段中提取参数，可用 `@APIRequestParam` 指定参数名和默认值。 |
 | GET/POST | GET 使用 query param；POST 支持 JSON body 和 `application/x-www-form-urlencoded`。 |
 | Header 自定义 | 请求对象可重写 `IAPIRequestData.headers()`。 |
-| 异步执行 | 使用 Reactor `Mono`、`Scheduler apiScheduler` 和 `TaskFuture` 返回结果。 |
-| 响应缓存 | 默认缓存响应，缓存 key 由 baseUrl、参数 hash 和 response 类型组成。 |
+| 异步执行 | `WebClient` 通过本实例的 Reactor Netty 连接池与网络线程执行请求。发起订阅、计时和延迟重试借用 `apiScheduler`。每个调用得到独立的[任务链](../actuator/README.md#跨线程交接)。 |
+| 响应缓存 | 按地址、路径、实际方法、请求类型、响应类型、参数和请求头匹配。参数值须保持稳定。乱序到达时较早登记的成功响应不会覆盖更晚登记的成功缓存。 |
 
 # 三. 主要 API
 
@@ -94,4 +94,6 @@ public class RuntimeUrlRequest implements IAPIRequestData {
 | POST JSON | `isJson=true` 时直接把整个 requestData 作为 JSON body。 |
 | POST 表单 | `isJson=false` 时使用提取出的字段参数构造 form body。 |
 | 参数默认值 | `@APIRequestParam.defaultValue` 只对 `null` 字段生效，并只显式处理 `int/Integer`、`boolean/Boolean` 和字符串可 cast 类型。 |
-| 异常处理 | 返回的是 `TaskFuture<RES>`，链尾仍应调用 `finish()` 或自定义异常处理。 |
+| 超时与重试 | `timeoutInMillis` 为每次请求的正等待期限。重试次数 `retryCount` 和间隔 `retryDelayInMillis` 不能为负。零次重试直接返回第一次失败。预算耗尽时交付最后一次实际错误，超时为 `TimeoutException`。 |
+| 异常与取消 | 空响应体以异常结束。取消原请求的 `finish()` 结果或关闭服务会撤销订阅和后续重试。继续组合可用 `finishStage()`。 |
+| 关闭 | 拒绝新请求、清除本实例缓存并异步释放自有连接池与网络线程。调度器由创建它的容器关闭。 |

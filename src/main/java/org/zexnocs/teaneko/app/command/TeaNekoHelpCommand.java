@@ -1,7 +1,6 @@
 package org.zexnocs.teaneko.app.command;
 
-import org.zexnocs.teaneko.app.message.api.ITeaNekoMessageData;
-import org.zexnocs.teaneko.core.command.CommandData;
+import org.zexnocs.teaneko.app.inbound.api.ITeaNekoReceivedMessage;
 import org.zexnocs.teaneko.core.command.CommandDescriptionScanner;
 import org.zexnocs.teaneko.core.command.api.*;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandPermissionManager;
@@ -9,14 +8,13 @@ import org.zexnocs.teaneko.core.command.interfaces.ICommandScopeManager;
 
 import java.util.Comparator;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
 /**
  * 茶猫帮助指令。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/12/20
  * @since 4.0.11
  * @version MC-1.0.0
  */
@@ -38,12 +36,10 @@ public class TeaNekoHelpCommand {
     }
 
     @DefaultCommand
-    public CompletionStage<Void> help(CommandData<ITeaNekoMessageData> commandData,
+    public CompletionStage<Void> help(CommandData<ITeaNekoReceivedMessage> commandData,
                                       @DefaultValue("1") int index) {
         int MAX_NUMBER_PER_PAGE = 10;
         var data = commandData.getRawData();
-        var messageSender = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
-                .getEasyBuilder(data);
         // 根据第一个指令体的首字母进行排序，并筛选出 description 不为空的指令
         List<Command> sortedKeys = commandDescriptionScanner.getDescriptionDataKeySet().stream()
                 .filter(o -> commandDescriptionScanner.getDescriptionData(o).getCommandDescription() != null &&
@@ -55,15 +51,13 @@ public class TeaNekoHelpCommand {
         int totalPage = (int) Math.ceil((double) sortedKeys.size() / MAX_NUMBER_PER_PAGE);
         // 判断当前页数是否超过总页数
         if (index > totalPage) {
-            messageSender.addAtReplyTextMessage("当前页数超过总页数。页数范围为[1," + totalPage + "]").send();
-            return CompletableFuture.completedFuture(null);
+            return data.getMessageSender().sendAtReplyMessage("当前页数超过总页数。页数范围为[1," + totalPage + "]");
         }
         // 获取当前页数的指令
         int startIndex = (index - 1) * MAX_NUMBER_PER_PAGE;
         int endIndex = Math.min(startIndex + MAX_NUMBER_PER_PAGE, sortedKeys.size());
         // 发送当前页的指令
-        var builder = data.getClient().getTeaNekoToolbox().getMessageSenderTools()
-                .getForwardBuilder(data);
+        var builder = data.getForwardMessageSender();
         for(int i = startIndex; i < endIndex; i++) {
             var key = sortedKeys.get(i);
             var description = commandDescriptionScanner.getDescriptionData(key).getCommandDescription();
@@ -88,7 +82,6 @@ public class TeaNekoHelpCommand {
             builder.addBotText("输入 /help " + (index + 1) + " 查看下一页");
         }
         // 发送
-        builder.send();
-        return CompletableFuture.completedFuture(null);
+        return builder.send();
     }
 }

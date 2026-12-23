@@ -15,38 +15,25 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
  * 线程池配置类，负责配置应用程序中使用的线程池。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since 4.0.0
  * @version MC-1.0.0
  */
 @Configuration
 public class ThreadPoolConfig {
     /**
-     * 任务执行线程池，用于执行任务。
-     * 核心线程数为 CPU 核心数，最大线程数为 CPU 核心数的两倍，队列大小为 CPU 核心数的 200 倍。
+     * 负责首次延迟和重试计时。取消时移除排队项，关闭后丢弃尚未触发的计时。
      *
-     * @return 任务线程池
+     * @return 由 Spring 管理的调度线程池
      */
     @Bean(destroyMethod = "shutdown")
     public ScheduledThreadPoolExecutor taskExecutor() {
-        // 获取 cpu 核心数
-        int cpu = Runtime.getRuntime().availableProcessors();
-
-        // 创建 ScheduledThreadPoolExecutor，核心线程数为 cpu 核心数
-        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(cpu);
-
-        // 设置最大线程数为 cpu 核心数的两倍
-        executor.setMaximumPoolSize(cpu * 2);
-
-        // 取消任务时会从队列中移除任务
+        var executor = new ScheduledThreadPoolExecutor(Runtime.getRuntime().availableProcessors());
         executor.setRemoveOnCancelPolicy(true);
-
-        executor.setRejectedExecutionHandler((r, e) -> {
-            // 保存被拒绝的任务
-            // todo: 通知手动处理
-            throw new RejectedExecutionException("任务执行线程池已满。");
+        executor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        executor.setRejectedExecutionHandler((task, pool) -> {
+            throw new RejectedExecutionException("任务调度线程池已停止接收任务。");
         });
-
         return executor;
     }
 
@@ -57,16 +44,14 @@ public class ThreadPoolConfig {
      */
     @Bean(destroyMethod = "shutdown")
     public ThreadPoolTaskScheduler timerScheduler() {
-        // 创建一个单线程的 ThreadPoolTaskScheduler
-        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        var scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(1);
         scheduler.setThreadNamePrefix("timer-schedule-");
         return scheduler;
     }
 
     /**
-     * 任务执行虚拟线程池，用于处理高并发吞吐的任务。
-     * <br>建议不要使用 {@code synchronized} 而是使用 {@link java.util.concurrent.locks.ReentrantLock}
+     * 计时结束后，每次尝试在独立的虚拟线程运行。
      *
      * @return 虚拟线程池执行器
      */

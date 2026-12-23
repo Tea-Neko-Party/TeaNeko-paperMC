@@ -2,21 +2,23 @@ package org.zexnocs.teaneko.core.database.easydata.debug;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.zexnocs.teaneko.core.database.easydata.BaseEasyData;
-import org.zexnocs.teaneko.core.database.easydata.BaseEasyDataObject;
+import org.zexnocs.teaneko.core.database.easydata.api.BaseEasyDataObject;
 import org.zexnocs.teaneko.core.database.easydata.core.EasyData;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
+import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
 
 /**
  * 用于展示给人看的 EasyData 类。
  * 一般给开发者看一些日志或者调试信息。
  *
  * @author zExNocs
- * @date 2026/02/16
+ * @date 2026/12/21
+ * @since 4.0.8
+ * @version MC-1.0.0
  */
 @EasyData
 public class DebugEasyData extends BaseEasyData {
-    // 用于获取数据库服务。
-    private static IEasyDataService easyDataService;
+    private static final RegistrationSlot<IEasyDataService> LEGACY = new RegistrationSlot<>("调试数据库服务");
 
     /**
      * 用于注入数据库服务。
@@ -24,8 +26,7 @@ public class DebugEasyData extends BaseEasyData {
      */
     @Autowired
     public DebugEasyData(IEasyDataService easyDataService) {
-        super(easyDataService, null);
-        DebugEasyData.easyDataService = easyDataService;
+        super(LEGACY, easyDataService);
     }
 
     /**
@@ -33,7 +34,7 @@ public class DebugEasyData extends BaseEasyData {
      * @param namespace 数据对象的命名空间。
      */
     private DebugEasyData(String namespace) {
-        super(easyDataService, namespace);
+        super(LEGACY.requireReady(), namespace);
     }
 
     @Override
@@ -42,11 +43,11 @@ public class DebugEasyData extends BaseEasyData {
     }
 
 
-    // ------- 静态方法 -------
     /**
      * 用于获取一个数据对象。
      * @param namespace 数据对象的命名空间。
-     * @return 数据对象。
+     * @return 绑定当前数据库服务的数据入口
+     * @throws IllegalStateException 本次容器尚未注入数据库服务或已关闭
      */
     public static DebugEasyData of(String namespace) {
         return new DebugEasyData(namespace);

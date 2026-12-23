@@ -1,20 +1,17 @@
 package org.zexnocs.teaneko.app.message.api;
 
 import org.jspecify.annotations.NonNull;
-import org.zexnocs.teaneko.app.client.api.ITeaNekoClient;
-import org.zexnocs.teaneko.app.sender.api.sender_box.IEasyMessageSenderBuilder;
-import org.zexnocs.teaneko.app.sender.api.sender_box.IForwardMessageSenderBuilder;
 
 import java.time.Instant;
 import java.util.List;
 
 /**
- * 用于传递的消息信息接口，以便在 Tea Neko 服务器中进行处理。
- * 包含消息内容和消息发送者信息、消息来源客户端信息等元数据。
+ * 供消息查询、内容处理和回复构建器读取的消息数据。历史消息无需关联在线客户端。
  *
  * @author zExNocs
- * @date 2026/02/21
+ * @date 2026/12/20
  * @since 4.0.8
+ * @version MC-1.0.0
  */
 public interface ITeaNekoMessageData {
     /**
@@ -65,66 +62,4 @@ public interface ITeaNekoMessageData {
      */
     @NonNull
     ITeaNekoUserData getUserData();
-
-    /**
-     * 获取消息来源客户端信息。
-     * 包括客户端支持的信息发送器。
-     *
-     * @return 消息来源客户端信息。
-     */
-    @NonNull
-    ITeaNekoClient getClient();
-
-    /**
-     * 快速获取一个消息发送器构建器，使用当前消息数据作为上下文。
-     *
-     * @param token 发送器环境
-     * @return 消息发送器构建器
-     */
-    @NonNull
-    default IEasyMessageSenderBuilder getMessageSender(String token) {
-        return getClient()
-                .getTeaNekoToolbox()
-                .getMessageSenderTools()
-                .getEasyBuilder(token, this);
-    }
-
-    /**
-     * 使用默认 token 构造一个消息发送器构建器。
-     *
-     * @return {@link IEasyMessageSenderBuilder }
-     */
-    default IEasyMessageSenderBuilder getMessageSender() {
-        return getClient()
-                .getTeaNekoToolbox()
-                .getMessageSenderTools()
-                .getEasyBuilder(this);
-    }
-
-    /**
-     * 快速获取一个 forward 消息发送器构建器，使用当前消息数据作为上下文。
-     *
-     * @param token 发送器环境
-     * @return forward 消息发送器构建器
-     */
-    @NonNull
-    default IForwardMessageSenderBuilder getForwardMessageSender(String token) {
-        return getClient()
-                .getTeaNekoToolbox()
-                .getMessageSenderTools()
-                .getForwardBuilder(token, this);
-    }
-
-    /**
-     * 快速获取一个 forward 消息发送器构建器，使用当前消息数据作为上下文。
-     *
-     * @return forward 消息发送器构建器
-     */
-    @NonNull
-    default IForwardMessageSenderBuilder getForwardMessageSender() {
-        return getClient()
-                .getTeaNekoToolbox()
-                .getMessageSenderTools()
-                .getForwardBuilder(this);
-    }
 }

@@ -7,6 +7,7 @@ import org.zexnocs.teaneko.core.cache.interfaces.ICacheService;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
@@ -14,11 +15,13 @@ import java.util.function.Function;
 
 /**
  * 基于 ConcurrentHashMap 实现的缓存类，所有缓存资源的清理时间是共享的。
- * <param K> 键类型
- * <param V> 值类型
+ *
+ * @param <K> 键类型
+ * @param <V> 值类型
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
+ * @since 4.0.2
  * @version MC-1.0.0
  */
 public class ConcurrentMapCacheContainer<K, V> implements ICacheContainer {
@@ -273,6 +276,23 @@ public class ConcurrentMapCacheContainer<K, V> implements ICacheContainer {
      */
     public void remove(K key) {
         cache.remove(key);
+    }
+
+    /**
+     * 仅移除仍指向指定实例的条目，避免旧异步回调删除相同键的新值。
+     *
+     * @param key 缓存键
+     * @param expected 本轮操作持有的值实例
+     * @return 原条目仍然存在且已由本次调用移除
+     */
+    public boolean remove(K key, V expected) {
+        var current = cache.get(key);
+        return current != null && current.getValue() == expected && cache.remove(key, current);
+    }
+
+    /** @return 不延长过期时间的只读值快照，供持有者在停止写入后逐项收尾 */
+    public List<V> valuesSnapshot() {
+        return cache.values().stream().map(ICacheData::getValue).toList();
     }
 
     /**

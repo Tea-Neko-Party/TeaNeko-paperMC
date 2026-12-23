@@ -6,24 +6,23 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import lombok.experimental.SuperBuilder;
-import org.zexnocs.teaneko.app.message.TeaNekoContent;
 import org.zexnocs.teaneko.app.message.api.TeaNekoContentPart;
 import org.zexnocs.teaneko.app.message.api.content.ITextTeaNekoContentPart;
 
 /**
- * 文本消息内容类，表示一个文本消息的内容。
- * <p>如果 api 不同，则平台自行实现 {@link ITextTeaNekoContentPart}</p>
+ * 内置的文本消息片段。
  *
  * @author zExNocs
- * @date 2026/02/27
+ * @date 2026/12/20
  * @since 4.0.10
+ * @version MC-1.0.0
  */
 @Getter
 @Setter
 @SuperBuilder
 @NoArgsConstructor
 @AllArgsConstructor
-@TeaNekoContentPart(TeaNekoContent.PREFIX + ITextTeaNekoContentPart.TYPE)
+@TeaNekoContentPart(TeaNekoContentPart.PREFIX + ITextTeaNekoContentPart.TYPE)
 public class TextTeaNekoContentPart implements ITextTeaNekoContentPart {
     /// 文本内容
     @JsonProperty("text")

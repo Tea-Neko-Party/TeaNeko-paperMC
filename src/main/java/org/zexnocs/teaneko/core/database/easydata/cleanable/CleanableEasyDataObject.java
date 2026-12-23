@@ -4,7 +4,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import lombok.NoArgsConstructor;
-import org.zexnocs.teaneko.core.database.easydata.BaseEasyDataObject;
+import org.zexnocs.teaneko.core.database.easydata.api.BaseEasyDataObject;
 
 /**
  * 可清理的 EasyData 对象。

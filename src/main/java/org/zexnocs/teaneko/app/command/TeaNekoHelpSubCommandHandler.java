@@ -2,13 +2,13 @@ package org.zexnocs.teaneko.app.command;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.zexnocs.teaneko.app.message.api.ITeaNekoMessageData;
-import org.zexnocs.teaneko.core.command.CommandData;
+import org.zexnocs.teaneko.app.inbound.api.ITeaNekoReceivedMessage;
 import org.zexnocs.teaneko.core.command.CommandDescriptionScanner;
-import org.zexnocs.teaneko.core.command.CommandMapData;
+import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandPermissionManager;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandScopeManager;
 import org.zexnocs.teaneko.core.command.interfaces.IHelpSubCommandHandler;
+import org.zexnocs.teaneko.core.command.metadata.CommandMapData;
 import org.zexnocs.teaneko.core.logger.ILogger;
 
 import java.util.Collections;
@@ -18,10 +18,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
 /**
- * TeaNeko 的帮助子指令处理器，
+ * 在来源客户端中展示当前用户可访问的指令帮助。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
+ * @since 4.0.9
  * @version MC-1.0.0
  */
 @Service
@@ -61,29 +62,19 @@ public class TeaNekoHelpSubCommandHandler implements IHelpSubCommandHandler {
             CommandData<?> commandData,
             CommandMapData mapData,
             String[] args) {
-        ITeaNekoMessageData data;
-        try{
-            data = (ITeaNekoMessageData) commandData.getRawData();
-        } catch (ClassCastException e) {
-            logger.errorWithReport("OneBotHelpSubCommandHandler",
-                    "该指令的 rawData 不是 MessageReceiveData 类型，无法处理帮助指令", e);
+        if (!(commandData.getRawData() instanceof ITeaNekoReceivedMessage data)) {
+            logger.errorWithReport(getClass().getSimpleName(), "帮助指令缺少可回复的收件上下文。");
             return CompletableFuture.completedFuture(null);
         }
-        // 处理帮助指令
-        var messageSender = data.getClient()
-                .getTeaNekoToolbox()
-                .getMessageSenderTools()
-                .getEasyBuilder(data);
         var commandAnnotation = mapData.getCommandAnnotation();
         var descriptionData = commandDescriptionScanner.getDescriptionData(commandAnnotation);
         if(descriptionData == null ||
                 (descriptionData.getCommandDescription() == null &&
                  descriptionData.getSubCommandDescriptionMap().isEmpty() &&
                  descriptionData.getDefaultCommandDescription() == null)) {
-            messageSender.addReplyTextMessage("该指令没有帮助信息").send();
-            return CompletableFuture.completedFuture(null);
+            return data.getMessageSender().sendReplyMessage("该指令没有帮助信息");
         }
-        var builder = data.getClient().getTeaNekoToolbox().getMessageSenderTools().getForwardBuilder(data);
+        var builder = data.getForwardMessageSender();
         StringBuilder mainTitle = new StringBuilder();
         mainTitle.append("指令{");
         for(var name: commandAnnotation.value()) {
@@ -158,7 +149,6 @@ public class TeaNekoHelpSubCommandHandler implements IHelpSubCommandHandler {
         }
 
         // 发送
-        builder.send();
-        return CompletableFuture.completedFuture(null);
+        return builder.send();
     }
 }

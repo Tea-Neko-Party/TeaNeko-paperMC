@@ -1,10 +1,10 @@
 # 一. Client 模块结构介绍
 
-`client` 模块定义 TeaNeko 与外部聊天平台之间的适配器协议。它不直接实现某个平台，而是规定平台客户端如何发送消息、接收消息、暴露工具箱，并通过扫描器注册到应用中。
+`client` 定义聊天平台适配器的收发、工具箱和注册契约。平台实现可以在自己的模块中组合[收件上下文](../inbound/README.md)和[响应事件](../response/README.md)。
 
 | 类或接口 | 作用 |
 |:---:|---|
-| `IClient` | 原始客户端接口，提供 `send(String)`、`send(ISendData<?>)` 和 `handle(String)`。 |
+| `IClient` | 实现 [ISendTransport](../sender/api/ISendTransport.java) 的双向客户端，提供 `send(String)`、`send(ISendData<?>)` 和 `handle(String)`。 |
 | `ITeaNekoClient` | TeaNeko 级客户端接口，继承 core 的 `ICommandClient`，提供 `getClientId()`、`getClient()`、`getTeaNekoToolbox()`。 |
 | `@TeaNekoClient` | 客户端 Bean 注解，同时是 `@Component`。`value` 是客户端唯一 ID，`enabled` 控制是否注册。 |
 | `AbstractWebsocketClient` | WebSocket 客户端基类，继承 `TextWebSocketHandler`，提供 `_handle(String)` 把解析后的事件推入事件系统。 |
@@ -17,7 +17,7 @@
 2. 实现 ITeaNekoClient，返回稳定的 clientId、原始 IClient 和 ITeaNekoToolbox。
 3. 在 ITeaNekoClient 实现类上标注 @TeaNekoClient("clientId")。
 4. TeaNekoClientScanner 启动或 reload 时扫描并注册 enabled = true 的客户端。
-5. 收到平台消息时，IClient.handle(...) 返回 TeaNekoMessageReceiveEvent 或 ResponseEvent。
+5. 收到消息时，IClient.handle(...) 返回 app.inbound.TeaNekoMessageReceiveEvent 或 app.response.ResponseEvent。
 6. AbstractWebsocketClient._handle(...) 可把事件直接推入 IEventService。
 ```
 

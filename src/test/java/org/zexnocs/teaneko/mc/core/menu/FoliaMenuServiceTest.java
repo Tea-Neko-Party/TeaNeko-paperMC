@@ -21,10 +21,7 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 
 import java.util.*;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -38,7 +35,7 @@ import static org.mockito.Mockito.*;
  * 通过菜单打开、库存事件与受控 Entity 回调验证会话隔离和异步操作生命周期。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/21
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -48,6 +45,8 @@ class FoliaMenuServiceTest {
     private final Player player = mock(Player.class);
     private final FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "玩家");
     private final AtomicReference<Inventory> displayed = new AtomicReference<>(mock(Inventory.class));
+    private final List<CompletableFuture<?>> scheduled = new ArrayList<>();
+    private final JavaPlugin plugin = mock(JavaPlugin.class);
     private final ArrayDeque<Runnable> entityTasks = new ArrayDeque<>();
     private final ItemStack icon = mock(ItemStack.class);
     private MockedStatic<Bukkit> bukkit;
@@ -80,6 +79,7 @@ class FoliaMenuServiceTest {
         when(execution.runForPlayer(eq(reference), any())).thenAnswer(call -> {
             Consumer<Player> action = call.getArgument(1);
             var result = new CompletableFuture<Void>();
+            scheduled.add(result);
             entityTasks.add(() -> {
                 try {
                     action.accept(player);
@@ -93,6 +93,7 @@ class FoliaMenuServiceTest {
         when(execution.supplyForPlayer(eq(reference), any())).thenAnswer(call -> {
             Function<Player, ?> action = call.getArgument(1);
             var result = new CompletableFuture<Object>();
+            scheduled.add(result);
             entityTasks.add(() -> {
                 try {
                     result.complete(action.apply(player));
@@ -114,7 +115,6 @@ class FoliaMenuServiceTest {
         itemStacks = mockStatic(ItemStack.class);
         itemStacks.when(() -> ItemStack.deserializeBytes(any(byte[].class)))
                 .thenAnswer(call -> mock(ItemStack.class));
-        var plugin = mock(JavaPlugin.class);
         var server = mock(Server.class);
         var manager = mock(PluginManager.class);
         when(plugin.getServer()).thenReturn(server);
@@ -130,6 +130,43 @@ class FoliaMenuServiceTest {
         drain();
         itemStacks.close();
         bukkit.close();
+    }
+
+    @Test
+    void shutdownNotificationDoesNotHoldTheAdmissionLock() throws Exception {
+        var menu = new FoliaMenu(Component.text("窗口"), 1, Map.of());
+        var opening = menus.openSession(reference, menu);
+        drain();
+        var handle = opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var callback = handle.closed().thenApply(ignored -> {
+                try {
+                    return executor.submit(() -> menus.open(reference, menu)
+                            .toCompletableFuture().isCompletedExceptionally()).get(2, TimeUnit.SECONDS);
+                } catch (Exception failure) {
+                    throw new AssertionError("关闭回调阻塞了另一请求的拒绝路径。", failure);
+                }
+            });
+            menus.close();
+            assertTrue(callback.toCompletableFuture().get(1, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void shutdownFromListenerRegistrationCannotReactivateTheMenu() {
+        menus.close();
+        var plugin = mock(JavaPlugin.class, RETURNS_DEEP_STUBS);
+        var manager = plugin.getServer().getPluginManager();
+        when(plugin.getLogger()).thenReturn(Logger.getAnonymousLogger());
+        doAnswer(ignored -> {
+            menus.close();
+            return null;
+        }).doNothing().when(manager).registerEvents(menus, plugin);
+        assertThrows(IllegalStateException.class, () -> menus.initialize(plugin));
+        assertTrue(menus.open(reference, new FoliaMenu(Component.text("已关闭"), 1, Map.of()))
+                .toCompletableFuture().isCompletedExceptionally());
+        menus.initialize(plugin);
+        verify(manager, times(2)).registerEvents(menus, plugin);
     }
 
     @Test
@@ -193,7 +230,8 @@ class FoliaMenuServiceTest {
         when(closed.getPlayer()).thenReturn(player);
         when(closed.getInventory()).thenReturn(first);
         menus.onClosed(closed);
-        firstAction.completeExceptionally(new IllegalStateException("旧操作失败"));
+        assertEquals(0, firstAction.getNumberOfDependents(), "已替换的窗口不应继续观察扩展持有的阶段。");
+        assertTrue(firstAction.completeExceptionally(new IllegalStateException("旧操作失败")));
         drain();
         verify(player, never()).sendMessage(anyString());
         assertSame(second, displayed.get());
@@ -233,6 +271,7 @@ class FoliaMenuServiceTest {
         when(quit.getPlayer()).thenReturn(player);
         menus.onQuit(quit);
         assertTrue(request.isCompletedExceptionally());
+        assertTrue(scheduled.getFirst().isCancelled());
         drain();
         verify(player, never()).openInventory(any(Inventory.class));
     }
@@ -343,7 +382,8 @@ class FoliaMenuServiceTest {
                 .doAnswer(call -> {
                     Consumer<Player> action = call.getArgument(1);
                     var result = new CompletableFuture<Void>();
-                    entityTasks.add(() -> {
+                    scheduled.add(result);
+            entityTasks.add(() -> {
                         action.accept(player);
                         result.complete(null);
                     });
@@ -379,6 +419,72 @@ class FoliaMenuServiceTest {
         when(event.getClick()).thenReturn(type);
         when(event.getRawSlot()).thenReturn(rawSlot);
         return event;
+    }
+
+    @Test
+    void replacingATemplateWithdrawsTheOwnedWriteButNotTheNewWindow() throws Exception {
+        var write = new CompletableFuture<Void>();
+        var template = new FoliaMenu(Component.text("窗口"), Map.of(0, new FoliaMenuButton(icon)));
+        var builder = new FoliaMenuBuilder(template);
+        assertThrows(IllegalArgumentException.class, () -> builder.ownedAction(1, ignored -> write));
+        var menu = builder.ownedAction(0, ignored -> write).icon(0, ignored -> icon).build();
+        try {
+            menus.open(reference, menu);
+            drain();
+            menus.onClick(click(displayed.get(), ClickType.LEFT, 0));
+            drain();
+            assertFalse(write.isDone());
+            var replacement = menus.open(reference, template).toCompletableFuture();
+            assertTrue(write.isCancelled());
+            drain();
+            replacement.get(1, TimeUnit.SECONDS);
+            verify(player, never()).sendMessage(anyString());
+        } finally {
+            write.cancel(false);
+        }
+    }
+
+    @Test
+    void aSessionOwnedButtonWithdrawsItsOperationEvenIfTheActionClosesTheMenuBeforeReturning() {
+        var write = new CompletableFuture<Void>();
+        var button = new FoliaMenuButton(icon).withOwnedAction(ignored -> {
+            menus.close(reference);
+            return write;
+        }).withIcon(ignored -> icon);
+        try {
+            menus.open(reference, new FoliaMenu(Component.text("窗口"), Map.of(0, button)));
+            drain();
+            menus.onClick(click(displayed.get(), ClickType.LEFT, 0));
+            drain();
+            assertTrue(write.isCancelled());
+            verify(player).closeInventory();
+            verify(player, never()).sendMessage(anyString());
+        } finally {
+            write.cancel(false);
+        }
+    }
+
+    @Test
+    void restartWithdrawsPendingUpdatesAndClicksButStillClosesTheOldWindow() throws Exception {
+        var menu = new FoliaMenu(Component.text("窗口"), Map.of(0, new FoliaMenuButton(icon)));
+        var opening = menus.openSession(reference, menu).toCompletableFuture();
+        drain();
+        var old = opening.get(1, TimeUnit.SECONDS);
+        var previous = displayed.get();
+        menus.onClick(click(previous, ClickType.LEFT, 0));
+        var clickTask = scheduled.getLast();
+        var update = old.update(Map.of()).toCompletableFuture();
+        menus.close();
+        assertTrue(clickTask.isCancelled());
+        assertTrue(update.isCompletedExceptionally());
+        assertFalse(scheduled.getLast().isCancelled(), "实际关闭窗口的任务仍须执行。");
+        menus.initialize(plugin);
+        var next = menus.open(reference, menu).toCompletableFuture();
+        drain();
+        next.get(1, TimeUnit.SECONDS);
+        assertNotSame(previous, displayed.get());
+        verify(previous, never()).setContents(any(ItemStack[].class));
+        verify(player).closeInventory();
     }
 
     @Test

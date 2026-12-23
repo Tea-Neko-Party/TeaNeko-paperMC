@@ -1,0 +1,334 @@
+package org.zexnocs.teaneko.mc.core.block;
+
+import org.bukkit.Chunk;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.block.Block;
+import org.bukkit.inventory.ItemStack;
+import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
+import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
+import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
+import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * 一次启用期间的方块身份、激活记录与唤醒队列。事件和恢复任务绑定本次实例，
+ * 关闭后到达的旧回调不能通过重新初始化的服务访问下一批定义。
+ *
+ * @author zExNocs
+ * @date 2026/12/20
+ * @since MC-1.0.0
+ * @version MC-1.0.0
+ */
+final class FoliaBlockRuntime implements AutoCloseable {
+    private final IFoliaItemRegistry items;
+    private final FoliaExecutionService execution;
+    private final ConcurrentMap<ChunkKey, ConcurrentMap<FoliaBlockPosition, CompletableFuture<Void>>> wakes =
+            new ConcurrentHashMap<>();
+    private final ConcurrentMap<ChunkKey, ConcurrentMap<FoliaBlockPosition, FoliaBlockInstance>> active =
+            new ConcurrentHashMap<>();
+    private final Set<FoliaBlockPosition> changing = ConcurrentHashMap.newKeySet();
+    private final FoliaBlockField<String> identities;
+    private final Logger logger;
+    private volatile @Nullable Map<NamespacedKey, IFoliaBlockDefinition> registered;
+
+    FoliaBlockRuntime(Map<NamespacedKey, IFoliaBlockDefinition> definitions, FoliaBlockField<String> identities,
+                      IFoliaItemRegistry items, FoliaExecutionService execution, Logger logger) {
+        this.identities = identities;
+        this.items = items;
+        this.execution = execution;
+        this.logger = logger;
+        registered = Map.copyOf(definitions);
+    }
+
+    /** 登记前验证载体和物品，扩展拒绝放置时撤回持久身份和新建的运行记录。 */
+    FoliaBlockInstance attach(Block block, NamespacedKey type, @Nullable ItemStack sourceItem) {
+        var position = FoliaBlockPosition.capture(block);
+        beginChange(position);
+        try {
+            var definition = registry().get(type);
+            if (definition == null || block.getType() != definition.carrier()) {
+                throw new IllegalArgumentException("方块载体与注册类型不符：" + type);
+            }
+            ItemStack placedItem = null;
+            if (sourceItem != null) {
+                if (items.keyOf(sourceItem).filter(type::equals).isEmpty()) {
+                    throw new IllegalArgumentException("放置物身份与登记的方块类型不符：" + type);
+                }
+                placedItem = sourceItem.clone();
+                placedItem.setAmount(1);
+            }
+            if (identities.read(block.getChunk(), position).isPresent()) {
+                throw new IllegalStateException("当前位置已存在扩展方块身份：" + position);
+            }
+            var instance = new FoliaBlockInstance(type, UUID.randomUUID(), definition.carrier());
+            identities.write(block.getChunk(), position, "1|" + type + "|" + instance.instanceId()
+                    + "|" + instance.carrier().name());
+            var activated = active.computeIfAbsent(
+                    new ChunkKey(position.worldId(), position.chunkX(), position.chunkZ()),
+                    ignored -> new ConcurrentHashMap<>());
+            activated.put(position, instance);
+            try {
+                definition.onPlaced(block, instance, placedItem);
+                return instance;
+            } catch (RuntimeException | Error failure) {
+                identities.remove(block.getChunk(), position);
+                cancelWake(position);
+                activated.remove(position, instance);
+                throw failure;
+            }
+        } finally {
+            changing.remove(position);
+        }
+    }
+
+    /** 读取区域内的持久身份，解码失败时保留原数据。 */
+    Optional<FoliaBlockInstance> find(Block block) {
+        registry();
+        return identities.read(block.getChunk(), FoliaBlockPosition.capture(block)).map(FoliaBlockRuntime::decode);
+    }
+
+    /** 先清除身份和唤醒，再通知该身份的所属扩展。 */
+    Optional<FoliaBlockInstance> detach(Block block, FoliaBlockRemoval reason) {
+        var found = find(block);
+        if (found.isEmpty()) {
+            return found;
+        }
+        var position = FoliaBlockPosition.capture(block);
+        var instance = found.get();
+        beginChange(position);
+        try {
+            identities.remove(block.getChunk(), position);
+            cancelWake(position);
+            var activated = active.get(new ChunkKey(position.worldId(), position.chunkX(), position.chunkZ()));
+            if (activated != null) {
+                activated.remove(position, instance);
+            }
+            var definition = registry().get(instance.type());
+            if (definition != null) {
+                try {
+                    definition.onRemoved(block, instance, reason);
+                } catch (RuntimeException failure) {
+                    report("方块身份已解除，但扩展资源清理失败 " + position, failure);
+                }
+            }
+            return found;
+        } finally {
+            changing.remove(position);
+        }
+    }
+
+    /** 放置、撤销唤醒和移除回调都可能重新进入同一位置，必须等原身份变更结束。 */
+    private void beginChange(FoliaBlockPosition position) {
+        if (!changing.add(position)) {
+            throw new IllegalStateException("同一位置的方块身份变更尚未结束：" + position);
+        }
+    }
+
+    /** 同位置的新唤醒取代旧请求，执行前再次核对区域内的实例身份。 */
+    CompletionStage<Void> wakeAfter(Block block, FoliaBlockInstance instance, long delayTicks) {
+        if (delayTicks < 1) {
+            throw new IllegalArgumentException("方块唤醒延迟至少为一 tick。");
+        }
+        var snapshot = registry();
+        var definition = snapshot.get(instance.type());
+        if (definition == null || !find(block).filter(instance::equals).isPresent()) {
+            return CompletableFuture.failedFuture(new CancellationException("方块实例已经失效。"));
+        }
+        var position = FoliaBlockPosition.capture(block);
+        var key = new ChunkKey(position.worldId(), position.chunkX(), position.chunkZ());
+        var result = new CompletableFuture<Void>();
+        ConcurrentMap<FoliaBlockPosition, CompletableFuture<Void>> bucket;
+        CompletableFuture<Void> previous;
+        synchronized (this) {
+            if (registered != snapshot) {
+                return CompletableFuture.failedFuture(new CancellationException("方块服务已经关闭。"));
+            }
+            bucket = wakes.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>());
+            previous = bucket.put(position, result);
+        }
+        if (previous != null) {
+            previous.cancel(false);
+        }
+        result.whenComplete((ignored, failure) -> bucket.remove(position, result));
+        if (registered != snapshot) {
+            result.cancel(false);
+            return result;
+        }
+        try {
+            var scheduled = execution.runAtBlockLater(block, delayTicks, current -> {
+                if (!bucket.remove(position, result) || result.isDone()) {
+                    throw new CancellationException("方块唤醒请求已被取消或替换。");
+                }
+                if (registered != snapshot || !find(current).filter(instance::equals).isPresent()) {
+                    throw new CancellationException("待唤醒的方块已经被替换。");
+                }
+                if (current.getType() != instance.carrier()) {
+                    detach(current, FoliaBlockRemoval.REPLACED);
+                    throw new CancellationException("待唤醒的方块载体已经消失。");
+                }
+                definition.onWake(current, instance);
+            }).toCompletableFuture();
+            result.whenComplete((ignored, failure) -> {
+                if (result.isCancelled()) {
+                    scheduled.cancel(false);
+                }
+            });
+            scheduled.whenComplete((ignored, failure) -> {
+                if (failure == null) {
+                    result.complete(null);
+                } else {
+                    result.completeExceptionally(failure);
+                }
+            });
+        } catch (RuntimeException failure) {
+            result.completeExceptionally(failure);
+        }
+        return result;
+    }
+
+    /** 停用本次定义并取消尚未执行的唤醒，保留世界中的持久身份。 */
+    @Override
+    public void close() {
+        Map<NamespacedKey, IFoliaBlockDefinition> previous;
+        List<CompletableFuture<Void>> pending;
+        synchronized (this) {
+            previous = registered;
+            if (previous == null) {
+                return;
+            }
+            registered = null;
+            pending = wakes.values().stream().flatMap(bucket -> bucket.values().stream()).toList();
+            wakes.clear();
+            active.clear();
+        }
+        pending.forEach(future -> future.cancel(false));
+        for (var definition : previous.values()) {
+            try {
+                definition.close();
+            } catch (RuntimeException failure) {
+                report("关闭扩展方块定义失败 " + definition.key(), failure);
+            }
+        }
+    }
+
+    /** 将区块的持久身份恢复到区域回调，单条失败记录后继续恢复其他方块。 */
+    void loaded(Chunk chunk) {
+        if (registered == null) {
+            return;
+        }
+        for (var position : identities.positions(chunk)) {
+            try {
+                Block block = chunk.getBlock(position.x() & 15, position.y(), position.z() & 15);
+                var instance = find(block).orElseThrow();
+                var definition = registry().get(instance.type());
+                if (definition == null) {
+                    continue;
+                }
+                if (block.getType() != instance.carrier()) {
+                    detach(block, FoliaBlockRemoval.REPLACED);
+                } else {
+                    var bucket = active.computeIfAbsent(
+                            new ChunkKey(position.worldId(), position.chunkX(), position.chunkZ()),
+                            ignored -> new ConcurrentHashMap<>());
+                    var previous = bucket.put(position, instance);
+                    if (!instance.equals(previous)) {
+                        try {
+                            definition.onLoaded(block, instance);
+                        } catch (RuntimeException failure) {
+                            bucket.remove(position, instance);
+                            cancelWake(position);
+                            throw failure;
+                        }
+                    }
+                }
+            } catch (RuntimeException failure) {
+                report("恢复扩展方块失败 " + position, failure);
+            }
+        }
+    }
+
+    /** 卸载当前区块的任务与运行期资源，不清理持久身份。 */
+    void unloaded(Chunk chunk) {
+        var key = new ChunkKey(chunk.getWorld().getUID(), chunk.getX(), chunk.getZ());
+        var activated = active.remove(key);
+        var bucket = wakes.remove(key);
+        if (bucket != null) {
+            bucket.values().forEach(future -> future.cancel(false));
+        }
+        var snapshot = registered;
+        if (snapshot == null || activated == null) {
+            return;
+        }
+        for (var entry : activated.entrySet()) {
+            try {
+                var instance = entry.getValue();
+                var definition = snapshot.get(instance.type());
+                if (definition != null) {
+                    definition.onUnloaded(entry.getKey(), instance);
+                }
+            } catch (RuntimeException failure) {
+                report("卸载扩展方块失败 " + entry.getKey(), failure);
+            }
+        }
+    }
+
+    @Nullable IFoliaBlockDefinition definition(NamespacedKey type) {
+        return registry().get(type);
+    }
+
+    void report(String action, Throwable failure) {
+        logger.log(Level.SEVERE, action, failure);
+    }
+
+    Map<NamespacedKey, IFoliaBlockDefinition> registry() {
+        var snapshot = registered;
+        if (snapshot == null) {
+            throw new IllegalStateException("方块服务尚未就绪或已经关闭。");
+        }
+        return snapshot;
+    }
+
+    private void cancelWake(FoliaBlockPosition position) {
+        var bucket = wakes.get(new ChunkKey(position.worldId(), position.chunkX(), position.chunkZ()));
+        if (bucket != null) {
+            var pending = bucket.remove(position);
+            if (pending != null) {
+                pending.cancel(false);
+            }
+        }
+    }
+
+    /** 只解码平台拥有的版本化身份，未知格式明确报告并保留原值。 */
+    private static FoliaBlockInstance decode(String encoded) {
+        String[] parts = encoded.split("\\|", -1);
+        try {
+            if (parts.length != 4 || !parts[0].equals("1")) {
+                throw new IllegalArgumentException("方块身份的格式版本无法识别。");
+            }
+            return new FoliaBlockInstance(Objects.requireNonNull(NamespacedKey.fromString(parts[1])),
+                    UUID.fromString(parts[2]), Material.valueOf(parts[3]));
+        } catch (IllegalArgumentException | NullPointerException failure) {
+            throw new IllegalStateException("持久方块身份损坏或版本不受支持。", failure);
+        }
+    }
+
+    /**
+     * 不依赖世界对象的区块任务索引。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    private record ChunkKey(UUID worldId, int x, int z) {
+    }
+}

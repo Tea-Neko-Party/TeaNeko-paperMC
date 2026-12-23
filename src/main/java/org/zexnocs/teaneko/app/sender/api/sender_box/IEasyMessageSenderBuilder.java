@@ -6,30 +6,19 @@ import org.zexnocs.teaneko.app.message.api.ITeaNekoContent;
 import org.zexnocs.teaneko.app.message.api.ITeaNekoContentListBuilder;
 import org.zexnocs.teaneko.app.message.api.ITeaNekoMessageData;
 import org.zexnocs.teaneko.app.message.api.TeaNekoMessageType;
-import org.zexnocs.teaneko.app.response.api.IMessageSendResponseData;
-import org.zexnocs.teaneko.app.sender.api.ISendData;
-import org.zexnocs.teaneko.app.sender.interfaces.ISenderService;
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
 
-import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletionStage;
 
 /**
- * 是一个一次性构造消息发送器的构建器接口，提供了构建消息发送器所需的方法。
- * <br> 与
- * {@link ITeaNekoContentListBuilder}
- * 不同的是，前者只是构造 list，后者构造 list 后包装成
- * {@link ISendData}
- * 并推送事件。
- * <br> 该类与
- * {@link ITeaNekoContentListBuilder}
- * 是 combination 依赖关系
+ * 组合消息片段并发送一次普通消息。引用和提及只读取原消息数据，无需原客户端在线。
  *
  * @author zExNocs
- * @date 2026/03/04
- *
+ * @date 2026/12/20
+ * @since 4.0.11
+ * @version MC-1.0.0
  */
-public interface IEasyMessageSenderBuilder {
+public interface IEasyMessageSenderBuilder extends IMessageSenderBuilder<IEasyMessageSenderBuilder> {
 
     /**
      * 获取当前发送器的消息构建器，用于构建消息内容。
@@ -46,55 +35,6 @@ public interface IEasyMessageSenderBuilder {
      */
     @Nullable
     ITeaNekoMessageData getRepliedData();
-
-    /**
-     * 根据信息列表发送，并获取 task future 用于后续操作，例如发送一条信息后续发送一条信息。<p>
-     * 一般 future 是新创一个 future 来接收到 {@link ISenderService} 的结果后使用
-     * {@code .whenComplete()} 来完成这个 future。
-     *
-     * @see TaskFuture
-     * @return 发送消息的 future，可以通过该 future 来获取发送结果或者进行后续操作
-     */
-    TaskFuture<? extends IMessageSendResponseData> sendWithFuture();
-
-    /**
-     * 发送消息。
-     */
-    default void send() {
-        sendWithFuture().finish();
-    }
-
-    /**
-     * 配置发送延迟。
-     * 默认没有延迟，即立即发送。
-     *
-     * @param delay 发送延迟
-     */
-    IEasyMessageSenderBuilder setDelay(Duration delay);
-
-    /**
-     * 设置 retry 次数。
-     * 默认 8 次。
-     *
-     * @param count retry 次数
-     */
-    IEasyMessageSenderBuilder setRetryCount(int count);
-
-    /**
-     * 设置 retry 间隔。
-     * 默认 200ms
-     *
-     * @param interval retry 间隔
-     */
-    IEasyMessageSenderBuilder setRetryInterval(Duration interval);
-
-    /**
-     * 是否启用发送失败后记录到数据库中。
-     * 默认开启
-     *
-     * @param recordFailed 是否记录发送失败的消息到数据库中，默认为 true
-     */
-    IEasyMessageSenderBuilder setRecordFailed(boolean recordFailed);
 
     /**
      * 添加一个构造好的 {@link ITeaNekoContent}。
@@ -172,7 +112,7 @@ public interface IEasyMessageSenderBuilder {
      */
     default IEasyMessageSenderBuilder addAtMessage() {
         var data = getRepliedData();
-        if(data == null) {
+        if (data == null) {
             // 如果没有 repliedData，则不添加
             return this;
         }
@@ -220,29 +160,26 @@ public interface IEasyMessageSenderBuilder {
     }
 
     /**
-     * 发送 reply + message 消息
-     *
-     * @param text 文本内容
+     * @param text 回复内容
+     * @return 回复的完成阶段
      */
-    default void sendReplyMessage(String text) {
-        addReplyTextMessage(text).send();
+    default CompletionStage<Void> sendReplyMessage(String text) {
+        return addReplyTextMessage(text).send();
     }
 
     /**
-     * 发送 at + reply + message 消息
-     *
-     * @param text 文本内容
+     * @param text 回复内容，群聊中同时提及原发送者
+     * @return 回复的完成阶段
      */
-    default void sendAtReplyMessage(String text) {
-        addAtReplyTextMessage(text).send();
+    default CompletionStage<Void> sendAtReplyMessage(String text) {
+        return addAtReplyTextMessage(text).send();
     }
 
     /**
-     * 发送 text 消息
-     *
-     * @param text 文本内容
+     * @param text 普通文本
+     * @return 发送的完成阶段
      */
-    default void sendTextMessage(String text) {
-        addTextMessage(text).send();
+    default CompletionStage<Void> sendTextMessage(String text) {
+        return addTextMessage(text).send();
     }
 }

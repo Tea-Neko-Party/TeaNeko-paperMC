@@ -1,20 +1,20 @@
 package org.zexnocs.teaneko.core.database.base.interfaces;
 
 import lombok.NonNull;
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
-import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskConfig;
-import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskResult;
+import org.zexnocs.teaneko.core.actuator.task.result.ITaskResult;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.database.base.exception.DatabaseTaskRepeatedSubmissionException;
 import org.zexnocs.teaneko.core.framework.function.VoidCallable;
 
 import java.util.Collection;
 
 /**
- * 数据库任务配置接口。
- * 主要用于获取 TimerTaskConfig 和将任务 push 到数据库服务中。
+ * 收集并合并数据库操作，提交后由数据库服务统一安排事务和缓存更新。
  *
  * @author zExNocs
- * @date 2026/02/15
+ * @date 2026/12/20
+ * @since 4.0.7
+ * @version MC-1.0.0
  */
 public interface IDatabaseTaskConfig {
     /**
@@ -24,27 +24,25 @@ public interface IDatabaseTaskConfig {
     String getName();
 
     /**
-     * 将任务推送给任务服务队列。
-     * 该方法会原子性地设置任务的 push 状态，以防止任务提交给服务后再次更改该任务的状态。
+     * 提交并注册默认的异常处理。
      *
-     * @throws DatabaseTaskRepeatedSubmissionException 数据库任务重复提交异常。
+     * @throws DatabaseTaskRepeatedSubmissionException 任务已提交或已被合并
      */
     void push() throws DatabaseTaskRepeatedSubmissionException;
 
     /**
-     * 将任务推送给任务服务队列。
-     * 该方法会原子性地设置任务的 push 状态，以防止任务提交给服务后再次更改该任务的状态。
-     * 此外，会获取 TaskFuture 对象来获取执行的异常；获取到 future 后应当使用 .finish() 方法来报告异常。
+     * 提交事务操作与成功后的缓存更新。
      *
-     * @return {@link TaskFuture }<{@link ITaskResult }<{@link Void }>> 任务结果的 future 对象
-     * @throws DatabaseTaskRepeatedSubmissionException 数据库任务重复提交异常。
+     * @return 可继续组合的结果链，调用方负责在链尾调用 {@code finish()}
+     * @throws DatabaseTaskRepeatedSubmissionException 任务已提交或已被合并
      */
     TaskFuture<ITaskResult<Void>> pushWithFuture() throws DatabaseTaskRepeatedSubmissionException;
 
     /**
      * 添加数据库事务任务。
      *
-     * @param task 任务
+     * @param task 待追加的操作
+     * @return 当前配置
      * @throws DatabaseTaskRepeatedSubmissionException 数据库任务重复提交异常。
      */
     IDatabaseTaskConfig addTransactionTask(@NonNull VoidCallable task) throws DatabaseTaskRepeatedSubmissionException;
@@ -59,19 +57,18 @@ public interface IDatabaseTaskConfig {
 
     /**
      * 合并任务。
-     * 前提两个任务都没有提交过。
-     * 参数的 task 会被视为已经 push 过。
+     * 两个任务都需尚未提交，被合并的任务不可再次提交。
      *
-     * @param config 任务
+     * @param config 并入当前配置的任务
+     * @return 当前配置
      * @throws DatabaseTaskRepeatedSubmissionException 数据库任务重复提交异常。
      */
     IDatabaseTaskConfig merge(@NonNull IDatabaseTaskConfig config) throws DatabaseTaskRepeatedSubmissionException;
 
     /**
-     * 原子性修改任务的push状态。
-     * 用于在 merge 时将参数的 task 视为已经 push 过。
+     * 合并时原子标记源任务已提交。
      *
-     * @param value 新的 push 状态
+     * @param value 新的提交状态
      * @return 修改前的状态
      */
     boolean __getAndSetPushed(boolean value);
@@ -79,20 +76,14 @@ public interface IDatabaseTaskConfig {
     /**
      * 获取事务任务集合。
      *
-     * @return 事务任务集合
+     * @return 按添加顺序排列的不可变事务操作快照
      */
     Collection<VoidCallable> __getTasksWithTransaction();
 
     /**
      * 获取缓存任务集合。
      *
-     * @return 缓存任务集合
+     * @return 按添加顺序排列的不可变缓存更新快照
      */
     Collection<VoidCallable> __getTasksWithCache();
-
-    /**
-     * 获取 TaskConfig。
-     * @return TaskConfig
-     */
-    ITaskConfig<Void> __getTaskConfig();
 }

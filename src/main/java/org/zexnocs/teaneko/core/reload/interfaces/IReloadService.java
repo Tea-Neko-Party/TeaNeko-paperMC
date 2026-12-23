@@ -3,23 +3,26 @@ package org.zexnocs.teaneko.core.reload.interfaces;
 import org.zexnocs.teaneko.core.reload.api.IReloadable;
 
 /**
- * 将所有的 IReloadable 实现类进行管理，并提供一个统一的 reload 方法来调用它们的 reload 方法。
+ * 管理可重载组件，按登记时的优先级从高到低同步重载。
  *
  * @author zExNocs
- * @date 2026/02/11
+ * @date 2026/12/20
+ * @since 4.0.2
+ * @version MC-1.0.0
  */
 public interface IReloadService {
     /**
-     * 添加一个 IReloadable 实现类到管理列表中。
-     * 并调用一次该实现类的 init 方法，以确保它在添加时已经被正确加载。
-     * 该方法的调用是同步的，不是异步的。
-     * @param reloadable 需要添加的 IReloadable 实现类。
+     * 同步初始化组件，成功后加入下一轮重载。
+     *
+     * @param reloadable 由调用方管理生命周期的组件
+     * @throws IllegalStateException 同一实例已登记、正在初始化或服务已经关闭
      */
     void addReloadable(IReloadable reloadable);
 
     /**
-     * 调用所有 IReloadable 实现类的 reload 方法。
-     * 该方法是同步的，不是异步的。
+     * 使用本轮开始时的组件快照，单个组件失败不影响其余组件。
+     *
+     * @throws IllegalStateException 已有批次正在进行或服务已经关闭
      */
     void reloadAll();
 }

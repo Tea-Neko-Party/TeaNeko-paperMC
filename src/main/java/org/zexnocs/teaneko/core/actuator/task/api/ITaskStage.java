@@ -1,28 +1,23 @@
 package org.zexnocs.teaneko.core.actuator.task.api;
 
-import org.zexnocs.teaneko.core.actuator.task.TaskStageChain;
-import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskResult;
+import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.core.actuator.task.result.ITaskResult;
 
 /**
- * 任务执行阶段。
- * 实现该接口必须要加上注解 {@code @TaskStage} 才可以被扫描到。
+ * 阶段可在调用 {@link ITaskStageChain#next()} 前后处理一次执行尝试。
+ * 由扫描器发现的实现需标注 {@link TaskStage}，也可通过任务配置显式提供。
  *
- * @see TaskStage
- * @see TaskStageChain
  * @author zExNocs
- * @date 2026/02/11
+ * @date 2026/12/20
  * @since 4.0.0
+ * @version MC-1.0.0
  */
+@FunctionalInterface
 public interface ITaskStage {
     /**
-     * 处理任务。
-     * 1. 前置处理
-     * 2. {@code chain.next()} 调用下一个阶段
-     * 3. 后置处理
-     * 4. 返回 {@code chain.next()} 的 {@code Future}
-     *
-     * @param chain 该任务的阶段链
-     * @return 返回最终运行得到的 {@link ITaskResult}
+     * @param chain 本次尝试的阶段链
+     * @return 执行结果，等待外部响应时返回 {@code null}
+     * @throws Exception 需要交给外层阶段或任务服务处理的失败
      */
-    ITaskResult<?> process(TaskStageChain chain);
+    @Nullable ITaskResult<?> process(ITaskStageChain chain) throws Exception;
 }

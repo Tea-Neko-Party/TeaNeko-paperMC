@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.zexnocs.teaneko.app.TeaNekoAppApplication;
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.database.itemdata.exception.InsufficientItemCountException;
 import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataService;
 

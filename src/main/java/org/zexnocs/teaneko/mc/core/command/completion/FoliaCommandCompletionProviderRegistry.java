@@ -1,8 +1,9 @@
 package org.zexnocs.teaneko.mc.core.command.completion;
 
 import org.springframework.stereotype.Service;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
-import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionProvider;
+import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
+import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
+import org.zexnocs.teaneko.mc.core.command.completion.api.IFoliaCommandCompletionProvider;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionProviderRegistry;
 
 import java.util.LinkedHashMap;
@@ -15,7 +16,7 @@ import java.util.Map;
  * 依赖 Spring 返回顺序。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -23,8 +24,8 @@ import java.util.Map;
 public final class FoliaCommandCompletionProviderRegistry
         implements IFoliaCommandCompletionProviderRegistry {
     private final IBeanScanner beanScanner;
-    private volatile Map<Class<?>, IFoliaCommandCompletionProvider> providersByClass = Map.of();
-    private volatile boolean initialized;
+    private final RegistrationSlot<Map<Class<?>, IFoliaCommandCompletionProvider>> providersByClass =
+            new RegistrationSlot<>("指令补全提供器");
 
     /**
      * 创建 Folia 指令补全提供器注册表。
@@ -39,10 +40,14 @@ public final class FoliaCommandCompletionProviderRegistry
      * 扫描全部补全提供器并一次性发布不可变快照。
      */
     @Override
-    public synchronized void initialize() {
-        if (initialized) {
-            return;
+    public void initialize() {
+        if (providersByClass.current() == null) {
+            providersByClass.register(this::discover);
         }
+    }
+
+    /** @return 按实际类型去重、校验并冻结的提供器快照 */
+    private Map<Class<?>, IFoliaCommandCompletionProvider> discover() {
         Map<Class<?>, IFoliaCommandCompletionProvider> providers = new LinkedHashMap<>();
         for (IFoliaCommandCompletionProvider provider
                 : beanScanner.getBeansOfType(IFoliaCommandCompletionProvider.class).values()) {
@@ -56,8 +61,7 @@ public final class FoliaCommandCompletionProviderRegistry
                         + providerClass.getName());
             }
         }
-        providersByClass = Map.copyOf(providers);
-        initialized = true;
+        return Map.copyOf(providers);
     }
 
     /**
@@ -65,13 +69,12 @@ public final class FoliaCommandCompletionProviderRegistry
      *
      * @param providerType 提供器声明类型
      * @return 对应的 Spring Bean
-     * @throws IllegalStateException 提供器不是 Spring Bean 时抛出
+     * @throws IllegalStateException 未初始化或提供器未登记时抛出
      */
     @Override
-    public synchronized IFoliaCommandCompletionProvider resolve(
+    public IFoliaCommandCompletionProvider resolve(
             Class<? extends IFoliaCommandCompletionProvider> providerType) {
-        initialize();
-        IFoliaCommandCompletionProvider provider = providersByClass.get(providerType);
+        var provider = providersByClass.requireReady().get(providerType);
         if (provider == null) {
             throw new IllegalStateException("@CommandComplete 引用的补全提供器不是 Spring Bean："
                     + providerType.getName());
@@ -83,8 +86,7 @@ public final class FoliaCommandCompletionProviderRegistry
      * 清理已经发布的提供器快照，使下一次注册重新扫描 Spring Bean。
      */
     @Override
-    public synchronized void clear() {
-        providersByClass = Map.of();
-        initialized = false;
+    public void clear() {
+        providersByClass.close();
     }
 }

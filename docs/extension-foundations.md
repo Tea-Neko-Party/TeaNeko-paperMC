@@ -11,11 +11,13 @@
 | 执行域与玩家引用 | `core.execution` | [FoliaExecutionService](../src/main/java/org/zexnocs/teaneko/mc/core/execution/FoliaExecutionService.java)、`FoliaPlayerDirectory`、在线与已知玩家引用。 |
 | 位置快照与方块坐标 | `core.world` | [FoliaLocationSnapshot](../src/main/java/org/zexnocs/teaneko/mc/core/world/FoliaLocationSnapshot.java)、`FoliaBlockPosition`。 |
 | 内容模块声明 | `core.content.api` | [IFoliaContentModule](../src/main/java/org/zexnocs/teaneko/mc/core/content/api/IFoliaContentModule.java)。 |
-| 物品声明 | `core.item.api` | [IFoliaItemDefinition](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/IFoliaItemDefinition.java)。 |
+| 物品声明 | `core.item.api` | [IFoliaItemDefinition](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/IFoliaItemDefinition.java)、[IFoliaItemRegistry](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/IFoliaItemRegistry.java)。 |
 | 方块声明与回调数据 | `core.block.api` | [IFoliaBlockDefinition](../src/main/java/org/zexnocs/teaneko/mc/core/block/api/IFoliaBlockDefinition.java)、实例身份、交互及移除数据。 |
-| 方块持久字段 | `core.block.state` | [FoliaBlockField](../src/main/java/org/zexnocs/teaneko/mc/core/block/state/FoliaBlockField.java)、`FoliaBlockState`。 |
+| 坐标持久字段 | `core.block.storage` | [FoliaBlockField](../src/main/java/org/zexnocs/teaneko/mc/core/block/storage/FoliaBlockField.java) 按世界和方块坐标访问区块字段。 |
+| 放置实例状态 | `core.block.state` | [FoliaBlockState](../src/main/java/org/zexnocs/teaneko/mc/core/block/state/FoliaBlockState.java) 增加实例隔离与写前校验。 |
 | 配方声明及库存视图 | `core.recipe.api` | [IFoliaRecipeProvider](../src/main/java/org/zexnocs/teaneko/mc/core/recipe/api/IFoliaRecipeProvider.java)、匹配器、原料、加工配方与库存槽位。 |
-| 菜单与普通物品批处理 | `core.menu`、`core.machine` | `FoliaMenuService`、`FoliaBatchProcessor` 及各自协作类型。 |
+| 库存操作与批处理 | `core.inventory`、`core.machine` | 整份产物装入、库存提交与回滚、普通物品批量加工。 |
+| 菜单与编辑器 | `core.menu`、`feature.menueditor` | [平台菜单](../src/main/java/org/zexnocs/teaneko/mc/core/menu/README.md) 及 [管理员编辑器](../src/main/java/org/zexnocs/teaneko/mc/feature/menueditor/README.md)。 |
 
 业务扩展放入自己的 `feature.<模块>`，在模块内组织声明、服务、指令与补全；已有业务的目录示例见 [Home 模块](../src/main/java/org/zexnocs/teaneko/mc/feature/home/README.md)。
 
@@ -23,7 +25,13 @@
 
 将扩展放入项目根扫描包 `org.zexnocs`。一个 `IFoliaContentModule` Bean 可以通过 `items()`、`blocks()`、`recipes(items)` 批量贡献相关声明；也可以单独注册 `IFoliaItemDefinition`、`IFoliaBlockDefinition` 和 `IFoliaRecipeProvider` Bean。两种方式进入同一目录和校验流程，同一声明不要重复登记。模块与内容使用各自唯一的 `NamespacedKey`。
 
-`FoliaContentCatalog` 只在初始化阶段展开 Spring 提供器，原子发布物品定义、方块定义及配方工厂的不可变列表。运行服务构造时不展开定义，因此定义可以注入 `FoliaBlockService` 等服务；构造器及 `items()`、`blocks()` 只准备声明，不调用尚未初始化的运行入口。`recipes(items)` 在物品服务就绪后调用，可以创建带身份的产物。组件应由容器注入，不自行创建第二套服务或注册表，交互时不扫描 Bean。
+[FoliaContentLoader](../src/main/java/org/zexnocs/teaneko/mc/core/content/FoliaContentLoader.java) 在构造时接收 Spring 注入的模块、物品、方块和配方提供器。初始化时合并声明，校验成功后一次性发布到 `FoliaContentCatalog`。物品、方块和配方服务只读取目录，不参与收集扩展。
+
+声明收集、物品校验、方块绑定和配方编译各自占用一次登记。扩展回调在锁外执行，不能再次启动正在登记的服务。若期间关闭，返回后撤销本次结果并释放已绑定的资源。失败后可显式重试，配方重建失败时仍可读取此前发布的完整索引。
+
+定义可注入 `FoliaBlockService` 等运行服务。构造器、`items()` 和 `blocks()` 只准备声明。物品注册完成后调用 `recipes(items)`，此时可以创建带身份的产物。扩展使用容器中的服务和注册表，交互时无需扫描 Bean。
+
+业务扩展需要增加内容时优先贡献声明。物品、方块、配方模块的 `interfaces` 包定义了运行服务读取声明的入口，默认由同一个内容目录提供。重复实现这些入口会导致提供者冲突。[依赖表](architecture.md#内容模块组织)列出各服务实际读取的契约。
 
 模块最小契约见 [IFoliaContentModule](../src/main/java/org/zexnocs/teaneko/mc/core/content/api/IFoliaContentModule.java)。[组合验证示例](../src/test/java/org/zexnocs/teaneko/mc/core/block/FoliaContentIntegrationTest.java) 使用测试模块串起物品、方块、配方、持久进度与卸载恢复，不会向生产注册示例玩法。
 
@@ -31,25 +39,40 @@
 |---|---:|---|
 | `FoliaPlayerDirectory` | 1000 | 玩家身份与连接快照 |
 | `FoliaExecutionService` | 900 | 统一执行域及可观察调度阶段 |
-| `FoliaContentCatalog` | 800 | 初始化时合并模块与独立声明，配方工厂延后执行 |
+| `FoliaContentLoader` | 800 | 合并独立声明与模块，向 `FoliaContentCatalog` 发布快照，配方工厂延后执行 |
 | `FoliaItemService` | 700 | 完整校验物品声明后发布身份注册表 |
 | `FoliaRecipeService` | 650 | 在物品服务就绪后收集配方，发布按加工范围分组的索引 |
 | `FoliaBlockService` | 600 | 验证同键物品与方块载体，接入事件和已加载区块恢复 |
-| `FoliaMenuService` | 500 | 注册菜单事件，在玩家实体域管理会话 |
+| `FoliaMenuTemplateService` | 550 | 依赖执行域服务，异步加载并监听模板目录 |
+| `FoliaMenuService`、`FoliaAnvilMenuService`、`FoliaBookMenuService` | 500 | 依赖执行域服务，分别管理库存、铁砧与书本会话 |
+| `FoliaTemplatedMenuService` | 460 | 依赖库存菜单和模板服务，绑定代码声明与刷新中的窗口 |
+| `FoliaMenuEditorService` | 450 | 依赖执行域和模板服务，维护管理员窗口和草稿 |
 
-新增初始化器用 `@TeaNekoInitializer(dependsOn = {...})` 声明具体初始化器类型，依赖先于消费者执行；优先级只比较依赖已经满足的候选。缺失、自依赖、重复或循环依赖在启动计划发布前失败。可选依赖失败会跳过消费者；必须组件不能就绪则回滚本次启动，成功组件逆序关闭。重扫失败保留上一份完整计划，不重启正在运行的组件。
+新增初始化器使用 `@TeaNekoInitializer(dependsOn = ...)`。例如，读取已注册物品的组件可声明 `@TeaNekoInitializer(dependsOn = IFoliaItemRegistry.class)` 并通过构造器注入该接口。
 
-内容目录、物品、配方、方块和菜单服务默认是可选初始化器；服务未就绪或已关闭时入口明确失败，不能把失败当作空注册表继续使用。所有可复用声明应保持稳定，并允许不同区域并发读取。项目层次与资源归属见 [项目结构](architecture.md)。
+业务接口继承 [IFoliaInitializerDependency](../src/main/java/org/zexnocs/teaneko/mc/core/initializer/api/IFoliaInitializerDependency.java)。默认由初始化器自身提供接口。若独立的只读对象实现该接口，初始化器可覆写 `publication()` 返回已经注入的对象，参见 `FoliaContentLoader`。扫描阶段不能在该方法中初始化资源或访问运行状态。普通 Bean 需由初始化器显式发布才能作为启动依赖。具体类依赖仍指向初始化器本身。
+
+同一提供者的不同接口合并为一项依赖。缺失、多个提供者、重复声明同一类型、自依赖或循环都会令本次扫描失败。依赖就绪后才比较优先级。可选依赖失败会跳过消费者，必须组件无法就绪则逆序回滚。重扫失败保留已发布的完整计划，正在运行的组件不会重新启动。 `publication()` 不得重入扫描。若启动回调请求关闭，当前回调退出后终止后续初始化，已启动的组件由启动流程统一逆序释放。
+
+内容加载器、物品、配方、方块和菜单服务默认是可选初始化器。服务未就绪或已关闭时入口明确失败，不能把失败当作空注册表继续使用。所有可复用声明应保持稳定，并允许不同区域并发读取。项目层次与资源归属见 [项目结构](architecture.md)。
+
+`FoliaExecutionService` 在 Global、Entity、Region 和 Async 操作中恢复提交时的 `TaskScope` 标记。传送、菜单确认和方块唤醒被替换时的后续阶段也按分支交接。外部阶段在注册回调前用 `ScopedStage.from(stage)` 接入，只能交付回调或执行器时使用 `TaskContext.capture()`。详见[跨线程交接](../src/main/java/org/zexnocs/teaneko/core/actuator/README.md#跨线程交接)。标记只用于识别调用关系，访问玩家或方块仍须进入相应执行域。
+
+实体调度保持一个游戏刻的延迟，排队期间保留可取消的 Folia 句柄。玩家退休、取消和关闭都结束对应请求。传送交给服务端后只撤回本插件的回执观察。菜单动作默认借用，点击独占的操作可用 `withOwnedAction` 或模板的 `ownedAction` 绑定，见[菜单](menu.md)。需要同时撤回外部工作的扩展应明确交付取消权，见[取消与期限](../src/main/java/org/zexnocs/teaneko/core/actuator/README.md#取消与期限)。
 
 ## 注册和创建自定义物品
 
 `IFoliaItemDefinition` 声明稳定的 `key()`、正整数 `version()` 和 `createStack()`。平台初始化时调用工厂校验材料，之后每次创建取得独立副本，填写数量及身份。工厂可能被不同区域并发调用，只能创建本次调用拥有的物品，不访问世界、玩家或共享库存。
+
+运行时可以组合已登记的工厂。同一次同步创建中，若 A 调用 B 后又要求创建 A，平台会报告循环涉及的物品标识。调用结束后标记随分支释放，其他区域独立创建相同物品不受影响。
 
 ```java
 // itemKey 来自已注册的扩展定义；生成的物品由当前调用方独占。
 ItemStack created = items.create(itemKey, amount);
 Optional<NamespacedKey> identified = items.keyOf(created);
 ```
+
+内容和配方的 `recipes(IFoliaItemRegistry items)` 以及原料匹配器共用物品注册表。注入该接口可创建物品、查询已注册标识与版本，并区分普通、已知和损坏的物品身份。直接使用时需在物品服务就绪后调用。
 
 `FoliaItemService.create` 只接受已注册标识和堆叠上限内的正数数量。平台使用插件命名空间下的 `item/type` 与 `item/version` PDC 字段，物品定义不得预写这些保留字段。外观、名称和其他数据组件由扩展工厂提供，运行期间不能改变已声明的载体材料。
 
@@ -87,6 +110,8 @@ Optional<NamespacedKey> identified = items.keyOf(created);
 
 `detach(block, reason)` 只解除身份并调用移除回调，实际方块改变与掉落由调用方完成。`find(block)` 能读出暂未注册类型的持久身份；损坏格式会抛出并保留原记录。直接修改世界的其他扩展应显式调用这些入口；未经事件的同材质覆盖不能仅靠材质比较识别。
 
+身份变更期间，`onPlaced` 或 `onRemoved` 不能在同一位置再次挂接或解除身份。需要替换时，在回调退出后通过正确的 Region 执行域重新校验再处理。字段读写与调度唤醒仍遵循各自契约。
+
 `onPlaced` 失败时平台撤销身份，扩展已经写入的业务字段和已创建的资源须自行回滚。方块身份、业务字段、物品消费和世界存档之间没有跨系统原子事务。定义可能同时处理多个 Region 的回调，关闭也可能与已进入的回调重叠，扩展必须协调其共享资源；`close` 不能直接访问区域世界对象。
 
 ## 给普通方块保存状态
@@ -113,12 +138,12 @@ Optional<Integer> saved = progress.read(block, instance);
 
 `IFoliaRecipeProvider.recipes(items)` 在物品服务初始化后提供 `FoliaProcessingRecipe`。每条规则有全局唯一配方标识和扩展自定的加工范围 `scope`；`recipes(scope)` 返回按标识排序的不可变列表，`find(id)` 按标识查询。平台在完整验证后一次发布索引，失败的重扫保留此前完整版本。
 
-`FoliaIngredient` 声明匹配器、正数数量及是否消耗。数量可以跨槽凑齐；`consumed = false` 表示催化剂，其数量仍被占用，不能同时分给另一个输入。匹配器可组合：
+`FoliaIngredient` 声明匹配器、正数数量及是否消耗。数量可以跨槽凑齐；`consumed = false` 表示催化剂，其数量仍被占用，不能同时分给另一个输入。扩展实现 `IFoliaIngredientMatcher`。内置条件通过 [FoliaIngredientMatchers](../src/main/java/org/zexnocs/teaneko/mc/core/recipe/api/FoliaIngredientMatchers.java) 创建和组合。
 
-- `plain(material)`：匹配原版默认物品的完整组件，排除改名及平台身份。
-- `exact(stack)`：复制样本并按完整组件匹配，样本数量不参与匹配。
-- `custom(key)`：按已注册物品身份匹配并校验数据版本，未知或损坏身份明确失败。
-- `anyOf(...)`：接受多个候选条件中的任意一种。
+- `plain(material)` 匹配原版默认物品的完整组件，排除改名及平台身份。
+- `exact(stack)` 复制样本并按完整组件匹配，样本数量不参与匹配。
+- `custom(key)` 按已注册物品身份匹配并校验数据版本，未知或损坏身份明确失败。
+- `anyOf(...)` 接受多个候选条件中的任意一种。
 
 候选条件可以重叠，分配会重新安排已占用原料，避免因声明顺序误判缺料。输出列表包含全部产物及返还容器，构造和读取时均复制物品。输入列表允许为空，输出必须非空；是否允许无输入加工由扩展自己的业务规则决定。
 
@@ -126,8 +151,8 @@ Optional<Integer> saved = progress.read(block, instance);
 // 此提供器须由扩展注册为 Spring Bean；标识和物品样本均由扩展提供。
 IFoliaRecipeProvider provider = items -> List.of(new FoliaProcessingRecipe(
         recipeKey, scope,
-        List.of(new FoliaIngredient(IFoliaIngredientMatcher.custom(inputKey), required, true),
-                new FoliaIngredient(IFoliaIngredientMatcher.exact(catalyst), 1, false)),
+        List.of(new FoliaIngredient(FoliaIngredientMatchers.custom(inputKey), required, true),
+                new FoliaIngredient(FoliaIngredientMatchers.exact(catalyst), 1, false)),
         List.of(items.create(outputKey, produced), returnedContainer)));
 ```
 
@@ -149,6 +174,8 @@ if (planned.isPresent()) {
 计划不持有库存活对象；`FoliaInventorySlots` 只在所属执行域回调期间借用。可以之后重新进入相同库存所属执行域再尝试提交，不能在 Async 中读写库存。关闭会清空注册表并拒绝新调用；已经通过状态检查的同步提交允许完成写入或回滚，服务不关闭调用方的库存，也不阻塞 Global 等待提交。
 
 每次计划只加工一份。扩展可结合 `ElapsedPeriods` 和自己的工作量上限循环结算，不能用无上限循环占满 Region。仅需普通单原料转换时，可使用下面的 `FoliaBatchProcessor` 一次结算多份。
+
+加工计划和批处理共用 [FoliaInventoryPacking](../src/main/java/org/zexnocs/teaneko/mc/core/inventory/FoliaInventoryPacking.java) 与 [FoliaInventoryChanges](../src/main/java/org/zexnocs/teaneko/mc/core/inventory/FoliaInventoryChanges.java)。前者在槽位副本上先补同类堆叠，再使用空槽，只装入完整份数。后者仅在当前执行域内借用库存，写入失败时按逆序恢复，完成后释放引用。扩展通常直接使用配方服务或批处理器，由它们负责输入校验与数量预算。
 
 ## 在独立库存之间批量转换
 
@@ -215,7 +242,7 @@ return writes.submit(key, () -> executionService.supplyAsync(operation)
         .thenCompose(stage -> stage));
 ```
 
-队列只安排先后顺序。选择 Folia 执行域、提交数据库任务和处理失败由调用方负责。某次操作失败后，同键后续项可以继续。取消调用方拿到的结果视图不会让后项提前运行。`close()` 拒绝新提交并结束等待项，已经启动的操作仍反馈真实结果。
+队列只安排先后顺序。选择 Folia 执行域、提交数据库任务和处理失败由调用方负责。某次操作失败后，同键后续项可以继续。取消调用方拿到的结果视图不会让后项提前运行。`close()` 拒绝新提交并结束等待项，已经启动的操作仍反馈真实结果。队列可识别跨键、跨实例及经原生 Future 组合形成的等待环。外部手动转发须显式声明已知前驱。具体边界见 [Core 任务说明](../src/main/java/org/zexnocs/teaneko/core/actuator/README.md)。
 
 ## 绑定当前上下文的数据
 

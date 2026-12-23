@@ -1,7 +1,7 @@
 package org.zexnocs.teaneko.mc.core.command.utils;
 
 import org.springframework.stereotype.Service;
-import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;

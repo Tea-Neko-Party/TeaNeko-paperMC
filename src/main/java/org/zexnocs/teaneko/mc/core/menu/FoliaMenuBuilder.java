@@ -15,7 +15,7 @@ import java.util.function.UnaryOperator;
  * 模板只提供外观，扩展通过槽位绑定行为；构建后得到独立不可变定义。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/21
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -76,12 +76,19 @@ public final class FoliaMenuBuilder {
      * @throws IllegalArgumentException 模板不存在此槽位按钮时抛出
      */
     public FoliaMenuBuilder action(int slot, Function<FoliaMenuClick, CompletionStage<Void>> action) {
-        FoliaMenuButton button = buttons.get(slot);
-        if (button == null) {
-            throw new IllegalArgumentException("无法绑定行为，模板缺少按钮槽位：" + slot);
-        }
-        buttons.put(slot, button.withAction(action));
-        return this;
+        return button(slot, requireButton(slot).withAction(action));
+    }
+
+    /**
+     * 为已有图标绑定一次点击独占的工作，窗口失效时向该工作传递取消。
+     *
+     * @param slot 已存在的按钮槽位
+     * @param action 每次点击交付一个独立操作的取消句柄
+     * @return 当前构建器
+     * @throws IllegalArgumentException 模板不存在此槽位按钮
+     */
+    public FoliaMenuBuilder ownedAction(int slot, Function<FoliaMenuClick, CompletionStage<Void>> action) {
+        return button(slot, requireButton(slot).withOwnedAction(action));
     }
 
     /**
@@ -92,12 +99,16 @@ public final class FoliaMenuBuilder {
      * @throws IllegalArgumentException 模板不存在此槽位按钮时抛出
      */
     public FoliaMenuBuilder icon(int slot, UnaryOperator<ItemStack> transform) {
-        FoliaMenuButton button = buttons.get(slot);
+        return button(slot, requireButton(slot).withIcon(transform));
+    }
+
+    /** 模板可由管理员更换，定制时重新确认代码依赖的原始槽位。 */
+    private FoliaMenuButton requireButton(int slot) {
+        var button = buttons.get(slot);
         if (button == null) {
-            throw new IllegalArgumentException("无法修改图标，模板缺少按钮槽位：" + slot);
+            throw new IllegalArgumentException("模板缺少按钮槽位：" + slot);
         }
-        buttons.put(slot, button.withIcon(transform));
-        return this;
+        return button;
     }
 
     /** @return 校验后的独立菜单定义 */

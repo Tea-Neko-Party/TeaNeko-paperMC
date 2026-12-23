@@ -1,6 +1,6 @@
 package org.zexnocs.teaneko.core.api_response.interfaces;
 
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.api_response.api.IAPIRequestData;
 import org.zexnocs.teaneko.core.api_response.api.IAPIResponseData;
 import org.zexnocs.teaneko.core.api_response.exception.APIRequestAnnotationNotFoundException;

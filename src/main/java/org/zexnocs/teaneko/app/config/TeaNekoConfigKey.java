@@ -1,51 +1,55 @@
 package org.zexnocs.teaneko.app.config;
 
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.app.client.api.ITeaNekoClient;
 import org.zexnocs.teaneko.app.utils.TeaNekoScopeService;
-import org.zexnocs.teaneko.core.database.configdata.api.IConfigData;
 import org.zexnocs.teaneko.core.database.configdata.api.IConfigKey;
-import org.zexnocs.teaneko.core.database.configdata.interfaces.IConfigDataService;
+import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
 
 import java.util.UUID;
 
 /**
- * 配置项 key。
- * <br>为当前配置的 scope ID。
+ * 使用当前容器的作用域解析规则创建配置键。直接传入作用域标识时无需访问服务。
  *
- * @see IConfigData
- * @see IConfigDataService
  * @author zExNocs
- * @date 2026/03/11
+ * @date 2026/12/21
  * @since 4.1.3
+ * @version MC-1.0.0
  */
 @Service
 @RequiredArgsConstructor
 public class TeaNekoConfigKey implements IConfigKey {
-    /// 当前配置的 scope ID。
-    private String scopeId = null;
-    private static TeaNekoScopeService teaNekoScopeService = null;
+    private static final RegistrationSlot<TeaNekoScopeService> SCOPES = new RegistrationSlot<>("作用域解析服务");
+    private @Nullable String scopeId;
+    private @Nullable Runnable unbind;
 
-    /**
-     * 用于注入 scope 解析服务。
-     */
+    /** @param teaNekoScopeService 当前容器的作用域解析服务 */
     @Autowired
     public TeaNekoConfigKey(TeaNekoScopeService teaNekoScopeService) {
-        TeaNekoConfigKey.teaNekoScopeService = teaNekoScopeService;
+        unbind = SCOPES.bindBorrowed(teaNekoScopeService);
+    }
+
+    /** 仅撤回当前容器登记的兼容构造入口。 */
+    @PreDestroy
+    private void releaseBinding() {
+        if (unbind != null) {
+            unbind.run();
+        }
     }
 
     /**
      * 使用群 ID 构造配置键。
      *
+     * @param client 当前平台客户端
      * @param groupId 群 ID
+     * @throws IllegalStateException 作用域解析服务尚未就绪或已经关闭
      */
     public TeaNekoConfigKey(ITeaNekoClient client, String groupId) {
-        if(teaNekoScopeService == null) {
-            throw new IllegalStateException("TeaNekoCommandConverter is not initialized");
-        }
-        this.scopeId = teaNekoScopeService.getGroupScopeId(client, groupId);
+        this.scopeId = SCOPES.requireReady().getGroupScopeId(client, groupId);
     }
 
     /**
@@ -61,12 +65,10 @@ public class TeaNekoConfigKey implements IConfigKey {
      * 使用用户 ID 构造配置键。
      *
      * @param userId 用户 ID
+     * @throws IllegalStateException 作用域解析服务尚未就绪或已经关闭
      */
     public TeaNekoConfigKey(UUID userId) {
-        if(teaNekoScopeService == null) {
-            throw new IllegalStateException("TeaNekoCommandConverter is not initialized");
-        }
-        this.scopeId = teaNekoScopeService.getPrivateScopeId(userId);
+        this.scopeId = SCOPES.requireReady().getPrivateScopeId(userId);
     }
 
     /**
@@ -75,7 +77,7 @@ public class TeaNekoConfigKey implements IConfigKey {
      * @return 配置键
      */
     @Override
-    public String getKey() {
+    public @Nullable String getKey() {
         return scopeId;
     }
 }

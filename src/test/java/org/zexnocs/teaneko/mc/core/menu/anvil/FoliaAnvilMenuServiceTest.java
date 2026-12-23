@@ -42,7 +42,7 @@ import static org.mockito.Mockito.*;
  * 通过原生库存事件入口验证虚拟物品清理、一次性输入和窗口所有权。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/21
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -52,6 +52,8 @@ class FoliaAnvilMenuServiceTest {
     private final FoliaAnvilMenuService service = new FoliaAnvilMenuService(execution);
     private final Player player = mock(Player.class);
     private final FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "输入者");
+    private final ArrayDeque<CompletableFuture<Void>> scheduled = new ArrayDeque<>();
+    private final JavaPlugin plugin = mock(JavaPlugin.class);
     private final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
     private final AtomicReference<InventoryView> displayed = new AtomicReference<>();
     private final ItemStack icon = mock(ItemStack.class);
@@ -86,6 +88,7 @@ class FoliaAnvilMenuServiceTest {
         when(execution.runForPlayer(eq(reference), any())).thenAnswer(call -> {
             Consumer<Player> action = call.getArgument(1);
             var result = new CompletableFuture<Void>();
+            scheduled.add(result);
             tasks.add(() -> {
                 try {
                     action.accept(player);
@@ -99,7 +102,6 @@ class FoliaAnvilMenuServiceTest {
         when(icon.serializeAsBytes()).thenReturn(new byte[]{1});
         itemStacks = mockStatic(ItemStack.class);
         itemStacks.when(() -> ItemStack.deserializeBytes(any(byte[].class))).thenAnswer(ignored -> newIcon());
-        JavaPlugin plugin = mock(JavaPlugin.class);
         Server server = mock(Server.class);
         when(plugin.getServer()).thenReturn(server);
         when(plugin.getLogger()).thenReturn(Logger.getAnonymousLogger());
@@ -130,6 +132,42 @@ class FoliaAnvilMenuServiceTest {
         assertNull(view.getTopInventory().getItem(0));
         assertNull(view.getTopInventory().getItem(2));
         verify(player, times(1)).closeInventory();
+    }
+
+    @Test
+    void restartWithdrawsEarlierConfirmationsAndOnlyCleansTheOwnedInventory() throws Exception {
+        var first = service.open(reference, menu()).toCompletableFuture();
+        drain();
+        var old = assertInstanceOf(AnvilView.class, displayed.get());
+        when(old.getRenameText()).thenReturn("过期输入");
+        service.onClick(click(old, ClickType.LEFT, 2));
+        var previous = scheduled.getLast();
+        service.close();
+        assertTrue(previous.isCancelled());
+        assertTrue(first.isCompletedExceptionally());
+        assertFalse(scheduled.getLast().isCancelled());
+        service.initialize(plugin);
+        var active = service.open(reference, menu()).toCompletableFuture();
+        drain();
+        assertNull(old.getTopInventory().getItem(0));
+        var current = assertInstanceOf(AnvilView.class, displayed.get());
+        assertNotSame(old, current);
+        assertFalse(active.isDone());
+        when(current.getRenameText()).thenReturn("当前输入");
+        service.onClick(click(current, ClickType.LEFT, 2));
+        drain();
+        assertEquals("当前输入", active.get(1, TimeUnit.SECONDS).text());
+    }
+
+    @Test
+    void replacementCancelsTheEarlierOpenBeforeItCanBuildAnInventory() {
+        var first = service.open(reference, menu()).toCompletableFuture();
+        var second = service.open(reference, menu()).toCompletableFuture();
+        assertTrue(scheduled.getFirst().isCancelled());
+        drain();
+        verify(builder).build(player);
+        assertTrue(first.isCompletedExceptionally());
+        assertFalse(second.isDone());
     }
 
     @Test

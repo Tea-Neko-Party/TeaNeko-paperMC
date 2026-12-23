@@ -1,18 +1,18 @@
 package org.zexnocs.teaneko.mc.core.command.completion;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
-import org.zexnocs.teaneko.core.command.CommandData;
+import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.command.exception.CommandDataTypeMismatchException;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandArgumentProcessor;
 import org.zexnocs.teaneko.core.logger.ILogger;
-import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.FoliaCommandConverter;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
+import org.zexnocs.teaneko.mc.core.command.completion.api.FoliaCommandCompletionContext;
+import org.zexnocs.teaneko.mc.core.command.completion.api.IFoliaCommandCompletionProvider;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionCandidateResolver;
-import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionProvider;
-import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionContext;
 import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionDefinition;
-import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionDefinition.ParameterDefinition;
 import org.zexnocs.teaneko.mc.core.command.completion.model.FoliaCommandCompletionDefinition.SubCommandDefinition;
 
 import java.lang.reflect.Method;
@@ -26,7 +26,7 @@ import java.util.*;
  * 候选值的清理、去重和排序。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -84,7 +84,7 @@ public final class FoliaCommandCompletionCandidateResolver
                     candidates,
                     context,
                     definition,
-                    definition.defaultMethod(),
+                    definition.command().getDefaultCommandMethod(),
                     "",
                     new String[0],
                     currentInput
@@ -112,7 +112,7 @@ public final class FoliaCommandCompletionCandidateResolver
                     candidates,
                     context,
                     definition,
-                    definition.defaultMethod(),
+                    definition.command().getDefaultCommandMethod(),
                     "",
                     committed,
                     currentInput
@@ -127,7 +127,7 @@ public final class FoliaCommandCompletionCandidateResolver
     private void addMethodCandidates(Collection<String> candidates,
                                      FoliaCommandContext context,
                                      FoliaCommandCompletionDefinition definition,
-                                     Method method,
+                                     @Nullable Method method,
                                      String subCommand,
                                      String[] committedArguments,
                                      String currentInput) {
@@ -139,7 +139,7 @@ public final class FoliaCommandCompletionCandidateResolver
         List<Parameter> parameters;
         try {
             parameters = argumentProcessor.findCompletionParameters(
-                    method,
+                    definition.command().getArgumentPlans().get(method),
                     committedArguments,
                     commandData
             );
@@ -147,29 +147,19 @@ public final class FoliaCommandCompletionCandidateResolver
             return;
         }
 
-        Parameter[] declaredParameters = method.getParameters();
         for (Parameter parameter : parameters) {
-            ParameterDefinition parameterDefinition =
-                    definition.parameterDefinitions().get(parameter);
-            if (parameterDefinition == null) {
-                continue;
+            var sources = definition.parameterDefinitions().get(parameter);
+            candidates.addAll(sources.staticValues());
+            if (!sources.providers().isEmpty()) {
+                var completion = new FoliaCommandCompletionContext(
+                        context, definition.command().getCommand(), method, parameter, sources.index(),
+                        subCommand, currentInput, Arrays.asList(committedArguments)
+                );
+                for (var provider : sources.providers()) {
+                    addProviderCandidates(candidates, provider, completion);
+                }
             }
-            FoliaCommandCompletionContext completionContext =
-                    new FoliaCommandCompletionContext(
-                            context,
-                            definition.commandBean(),
-                            method,
-                            parameter,
-                            findParameterIndex(declaredParameters, parameter),
-                            subCommand,
-                            currentInput,
-                            Arrays.asList(committedArguments)
-                    );
-            candidates.addAll(parameterDefinition.staticValues());
-            for (IFoliaCommandCompletionProvider provider : parameterDefinition.providers()) {
-                addProviderCandidates(candidates, provider, completionContext);
-            }
-            addBuiltInTypeCandidates(candidates, parameterDefinition);
+            candidates.addAll(sources.typeValues());
         }
     }
 
@@ -191,28 +181,6 @@ public final class FoliaCommandCompletionCandidateResolver
                             + "，方法：" + context.method().toGenericString(),
                     exception
             );
-        }
-    }
-
-    /**
-     * 添加枚举和布尔类型无需额外 Bean 的内置候选。
-     */
-    private void addBuiltInTypeCandidates(
-            Collection<String> candidates,
-            ParameterDefinition definition) {
-        if (!definition.useTypeProvider()) {
-            return;
-        }
-        Class<?> targetType = definition.targetType();
-        if (targetType == boolean.class || targetType == Boolean.class) {
-            candidates.add("true");
-            candidates.add("false");
-            return;
-        }
-        if (targetType.isEnum()) {
-            for (Object constant : targetType.getEnumConstants()) {
-                candidates.add(((Enum<?>) constant).name());
-            }
         }
     }
 
@@ -251,17 +219,5 @@ public final class FoliaCommandCompletionCandidateResolver
             }
         }
         return List.copyOf(normalized.values());
-    }
-
-    /**
-     * 查找反射参数的声明索引。
-     */
-    private int findParameterIndex(Parameter[] parameters, Parameter target) {
-        for (int index = 0; index < parameters.length; index++) {
-            if (parameters[index].equals(target)) {
-                return index;
-            }
-        }
-        return -1;
     }
 }

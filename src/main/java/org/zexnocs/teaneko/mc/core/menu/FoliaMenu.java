@@ -4,7 +4,6 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
-import org.zexnocs.teaneko.mc.core.menu.api.IFoliaInventoryMenu;
 
 import java.util.Map;
 import java.util.Objects;
@@ -16,24 +15,19 @@ import java.util.Objects;
  * @param rows 箱式菜单行数，范围为一至六
  * @param buttons 槽位与按钮，未声明的槽位为空
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
 public record FoliaMenu(Component title, int rows, Map<Integer, FoliaMenuButton> buttons)
         implements IFoliaInventoryMenu {
+    /** 箱子布局和本地模板共用的默认行数。 */
+    public static final int DEFAULT_ROWS = 6;
+
     /** @throws IllegalArgumentException 行数或按钮槽位超出菜单范围时抛出 */
     public FoliaMenu {
         Objects.requireNonNull(title, "菜单标题不能为空。");
-        if (rows < 1 || rows > 6) {
-            throw new IllegalArgumentException("菜单行数必须在一至六之间。");
-        }
-        buttons = Map.copyOf(buttons);
-        for (int slot : buttons.keySet()) {
-            if (slot < 0 || slot >= rows * 9) {
-                throw new IllegalArgumentException("菜单按钮槽位超出范围：" + slot);
-            }
-        }
+        buttons = IFoliaInventoryMenu.snapshotSlots(sizeForRows(rows), buttons);
     }
 
     /**
@@ -42,12 +36,24 @@ public record FoliaMenu(Component title, int rows, Map<Integer, FoliaMenuButton>
      * @param buttons 槽位按钮
      */
     public FoliaMenu(Component title, Map<Integer, FoliaMenuButton> buttons) {
-        this(title, 6, buttons);
+        this(title, DEFAULT_ROWS, buttons);
+    }
+
+    /**
+     * @param rows 箱子行数
+     * @return 每行九格的顶部库存大小
+     * @throws IllegalArgumentException 行数不在一至六之间
+     */
+    public static int sizeForRows(int rows) {
+        if (rows < 1 || rows > 6) {
+            throw new IllegalArgumentException("菜单行数必须在一至六之间。");
+        }
+        return rows * 9;
     }
 
     @Override
     public int size() {
-        return rows * 9;
+        return sizeForRows(rows);
     }
 
     @Override

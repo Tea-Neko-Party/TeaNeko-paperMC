@@ -1,12 +1,10 @@
 package org.zexnocs.teaneko.core.database.itemdata;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
-import org.zexnocs.teaneko.core.database.itemdata.data.ItemDataDTO;
 import org.zexnocs.teaneko.core.database.itemdata.data.ItemDataObject;
 import org.zexnocs.teaneko.core.database.itemdata.exception.InvalidMetadataTypeException;
-import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataConfigService;
+import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataDTO;
 import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataDtoService;
 import org.zexnocs.teaneko.core.database.itemdata.metadata.IItemMetadata;
 import org.zexnocs.teaneko.core.database.itemdata.metadata.ItemMetadataScanner;
@@ -16,10 +14,12 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.UUID;
 
 /**
- * 物品数据传输对象服务类
+ * 构建物品视图，并按注册的元数据类型解析已有记录。
  *
  * @author zExNocs
- * @date 2026/02/16
+ * @date 2026/12/20
+ * @since 4.0.8
+ * @version MC-1.0.0
  */
 @Service
 public class ItemDataDtoService implements IItemDataDtoService {
@@ -28,7 +28,6 @@ public class ItemDataDtoService implements IItemDataDtoService {
     private final ILogger logger;
     private final IItemDataConfigService iItemDataConfigService;
 
-    @Lazy
     @Autowired
     public ItemDataDtoService(ItemMetadataScanner itemMetadataScanner,
                               ILogger logger,
@@ -50,9 +49,10 @@ public class ItemDataDtoService implements IItemDataDtoService {
      *
      */
     @Override
-    public <T extends IItemMetadata> ItemDataDTO<T> createItemDataDto(String namespace, UUID ownerId, String type, Class<T> clazz) {
+    public <T extends IItemMetadata> IItemDataDTO<T> createItemDataDto(
+            String namespace, UUID ownerId, String type, Class<T> clazz) {
         return new ItemDataDTO<>(
-                iItemDataConfigService,
+                iItemDataConfigService::buildDatabaseTaskConfig,
                 namespace,
                 ownerId,
                 type,
@@ -74,7 +74,8 @@ public class ItemDataDtoService implements IItemDataDtoService {
      *                                      - 元数据无法被正确解析
      */
     @Override
-    public <T extends IItemMetadata> ItemDataDTO<T> createItemDataDto(ItemDataObject itemDataObject, Class<T> clazz)
+    public <T extends IItemMetadata> IItemDataDTO<T> createItemDataDto(
+            ItemDataObject itemDataObject, Class<T> clazz)
             throws InvalidMetadataTypeException {
         var uuid = itemDataObject.getUuid();
         // 解析元数据
@@ -106,7 +107,7 @@ public class ItemDataDtoService implements IItemDataDtoService {
             }
         }
         return new ItemDataDTO<>(
-                iItemDataConfigService,
+                iItemDataConfigService::buildDatabaseTaskConfig,
                 itemDataObject.getNamespace(), itemDataObject.getOwnerId(),
                 itemDataObject.getType(),
                 itemDataObject.getCount(),

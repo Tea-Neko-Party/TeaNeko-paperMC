@@ -1,19 +1,19 @@
 package org.zexnocs.teaneko.core.database.itemdata.interfaces;
 
-import jakarta.annotation.Nullable;
-import org.zexnocs.teaneko.core.database.itemdata.data.ItemDataDTO;
+import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.database.itemdata.metadata.IItemMetadata;
 
 import java.util.UUID;
 
 /**
- * 数据传输对象接口
+ * 物品数量与元数据的读取契约。写入通过关联的数据库任务提交。
  *
- * @see ItemDataDTO 实现类
- * @see IItemMetadata
+ * @param <T> 元数据类型
+ *
  * @author zExNocs
- * @date 2026/02/16
+ * @date 2026/12/20
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 public interface IItemDataDTO<T extends IItemMetadata> {
     /**
@@ -42,10 +42,9 @@ public interface IItemDataDTO<T extends IItemMetadata> {
     T getMetadata();
 
     /**
-     * 获取元数据类类型
-     * @return 元数据类类型
+     * @return 元数据类型，未声明元数据的记录可以为空
      */
-    Class<?> getMetadataClass();
+    @Nullable Class<?> getMetadataClass();
 
     /**
      * 获取物品数量

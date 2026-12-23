@@ -1,5 +1,10 @@
 package org.zexnocs.teaneko.mc.core.menu.template;
 
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
+import org.zexnocs.teaneko.mc.core.menu.IFoliaInventoryMenu;
+
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -13,7 +18,7 @@ import java.util.regex.Pattern;
  * @param rows 箱子行数，一至六
  * @param slots 非空槽位与图标快照
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -29,15 +34,7 @@ public record FoliaMenuTemplate(int version, String id, String title, int rows,
         if (version != 1) {
             throw new IllegalArgumentException("不支持的菜单模板格式版本：" + version);
         }
-        if (rows < 1 || rows > 6) {
-            throw new IllegalArgumentException("菜单模板行数必须在一至六之间。");
-        }
-        slots = Map.copyOf(slots);
-        for (int slot : slots.keySet()) {
-            if (slot < 0 || slot >= rows * 9) {
-                throw new IllegalArgumentException("模板图标槽位超出菜单范围：" + slot);
-            }
-        }
+        slots = IFoliaInventoryMenu.snapshotSlots(FoliaMenu.sizeForRows(rows), slots);
     }
 
     /**
@@ -58,7 +55,7 @@ public record FoliaMenuTemplate(int version, String id, String title, int rows,
      * @param slots 图标快照
      */
     public FoliaMenuTemplate(String id, String title, Map<Integer, FoliaMenuTemplateItem> slots) {
-        this(1, id, title, 6, slots);
+        this(1, id, title, FoliaMenu.DEFAULT_ROWS, slots);
     }
 
     /**
@@ -72,5 +69,16 @@ public record FoliaMenuTemplate(int version, String id, String title, int rows,
             throw new IllegalArgumentException("模板 ID 必须为一至六十四位小写字母、数字、下划线或短横线，"
                     + "以字母或数字开头，且不能使用系统保留文件名。");
         }
+    }
+
+    /**
+     * 在玩家 Entity 域恢复独立的展示图标。管理预览和代码定制以同一份无动作布局为起点。
+     *
+     * @return 不包含业务回调的箱子布局
+     */
+    public FoliaMenu render() {
+        var buttons = new HashMap<Integer, FoliaMenuButton>();
+        slots.forEach((slot, item) -> buttons.put(slot, new FoliaMenuButton(item.createItem())));
+        return new FoliaMenu(FoliaMenuTemplateText.render(title), rows, buttons);
     }
 }

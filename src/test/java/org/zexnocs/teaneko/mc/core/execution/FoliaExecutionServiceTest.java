@@ -1,38 +1,40 @@
 package org.zexnocs.teaneko.mc.core.execution;
 
-import io.papermc.paper.threadedregions.scheduler.AsyncScheduler;
-import io.papermc.paper.threadedregions.scheduler.GlobalRegionScheduler;
-import io.papermc.paper.threadedregions.scheduler.RegionScheduler;
-import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import io.papermc.paper.threadedregions.scheduler.*;
 import org.bukkit.Chunk;
+import org.bukkit.Location;
 import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.command.BlockCommandSender;
+import org.bukkit.command.ConsoleCommandSender;
+import org.bukkit.command.ProxiedCommandSender;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.zexnocs.teaneko.core.actuator.task.TaskScope;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.core.world.FoliaLocationSnapshot;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.UUID;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
+import java.util.*;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /**
- * 验证方块调度的执行域、取消传播、关闭竞态和已加载区块恢复。
+ * 验证执行域调度、指令反馈、取消传播、关闭竞态和已加载区块恢复。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/21
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -44,7 +46,8 @@ class FoliaExecutionServiceTest {
     private final GlobalRegionScheduler global = mock(GlobalRegionScheduler.class);
     private final RegionScheduler region = mock(RegionScheduler.class);
     private final AsyncScheduler async = mock(AsyncScheduler.class);
-    private final FoliaExecutionService execution = new FoliaExecutionService(mock(FoliaPlayerDirectory.class));
+    private final FoliaPlayerDirectory players = mock();
+    private final FoliaExecutionService execution = new FoliaExecutionService(players);
     private final UUID worldId = UUID.randomUUID();
     private final FoliaBlockPosition position = new FoliaBlockPosition(worldId, -17, 64, -1);
     private final ArrayDeque<Dispatch> globals = new ArrayDeque<>();
@@ -89,6 +92,262 @@ class FoliaExecutionServiceTest {
     @AfterEach
     void close() {
         execution.close();
+    }
+
+    @Test
+    void senderRepliesStayInTheirRegionAndExpireWithTheCommand() throws Exception {
+        BlockCommandSender sender = mock();
+        when(sender.getBlock()).thenReturn(block);
+        var reply = execution.openSenderReply(sender);
+        try (reply) {
+            var stage = reply.sendMessage("测试反馈").toCompletableFuture();
+            globals.remove().fire();
+            verify(sender, never()).sendMessage("测试反馈");
+            regions.remove().fire();
+            stage.get(1, TimeUnit.SECONDS);
+            verify(sender).sendMessage("测试反馈");
+        }
+        assertTrue(reply.sendMessage("迟到").toCompletableFuture().isCancelled());
+        assertTrue(globals.isEmpty());
+    }
+
+    @Test
+    void repliesFollowProxyCallerAndCancelWhenTheEntityRetires() {
+        ProxiedCommandSender sender = mock();
+        Entity caller = mock();
+        EntityScheduler scheduler = mock();
+        when(sender.getCaller()).thenReturn(caller);
+        when(caller.getScheduler()).thenReturn(scheduler);
+        when(scheduler.runDelayed(eq(plugin), any(), any(), eq(1L))).thenAnswer(invocation -> {
+            invocation.getArgument(2, Runnable.class).run();
+            return mock(ScheduledTask.class);
+        });
+        try (var reply = execution.openSenderReply(sender)) {
+            assertTrue(reply.sendMessage("已退休").toCompletableFuture().isCancelled());
+            verify(sender, never()).sendMessage("已退休");
+            assertTrue(globals.isEmpty());
+        }
+    }
+
+    @Test
+    void entityTasksAreWithdrawnOnTimeoutAndWhenTheirBindingCloses() throws Exception {
+        var reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "等待调度");
+        Player player = mock();
+        EntityScheduler scheduler = mock();
+        var actions = new ArrayDeque<Dispatch>();
+        when(players.onlineHandle(reference.uuid()))
+                .thenReturn(Optional.of(new FoliaPlayerDirectory.PlayerHandle(player, reference)));
+        when(player.getScheduler()).thenReturn(scheduler);
+        when(scheduler.runDelayed(eq(plugin), any(), any(), eq(1L))).thenAnswer(invocation -> {
+            var dispatch = new Dispatch(mock(ScheduledTask.class), invocation.getArgument(1));
+            actions.add(dispatch);
+            return dispatch.task();
+        });
+        var timed = execution.runForPlayer(reference, ignored -> fail("已超时的实体操作仍然执行。"))
+                .toCompletableFuture();
+        var timedHandle = actions.remove();
+        var cancelled = new CompletableFuture<Void>();
+        when(timedHandle.task().cancel()).thenAnswer(invocation -> {
+            cancelled.complete(null);
+            return ScheduledTask.CancelledState.CANCELLED_BY_CALLER;
+        });
+        timed.orTimeout(0, TimeUnit.SECONDS);
+        var failure = assertThrows(ExecutionException.class, () -> timed.get(2, TimeUnit.SECONDS));
+        assertInstanceOf(TimeoutException.class, failure.getCause());
+        cancelled.get(2, TimeUnit.SECONDS);
+        var pending = execution.runForPlayer(reference, ignored -> fail("停服后的实体操作仍然执行。"))
+                .toCompletableFuture();
+        var pendingHandle = actions.remove();
+        execution.close();
+        execution.close();
+        assertTrue(pending.isCancelled());
+        verify(timedHandle.task()).cancel();
+        verify(pendingHandle.task()).cancel();
+        timedHandle.fire();
+        pendingHandle.fire();
+        verify(server, never()).isOwnedByCurrentRegion(player);
+    }
+
+    @Test
+    void consoleRepliesEndWithTheirOwningLifecycle() throws Exception {
+        ConsoleCommandSender sender = mock();
+        try (var reply = execution.openSenderReply(sender)) {
+            var stage = reply.sendMessage("控制台反馈").toCompletableFuture();
+            verify(sender, never()).sendMessage("控制台反馈");
+            globals.remove().fire();
+            stage.get(1, TimeUnit.SECONDS);
+            verify(sender).sendMessage("控制台反馈");
+
+            var pending = reply.sendMessage("关闭前").toCompletableFuture();
+            execution.close();
+            execution.initialize(plugin);
+            globals.remove().fire();
+            assertTrue(pending.isCancelled());
+            assertTrue(reply.sendMessage("旧指令").toCompletableFuture().isCancelled());
+            verify(sender, never()).sendMessage("关闭前");
+            verify(sender, never()).sendMessage("旧指令");
+        }
+    }
+
+    @Test
+    void carriesTheSubmittingBranchAcrossAsyncEntityGlobalAndRegionHops() throws Exception {
+        var branch = new TaskScope<String>();
+        var reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "测试玩家");
+        Player player = mock();
+        EntityScheduler scheduler = mock();
+        var asyncActions = new ArrayDeque<Dispatch>();
+        var entityActions = new ArrayDeque<Dispatch>();
+        when(async.runNow(eq(plugin), any())).thenAnswer(invocation -> {
+            var dispatch = new Dispatch(mock(ScheduledTask.class), invocation.getArgument(1));
+            asyncActions.add(dispatch);
+            return dispatch.task();
+        });
+        when(players.onlineHandle(reference.uuid()))
+                .thenReturn(Optional.of(new FoliaPlayerDirectory.PlayerHandle(player, reference)));
+        when(player.getScheduler()).thenReturn(scheduler);
+        when(server.isOwnedByCurrentRegion(player)).thenReturn(true);
+        when(scheduler.runDelayed(eq(plugin), any(), any(), eq(1L))).thenAnswer(invocation -> {
+            var dispatch = new Dispatch(mock(ScheduledTask.class), invocation.getArgument(1));
+            entityActions.add(dispatch);
+            return dispatch.task();
+        });
+        var observed = new ArrayList<String>();
+        var result = branch.where("监听器").call(() ->
+                execution.runAsync(() -> observed.add(branch.orElse("异步域")))
+                        .thenCompose(ignored -> execution.runForPlayer(reference,
+                                borrowed -> observed.add(branch.orElse("实体域"))))
+                        .thenCompose(ignored -> execution.runAtBlock(position,
+                                borrowed -> observed.add(branch.orElse("区域域")))));
+        asyncActions.remove().fire();
+        entityActions.remove().fire();
+        globals.remove().fire();
+        regions.remove().fire();
+        result.toCompletableFuture().get(2, TimeUnit.SECONDS);
+        assertEquals(List.of("监听器", "监听器", "监听器"), observed);
+        assertEquals("独立请求", branch.orElse("独立请求"));
+    }
+
+    @Test
+    void foreignResultBetweenSchedulersKeepsTheBranchWithoutRetainingTheWorkerContext() throws Exception {
+        var branch = new TaskScope<String>();
+        var transport = new CompletableFuture<Void>();
+        var call = branch.where("模板请求").call(() -> execution.runGlobal(() -> {}));
+        var hop = call.thenCompose(ignored -> transport);
+        var result = hop.thenCompose(ignored -> execution.supplyGlobal(() -> branch.orElse("空")));
+        var other = branch.where("另一请求").call(() -> hop.thenApply(ignored -> branch.orElse("空")));
+        globals.remove().fire();
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var previous = worker.submit(() -> branch.where("外部线程").call(() -> {
+                transport.complete(null);
+                return branch.orElse("空");
+            }));
+            assertEquals("外部线程", previous.get(2, TimeUnit.SECONDS));
+        }
+        globals.remove().fire();
+        assertEquals("模板请求", result.toCompletableFuture().get(2, TimeUnit.SECONDS));
+        assertEquals("另一请求", other.toCompletableFuture().get(2, TimeUnit.SECONDS));
+        assertEquals("空", branch.orElse("空"));
+    }
+
+    @Test
+    void teleportKeepsTheServerResultAndCancelsPendingRepliesOnClose() throws Exception {
+        var reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "测试玩家");
+        var destination = new FoliaLocationSnapshot("目标世界", -17, 64, -1, 90, 0);
+        Player player = mock();
+        EntityScheduler scheduler = mock();
+        var actions = new ArrayDeque<Dispatch>();
+        when(server.getWorld(destination.worldName())).thenReturn(world);
+        when(players.onlineHandle(reference.uuid()))
+                .thenReturn(Optional.of(new FoliaPlayerDirectory.PlayerHandle(player, reference)));
+        when(player.getScheduler()).thenReturn(scheduler);
+        when(server.isOwnedByCurrentRegion(player)).thenReturn(true);
+        when(scheduler.runDelayed(eq(plugin), any(), any(), eq(1L))).thenAnswer(invocation -> {
+            var dispatch = new Dispatch(mock(ScheduledTask.class), invocation.getArgument(1));
+            actions.add(dispatch);
+            return dispatch.task();
+        });
+        var transfer = new CompletableFuture<Boolean>();
+        var retired = new CompletableFuture<Boolean>();
+        var delayed = new CompletableFuture<Boolean>();
+        when(player.teleportAsync(any(Location.class))).thenReturn(CompletableFuture.completedFuture(false))
+                .thenReturn(delayed)
+                .thenReturn(retired)
+                .thenReturn(transfer);
+
+        var first = execution.teleportPlayer(reference, destination).toCompletableFuture();
+        verifyNoInteractions(players);
+        globals.remove().fire();
+        verify(player, never()).teleportAsync(any(Location.class));
+        actions.remove().fire();
+        assertFalse(first.get(1, TimeUnit.SECONDS));
+
+        var branch = new TaskScope<String>();
+        var received = branch.where("传送请求").call(() -> execution.teleportPlayer(reference, destination))
+                .thenApply(success -> branch.orElse("服务端回执"));
+        globals.remove().fire();
+        actions.remove().fire();
+        delayed.complete(true);
+        assertEquals("传送请求", received.toCompletableFuture().get(2, TimeUnit.SECONDS));
+        assertEquals("独立请求", branch.orElse("独立请求"));
+
+        var cancelled = execution.teleportPlayer(reference, destination).toCompletableFuture();
+        globals.remove().fire();
+        actions.remove().fire();
+        assertTrue(retired.cancel(false));
+        assertTrue(cancelled.isCancelled());
+
+        var pending = execution.teleportPlayer(reference, destination).toCompletableFuture();
+        globals.remove().fire();
+        actions.remove().fire();
+        assertFalse(pending.isDone());
+        execution.close();
+        assertTrue(pending.isCancelled(), "停服后不能继续等待服务端的传送结果");
+        assertTrue(transfer.complete(true), "执行域不拥有服务端的传送任务");
+        assertTrue(pending.isCancelled());
+    }
+
+    @Test
+    void locationAccessRemainsTrackedAfterWorldLookup() throws Exception {
+        var snapshot = new FoliaLocationSnapshot("目标世界", -17, 64, -1, 90, 0);
+        when(server.getWorld(snapshot.worldName())).thenReturn(world);
+        when(server.isOwnedByCurrentRegion(any(Location.class))).thenReturn(true);
+        when(region.run(eq(plugin), any(Location.class), any())).thenAnswer(invocation -> {
+            var dispatch = new Dispatch(mock(ScheduledTask.class), invocation.getArgument(2));
+            regions.add(dispatch);
+            return dispatch.task();
+        });
+
+        var first = execution.supplyAtRegion(snapshot, Location::getBlockX).toCompletableFuture();
+        assertTrue(regions.isEmpty());
+        globals.remove().fire();
+        assertFalse(first.isDone());
+        regions.remove().fire();
+        assertEquals(-17, first.get(1, TimeUnit.SECONDS));
+
+        var delayed = execution.runAtRegion(snapshot, ignored -> fail("旧位置回调不能进入新运行"))
+                .toCompletableFuture();
+        globals.remove().fire();
+        execution.close();
+        execution.initialize(plugin);
+        regions.remove().fire();
+        assertTrue(delayed.isCancelled());
+        verify(server, times(1)).isOwnedByCurrentRegion(any(Location.class));
+    }
+
+    @Test
+    void unresolvedWorldStopsBothLocationAndTeleportBeforeDispatch() {
+        var destination = new FoliaLocationSnapshot("未加载", 0, 64, 0, 0, 0);
+        var reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "测试玩家");
+        var move = execution.teleportPlayer(reference, destination).toCompletableFuture();
+        var at = execution.supplyAtRegion(destination, Location::getWorld).toCompletableFuture();
+        globals.remove().fire();
+        globals.remove().fire();
+        for (var stage : List.of(move, at)) {
+            var failure = assertThrows(ExecutionException.class, () -> stage.get(1, TimeUnit.SECONDS));
+            assertInstanceOf(IllegalStateException.class, failure.getCause());
+            assertTrue(failure.getCause().getMessage().contains(destination.worldName()));
+        }
+        verifyNoInteractions(players, region);
     }
 
     @Test
@@ -188,6 +447,24 @@ class FoliaExecutionServiceTest {
         globalDispatch.fire();
         regionDispatch.fire();
         verify(world, never()).getBlockAt(anyInt(), anyInt(), anyInt());
+    }
+
+    @Test
+    void aFailingFoliaCancellationIsReportedAndDoesNotStrandOtherRegions() {
+        Logger logger = mock();
+        when(plugin.getLogger()).thenReturn(logger);
+        var first = execution.runAtBlockLater(block, 1L, ignored -> fail("已停服。")).toCompletableFuture();
+        var second = execution.runAtBlockLater(block, 2L, ignored -> fail("已停服。")).toCompletableFuture();
+        var rejected = regions.remove();
+        var remaining = regions.remove();
+        var failure = new IllegalStateException("调度器撤销失败。");
+        when(rejected.task().cancel()).thenThrow(failure);
+        execution.close();
+        assertTrue(first.isCancelled());
+        assertTrue(second.isCancelled());
+        verify(rejected.task()).cancel();
+        verify(remaining.task()).cancel();
+        verify(logger).log(eq(Level.WARNING), anyString(), same(failure));
     }
 
     @Test

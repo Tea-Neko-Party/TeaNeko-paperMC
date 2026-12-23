@@ -1,24 +1,22 @@
 package org.zexnocs.teaneko.core.database.itemdata.interfaces;
 
-import org.zexnocs.teaneko.core.database.itemdata.data.ItemDataDTO;
 import org.zexnocs.teaneko.core.database.itemdata.data.ItemDataObject;
 import org.zexnocs.teaneko.core.database.itemdata.exception.InvalidMetadataTypeException;
 
 /**
- * 物品数据创建服务接口
+ * 在物品事务中取得或创建持久化记录。
  *
  * @author zExNocs
- * @date 2026/02/16
+ * @date 2026/12/20
+ * @since 4.0.8
+ * @version MC-1.0.0
  */
 public interface IItemDataCreateService {
     /**
-     * 在数据库事务中创建一个新的物品数据记录。
-     * <br>默认数量为 0，metadata 为 null。
+     * 按拥有者、命名空间和物品类型查找记录。只有缺失时才在当前事务中创建。
      *
-     * @see IItemDataDtoService
-     * @param dto 物品数据传输对象，包含了物品的 uuid、数量和元数据等信息。
-     * @return 新创建的物品数据传输对象
-     * @throws InvalidMetadataTypeException 无效的物品元数据类型异常
+     * @param dto 提供物品标识、初始数量和元数据类型的视图
+     * @return 已有或刚创建的持久化记录
      */
-    ItemDataObject createIfAbsent(ItemDataDTO<?> dto) throws InvalidMetadataTypeException;
+    ItemDataObject createIfAbsent(IItemDataDTO<?> dto) throws InvalidMetadataTypeException;
 }

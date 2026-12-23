@@ -1,8 +1,9 @@
 package org.zexnocs.teaneko.mc.core.command.completion;
 
 import org.springframework.stereotype.Service;
-import org.zexnocs.teaneko.core.command.CommandMapData;
-import org.zexnocs.teaneko.mc.core.command.FoliaCommandContext;
+import org.zexnocs.teaneko.core.command.metadata.CommandMapData;
+import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionCandidateResolver;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionDefinitionCompiler;
@@ -20,7 +21,7 @@ import java.util.Map;
  * 确保注册与 Tab 回调之间不会观察到半初始化状态。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -28,7 +29,8 @@ import java.util.Map;
 public final class FoliaCommandCompletionService implements IFoliaCommandCompletionService {
     private final IFoliaCommandCompletionDefinitionCompiler definitionCompiler;
     private final IFoliaCommandCompletionCandidateResolver candidateResolver;
-    private volatile Map<CommandMapData, FoliaCommandCompletionDefinition> definitions = Map.of();
+    private final RegistrationSlot<Map<CommandMapData, FoliaCommandCompletionDefinition>> definitions =
+            new RegistrationSlot<>("指令补全定义");
 
     /**
      * 创建 Folia 指令补全编排服务。
@@ -50,18 +52,17 @@ public final class FoliaCommandCompletionService implements IFoliaCommandComplet
      * @param minecraftSubCommands 子指令的 Bukkit 权限声明
      */
     @Override
-    public synchronized void prepareCommand(
+    public void prepareCommand(
             CommandMapData commandMapData,
             Map<String, TeaNekoMCSubCommand> minecraftSubCommands) {
-        // 编译 Core 指令的补全定义
-        FoliaCommandCompletionDefinition definition = definitionCompiler.compile(
-                commandMapData,
-                minecraftSubCommands
-        );
-        Map<CommandMapData, FoliaCommandCompletionDefinition> updated =
-                new LinkedHashMap<>(definitions);
-        updated.put(commandMapData, definition);
-        definitions = Map.copyOf(updated);
+        definitions.refresh(() -> {
+            var definition = definitionCompiler.compile(commandMapData, minecraftSubCommands);
+            var current = definitions.current();
+            Map<CommandMapData, FoliaCommandCompletionDefinition> updated =
+                    current == null ? new LinkedHashMap<>() : new LinkedHashMap<>(current);
+            updated.put(commandMapData, definition);
+            return Map.copyOf(updated);
+        });
     }
 
     /**
@@ -73,7 +74,8 @@ public final class FoliaCommandCompletionService implements IFoliaCommandComplet
      */
     @Override
     public List<String> complete(FoliaCommandContext context, CommandMapData commandMapData) {
-        FoliaCommandCompletionDefinition definition = definitions.get(commandMapData);
+        var current = definitions.current();
+        var definition = current == null ? null : current.get(commandMapData);
         if (definition == null) {
             return List.of();
         }
@@ -84,8 +86,8 @@ public final class FoliaCommandCompletionService implements IFoliaCommandComplet
      * 清理补全定义和编译器持有的提供器快照。
      */
     @Override
-    public synchronized void clear() {
-        definitions = Map.of();
+    public void clear() {
+        definitions.close();
         definitionCompiler.clear();
     }
 }

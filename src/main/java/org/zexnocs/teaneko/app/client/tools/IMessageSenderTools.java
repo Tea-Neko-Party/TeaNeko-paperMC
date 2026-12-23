@@ -2,17 +2,16 @@ package org.zexnocs.teaneko.app.client.tools;
 
 import org.zexnocs.teaneko.app.message.api.ITeaNekoContentListBuilder;
 import org.zexnocs.teaneko.app.message.api.ITeaNekoMessageData;
-import org.zexnocs.teaneko.app.sender.api.ISender;
 import org.zexnocs.teaneko.app.sender.api.sender_box.IEasyMessageSenderBuilder;
 import org.zexnocs.teaneko.app.sender.api.sender_box.IForwardMessageSenderBuilder;
 
 /**
- * 根据接收到的 {@link ITeaNekoMessageData} 类型来快速发送消息的发送器接口。
- * <p>一般都会实现 {@link ISender} 接口。
+ * 按消息数据或平台地址创建普通消息与转发构建器。客户端按需实现支持的目标。
  *
  * @author zExNocs
- * @date 2026/02/24
+ * @date 2026/12/20
  * @since 4.0.9
+ * @version MC-1.0.0
  */
 public interface IMessageSenderTools {
     /**
@@ -23,7 +22,7 @@ public interface IMessageSenderTools {
      * @return {@link ITeaNekoContentListBuilder }
      */
     default ITeaNekoContentListBuilder getMsgListBuilder() {
-        throw new UnsupportedOperationException("该 client 不支持 msg list builder");
+        throw new UnsupportedOperationException("该客户端 不支持 消息列表构建器");
     }
 
     /**
@@ -36,7 +35,7 @@ public interface IMessageSenderTools {
      * @return 转发消息构建器
      */
     default IForwardMessageSenderBuilder getForwardBuilder(String token, ITeaNekoMessageData data) {
-        throw new UnsupportedOperationException("该 client 不支持获取转发消息构建器");
+        throw new UnsupportedOperationException("该客户端 不支持获取转发消息构建器");
     }
 
     /**
@@ -49,7 +48,7 @@ public interface IMessageSenderTools {
      * @return 转发消息构建器
      */
     default IForwardMessageSenderBuilder getGroupForwardBuilder(String token, String groupId) {
-        throw new UnsupportedOperationException("该 client 不支持获取群组转发消息构建器");
+        throw new UnsupportedOperationException("该客户端 不支持获取群组转发消息构建器");
     }
 
     /**
@@ -62,7 +61,7 @@ public interface IMessageSenderTools {
      * @return 转发消息构建器
      */
     default IForwardMessageSenderBuilder getPrivateForwardBuilder(String token, String platformId) {
-        throw new UnsupportedOperationException("该 client 不支持获取私聊转发消息构建器");
+        throw new UnsupportedOperationException("该客户端 不支持获取私聊转发消息构建器");
     }
 
     /**
@@ -75,7 +74,7 @@ public interface IMessageSenderTools {
      * @return 一般消息构建器
      */
     default IEasyMessageSenderBuilder getEasyBuilder(String token, ITeaNekoMessageData data) {
-        throw new UnsupportedOperationException("该 client 不支持获取一般消息构建器");
+        throw new UnsupportedOperationException("该客户端 不支持获取一般消息构建器");
     }
 
     /**
@@ -86,7 +85,7 @@ public interface IMessageSenderTools {
      * @return 一般消息构建器
      */
     default IEasyMessageSenderBuilder getPrivateBuilder(String token, String platformId) {
-        throw new UnsupportedOperationException("该 client 不支持根据平台 ID 获取私聊发送器");
+        throw new UnsupportedOperationException("该客户端 不支持根据平台 ID 获取私聊发送器");
     }
 
     /**
@@ -97,7 +96,7 @@ public interface IMessageSenderTools {
      * @return 一般消息构建器
      */
     default IEasyMessageSenderBuilder getGroupBuilder(String token, String groupId) {
-        throw new UnsupportedOperationException("该 client 不支持根据平台 ID 获取群组发送器");
+        throw new UnsupportedOperationException("该客户端 不支持根据平台 ID 获取群组发送器");
     }
 
     // ---------------------- 默认 token 获取发射器 ----------------------

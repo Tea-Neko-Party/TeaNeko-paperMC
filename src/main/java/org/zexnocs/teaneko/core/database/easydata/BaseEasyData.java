@@ -1,26 +1,51 @@
 package org.zexnocs.teaneko.core.database.easydata;
 
+import jakarta.annotation.PreDestroy;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.database.easydata.api.IEasyData;
-import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataDto;
+import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDto;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
+import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
 
 /**
- * 抽象的 EasyData 类，用于继承
+ * 业务实例绑定其数据库服务。只有 Spring 注入的登记实例可以更新和撤销兼容入口。
  *
  * @author zExNocs
- * @date 2026/02/15
+ * @date 2026/12/21
+ * @since 4.0.8
+ * @version MC-1.0.0
  */
 public abstract class BaseEasyData implements IEasyData {
     /// EasyData 服务
     private final IEasyDataService service;
 
     /// 命名空间
-    private final String namespace;
+    private final @Nullable String namespace;
+    private final @Nullable Runnable unbind;
 
-    protected BaseEasyData(IEasyDataService service, String namespace) {
+    protected BaseEasyData(IEasyDataService service, @Nullable String namespace) {
         this.service = service;
         this.namespace = namespace;
+        this.unbind = null;
+    }
+
+    /**
+     * @param legacy 当前类型保留的静态兼容入口
+     * @param service 由本轮容器负责关闭的数据库服务
+     */
+    protected BaseEasyData(RegistrationSlot<IEasyDataService> legacy, IEasyDataService service) {
+        this.service = service;
+        this.namespace = null;
+        this.unbind = legacy.bindBorrowed(service);
+    }
+
+    /** 销毁时只撤销当前容器的兼容入口，显式绑定命名空间的业务对象不参与静态登记。 */
+    @PreDestroy
+    private void releaseBinding() {
+        if (unbind != null) {
+            unbind.run();
+        }
     }
 
     /**
@@ -28,7 +53,7 @@ public abstract class BaseEasyData implements IEasyData {
      * @return 命名空间。
      */
     @Override
-    public String getNamespace() {
+    public @Nullable String getNamespace() {
         return namespace;
     }
 

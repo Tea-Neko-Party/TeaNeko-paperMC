@@ -1,87 +1,50 @@
 package org.zexnocs.teaneko.core.cache;
 
-import jakarta.annotation.PostConstruct;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.zexnocs.teaneko.core.actuator.task.EmptyTaskResult;
-import org.zexnocs.teaneko.core.actuator.timer.interfaces.ITimerService;
 import org.zexnocs.teaneko.core.cache.interfaces.ICacheContainer;
 import org.zexnocs.teaneko.core.cache.interfaces.ICacheService;
+import org.zexnocs.teaneko.core.framework.lifecycle.CallbackRegistry;
 
-import java.time.Duration;
 import java.time.Instant;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 用于自动管理缓存的服务类。
- * 主要用于清理长时间未被访问的缓存资源。
+ * 管理当前上下文注册的缓存容器。只负责清理策略的分发，清理周期由调度模块控制。
  *
  * @author zExNocs
- * @date 2026/02/10
+ * @date 2026/12/20
+ * @since 4.0.2
+ * @version MC-1.0.0
  */
 @Service
-public class CacheService implements ICacheService {
-    /// 清理缓存任务的命名空间
-    public static final String CLEAN_CACHE_TASK_NAMESPACE = "one-bot-cache-service-clean-cache-task";
-
-    /// 定时器服务
-    private final ITimerService iTimerService;
-
-    /// 清理缓存的时间间隔
-    private final Duration cleanCacheInterval;
-
-    /// 缓存列表
-    private final Set<ICacheContainer> cacheMap = ConcurrentHashMap.newKeySet();
-
-    @Autowired
-    public CacheService(ITimerService iTimerService,
-                        @Value("${tea-neko.cache.general-clean-rate-ms:1000}") long cleanCacheIntervalMs) {
-        this.cleanCacheInterval = Duration.ofMillis(cleanCacheIntervalMs);
-        this.iTimerService = iTimerService;
-    }
-
-    @PostConstruct
-    public void init() {
-        iTimerService.registerBySmartRate(
-                "CacheService-清理缓存任务",
-                CLEAN_CACHE_TASK_NAMESPACE,
-                this::cleanCacheTask,
-                cleanCacheInterval,
-                EmptyTaskResult.getResultType());
-    }
+public class CacheService implements ICacheService, AutoCloseable {
+    private final CallbackRegistry<ICacheContainer> containers = new CallbackRegistry<>();
 
     /**
-     * 清理缓存任务。
-     * 具体清理逻辑交给各个缓存对象自行处理。
-     * @return emptyTaskResult
-     */
-    public EmptyTaskResult cleanCacheTask() {
-        var currentTime = Instant.now();
-        for (ICacheContainer cache : cacheMap) {
-            cache.autoClean(currentTime);
-        }
-        return EmptyTaskResult.INSTANCE;
-    }
-
-    /**
-     * 添加缓存对象。
-     * @param cache 缓存对象
+     * 注册与关闭互斥，避免上下文关闭后仍保留新容器。
+     *
+     * @param cache 当前上下文管理的缓存容器
+     * @throws IllegalStateException 服务已经关闭时抛出
      */
     @Override
     public void addCache(ICacheContainer cache) {
-        cacheMap.add(cache);
+        containers.register(cache);
     }
 
-    /**
-     * 手动清理所有缓存。
-     * 取决于各个缓存对象是否参与手动清理。
-     */
+    /** {@inheritDoc} */
+    @Override
+    public void autoCleanAll(Instant currentTime) {
+        containers.dispatch(cache -> cache.autoClean(currentTime));
+    }
+
+    /** {@inheritDoc} */
     @Override
     public void manualCleanAll() {
-        for (ICacheContainer cache : cacheMap) {
-            cache.manualClean();
-        }
+        containers.dispatch(ICacheContainer::manualClean);
+    }
+
+    /** 释放借用的容器引用，容器中的数据和资源仍由各自的持有者管理。 */
+    @Override
+    public void close() {
+        containers.close();
     }
 }

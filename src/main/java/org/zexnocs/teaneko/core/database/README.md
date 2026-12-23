@@ -11,31 +11,23 @@
 
 # 二. Base 数据库任务
 
-`base` 的目标是把一次数据库修改拆成两段：
+[DatabaseService](base/DatabaseService.java) 把快捷写入和组合任务提交到同一条任务链。
 
-```markdown
-1. transaction task: 在事务内执行，失败则回滚。
-2. cache task: 事务成功后执行，用于更新内存缓存或触发轻量后置逻辑。
-3. future chain: 数据库任务完成后由调用方处理结果或异常。
-```
+1. [DatabaseTransaction](base/DatabaseTransaction.java) 通过 Spring 事务代理执行本次尝试的全部数据库操作，受检异常同样回滚。
+2. 提交成功后依次执行缓存回调。回调失败会结束结果链并报告原因，已经提交的事务不会被重新执行。调用方应先核实持久化结果再恢复缓存。
+3. 调用方通过完成阶段组合后续操作。合并任务会沿用原操作顺序并占用被合并的配置。
 
 | API | 说明 |
 |---|---|
-| `IDatabaseService.pushQuickTask(taskName, transactionCallback, cacheCallback)` | 快速提交一个事务任务和可选缓存任务。 |
+| `IDatabaseService.pushQuickTask(taskName, transactionCallback, cacheCallback)` | 提交一次事务和可选的缓存更新，返回 `CompletionStage<ITaskResult<Void>>`。 |
 | `DatabaseTaskConfig.addTransactionTask(VoidCallable)` | 追加事务内任务。 |
 | `DatabaseTaskConfig.addCacheTask(VoidCallable)` | 追加事务成功后的缓存任务。 |
-| `DatabaseTaskConfig.merge(IDatabaseTaskConfig)` | 合并两个尚未提交的数据库任务；被合并任务会被标记为已提交。 |
+| `DatabaseTaskConfig.merge(IDatabaseTaskConfig)` | 合并两个尚未提交的写任务，被合并的配置不能再次提交。 |
 | `DatabaseTaskConfig.push()` | 提交任务并自动 `finish()`。 |
 | `DatabaseTaskConfig.pushWithFuture()` | 提交任务并返回 `TaskFuture<ITaskResult<Void>>`。 |
 | `DatabaseRetryHandlingTaskStage` | 处理数据库并发和完整性异常，将可重试异常包装为 `TaskRetryRuntimeException`。 |
 
-默认任务阶段 namespace 是：
-
-```java
-DatabaseService.TASK_STAGE_NAMESPACE // "general_database"
-```
-
-默认最大重试次数来自：
+默认任务阶段使用 `IDatabaseService.TASK_STAGE_NAMESPACE`，值仍为 `general_database`。最大重试次数由以下属性配置。
 
 ```properties
 tea-neko.database.max-retry-count=8
@@ -43,7 +35,7 @@ tea-neko.database.max-retry-count=8
 
 # 三. EasyData
 
-EasyData 是一套通用 key-value 数据持久化模型。数据维度是：
+[easydata/api](easydata/api/) 定义命名空间入口、实体基类、数据视图和写任务。扩展从当前 Spring 上下文获取 [IEasyDataService](easydata/core/interfaces/IEasyDataService.java)，经由自己的入口读写数据。组装写任务后即使调用 `refresh()`，提交后的回调也会更新该目标的当前缓存。以下四项共同确定一个值。
 
 ```markdown
 table(entity class) + namespace + target + key -> value
@@ -72,7 +64,7 @@ dto.getTaskConfig("更新配置")
         .push();
 ```
 
-既有调用仍可使用 `GeneralEasyData.of(namespace)`。该工厂从最近初始化的 Spring 上下文获取服务。
+旧入口 `GeneralEasyData.of(namespace)`、`CommandEasyData.of(namespace)`、`CleanableEasyData.of(namespace)` 和 `DebugEasyData.of(namespace)` 使用最近登记的服务。容器关闭只撤回自己的登记，关闭后未重新登记时调用会抛出 `IllegalStateException`。业务服务应使用构造器显式绑定当前 `IEasyDataService`，不要在回调中通过静态工厂重新选取容器。
 
 内置表实现：
 
@@ -100,6 +92,7 @@ dto.getTaskConfig("更新配置")
 | `clearRuleConfigListFiled(...)` | 清空配置 List 字段。 |
 | `IConfigDataQueryService` | 查询 manager 详情、对象配置详情和 namespace 下的规则详情。 |
 | `ConfigManagerScanner` | 扫描启用的 `@ConfigManager`，建立 name 和 namespace 索引。 |
+| [ConfigFieldCheckerScanner](configdata/scanner/ConfigFieldCheckerScanner.java) | 按目标类型索引 Spring 检查器。明确声明的检查器若没有 Bean，可使用现有的无参构造方式。构造失败会中止写入。 |
 
 内置默认配置类型：
 
@@ -111,7 +104,7 @@ dto.getTaskConfig("更新配置")
 
 # 五. ItemData
 
-`itemdata` 用于管理某个 owner 在某个 namespace 下某类物品的数据，数据库唯一键是：
+[itemdata/interfaces](itemdata/interfaces/) 使用 `IItemDataDTO` 传递物品视图。创建记录、缓存视图和业务查询都可使用该接口。具体视图与写任务在 [itemdata](itemdata/) 内协作，先在事务中写入，提交成功后才同步数量和元数据。持久化记录使用以下唯一键。
 
 ```markdown
 owner_id + namespace + type
@@ -129,7 +122,7 @@ owner_id + namespace + type
 | `IItemDataService.getByType(namespace, type)` | 获取某 type 下全部 owner 的 DTO。 |
 | `IItemDataDTO` / `ItemDataDTO` | 物品数据 DTO，暴露 count、metadata 和数据库任务入口。 |
 | `IItemDataDtoTaskConfig` | 支持 `addCount`、`reduceCount`、`setCount`、`setMetaData`。 |
-| `IItemDataCacheService` | 缓存 DTO 和 owner 下 type 集合。 |
+| `IItemDataCacheService` | 按拥有者缓存视图。完整类型列表尚未加载时返回 `null`，加载后合并本地类型并返回不可变副本。 |
 
 示例：
 

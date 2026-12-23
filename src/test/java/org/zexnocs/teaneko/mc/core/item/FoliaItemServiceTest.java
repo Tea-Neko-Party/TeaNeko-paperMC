@@ -24,7 +24,7 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * 从初始化、创建和身份解析入口验证物品声明隔离、持久标记和关闭契约。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/22
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -134,6 +134,46 @@ class FoliaItemServiceTest {
     }
 
     @Test
+    void shutdownInItemFactoryDiscardsTheUnpublishedRegistry() {
+        when(material.isItem()).thenReturn(true);
+        var template = stack(material, 1, new HashMap<>());
+        var item = definition(ITEM, 1, template);
+        var service = new FoliaItemService(catalog(item));
+        doAnswer(invocation -> {
+            service.close();
+            return template;
+        }).doReturn(template).when(item).createStack();
+        try {
+            assertThrows(IllegalStateException.class, () -> service.initialize(plugin()));
+            assertThrows(IllegalStateException.class, service::keys);
+            service.initialize(plugin());
+            assertEquals(1, service.definitionVersion(ITEM));
+        } finally {
+            service.close();
+        }
+    }
+
+    @Test
+    void rejectsAFactoryCallingItselfThroughAnotherDefinitionButPermitsIndependentCalls() {
+        when(material.isItem()).thenReturn(true);
+        var otherKey = new NamespacedKey("test", "other");
+        var template = stack(material, 1, new HashMap<>());
+        var first = definition(ITEM, 1, template);
+        var second = definition(otherKey, 1, template);
+        var service = new FoliaItemService(catalog(first, second));
+        try {
+            service.initialize(plugin());
+            doAnswer(invocation -> service.create(otherKey, 1)).doReturn(template).when(first).createStack();
+            doAnswer(invocation -> service.create(ITEM, 1)).doReturn(template).when(second).createStack();
+            assertThrows(IllegalStateException.class, () -> service.create(ITEM, 1));
+            assertEquals(Optional.of(ITEM), service.keyOf(service.create(ITEM, 1)));
+            assertEquals(Optional.of(otherKey), service.keyOf(service.create(otherKey, 1)));
+        } finally {
+            service.close();
+        }
+    }
+
+    @Test
     void supportsEmptyDefinitionsAndExplicitShutdown() {
         var service = new FoliaItemService(catalog());
         assertThrows(IllegalStateException.class, service::keys);
@@ -161,7 +201,8 @@ class FoliaItemServiceTest {
 
     private static ItemStack stack(Material material, int initialAmount, Map<NamespacedKey, Object> values) {
         var data = mock(PersistentDataContainer.class);
-        when(data.has(any())).thenAnswer(call -> values.containsKey(call.getArgument(0, NamespacedKey.class)));
+        when(data.has(any(NamespacedKey.class)))
+                .thenAnswer(call -> values.containsKey(call.getArgument(0, NamespacedKey.class)));
         when(data.get(any(), any())).thenAnswer(call -> {
             PersistentDataType<?, ?> type = call.getArgument(1);
             Object value = values.get(call.getArgument(0, NamespacedKey.class));

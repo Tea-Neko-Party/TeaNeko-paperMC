@@ -2,49 +2,58 @@ package org.zexnocs.teaneko.core.actuator.task;
 
 import lombok.Getter;
 import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.core.actuator.task.api.ITask;
 import org.zexnocs.teaneko.core.actuator.task.api.ITaskStage;
-import org.zexnocs.teaneko.core.actuator.task.interfaces.ITask;
-import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskResult;
+import org.zexnocs.teaneko.core.actuator.task.api.ITaskStageChain;
+import org.zexnocs.teaneko.core.actuator.task.result.ITaskResult;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
- * 基础的任务执行阶段链。
- * 阶段链的执行应该在一个线程中，不应该横跨线程。
- * 执行顺序为 阶段A → 阶段B → ... → 阶段N → 任务 → 阶段N → ... → 阶段B → 阶段A → 提交任务
+ * 每次执行独立持有阶段列表和游标，同步进入下一阶段后按相反顺序返回。
+ *
  * @author zExNocs
- * @date 2026/02/11
+ * @date 2026/12/21
+ * @since 4.0.2
+ * @version MC-1.0.0
  */
-public class TaskStageChain {
-    /// 任务执行的阶段链，从 taskConfig 中获取。
-    private final List<ITaskStage> stages;
-
-    /// 要运行的任务
-    @Getter
+final class TaskStageChain implements ITaskStageChain {
     private final ITask<?> task;
 
-    /// 当前执行的阶段
-    private int index = 0;
+    @Getter
+    private final int currentRetryCount;
+    private final List<ITaskStage> stages;
+    private int index;
 
-    /// 构造函数
-    protected TaskStageChain(ITask<?> task, List<ITaskStage> stages) {
-        this.stages = stages;
+    TaskStageChain(ITask<?> task, List<ITaskStage> stages) {
         this.task = task;
+        this.currentRetryCount = task.getCurrentRetryCount();
+        this.stages = List.copyOf(stages);
     }
 
-    /**
-     * 处理下一个阶段。
-     * @return 返回的最终 result
-     * @throws Exception 如果处理阶段出现异常。
-     */
-    @Nullable
-    public ITaskResult<?> next() throws Exception {
-        if(index < stages.size()) {
-            var stage = stages.get(index++);
-            return stage.process(this);
-        } else {
-            // 执行最终的任务
-            return task.getConfig().getCallable().call();
+    @Override
+    public UUID getTaskKey() {
+        return task.getKey();
+    }
+
+    @Override
+    public String getTaskName() {
+        return task.getConfig().getName();
+    }
+
+    @Override
+    public int getMaxRetries() {
+        return task.getConfig().getMaxRetries();
+    }
+
+    /** 每次重试都从首个阶段重新开始，外层阶段可以处理后续阶段的异常。 */
+    @Override
+    public @Nullable ITaskResult<?> next() throws Exception {
+        TaskScope.checkCancelled();
+        if (index < stages.size()) {
+            return stages.get(index++).process(this);
         }
+        return task.getConfig().getCallable().call();
     }
 }

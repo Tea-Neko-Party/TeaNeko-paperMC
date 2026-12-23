@@ -4,8 +4,6 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
-import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.*;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
@@ -13,12 +11,13 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.MenuType;
 import org.bukkit.inventory.view.AnvilView;
 import org.bukkit.persistence.PersistentDataType;
-import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
+import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
-import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuListener;
 
 import java.util.List;
 import java.util.Objects;
@@ -26,51 +25,26 @@ import java.util.UUID;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
-import java.util.logging.Logger;
 
 /**
  * 通过原生 AnvilView 提供只读图标与文本确认，禁止视图中的全部物品移动。
  * 原生视图没有自定义 Holder，输入图标中的随机会话标识用于重查归属；服务不保存库存或玩家。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/21
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
 @TeaNekoInitializer(priority = 500, dependsOn = FoliaExecutionService.class)
-public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listener {
+public final class FoliaAnvilMenuService extends FoliaMenuListener {
     private static final NamespacedKey SESSION_KEY = new NamespacedKey("teanekomc", "anvil_menu_session");
     private final FoliaExecutionService execution;
     private final ConcurrentMap<UUID, Session> requests = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Session> owned = new ConcurrentHashMap<>();
-    private volatile boolean accepting;
-    private boolean registered;
-    private Logger logger = Logger.getLogger(FoliaAnvilMenuService.class.getName());
 
     /** @param execution 玩家实体域服务 */
     public FoliaAnvilMenuService(FoliaExecutionService execution) {
         this.execution = Objects.requireNonNull(execution, "铁砧菜单执行域服务不能为空。");
-    }
-
-    /**
-     * 在 Global Region 注册原生库存监听器。
-     *
-     * @param plugin 当前插件
-     */
-    @Override
-    public synchronized void initialize(JavaPlugin plugin) {
-        if (registered) {
-            throw new IllegalStateException("铁砧菜单服务已经初始化。");
-        }
-        logger = plugin.getLogger();
-        try {
-            plugin.getServer().getPluginManager().registerEvents(this, plugin);
-            registered = true;
-            accepting = true;
-        } catch (RuntimeException exception) {
-            HandlerList.unregisterAll(this);
-            throw exception;
-        }
     }
 
     /**
@@ -86,7 +60,7 @@ public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listene
         var session = new Session(player, menu);
         Session previous;
         synchronized (this) {
-            if (!accepting) {
+            if (!accepting()) {
                 return CompletableFuture.failedStage(new IllegalStateException("铁砧菜单服务尚未启动或正在关闭。"));
             }
             owned.put(session.id.toString(), session);
@@ -96,8 +70,8 @@ public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listene
             previous.result.completeExceptionally(new CancellationException("铁砧输入已被新请求替换。"));
         }
         try {
-            execution.runForPlayer(player, borrowed -> {
-                if (!accepting || requests.get(player.uuid()) != session || session.closing.get()) {
+            var opening = execution.runForPlayer(player, borrowed -> {
+                if (!accepting() || requests.get(player.uuid()) != session || session.closing.get()) {
                     throw new CancellationException("铁砧打开请求已经失效。");
                 }
                 AnvilView view = MenuType.ANVIL.builder().title(menu.title()).checkReachable(false).build(borrowed);
@@ -121,7 +95,8 @@ public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listene
                     }
                     throw exception;
                 }
-            }).whenComplete((ignored, failure) -> {
+            });
+            session.work.track(opening).whenComplete((ignored, failure) -> {
                 if (failure != null) {
                     retire(session, failure);
                 }
@@ -129,7 +104,7 @@ public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listene
         } catch (RuntimeException exception) {
             retire(session, exception);
         }
-        return session.result.minimalCompletionStage();
+        return ScopedStage.readOnly(session.result);
     }
 
     /**
@@ -142,9 +117,9 @@ public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listene
         Objects.requireNonNull(player, "铁砧菜单玩家不能为空。");
         List<Session> snapshot = owned.values().stream()
                 .filter(session -> session.player.uuid().equals(player.uuid())).toList();
-        return CompletableFuture.allOf(snapshot.stream()
-                .map(session -> cancelSession(session).toCompletableFuture())
-                .toArray(CompletableFuture<?>[]::new)).minimalCompletionStage();
+        return ScopedStage.allOf(snapshot.stream()
+                .map(this::cancelSession)
+                .toArray(CompletionStage<?>[]::new));
     }
 
     /**
@@ -155,12 +130,12 @@ public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listene
     public CompletionStage<Void> cancelAll() {
         List<Session> snapshot;
         synchronized (this) {
-            accepting = false;
+            stopAccepting();
             snapshot = List.copyOf(owned.values());
         }
-        return CompletableFuture.allOf(snapshot.stream()
-                .map(session -> cancelSession(session).toCompletableFuture())
-                .toArray(CompletableFuture<?>[]::new)).minimalCompletionStage();
+        return ScopedStage.allOf(snapshot.stream()
+                .map(this::cancelSession)
+                .toArray(CompletionStage<?>[]::new));
     }
 
     /**
@@ -168,15 +143,11 @@ public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listene
      * 运行中停用须先完成 {@link #cancelAll()}，避免原生铁砧退回虚拟物品。
      */
     @Override
-    public synchronized void close() {
-        accepting = false;
-        if (!registered) {
-            return;
-        }
+    protected void closeSessions() {
         List<Session> closing = List.copyOf(owned.values());
         cancelAll().whenComplete((ignored, failure) -> {
             if (failure != null) {
-                logger.log(Level.FINE, "插件关闭期间铁砧窗口清理调度结束。", failure);
+                logger().log(Level.FINE, "插件关闭期间铁砧窗口清理调度结束。", failure);
             }
             for (Session session : closing) {
                 retire(session, new CancellationException("铁砧菜单服务已经关闭。"));
@@ -185,8 +156,6 @@ public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listene
         for (Session session : closing) {
             session.result.completeExceptionally(new CancellationException("铁砧菜单服务已经关闭。"));
         }
-        HandlerList.unregisterAll(this);
-        registered = false;
     }
 
     /**
@@ -221,14 +190,14 @@ public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listene
         boolean denied = event.isCancelled();
         event.setCancelled(true);
         String text = view.getRenameText();
-        if (denied || !accepting || event.getRawSlot() != 2 || text == null || session.closing.get()
+        if (denied || !accepting() || event.getRawSlot() != 2 || text == null || session.closing.get()
                 || requests.get(player.getUniqueId()) != session
                 || (event.getClick() != ClickType.LEFT && event.getClick() != ClickType.RIGHT)
                 || !session.submitted.compareAndSet(false, true)) {
             return;
         }
         try {
-            execution.runForPlayer(session.player, borrowed -> {
+            var confirmation = execution.runForPlayer(session.player, borrowed -> {
                 if (!current(session, borrowed)) {
                     throw new CancellationException("铁砧确认所属窗口已经失效。");
                 }
@@ -237,7 +206,8 @@ public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listene
                 requests.remove(session.player.uuid(), session);
                 owned.remove(session.id.toString(), session);
                 session.result.complete(new FoliaAnvilSubmit(session.player, session.id, text));
-            }).whenComplete((ignored, failure) -> {
+            });
+            session.work.track(confirmation).whenComplete((ignored, failure) -> {
                 if (failure != null) {
                     session.result.completeExceptionally(failure);
                     session.closing.set(true);
@@ -296,7 +266,7 @@ public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listene
 
     /** 在玩家实体域同时复核最新请求、服务状态和实际窗口身份。 */
     private boolean current(Session session, Player player) {
-        return accepting && !session.closing.get() && requests.get(session.player.uuid()) == session
+        return accepting() && !session.closing.get() && requests.get(session.player.uuid()) == session
                 && player.getOpenInventory() instanceof AnvilView
                 && identify(player.getOpenInventory().getTopInventory(), player.getUniqueId()) == session;
     }
@@ -330,7 +300,7 @@ public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listene
      * 铁砧请求及其可观察结果，不保存 Bukkit 活对象。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/21
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
@@ -340,11 +310,14 @@ public final class FoliaAnvilMenuService implements ITeaNekoInitializer, Listene
         private final FoliaAnvilMenu menu;
         private final AtomicBoolean submitted = new AtomicBoolean();
         private final AtomicBoolean closing = new AtomicBoolean();
+        private final StageScope work = new StageScope();
         private final CompletableFuture<FoliaAnvilSubmit> result = new CompletableFuture<>();
 
         private Session(FoliaOnlinePlayerRef player, FoliaAnvilMenu menu) {
             this.player = player;
             this.menu = menu;
+            // 窗口清理单独调度，撤销打开与确认不能阻止清除虚拟物品。
+            result.whenComplete((ignored, failure) -> work.close());
         }
     }
 }

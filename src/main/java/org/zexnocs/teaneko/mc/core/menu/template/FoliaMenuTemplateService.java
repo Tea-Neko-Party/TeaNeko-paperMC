@@ -3,20 +3,22 @@ package org.zexnocs.teaneko.mc.core.menu.template;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.actuator.task.KeyedStageQueue;
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
+import org.zexnocs.teaneko.core.actuator.task.TaskScope;
+import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
+import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
+import org.zexnocs.teaneko.core.framework.lifecycle.CallbackRegistry;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
-import tools.jackson.databind.DeserializationFeature;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.*;
 import java.util.*;
-import java.util.concurrent.*;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -26,17 +28,13 @@ import java.util.logging.Logger;
  * 文件任务使用 Folia Async，目录监听使用本服务管理的虚拟线程；查询和补全只读内存。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/21
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
 @TeaNekoInitializer(priority = 550, dependsOn = FoliaExecutionService.class)
 public final class FoliaMenuTemplateService implements ITeaNekoInitializer {
     private final FoliaExecutionService execution;
-    private final JsonMapper mapper = JsonMapper.builder()
-            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-            .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
-            .build();
     private volatile @Nullable RuntimeState runtime;
 
     /** @param execution 文件任务所属的异步执行服务 */
@@ -57,8 +55,7 @@ public final class FoliaMenuTemplateService implements ITeaNekoInitializer {
         var state = new RuntimeState(plugin.getDataFolder().toPath().resolve("menus")
                 .toAbsolutePath().normalize(), plugin.getLogger());
         runtime = state;
-        state.ready = reload();
-        state.ready.whenComplete((ignored, failure) -> {
+        reload(state).whenComplete((ignored, failure) -> {
             if (failure != null && runtime == state) {
                 state.logger.log(Level.WARNING, "菜单模板首次加载失败，请修正文件后显式重载。",
                         TaskFuture.unwrapException(failure));
@@ -67,9 +64,9 @@ public final class FoliaMenuTemplateService implements ITeaNekoInitializer {
     }
 
     /** @return 首次加载或恢复的完成阶段；已有可用快照时失败重载不会撤销就绪状态 */
-    public CompletionStage<Void> ready() {
+    public synchronized CompletionStage<Void> ready() {
         RuntimeState state = requireRunning();
-        return state.templates == null ? state.ready : CompletableFuture.completedStage(null);
+        return state.snapshot == null ? state.ready : ScopedStage.from(CompletableFuture.completedStage(null));
     }
 
     /**
@@ -79,12 +76,12 @@ public final class FoliaMenuTemplateService implements ITeaNekoInitializer {
      */
     public Optional<FoliaMenuTemplate> find(String id) {
         FoliaMenuTemplate.validateId(id);
-        return Optional.ofNullable(snapshot().get(id));
+        return Optional.ofNullable(snapshot().templates().get(id));
     }
 
     /** @return 已发布模板标识的有序不可变副本 */
     public List<String> ids() {
-        return snapshot().keySet().stream().sorted().toList();
+        return snapshot().ids();
     }
 
     /**
@@ -98,23 +95,10 @@ public final class FoliaMenuTemplateService implements ITeaNekoInitializer {
 
     /** 目录监听也携带原生命周期，旧监听不能在服务重新启用后提交新一代的重载。 */
     private CompletionStage<Void> reload(RuntimeState state) {
-        boolean firstSnapshot = state.templates == null;
+        boolean firstSnapshot = state.snapshot == null;
         CompletionStage<Void> result = submit(state, () -> {
             ensureWatcher(state);
-            var templates = new HashMap<String, FoliaMenuTemplate>();
-            try (var paths = Files.newDirectoryStream(state.directory, "*.json")) {
-                for (Path path : paths) {
-                    FoliaMenuTemplate template = read(path);
-                    String expected = template.id() + ".json";
-                    if (!path.getFileName().toString().equals(expected)) {
-                        throw new IllegalArgumentException("模板 ID 与文件名不一致：" + path.getFileName());
-                    }
-                    if (templates.putIfAbsent(template.id(), template) != null) {
-                        throw new IllegalArgumentException("重复的菜单模板 ID：" + template.id());
-                    }
-                }
-            }
-            publish(state, templates);
+            publish(state, FoliaMenuTemplateFiles.readAll(state.directory));
         });
         if (firstSnapshot) {
             state.ready = result;
@@ -136,27 +120,17 @@ public final class FoliaMenuTemplateService implements ITeaNekoInitializer {
             throw new IllegalArgumentException("不能用其他模板的快照覆盖当前模板。");
         }
         RuntimeState state = requireRunning();
+        if (state.notifying.orElse(Set.of()).contains(template.id())) {
+            return CompletableFuture.failedStage(
+                    new IllegalStateException("模板变更回调不能循环写入上游模板：" + template.id()));
+        }
         return submit(state, () -> {
-            Map<String, FoliaMenuTemplate> previous = state.templates;
+            Snapshot previous = state.snapshot;
             if (previous == null) {
                 throw new IllegalStateException("模板目录尚未完成首次加载。");
             }
-            Path target = state.directory.resolve(template.id() + ".json");
-            FoliaMenuTemplate actual = Files.exists(target) ? read(target) : null;
-            if (!Objects.equals(actual, expected)) {
-                throw new IllegalStateException("菜单模板已被其他编辑者或外部文件修改，请重新打开后编辑："
-                        + template.id());
-            }
-            Path temporary = Files.createTempFile(state.directory, ".menu-", ".tmp");
-            try {
-                byte[] json = mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(template);
-                Files.write(temporary, json);
-                requireCurrent(state);
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } finally {
-                Files.deleteIfExists(temporary);
-            }
-            var next = new HashMap<>(previous);
+            FoliaMenuTemplateFiles.save(state.directory, template, expected, () -> requireCurrent(state));
+            var next = new HashMap<>(previous.templates());
             next.put(template.id(), template);
             publish(state, next);
         });
@@ -166,16 +140,13 @@ public final class FoliaMenuTemplateService implements ITeaNekoInitializer {
      * 监听已发布模板的新增、修改与删除。回调在文件异步域执行，应只安排响应式刷新。
      *
      * @param listener 接收发生变化的模板 ID，不得阻塞等待玩家任务
-     * @return 由订阅者关闭的注销句柄
+     * @return 只注销本次订阅的幂等句柄
+     * @throws IllegalStateException 相同监听器实例仍在订阅或服务已经停止
      */
     public AutoCloseable onReload(Consumer<Set<String>> listener) {
         Objects.requireNonNull(listener, "模板变更监听器不能为空。");
-        RuntimeState state;
-        synchronized (this) {
-            state = requireRunning();
-            state.listeners.add(listener);
-        }
-        return () -> state.listeners.remove(listener);
+        return requireRunning().listeners.register(listener)
+                .orElseThrow(() -> new IllegalStateException("模板变更监听器已注册。"));
     }
 
     /**
@@ -192,10 +163,8 @@ public final class FoliaMenuTemplateService implements ITeaNekoInitializer {
             return;
         }
         state.queue.close();
-        state.listeners.clear();
-        for (var pending : state.pending) {
-            pending.completeExceptionally(new CancellationException("菜单模板服务已经关闭。"));
-        }
+        state.listeners.close();
+        state.work.close();
         WatchService watcher = state.watcher;
         if (watcher != null) {
             try {
@@ -212,28 +181,16 @@ public final class FoliaMenuTemplateService implements ITeaNekoInitializer {
 
     /** 提交到同一串行队列，调用方取消观察不会提前放行下一次文件写入。 */
     private CompletionStage<Void> submit(RuntimeState state, IFileOperation operation) {
-        var result = new CompletableFuture<Void>();
-        state.pending.add(result);
-        result.whenComplete((ignored, failure) -> state.pending.remove(result));
-        if (runtime != state) {
-            result.completeExceptionally(new CancellationException("菜单模板操作所属生命周期已经结束。"));
-            return result.minimalCompletionStage();
-        }
-        state.queue.submit("files", () -> execution.runAsync(() -> {
+        Runnable action = () -> {
             requireCurrent(state);
             try {
                 operation.run();
             } catch (IOException exception) {
                 throw new UncheckedIOException("读写菜单模板文件失败。", exception);
             }
-        })).whenComplete((ignored, failure) -> {
-            if (failure == null) {
-                result.complete(null);
-            } else {
-                result.completeExceptionally(failure);
-            }
-        });
-        return result.minimalCompletionStage();
+        };
+        // 队列只提供观察权，服务关闭时由本轮运行状态撤回尚未执行的文件调度。
+        return state.queue.submit("files", () -> state.work.track(execution.runAsync(action)));
     }
 
     /** 在文件异步域按需创建目录和监听器，初始化失败时释放未转移的监听资源。 */
@@ -301,53 +258,38 @@ public final class FoliaMenuTemplateService implements ITeaNekoInitializer {
         }
     }
 
-    /** 仅接收直接位于模板目录的普通文件，空行数使用默认六行。 */
-    private FoliaMenuTemplate read(Path path) throws IOException {
-        if (Files.isSymbolicLink(path) || !Files.isRegularFile(path)) {
-            throw new IllegalArgumentException("菜单模板必须是普通文件：" + path.getFileName());
-        }
-        try (var stream = Files.newInputStream(path)) {
-            JsonNode node = mapper.readTree(stream);
-            if (!(node instanceof ObjectNode object)) {
-                throw new IllegalArgumentException("菜单模板文件必须包含一个 JSON 对象：" + path.getFileName());
-            }
-            if (!object.has("rows")) {
-                object.put("rows", 6);
-            }
-            return mapper.treeToValue(object, FoliaMenuTemplate.class);
-        } catch (RuntimeException exception) {
-            throw new IllegalArgumentException("菜单模板文件无效：" + path.getFileName(), exception);
-        }
-    }
-
     /** 完整构造后发布，订阅者失败不撤销已经持久化并发布的模板版本。 */
     private void publish(RuntimeState state, Map<String, FoliaMenuTemplate> templates) {
-        Map<String, FoliaMenuTemplate> next = Map.copyOf(templates);
-        Set<String> changed = new HashSet<>(next.keySet());
+        var next = new Snapshot(Map.copyOf(templates), templates.keySet().stream().sorted().toList());
+        Set<String> changed = new HashSet<>(next.ids());
+        Snapshot previous = state.snapshot;
+        if (previous != null) {
+            changed.addAll(previous.ids());
+            changed.removeIf(id -> Objects.equals(previous.templates().get(id), next.templates().get(id)));
+        }
         synchronized (this) {
             requireCurrent(state);
-            Map<String, FoliaMenuTemplate> previous = state.templates;
-            if (previous != null) {
-                changed.addAll(previous.keySet());
-                changed.removeIf(id -> Objects.equals(previous.get(id), next.get(id)));
-            }
-            state.templates = next;
+            state.snapshot = next;
         }
         if (!changed.isEmpty()) {
             Set<String> event = Set.copyOf(changed);
-            for (Consumer<Set<String>> listener : state.listeners) {
+            changed.addAll(state.notifying.orElse(Set.of()));
+            state.notifying.where(Set.copyOf(changed)).run(() -> state.listeners.dispatch(listener -> {
+                if (runtime != state) {
+                    return;
+                }
                 try {
                     listener.accept(event);
                 } catch (RuntimeException exception) {
                     state.logger.log(Level.WARNING, "菜单模板变更订阅者处理失败。", exception);
                 }
-            }
+            }));
         }
     }
 
     /** @return 当前已发布的完整快照 */
-    private Map<String, FoliaMenuTemplate> snapshot() {
-        Map<String, FoliaMenuTemplate> snapshot = requireRunning().templates;
+    private Snapshot snapshot() {
+        Snapshot snapshot = requireRunning().snapshot;
         if (snapshot == null) {
             throw new IllegalStateException("菜单模板目录尚未完成首次加载，请等待或修复后显式重载。");
         }
@@ -385,10 +327,21 @@ public final class FoliaMenuTemplateService implements ITeaNekoInitializer {
     }
 
     /**
-     * 一次启用拥有的队列、监听资源、缓存与未完成观察阶段。
+     * 在同一文件任务中冻结模板表和有序标识，补全回调无需重新排序。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
+     */
+    private record Snapshot(Map<String, FoliaMenuTemplate> templates, List<String> ids) {
+    }
+
+    /**
+     * 一次启用拥有的队列、监听资源、缓存与文件任务。
+     *
+     * @author zExNocs
+     * @date 2026/12/21
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
@@ -396,10 +349,12 @@ public final class FoliaMenuTemplateService implements ITeaNekoInitializer {
         private final Path directory;
         private final Logger logger;
         private final KeyedStageQueue<String> queue = new KeyedStageQueue<>();
-        private final Set<CompletableFuture<Void>> pending = ConcurrentHashMap.newKeySet();
-        private final Set<Consumer<Set<String>>> listeners = new CopyOnWriteArraySet<>();
-        private volatile @Nullable Map<String, FoliaMenuTemplate> templates;
-        private volatile CompletionStage<Void> ready = new CompletableFuture<>();
+        private final StageScope work = new StageScope();
+        private final CallbackRegistry<Consumer<Set<String>>> listeners = new CallbackRegistry<>();
+        private final TaskScope<Set<String>> notifying = new TaskScope<>();
+        private volatile @Nullable Snapshot snapshot;
+        // initialize 持锁写入首次加载阶段，ready() 读取时不会取得尚未绑定的占位阶段。
+        private volatile CompletionStage<Void> ready;
         private volatile @Nullable WatchService watcher;
         private volatile @Nullable Thread watchThread;
 

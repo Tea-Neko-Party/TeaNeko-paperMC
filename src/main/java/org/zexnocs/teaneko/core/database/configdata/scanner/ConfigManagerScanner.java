@@ -1,136 +1,96 @@
 package org.zexnocs.teaneko.core.database.configdata.scanner;
 
-import org.jspecify.annotations.NonNull;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.database.configdata.exception.ConfigManagerNotFoundException;
-import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.reload.AbstractScanner;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
+import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
 
-import java.util.Collection;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.*;
 
 /**
- * 配置管理器扫描器。
+ * 收集已启用的配置管理器，同一次发布更新规则名称和命名空间索引。
  *
- * @see ConfigManager
  * @author zExNocs
- * @date 2026/02/16
+ * @date 2026/12/20
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 @Service
-public class ConfigManagerScanner extends AbstractScanner {
-    /// logger
-    private final ILogger logger;
+public class ConfigManagerScanner extends AbstractScanner<ConfigManagerScanner.Index> {
+    private final IBeanScanner beanScanner;
 
-    /// 规则名称 -> 配置管理器注解
-    private final Map<String, ConfigManager> configManagerMap = new ConcurrentHashMap<>();
-
-    /// 命名空间 -> 配置管理器注解列表
-    private final Map<String, Set<ConfigManager>> namespaceToConfigManagerList = new ConcurrentHashMap<>();
-
-    /// 包扫描服务
-    private final IBeanScanner iBeanScanner;
-
-    @Autowired
-    public ConfigManagerScanner(ILogger logger, IBeanScanner iBeanScanner) {
-        this.logger = logger;
-        this.iBeanScanner = iBeanScanner;
+    public ConfigManagerScanner(IBeanScanner beanScanner) {
+        this.beanScanner = beanScanner;
     }
 
-    /**
-     * 扫描所有带有 ConfigManager 注解的类。
-     */
+    /** 任一声明无效时，原有两个索引均保持不变。 */
     @Override
-    protected synchronized void _scan() {
-        // 遍历所有注册的包下的 ConfigManager 类，将其添加到 eventMap 中
-        var beanPairs = iBeanScanner.getBeansWithAnnotation(ConfigManager.class);
-        for (var beanPair : beanPairs.values()) {
-            var managerAnnotation = beanPair.first();
-            var bean = beanPair.second();
-            var clazz = iBeanScanner.getBeanClass(bean);
-            // 如果未开启，则跳过
-            if (!managerAnnotation.enabled()) {
+    protected Index scan() {
+        var byName = new HashMap<String, ConfigManager>();
+        Map<String, Set<ConfigManager>> byNamespace = new HashMap<>();
+        for (var pair : beanScanner.getBeansWithAnnotation(ConfigManager.class).values()) {
+            var manager = pair.first();
+            if (!manager.enabled()) {
                 continue;
             }
-            var name = managerAnnotation.value();
-            if (name == null || name.isBlank()) {
-                // 如果 name 为空，则跳过
-                logger.errorWithReport("ConfigManagerScanner",
-                        "扫描配置管理器失败，类 " + clazz.getName() + " 的 ConfigManager 注解的 value 为空。");
-                continue;
+            String name = manager.value();
+            if (name.isBlank() || byName.putIfAbsent(name, manager) != null) {
+                throw new IllegalStateException("配置管理器名称为空或重复：" + name + "，声明类型："
+                        + beanScanner.getBeanClass(pair.second()).getName());
             }
-            // 将类添加到 eventMap 中
-            if(configManagerMap.containsKey(name)) {
-                logger.errorWithReport("ConfigManagerScanner",
-                        """
-                        扫描配置管理器失败：规则名称 "%s" 冲突：
-                        类1：%s
-                        类2：%s""".formatted(name, configManagerMap.get(name).getClass().getName(), clazz.getName()));
-                continue;
-            }
-            configManagerMap.put(name, managerAnnotation);
-            for(var namespace: managerAnnotation.namespaces()) {
-                if(namespace == null || namespace.isBlank()) {
-                    logger.errorWithReport("ConfigManagerScanner",
-                            "扫描配置管理器失败，类 " + clazz.getName() + " 的 ConfigManager 注解的 namespaces 为空。");
-                    continue;
+            for (String namespace : manager.namespaces()) {
+                if (namespace.isBlank()) {
+                    throw new IllegalStateException("配置管理器包含空命名空间：" + name);
                 }
-                namespaceToConfigManagerList
-                        .computeIfAbsent(namespace, k -> new CopyOnWriteArraySet<>())
-                        .add(managerAnnotation);
+                byNamespace.computeIfAbsent(namespace, ignored -> new HashSet<>()).add(manager);
             }
         }
+        byNamespace.replaceAll((namespace, managers) -> Set.copyOf(managers));
+        return new Index(Map.copyOf(byName), Map.copyOf(byNamespace));
     }
 
     /**
-     * 清理原始数据的方法。
-     *
-     */
-    @Override
-    protected void _clear() {
-        configManagerMap.clear();
-        namespaceToConfigManagerList.clear();
-    }
-
-    /**
-     * 根据规则名称获取配置管理器注解。
      * @param name 规则名称
-     * @return 配置管理器注解，如果不存在则返回 null
+     * @return 对应配置管理器声明
+     * @throws ConfigManagerNotFoundException 名称为空或未注册时抛出
      */
-    @NonNull
-    public ConfigManager getConfigManager(String name) throws ConfigManagerNotFoundException {
-        if(name == null || name.isBlank()) {
+    public ConfigManager getConfigManager(@Nullable String name) {
+        if (name == null || name.isBlank()) {
             throw new ConfigManagerNotFoundException("配置管理器名称不能为空或空字符串。");
         }
-        var value = configManagerMap.get(name);
-        if (value == null) {
+        var manager = snapshot().byName().get(name);
+        if (manager == null) {
             throw new ConfigManagerNotFoundException("未找到配置管理器：" + name);
         }
-        return value;
+        return manager;
     }
 
     /**
-     * 根据命名空间获取配置管理器注解列表。
+     * @param namespace 配置命名空间
+     * @return 命名空间内的只读规则集合
+     * @throws IllegalArgumentException 命名空间为空时抛出
      */
-    @NonNull
-    public Set<ConfigManager> getConfigManagersByNamespace(String namespace) {
+    public Set<ConfigManager> getConfigManagersByNamespace(@Nullable String namespace) {
         if (namespace == null || namespace.isBlank()) {
             throw new IllegalArgumentException("命名空间不能为空或空字符串。");
         }
-        return namespaceToConfigManagerList.getOrDefault(namespace, Set.of());
+        return snapshot().byNamespace().getOrDefault(namespace, Set.of());
+    }
+
+    /** @return 所有已启用配置管理器名称的只读集合 */
+    public Collection<String> getKeySet() {
+        return snapshot().byName().keySet();
     }
 
     /**
-     * 获取所有配置管理器注解名称
-     * @return 所有配置管理器注解名称的集合
+     * 同一轮扫描生成的配置管理器索引。
+     *
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
      */
-    @NonNull
-    public Collection<String> getKeySet() {
-        return configManagerMap.keySet();
+    record Index(Map<String, ConfigManager> byName, Map<String, Set<ConfigManager>> byNamespace) {
     }
 }

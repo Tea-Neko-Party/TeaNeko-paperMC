@@ -1,6 +1,6 @@
 package org.zexnocs.teaneko.core.command.interfaces;
 
-import org.zexnocs.teaneko.core.command.CommandData;
+import org.zexnocs.teaneko.core.command.api.CommandData;
 
 import java.util.Optional;
 

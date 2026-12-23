@@ -1,193 +1,107 @@
 package org.zexnocs.teaneko.core.event.core;
 
 import lombok.Getter;
-import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.event.interfaces.IEvent;
-import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.reload.AbstractScanner;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IBeanScanner;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IClassScanner;
+import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
+import org.zexnocs.teaneko.core.scanner.interfaces.IClassScanner;
 
 import java.lang.reflect.Method;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
- * 扫描事件处理器的类。
+ * 编译事件处理器和继承关系，派发时只查找按优先级排好的处理器列表。
  *
- * @see EventHandler
- * @see EventListener
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/20
  * @since 4.0.0
  * @version MC-1.0.0
  */
 @Service("eventHandlerScanner")
-public class EventHandlerScanner extends AbstractScanner {
-    /// 事件类 → 事件处理器列表
-    @SuppressWarnings("rawtypes")
-    private volatile Map<Class<? extends IEvent>,
-            List<EventHandlerPatch<? extends IEvent>>> eventHandlerMap = Map.of();
-    private final IBeanScanner iBeanScanner;
-    private final ILogger iLogger;
-    private final IClassScanner iClassScanner;
+public class EventHandlerScanner
+        extends AbstractScanner<Map<Class<?>, List<EventHandlerScanner.EventHandlerPatch<?>>>> {
+    private final IBeanScanner beanScanner;
+    private final IClassScanner classScanner;
 
-    public EventHandlerScanner(IBeanScanner iBeanScanner, ILogger iLogger, IClassScanner iClassScanner) {
-        this.iBeanScanner = iBeanScanner;
-        this.iLogger = iLogger;
-        this.iClassScanner = iClassScanner;
+    public EventHandlerScanner(IBeanScanner beanScanner, IClassScanner classScanner) {
+        this.beanScanner = beanScanner;
+        this.classScanner = classScanner;
     }
 
-    /**
-     * 扫描事件处理器。
-     */
+    /** 只从直接声明的处理器合并祖先列表，避免继承链上的处理器被重复加入。 */
     @Override
-    @SuppressWarnings("rawtypes")
-    protected synchronized void _scan() {
-        // 先用 set 存储事件处理器，避免重复添加
-        var eventHandlerSetByType = new HashMap<Class<? extends IEvent>, Set<EventHandlerPatch<? extends IEvent>>>();
-
-        // 扫描所有的 IListener 接口
-        var beanPairs = iBeanScanner.getBeansWithAnnotation(EventListener.class);
-        for(var pair: beanPairs.values()) {
-            var bean = pair.second();
-            // 获取接口内所有带有 EventHandler 注解的方法
-            var methods = bean.getClass().getMethods();
-            for(var method: methods) {
-                // 判断方法是否带有 EventHandler 注解
-                var methodAnnotation = method.getAnnotation(EventHandler.class);
-                if (methodAnnotation == null) {
+    protected Map<Class<?>, List<EventHandlerPatch<?>>> scan() {
+        var declared = new HashMap<Class<?>, List<EventHandlerPatch<?>>>();
+        for (var pair : beanScanner.getBeansWithAnnotation(EventListener.class).values()) {
+            var listener = pair.second();
+            // 代理覆盖的方法可能没有原始注解。读取目标类声明，调用仍经过容器提供的代理。
+            for (var method : beanScanner.getBeanClass(listener).getMethods()) {
+                // 泛型覆盖生成的桥接方法会复制注解，重复登记还会误匹配擦除后的父类型。
+                if (method.isBridge() || method.isSynthetic()) {
                     continue;
                 }
-                // 注册事件处理器
-                _registerEventHandler(bean, method, methodAnnotation, eventHandlerSetByType);
-            }
-        }
-        // 处理继承问题，子类获得所有父类的事件处理器
-        // 获取所有继承了 IEvent 的事件类
-        var eventTypes = iClassScanner.getClassesWithInterface(IEvent.class);
-        for (var type : eventTypes) {
-            // 获取所有父类的事件处理器
-            var superclass = type.getSuperclass();
-            while (superclass != null &&
-                    IEvent.class.isAssignableFrom(superclass) &&
-                    !superclass.equals(IEvent.class)) {
-                var parent = superclass.asSubclass(IEvent.class);
-                // 获取父类的事件处理器，并添加到子类的事件处理器列表中
-                var parentHandlers = eventHandlerSetByType.getOrDefault(parent, Collections.emptySet());
-                var set = eventHandlerSetByType.computeIfAbsent(
-                        type.asSubclass(IEvent.class),
-                        _ -> new HashSet<>());
-                set.addAll(parentHandlers);
-                // 处理下一个父类
-                superclass = superclass.getSuperclass();
+                var annotation = method.getAnnotation(EventHandler.class);
+                if (annotation == null) {
+                    continue;
+                }
+                var parameters = method.getParameterTypes();
+                if (method.getReturnType() != void.class || parameters.length != 1
+                        || !IEvent.class.isAssignableFrom(parameters[0])) {
+                    throw new IllegalStateException("事件处理器应返回 void 并接收一个事件参数：" + method.toGenericString());
+                }
+                var invocable = AopUtils.selectInvocableMethod(method, listener.getClass());
+                var patch = new EventHandlerPatch<>(listener, invocable, parameters[0], annotation);
+                declared.computeIfAbsent(parameters[0], ignored -> new ArrayList<>()).add(patch);
             }
         }
 
-        // 完整构造不可变快照后一次发布，reload 期间读线程不会观察到半成品。
-        Map<Class<? extends IEvent>,
-                List<EventHandlerPatch<? extends IEvent>>> scannedHandlers = new HashMap<>();
-        for (var entry : eventHandlerSetByType.entrySet()) {
-            var eventType = entry.getKey();
-            var handlerSet = entry.getValue();
-            var handlerList = new ArrayList<>(handlerSet);
-            handlerList.sort(EventHandlerPatch::compareTo);
-            scannedHandlers.put(eventType, List.copyOf(handlerList));
+        var handlers = new HashMap<>(declared);
+        for (var type : classScanner.getClassesWithInterface(IEvent.class)) {
+            var inherited = new ArrayList<>(declared.getOrDefault(type, List.of()));
+            for (Class<?> parent = type.getSuperclass(); parent != null && IEvent.class.isAssignableFrom(parent);
+                 parent = parent.getSuperclass()) {
+                inherited.addAll(declared.getOrDefault(parent, List.of()));
+            }
+            if (!inherited.isEmpty()) {
+                handlers.put(type, inherited);
+            }
         }
-        eventHandlerMap = Map.copyOf(scannedHandlers);
+        handlers.replaceAll((type, list) -> list.stream().sorted().toList());
+        return Map.copyOf(handlers);
     }
 
     /**
-     * 清理原始数据的方法。
+     * @param eventClass 事件类
+     * @return 已包含父类处理器的只读列表
+     */
+    public List<EventHandlerPatch<?>> getEventHandlerList(@Nullable Class<?> eventClass) {
+        return eventClass == null ? List.of() : snapshot().getOrDefault(eventClass, List.of());
+    }
+
+    /**
+     * 已校验的监听方法和它接收的事件类型。
      *
+     * @param <T> 方法声明的事件参数类型
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since 4.0.0
+     * @version MC-1.0.0
      */
-    @Override
-    protected synchronized void _clear() {
-        eventHandlerMap = Map.of();
-    }
-
-    /**
-     * 注册事件处理器。
-     *
-     * @param listener        监听器
-     * @param method          监听器的方法
-     * @param annotation      事件处理器的注解
-     * @param eventHandlerMap 事件处理器映射
-     */
-    @SuppressWarnings("rawtypes")
-    private void _registerEventHandler(Object listener,
-                                       Method method,
-                                       EventHandler annotation,
-                                       Map<Class<? extends IEvent>, Set<EventHandlerPatch<? extends IEvent>>> eventHandlerMap) {
-        String TAG = "事件监听器扫描器";
-        var clazz = listener.getClass();
-        // 判断方法的访问修饰符
-        var modifiers = method.getModifiers();
-        if (!java.lang.reflect.Modifier.isPublic(modifiers)) {
-            iLogger.errorWithReport(TAG,
-                    "类 " + clazz.getName() + " " +
-                            "的事件处理器 " + method.getName() + " 的访问修饰符不正确，应该为 public");
-            return;
-        }
-        // 判断方法的返回值类型
-        var returnType = method.getReturnType();
-        if (returnType != void.class) {
-            iLogger.errorWithReport(TAG,
-                    "类 " + clazz.getName() + " " +
-                            "的事件处理器 " + method.getName() + " 的返回值类型不正确，应该为 void");
-            return;
-        }
-        // 判断方法的参数的个数
-        var parameterTypes = method.getParameterTypes();
-        if (parameterTypes.length != 1) {
-            iLogger.errorWithReport(TAG,
-                    "类 " + clazz.getName() + " " +
-                            "的事件处理器 " + method.getName() + " 的参数数量不正确，应该为 1");
-            return;
-        }
-        // 判断参数的类型
-        var parameterType = parameterTypes[0];
-        if (!IEvent.class.isAssignableFrom(parameterType)) {
-            iLogger.errorWithReport(TAG,
-                    "类 " + clazz.getName() + " " +
-                            "的事件处理器 " + method.getName() + " 的参数类型不正确，应该为 IEvent 的子类");
-            return;
-        }
-        // 转化成 Class<? extends IEvent>
-        var eventClass = parameterType.asSubclass(IEvent.class);
-        // 构造EventHandlerPatch
-        var eventHandlerPatch = new EventHandlerPatch<>(
-                listener,
-                method,
-                eventClass,
-                annotation
-        );
-        // 储存
-        eventHandlerMap.computeIfAbsent(eventClass, _ -> new HashSet<>())
-                .add(eventHandlerPatch);
-    }
-
-    /**
-     * 事件 Consumer 的 patch
-     */
-    @SuppressWarnings("rawtypes")
-    public static class EventHandlerPatch<T extends IEvent> implements Comparable<EventHandlerPatch<?>> {
-        /// 事件处理器的目标对象
+    public static class EventHandlerPatch<T> implements Comparable<EventHandlerPatch<?>> {
         @Getter
         private final Object target;
-
-        /// 事件处理器的方法
         @Getter
         private final Method method;
-
-        /// 事件处理器的事件类型
         private final Class<T> eventType;
-
-        /// 事件处理器的注解
         @Getter
         private final EventHandler annotation;
 
-        /// 禁止私自实例化
         private EventHandlerPatch(Object target, Method method, Class<T> eventType, EventHandler annotation) {
             this.target = target;
             this.method = method;
@@ -196,41 +110,22 @@ public class EventHandlerScanner extends AbstractScanner {
         }
 
         /**
-         * 调用事件处理器的方法
-         * @param event 事件
-         * @throws Exception 异常
+         * @param event 本次事件
+         * @throws IllegalArgumentException 事件与处理器的声明类型不符
+         * @throws ReflectiveOperationException 监听方法不可访问或调用失败
          */
-        public void invoke(IEvent<?> event) throws Exception {
+        public void invoke(IEvent<?> event) throws ReflectiveOperationException {
             if (!eventType.isInstance(event)) {
-                throw new IllegalArgumentException("事件" + event.getClass().getName() +
-                        "不是事件处理器" + method.getDeclaringClass().getName() + "的事件类型。" +
-                        "应该为" + eventType.getName());
+                throw new IllegalArgumentException("事件 " + event.getClass().getName()
+                        + " 与监听方法要求的类型不符：" + eventType.getName());
             }
             method.invoke(target, eventType.cast(event));
         }
 
-        /**
-         * 按照注解的优先级进行降序排序
-         * @param other 事件处理器
-         * @return 排序结果
-         */
+        /** 同步处理器按声明优先级降序执行。 */
         @Override
         public int compareTo(EventHandlerPatch<?> other) {
-            return Integer.compare(other.annotation.priority(), this.annotation.priority());
+            return Integer.compare(other.annotation.priority(), annotation.priority());
         }
-    }
-
-    /**
-     * 获取事件处理器列表
-     * @param eventClass 事件类
-     * @return 事件处理器列表
-     */
-    @NonNull
-    @SuppressWarnings("rawtypes")
-    public List<EventHandlerPatch<? extends IEvent>> getEventHandlerList(Class<? extends IEvent> eventClass) {
-        if (eventClass == null) {
-            return Collections.emptyList();
-        }
-        return eventHandlerMap.getOrDefault(eventClass, List.of());
     }
 }

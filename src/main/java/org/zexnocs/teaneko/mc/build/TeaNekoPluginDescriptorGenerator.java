@@ -18,7 +18,7 @@ import java.util.*;
  * 在构建期扫描已编译的 Minecraft 指令类并生成 Folia plugin.yml。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/12/22
  * @since paperMC-1.0.0alpha
  * @version MC-1.0.0
  * @see TeaNekoMCCommand
@@ -27,7 +27,6 @@ public final class TeaNekoPluginDescriptorGenerator {
     private static final String PLUGIN_NAME = "TeaNekoMC";
     private static final String PLUGIN_PREFIX = "TeaNeko MC";
     private static final String PLUGIN_MAIN_CLASS = TeaNekoMCPlugin.class.getName();
-    private static final String FOLIA_API_VERSION = "26.2";
 
     private TeaNekoPluginDescriptorGenerator() {
     }
@@ -35,19 +34,21 @@ public final class TeaNekoPluginDescriptorGenerator {
     /**
      * 扫描参数指定的类目录并写入 plugin.yml。
      *
-     * @param args 第一个参数为输出文件，第二个参数为插件版本，其余参数为类目录
+     * @param args 依次为输出文件、插件版本、Folia API 版本及一个或多个类目录
+     * @throws IllegalArgumentException 缺少必要的生成参数
      * @throws IOException 扫描类目录或写入文件失败时抛出
      * @throws ClassNotFoundException 扫描到的类无法加载时抛出
      */
     public static void main(String[] args) throws IOException, ClassNotFoundException {
-        if (args.length < 3) {
-            throw new IllegalArgumentException("生成 plugin.yml 至少需要输出路径、插件版本和一个类目录。");
+        if (args.length < 4) {
+            throw new IllegalArgumentException("生成 plugin.yml 需要输出路径、插件版本、Folia API 版本和类目录。");
         }
 
         Path outputFile = Path.of(args[0]);
         String version = args[1];
+        String foliaVersion = args[2];
         List<Class<?>> classes = new ArrayList<>();
-        for (int index = 2; index < args.length; index++) {
+        for (int index = 3; index < args.length; index++) {
             classes.addAll(scanClasses(Path.of(args[index])));
         }
 
@@ -59,7 +60,7 @@ public final class TeaNekoPluginDescriptorGenerator {
         validateUniqueNames(commands);
 
         Files.createDirectories(outputFile.getParent());
-        Files.writeString(outputFile, buildYaml(version, commands), StandardCharsets.UTF_8);
+        Files.writeString(outputFile, buildYaml(version, foliaVersion, commands), StandardCharsets.UTF_8);
         System.out.println("已自动生成 plugin.yml，共包含 " + commands.size() + " 个 Minecraft 指令。");
     }
 
@@ -209,10 +210,11 @@ public final class TeaNekoPluginDescriptorGenerator {
      * 构造完整的 Folia 插件描述文件内容。
      *
      * @param version 插件版本
+     * @param foliaVersion 编译时所用的 Folia API 版本
      * @param commands 指令定义
      * @return YAML 文本
      */
-    private static String buildYaml(String version, List<CommandDefinition> commands) {
+    private static String buildYaml(String version, String foliaVersion, List<CommandDefinition> commands) {
         StringBuilder yaml = new StringBuilder();
         yaml.append("name: ").append(quote(PLUGIN_NAME)).append('\n');
         yaml.append("prefix: ").append(quote(PLUGIN_PREFIX)).append('\n');
@@ -220,7 +222,7 @@ public final class TeaNekoPluginDescriptorGenerator {
         yaml.append("main: ").append(quote(PLUGIN_MAIN_CLASS)).append('\n');
         yaml.append("description: ").append(quote("面向 Folia 服务端的 TeaNeko MC 框架。"))
                 .append('\n');
-        yaml.append("api-version: ").append(quote(FOLIA_API_VERSION)).append('\n');
+        yaml.append("api-version: ").append(quote(foliaVersion)).append('\n');
         yaml.append("folia-supported: true\n");
         yaml.append("author: ").append(quote("zExNocs")).append('\n');
 

@@ -15,7 +15,7 @@ import static org.mockito.Mockito.*;
  * 通过输入、输出库存验证加工额度、物品守恒、空间分配和提交失败恢复。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -156,6 +156,22 @@ class FoliaBatchProcessorTest extends FoliaInventoryTestSupport {
         assertSame(wheat, input.getItem(0));
         assertNull(output.getItem(0));
         assertNull(output.getItem(1));
+    }
+
+    @Test
+    void shouldContinueRollbackAfterAnIndividualRestoreFails() {
+        var input = inventory(64, stack(grain, 2, false));
+        var output = inventory(64, null, null);
+        var processor = new FoliaBatchProcessor(List.of(new FoliaBatchRecipe(grain, 1, bale, 64)));
+        var write = new IllegalStateException("模拟写入失败");
+        var restore = new IllegalStateException("模拟当前槽恢复失败");
+        doThrow(write, restore).when(output).setItem(eq(1), any());
+
+        var failure = assertThrows(IllegalStateException.class, () -> processor.process(input, output));
+        assertSame(write, failure);
+        assertArrayEquals(new Throwable[]{restore}, failure.getSuppressed());
+        assertNull(output.getItem(0));
+        assertEquals(2, input.getItem(0).getAmount());
     }
 
     @Test

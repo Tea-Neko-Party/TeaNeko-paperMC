@@ -1,7 +1,7 @@
 package org.zexnocs.teaneko.core.command.interfaces;
 
-import org.zexnocs.teaneko.core.command.CommandData;
-import org.zexnocs.teaneko.core.command.CommandMapData;
+import org.zexnocs.teaneko.core.command.api.CommandData;
+import org.zexnocs.teaneko.core.command.metadata.CommandMapData;
 
 import java.util.concurrent.CompletionStage;
 

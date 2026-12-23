@@ -4,14 +4,16 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
-import org.zexnocs.teaneko.mc.core.content.FoliaContentCatalog;
+import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
-import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
+import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryPacking;
+import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredient;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaInventorySlots;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaProcessingRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeProvider;
+import org.zexnocs.teaneko.mc.core.recipe.interfaces.IFoliaRecipeDeclarations;
 
 import java.util.*;
 
@@ -22,22 +24,22 @@ import java.util.*;
  * 服务不拥有调用方的库存，也不持有可被关闭释放的库存资源。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
-@TeaNekoInitializer(priority = 650, dependsOn = {FoliaContentCatalog.class, FoliaItemService.class})
+@TeaNekoInitializer(priority = 650, dependsOn = {IFoliaRecipeDeclarations.class, IFoliaItemRegistry.class})
 public final class FoliaRecipeService implements ITeaNekoInitializer {
-    private final FoliaContentCatalog catalog;
-    private final FoliaItemService items;
-    private volatile @Nullable Snapshot snapshot;
+    private final IFoliaRecipeDeclarations declarations;
+    private final IFoliaItemRegistry items;
+    private final RegistrationSlot<Snapshot> recipes = new RegistrationSlot<>("加工配方服务");
 
     /**
-     * @param catalog 统一内容目录，提供独立声明及模块的配方工厂
+     * @param declarations 初始化时读取的配方工厂来源
      * @param items 自定义物品身份服务
      */
-    public FoliaRecipeService(FoliaContentCatalog catalog, FoliaItemService items) {
-        this.catalog = catalog;
+    public FoliaRecipeService(IFoliaRecipeDeclarations declarations, IFoliaItemRegistry items) {
+        this.declarations = declarations;
         this.items = items;
     }
 
@@ -47,9 +49,14 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
      * @param plugin 当前插件
      */
     @Override
-    public synchronized void initialize(JavaPlugin plugin) {
+    public void initialize(JavaPlugin plugin) {
+        recipes.refresh(this::compileRecipes);
+    }
+
+    /** @return 通过提供器与原料校验的完整配方索引 */
+    private Snapshot compileRecipes() {
         Map<NamespacedKey, FoliaProcessingRecipe> byId = new HashMap<>();
-        for (IFoliaRecipeProvider provider : catalog.recipeProviders()) {
+        for (IFoliaRecipeProvider provider : declarations.recipeProviders()) {
             var declared = Objects.requireNonNull(provider.recipes(items), "加工配方提供器不能返回空集合。");
             for (FoliaProcessingRecipe recipe : declared) {
                 Objects.requireNonNull(recipe, "加工配方提供器不能包含空规则。");
@@ -63,7 +70,7 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
         byId.values().stream().sorted(Comparator.comparing(recipe -> recipe.id().toString()))
                 .forEach(recipe -> grouped.computeIfAbsent(recipe.scope(), ignored -> new ArrayList<>()).add(recipe));
         grouped.replaceAll((scope, recipes) -> List.copyOf(recipes));
-        snapshot = new Snapshot(Map.copyOf(byId), Map.copyOf(grouped));
+        return new Snapshot(Map.copyOf(byId), Map.copyOf(grouped));
     }
 
     /**
@@ -72,7 +79,7 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
      * @throws IllegalStateException 尚未成功初始化或已经关闭时抛出
      */
     public List<FoliaProcessingRecipe> recipes(NamespacedKey scope) {
-        return requireReady().byScope().getOrDefault(scope, List.of());
+        return recipes.requireReady().byScope().getOrDefault(scope, List.of());
     }
 
     /**
@@ -80,7 +87,7 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
      * @return 已注册的配方
      */
     public Optional<FoliaProcessingRecipe> find(NamespacedKey id) {
-        return Optional.ofNullable(requireReady().byId().get(id));
+        return Optional.ofNullable(recipes.requireReady().byId().get(id));
     }
 
     /**
@@ -96,7 +103,7 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
      */
     public Optional<FoliaRecipePlan> plan(NamespacedKey scope, FoliaInventorySlots input,
                                          FoliaInventorySlots output) {
-        Snapshot current = requireReady();
+        Snapshot current = recipes.requireReady();
         checkDisjoint(input, output);
         ItemStack[] sources = capture(input);
         ItemStack[] destinations = capture(output);
@@ -137,7 +144,7 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
      */
     public boolean commit(FoliaRecipePlan plan, FoliaInventorySlots input, FoliaInventorySlots output) {
         checkDisjoint(input, output);
-        return plan.commit(requireReady(), input, output);
+        return plan.commit(recipes.requireReady(), input, output);
     }
 
     /**
@@ -145,16 +152,8 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
      * 已通过状态检查的同步提交继续使用自己的快照和调用方借用的库存完成，不阻塞等待它们。
      */
     @Override
-    public synchronized void close() {
-        snapshot = null;
-    }
-
-    private Snapshot requireReady() {
-        Snapshot current = snapshot;
-        if (current == null) {
-            throw new IllegalStateException("加工配方服务尚未就绪或已经关闭。");
-        }
-        return current;
+    public void close() {
+        recipes.close();
     }
 
     private static void checkDisjoint(FoliaInventorySlots input, FoliaInventorySlots output) {
@@ -245,25 +244,7 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
                                                           int inventoryLimit) {
         ItemStack[] planned = original.clone();
         for (ItemStack product : products) {
-            int limit = Math.min(inventoryLimit, product.getMaxStackSize());
-            if (limit <= 0) {
-                return null;
-            }
-            int remaining = product.getAmount();
-            for (int pass = 0; pass < 2; pass++) {
-                for (int slot = 0; slot < planned.length && remaining > 0; slot++) {
-                    ItemStack stack = planned[slot];
-                    boolean empty = stack == null || stack.isEmpty();
-                    if ((pass == 0 && !empty && stack.getAmount() < limit && product.isSimilar(stack))
-                            || (pass == 1 && empty)) {
-                        int present = empty ? 0 : stack.getAmount();
-                        int placed = Math.min(remaining, limit - present);
-                        planned[slot] = product.asQuantity(present + placed);
-                        remaining -= placed;
-                    }
-                }
-            }
-            if (remaining > 0) {
+            if (FoliaInventoryPacking.fitBatches(planned, product, inventoryLimit, product.getAmount(), 1) == 0) {
                 return null;
             }
         }

@@ -11,4 +11,6 @@
 | [command/completion/HomeNameCompletionProvider](command/completion/HomeNameCompletionProvider.java) | 从内存快照提供名称补全，管理登录预加载及监听器资源。 |
 | [utils/HomeCommandUtils](utils/HomeCommandUtils.java) | 规范化并校验 Home 名称。 |
 
+预登录监听器仅接收本轮事件。注册失败、监听注销或清空缓存时，先前提交的预加载结果随之失效。名称补全只读内存，缓存未就绪时仍提供默认名称。
+
 Home 专有规则由本模块维护。通用指令机制见 [指令扩展](../../core/command/README.md)，平台依赖边界见 [项目结构与扩展边界](../../../../../../../../../docs/architecture.md)。返回 [业务扩展模块](../README.md)。

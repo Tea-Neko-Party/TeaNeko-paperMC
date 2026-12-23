@@ -4,7 +4,7 @@ import org.jspecify.annotations.NonNull;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.database.configdata.interfaces.IConfigDataRegisterService;
 import org.zexnocs.teaneko.core.database.configdata.scanner.ConfigManager;
-import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataDto;
+import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDto;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
 import org.zexnocs.teaneko.core.database.easydata.general.GeneralEasyData;
 import org.zexnocs.teaneko.core.logger.ILogger;

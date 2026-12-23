@@ -9,6 +9,8 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Server;
 import org.bukkit.block.Block;
+import org.bukkit.event.world.ChunkLoadEvent;
+import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataContainer;
@@ -17,29 +19,24 @@ import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
 import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
 import org.zexnocs.teaneko.mc.core.block.state.FoliaBlockState;
 import org.zexnocs.teaneko.mc.core.content.FoliaContentCatalog;
+import org.zexnocs.teaneko.mc.core.content.FoliaContentLoader;
 import org.zexnocs.teaneko.mc.core.content.api.IFoliaContentModule;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
+import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredient;
+import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredientMatchers;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaInventorySlots;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaProcessingRecipe;
-import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaIngredientMatcher;
-import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeProvider;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.IdentityHashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -55,7 +52,7 @@ import static org.mockito.Mockito.*;
  * Bukkit 库存、PDC 与调度器使用受控替身，服务之间不互相模拟。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/22
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -80,11 +77,7 @@ class FoliaContentIntegrationTest {
             var regionQueue = new ArrayDeque<Dispatch>();
             JavaPlugin plugin = plugin(fixture, block, globalQueue, regionQueue);
             var execution = new FoliaExecutionService(mock(FoliaPlayerDirectory.class));
-            var beans = new DefaultListableBeanFactory();
-            var catalog = new FoliaContentCatalog(beans.getBeanProvider(IFoliaContentModule.class),
-                    beans.getBeanProvider(IFoliaItemDefinition.class),
-                    beans.getBeanProvider(IFoliaBlockDefinition.class),
-                    beans.getBeanProvider(IFoliaRecipeProvider.class));
+            var catalog = new FoliaContentCatalog();
             var items = new FoliaItemService(catalog);
             var recipes = new FoliaRecipeService(catalog, items);
             var blocks = new FoliaBlockService(catalog, items, execution);
@@ -94,13 +87,15 @@ class FoliaContentIntegrationTest {
                     new ItemDefinition(TYPE, () -> stack(carrier, 1, new HashMap<>())),
                     new ItemDefinition(INPUT, () -> stack(carrier, 1, new HashMap<>())),
                     new ItemDefinition(OUTPUT, () -> stack(carrier, 1, new HashMap<>())));
-            beans.registerSingleton("fixtureContent", new TestModule(declarations, List.of(definition)));
+            var module = new TestModule(declarations, List.of(definition));
+            var loader = new FoliaContentLoader(catalog, List.of(module), List.of(), List.of(), List.of());
             try {
                 execution.initialize(plugin);
-                catalog.initialize(plugin);
+                loader.initialize(plugin);
                 items.initialize(plugin);
                 recipes.initialize(plugin);
                 blocks.initialize(plugin);
+                var listener = FoliaChunkDataFixture.registeredListener(plugin);
                 globalQueue.remove().fire();
                 regionQueue.remove().fire();
 
@@ -125,7 +120,7 @@ class FoliaContentIntegrationTest {
 
                 var interruptedWake = definition.pending;
                 Dispatch interruptedTask = regionQueue.remove();
-                blocks.unloaded(fixture.chunk);
+                listener.unloaded(new ChunkUnloadEvent(fixture.chunk, true));
                 assertTrue(interruptedWake.isCancelled());
                 verify(interruptedTask.task()).cancel();
                 interruptedTask.fire();
@@ -134,8 +129,8 @@ class FoliaContentIntegrationTest {
                 assertEquals(1, inventory.getItem(1).getAmount());
                 assertEquals(instance, blocks.find(block).orElseThrow());
 
-                blocks.loaded(fixture.chunk);
-                blocks.loaded(fixture.chunk);
+                listener.loaded(new ChunkLoadEvent(fixture.chunk, false));
+                listener.loaded(new ChunkLoadEvent(fixture.chunk, false));
                 assertEquals(List.of(1), definition.restoredProgress);
                 assertEquals(1, regionQueue.size());
                 var resumedWake = definition.pending;
@@ -151,7 +146,7 @@ class FoliaContentIntegrationTest {
                 blocks.close();
                 recipes.close();
                 items.close();
-                catalog.close();
+                loader.close();
                 execution.close();
             }
         }
@@ -200,7 +195,7 @@ class FoliaContentIntegrationTest {
     /** 同时保留组件身份、数量修改和独立副本，使物品盖章与配方相似性检查通过真实服务连接。 */
     private ItemStack stack(Material material, int initialAmount, Map<NamespacedKey, Object> values) {
         var data = mock(PersistentDataContainer.class);
-        when(data.has(any())).thenAnswer(call -> values.containsKey(call.getArgument(0)));
+        when(data.has(any(NamespacedKey.class))).thenAnswer(call -> values.containsKey(call.getArgument(0)));
         when(data.get(any(), any())).thenAnswer(call -> values.get(call.getArgument(0)));
         doAnswer(call -> {
             values.put(call.getArgument(0), call.getArgument(2));
@@ -219,7 +214,8 @@ class FoliaContentIntegrationTest {
             return other != null && other.getType() == material && values.equals(itemData.get(other));
         });
         when(stack.clone()).thenAnswer(call -> stack(material, amount.get(), new HashMap<>(values)));
-        when(stack.asQuantity(anyInt())).thenAnswer(call -> stack(material, call.getArgument(0), new HashMap<>(values)));
+        when(stack.asQuantity(anyInt()))
+                .thenAnswer(call -> stack(material, call.getArgument(0), new HashMap<>(values)));
         doAnswer(call -> {
             amount.set(call.getArgument(0));
             return null;
@@ -263,7 +259,7 @@ class FoliaContentIntegrationTest {
      * 一个模块贡献关联声明，配方在物品注册完成后才创建带身份的产物。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/20
      * @since MC-1.0.0
      * @version MC-1.0.0
      */
@@ -275,9 +271,9 @@ class FoliaContentIntegrationTest {
         }
 
         @Override
-        public List<FoliaProcessingRecipe> recipes(FoliaItemService registeredItems) {
+        public List<FoliaProcessingRecipe> recipes(IFoliaItemRegistry registeredItems) {
             return List.of(new FoliaProcessingRecipe(new NamespacedKey("test", "conversion"), TYPE,
-                    List.of(new FoliaIngredient(IFoliaIngredientMatcher.custom(INPUT), 2, true)),
+                    List.of(new FoliaIngredient(FoliaIngredientMatchers.custom(INPUT), 2, true)),
                     List.of(registeredItems.create(OUTPUT, 1))));
         }
     }

@@ -1,0 +1,52 @@
+# Folia 稳定版启动与更新
+
+项目按 [version.properties](../../version.properties) 中的 Folia 26.3 稳定版 #31 编译和测试。运行目录使用 [start.sh](start.sh) 启动，核心更新逻辑在 [update_folia.py](update_folia.py)。启动时查询 [PaperMC 下载服务](https://docs.papermc.io/misc/downloads-service/)，不会安排定时任务或重启运行中的服务端。
+
+## 安装
+
+在已接受 Minecraft EULA 的 Linux 服务器目录中，保留现有 `eula.txt`、`server.properties`、`jvm_args.txt`、插件配置及世界。以运行服务端的普通用户安装两个脚本，准备 Java 25、Bash、Python 3.11 或更高版本、curl 和 flock。Java 内存参数从 `jvm_args.txt` 读取。
+
+```bash
+chmod 700 start.sh
+chmod 600 update_folia.py
+./start.sh --check
+./start.sh --update-only
+./start.sh
+```
+
+把已验证的 [Shadow JAR](../../README.md#构建与部署) 放到 `plugins/`，每个插件只保留一个可加载版本。需要支持 26.4 客户端时，本次验证使用 [ViaVersion 5.13.2](https://github.com/ViaVersion/ViaVersion/releases/tag/5.13.2) 和 [ViaBackwards 5.13.2](https://github.com/ViaVersion/ViaBackwards/releases/tag/5.13.2)。
+
+TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启动前将 `TEANEKO_ENV_FILE` 指向受信任的私有 Bash 文件，在其中用 `export` 设置下列环境变量。私有目录和文件权限分别设为 `0700`、`0600`。不要把实例配置放入仓库。
+
+- `TEANEKO_MC_DATABASE_URL`
+- `TEANEKO_MC_DATABASE_USERNAME`
+- `TEANEKO_MC_DATABASE_PASSWORD`
+
+## 日常操作
+
+| 命令 | 行为 |
+|---|---|
+| `./start.sh` | 启动前检查稳定版，必要时更新，再用原 JVM 参数启动 Folia。 |
+| `./start.sh --check` | 查询可用版本，不下载核心、不启动服务端。 |
+| `./start.sh --update-only` | 安装或校验核心和对应的 Mojang 缓存，然后退出。 |
+| `./start.sh --offline` | 跳过在线版本查询，验证本地稳定版记录并启动。游戏认证和插件仍可使用网络。 |
+
+运行期间由 `flock` 保护同一目录，维护操作前请从控制台正常执行 `stop` 并等待进程退出。不要绕过 `start.sh` 在运行中的目录单独执行更新程序。
+
+- 只在 26.3 和 26.4 系列中按数字顺序选取最高的正式游戏版本及最高 `STABLE` 构建号。忽略预览版和其他版本线，拒绝自动降级。26.4 系列发布稳定版后，下次正常启动即可更新。构建项目的 API 目标仍需在开发环境单独升级和验证。
+- 更新前核对 Folia 文件名、大小、SHA-256、内嵌游戏版本、Java 要求，以及 Mojang 核心的来源和 SHA-256。文件先下载至同一文件系统的临时目录，校验成功后替换。已验证的版本记录位于 `.folia-stable.json`。
+- 查询或下载失败时，正常启动仅允许继续使用与本地校验记录匹配的核心。检查和仅更新模式会返回非零退出码。没有可信本地版本时，先恢复网络或备份。
+- 每次替换核心前保留上一版 `folia.jar.bak`，原有校验记录匹配时一并保留 `.folia-stable.json.bak`。跨版本更新前另行备份世界、数据库、插件及配置。回退前先停服，使用同一版本的核心、校验记录和数据备份，再用离线模式启动。避免用旧核心直接打开已被新版写入的世界。
+- 脚本不更新插件，不更改种子，不移动或删除世界。更新插件时按目标版本单独核对兼容性并停服替换。
+
+## 后台控制台与日志
+
+在服务端目录运行 `tail -F logs/latest.log` 可跟踪最新日志。若使用终端复用器，请以运行服务端的用户连接已有会话。停止服务时在原控制台输入 `stop` 并等待进程退出。启用[启动保护](guarded/README.md)时还要先登记本轮计划，重启前核账。
+
+## 脚本测试
+
+在项目根目录运行以下命令。测试使用临时目录和模拟发布信息，不连接服务器。
+
+```bash
+python3 -B -m unittest discover -s deploy/folia -p 'test_*.py' -v
+```

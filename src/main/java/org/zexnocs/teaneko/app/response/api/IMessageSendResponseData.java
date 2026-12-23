@@ -1,15 +1,12 @@
 package org.zexnocs.teaneko.app.response.api;
 
-import org.zexnocs.teaneko.app.client.tools.IMessageSenderTools;
-
 /**
- * 用于接收消息后回复消息的数据接口。
- * 主要是获取到发送的 message id
+ * 发送成功后由平台分配的消息标识。
  *
- * @see IMessageSenderTools
  * @author zExNocs
- * @date 2026/02/24
+ * @date 2026/12/20
  * @since 4.0.9
+ * @version MC-1.0.0
  */
 public interface IMessageSendResponseData {
     /**

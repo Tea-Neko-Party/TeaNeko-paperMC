@@ -1,93 +1,69 @@
 package org.zexnocs.teaneko.core.database.itemdata.metadata;
 
-import org.springframework.beans.factory.annotation.Autowired;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
-import org.zexnocs.teaneko.core.framework.bimap.IBimap;
-import org.zexnocs.teaneko.core.framework.bimap.LockBiMap;
-import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.reload.AbstractScanner;
-import org.zexnocs.teaneko.core.utils.scanner.inerfaces.IClassScanner;
+import org.zexnocs.teaneko.core.scanner.interfaces.IClassScanner;
 
-import java.util.Objects;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
- * 扫描出带有 ItemMetadata 注解的类
- * 用于将 type → class 的映射关系存储在 itemDataMap 中
+ * 同时构建物品元数据的持久化标识和 Java 类型索引。
  *
- * @see ItemMetadata
  * @author zExNocs
- * @date 2026/02/16
+ * @date 2026/12/20
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 @Service
-public class ItemMetadataScanner extends AbstractScanner {
-    private final ILogger logger;
+public class ItemMetadataScanner extends AbstractScanner<ItemMetadataScanner.Index> {
+    private final IClassScanner classScanner;
 
-    /// type → ItemMetadata 类 的映射
-    private final IBimap<String, Class<?>> type2Class = new LockBiMap<>();
-
-    /// 类扫描器
-    private final IClassScanner iClassScanner;
-
-    @Autowired
-    public ItemMetadataScanner(ILogger logger, IClassScanner iClassScanner) {
-        this.logger = logger;
-        this.iClassScanner = iClassScanner;
+    public ItemMetadataScanner(IClassScanner classScanner) {
+        this.classScanner = classScanner;
     }
 
-    /**
-     * 扫描带有 ItemMetadata 注解的类
-     */
+    /** 不允许同一持久化标识指向不同类型。 */
     @Override
-    protected synchronized void _scan() {
-        var map = iClassScanner.getClassesWithAnnotation(ItemMetadata.class);
-        for(var entry : map.entrySet()) {
-            var annotation = entry.getValue();
-            var clazz = entry.getKey();
-            // 存储映射
-            if (type2Class.containsKey(annotation.value())) {
-                logger.errorWithReport("ItemDataScanner",
-                        "扫描物品数据类型失败，发现重复的物品数据类型：" + annotation.value() +
-                                "，类 " + clazz.getName() +
-                                " 与类 " + Objects.requireNonNull(type2Class.getValue(annotation.value())).getName() + " 冲突。");
-            } else {
-                type2Class.put(annotation.value(), clazz);
+    protected Index scan() {
+        var byType = new HashMap<String, Class<?>>();
+        var byClass = new HashMap<Class<?>, String>();
+        classScanner.getClassesWithAnnotation(ItemMetadata.class).forEach((type, annotation) -> {
+            var previous = byType.putIfAbsent(annotation.value(), type);
+            if (previous != null) {
+                throw new IllegalStateException("物品元数据标识重复：" + annotation.value()
+                        + "，" + previous.getName() + "、" + type.getName());
             }
-        }
+            byClass.put(type, annotation.value());
+        });
+        return new Index(Map.copyOf(byType), Map.copyOf(byClass));
     }
 
     /**
-     * 清理原始数据的方法。
-     *
+     * @param type 持久化标识
+     * @return 元数据类型，未注册时为空
      */
-    @Override
-    protected void _clear() {
-        type2Class.clear();
+    public @Nullable Class<?> getClassFromType(@Nullable String type) {
+        return type == null || type.isEmpty() ? null : snapshot().byType().get(type);
     }
 
     /**
-     * 获取物品数据类型对应的 class
-     *
-     * @param type 物品数据类型
-     * @return 物品数据类型对应的 class
+     * @param type 元数据类型
+     * @return 持久化标识，未注册时为空
      */
-    public Class<?> getClassFromType(String type) {
-        if (type == null || type.isEmpty()) {
-            return null;
-        }
-        return type2Class.getValue(type);
+    public @Nullable String getTypeFromClass(@Nullable Class<?> type) {
+        return type == null ? null : snapshot().byClass().get(type);
     }
 
     /**
-     * 获取物品数据 class 对应的类型
+     * 元数据的双向只读索引。
      *
-     * @param clazz 物品数据 class
-     * @return 物品数据 class 对应的类型
+     * @author zExNocs
+     * @date 2026/12/20
+     * @since MC-1.0.0
+     * @version MC-1.0.0
      */
-    public String getTypeFromClass(Class<?> clazz) {
-        if (clazz == null) {
-            return null;
-        }
-        return type2Class.getKey(clazz);
+    record Index(Map<String, Class<?>> byType, Map<Class<?>, String> byClass) {
     }
 }

@@ -1,26 +1,21 @@
 package org.zexnocs.teaneko.app.sender.api;
 
-import org.zexnocs.teaneko.app.sender.interfaces.ISenderService;
-import org.zexnocs.teaneko.core.actuator.task.TaskFuture;
-import org.zexnocs.teaneko.core.actuator.task.interfaces.ITaskResult;
+import org.zexnocs.teaneko.core.actuator.task.result.ITaskResult;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.event.interfaces.IEvent;
 
 import java.time.Duration;
 import java.util.List;
 
 /**
- * 发送器接口，用于定义发送器的基本功能和行为。
- * <p>发送器负责将数据转化成 {@link ISendData} 推送给 {@link ISenderService}。
- * <br>4.3.2: 新增允许自定义事件发送
+ * 向平台提交请求或自定义发送事件。
+ * @param <S> 请求数据类型
+ * @param <R> 响应列表的元素类型
  *
- * @see ISendData
- * @see ISenderService
- * @param <S> 发送数据类型，必须实现 {@link ISendData} 接口
- * @param <R> 响应数据类型，发送器发送数据后可能会收到响应数据
  * @author zExNocs
- * @date 2026/02/24
+ * @date 2026/12/20
  * @since 4.0.9
- * @version 4.3.2
+ * @version MC-1.0.0
  */
 public interface ISender<S extends ISendData<R>, R> {
     /**

@@ -3,20 +3,18 @@ package org.zexnocs.teaneko.core.database.itemdata;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.core.database.base.interfaces.IDatabaseService;
-import org.zexnocs.teaneko.core.database.itemdata.data.ItemDataDTO;
-import org.zexnocs.teaneko.core.database.itemdata.data.ItemDataDTOTaskConfig;
-import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataConfigService;
 import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataCreateService;
 import org.zexnocs.teaneko.core.database.itemdata.interfaces.IItemDataDtoTaskConfig;
 import org.zexnocs.teaneko.core.database.itemdata.metadata.IItemMetadata;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 物品数据配置服务实现类
+ * 将事务服务、创建服务和持久化仓库绑定到本次物品写任务。
  *
  * @author zExNocs
- * @date 2026/02/16
+ * @date 2026/12/20
  * @since 4.0.0
+ * @version MC-1.0.0
  */
 @Service
 public class ItemDataConfigService implements IItemDataConfigService {
@@ -43,8 +41,8 @@ public class ItemDataConfigService implements IItemDataConfigService {
      * @param <T> 物品元数据类型
      */
     @Override
-    public <T extends IItemMetadata> IItemDataDtoTaskConfig<T> buildDatabaseTaskConfig(ItemDataDTO<T> itemDataDTO,
-                                                                                       String taskName) {
+    public <T extends IItemMetadata> IItemDataDtoTaskConfig<T> buildDatabaseTaskConfig(
+            ItemDataDTO<T> itemDataDTO, String taskName) {
         return new ItemDataDTOTaskConfig<>(
                 iDatabaseService,
                 itemDataRepository,

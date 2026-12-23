@@ -83,6 +83,6 @@ classpath:templates/config/teaneko/bot.json
 | 场景 | 说明 |
 |---|---|
 | 构造器中读取配置 | 如果在 Bean 构造器里读取配置，可能早于 reload 完成。建议依赖 `IReloadService` 或在 `ApplicationReadyEvent` 后读取。 |
-| 自定义解析器 | 同一个 `FileConfigType` 只应有一个解析器；重复注册时保留先扫描到的解析器并记录 warn。 |
+| 自定义解析器 | 每个 `FileConfigType` 只能对应一个解析器。重复声明会使本轮扫描失败，保留上一次成功发布的解析器映射。 |
 | 写入 | `write` 会创建父目录、写文件并更新缓存。 |
 | 初始化顺序 | `FileTypeScanner` 的优先级高于 `FileConfigService`，保证解析器先注册。 |

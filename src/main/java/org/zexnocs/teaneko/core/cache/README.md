@@ -4,7 +4,7 @@
 
 | 类或接口 | 作用 |
 |:---:|---|
-| `ICacheService` / `CacheService` | 管理所有缓存容器，并周期性调用自动清理。 |
+| `ICacheService` / `CacheService` | 登记缓存容器并分发清理，关闭时释放容器引用。 |
 | `ICacheContainer` | 缓存容器接口，提供 `manualClean()` 和 `autoClean(Instant)`。 |
 | `ConcurrentMapCacheContainer<K, V>` | 基于 `ConcurrentHashMap` 的通用缓存容器。 |
 | `ICacheData<V>` / `CacheData<V>` | 包装缓存值、访问时间、过期判定和过期回调。 |
@@ -12,7 +12,7 @@
 
 # 二. 工作方式
 
-`CacheService` 启动后会通过 `TimerService.registerBySmartRate` 注册清理任务，默认清理周期来自：
+调度模块的 [CacheCleanupTask](../actuator/timer/CacheCleanupTask.java) 通过 `TimerService.registerBySmartRate` 注册清理任务，关闭后停止派发。周期由下列配置控制。
 
 ```properties
 tea-neko.cache.general-clean-rate-ms=1000
@@ -23,11 +23,13 @@ tea-neko.cache.general-clean-rate-ms=1000
 ```markdown
 1. 各模块通过 ConcurrentMapCacheContainer.of(cacheService, ...) 创建缓存。
 2. 容器创建后自动注册到 CacheService。
-3. CacheService 周期性调用每个容器的 autoClean(currentTime)。
+3. 定时任务调用 CacheService.autoCleanAll(currentTime)，本轮所有容器使用相同时间。
 4. 容器按自身 `Duration cleanInterval` 判断是否需要扫描。
 5. 数据过期时调用 ICacheData.onExpire(...)。
 6. onExpire 返回 true 时删除缓存；返回 false 时保留，等待下次清理。
 ```
+
+自动清理与手动清理共用[回调注册表](../framework/lifecycle/CallbackRegistry.java)。同一容器按实例只登记一次，当前批次内新增的容器从下轮生效。正在清理时再次进入会抛出 `IllegalStateException`。关闭服务只释放登记，容器资源仍由创建方管理。
 
 # 三. 主要 API
 
@@ -42,6 +44,7 @@ tea-neko.cache.general-clean-rate-ms=1000
 | `get(K)` | 读取缓存并刷新访问时间。 |
 | `computeIfAbsent` / `computeIfPresent` / `compute` | 原子式计算并写回缓存。 |
 | `remove(K)` / `containsKey(K)` | 删除和判断 key。 |
+| `ICacheService.autoCleanAll(currentTime)` | 按各容器自己的过期策略处理缓存。 |
 | `ICacheService.manualCleanAll()` | 调用所有缓存容器的手动清理。 |
 
 # 四. 使用示例

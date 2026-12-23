@@ -5,7 +5,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
-import org.zexnocs.teaneko.mc.core.menu.api.IFoliaInventoryMenu;
 
 import java.util.Map;
 import java.util.Objects;
@@ -18,7 +17,7 @@ import java.util.Objects;
  * @param type 无加工行为的容器界面类型
  * @param buttons 槽位按钮
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -30,12 +29,7 @@ public record FoliaContainerMenu(Component title, InventoryType type,
         if (type != InventoryType.HOPPER && type != InventoryType.DISPENSER && type != InventoryType.DROPPER) {
             throw new IllegalArgumentException("容器菜单只支持漏斗、发射器和投掷器布局。");
         }
-        buttons = Map.copyOf(buttons);
-        for (int slot : buttons.keySet()) {
-            if (slot < 0 || slot >= type.getDefaultSize()) {
-                throw new IllegalArgumentException("菜单按钮槽位超出范围：" + slot);
-            }
-        }
+        buttons = IFoliaInventoryMenu.snapshotSlots(type.getDefaultSize(), buttons);
     }
 
     @Override

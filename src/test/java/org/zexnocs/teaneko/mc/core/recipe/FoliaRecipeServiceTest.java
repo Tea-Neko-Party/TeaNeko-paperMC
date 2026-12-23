@@ -13,6 +13,8 @@ import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
 import org.zexnocs.teaneko.mc.core.recipe.api.*;
 
 import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -23,7 +25,7 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * 通过配方提供器、计划与提交入口验证候选分配、催化剂保留和完整库存事务。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/20
  * @since MC-1.0.0
  * @version MC-1.0.0
  */
@@ -54,10 +56,10 @@ class FoliaRecipeServiceTest {
 
     @Test
     void reallocatesOverlappingCandidatesAndKeepsReservedCatalyst() {
-        var broad = IFoliaIngredientMatcher.anyOf(IFoliaIngredientMatcher.plain(firstMaterial),
-                IFoliaIngredientMatcher.plain(secondMaterial));
+        var broad = FoliaIngredientMatchers.anyOf(FoliaIngredientMatchers.plain(firstMaterial),
+                FoliaIngredientMatchers.plain(secondMaterial));
         var recipe = recipe("overlap", List.of(new FoliaIngredient(broad, 3, true),
-                new FoliaIngredient(IFoliaIngredientMatcher.plain(firstMaterial), 2, false)),
+                new FoliaIngredient(FoliaIngredientMatchers.plain(firstMaterial), 2, false)),
                 stack(resultMaterial, 2, null));
         var service = service(recipe);
         var input = FoliaInventorySlots.storage(inventory(stack(firstMaterial, 2, null),
@@ -77,8 +79,9 @@ class FoliaRecipeServiceTest {
 
     @Test
     void rejectsInsufficientCatalystAndCompleteOutputCapacityWithoutTouchingInventory() {
-        var recipe = recipe("capacity", List.of(new FoliaIngredient(IFoliaIngredientMatcher.plain(firstMaterial), 1, true),
-                new FoliaIngredient(IFoliaIngredientMatcher.plain(firstMaterial), 2, false)),
+        var recipe = recipe("capacity", List.of(
+                new FoliaIngredient(FoliaIngredientMatchers.plain(firstMaterial), 1, true),
+                new FoliaIngredient(FoliaIngredientMatchers.plain(firstMaterial), 2, false)),
                 stack(resultMaterial, 1, null), stack(secondMaterial, 1, null));
         var service = service(recipe);
         var input = FoliaInventorySlots.storage(inventory(stack(firstMaterial, 2, null)));
@@ -95,8 +98,8 @@ class FoliaRecipeServiceTest {
     void customIdentityUsesDedicatedIngredientAndPreservesExactOutputData() {
         var custom = new NamespacedKey("example", "seed");
         var recipe = recipe("identity", List.of(
-                new FoliaIngredient(IFoliaIngredientMatcher.plain(firstMaterial), 1, true),
-                new FoliaIngredient(IFoliaIngredientMatcher.custom(custom), 2, true)),
+                new FoliaIngredient(FoliaIngredientMatchers.plain(firstMaterial), 1, true),
+                new FoliaIngredient(FoliaIngredientMatchers.custom(custom), 2, true)),
                 stack(resultMaterial, 1, "offspring"));
         var service = service(recipe);
         var input = FoliaInventorySlots.storage(inventory(stack(firstMaterial, 3, "seed")));
@@ -118,8 +121,8 @@ class FoliaRecipeServiceTest {
         var input = FoliaInventorySlots.of(container, 0, 1);
         var output = FoliaInventorySlots.of(container, 3);
         var service = service(recipe("slots",
-                List.of(new FoliaIngredient(IFoliaIngredientMatcher.exact(ingredient), 1, true),
-                        new FoliaIngredient(IFoliaIngredientMatcher.plain(secondMaterial), 1, false)),
+                List.of(new FoliaIngredient(FoliaIngredientMatchers.exact(ingredient), 1, true),
+                        new FoliaIngredient(FoliaIngredientMatchers.plain(secondMaterial), 1, false)),
                 stack(resultMaterial, 1, null)));
         var plan = service.plan(SCOPE, input, output).orElseThrow();
         catalyst.setAmount(2);
@@ -135,9 +138,29 @@ class FoliaRecipeServiceTest {
     }
 
     @Test
+    void fillsCompatibleStacksBeforeEmptySlotsAndKeepsProductMetadata() {
+        var service = service(recipe("merge",
+                List.of(new FoliaIngredient(FoliaIngredientMatchers.plain(firstMaterial), 1, true)),
+                stack(resultMaterial, 4, "custom"), stack(resultMaterial, 3, null)));
+        var input = FoliaInventorySlots.storage(inventory(stack(firstMaterial, 1, null)));
+        var output = FoliaInventorySlots.storage(inventory(null, stack(resultMaterial, 62, "custom"),
+                stack(resultMaterial, 61, null)));
+        var plan = service.plan(SCOPE, input, output).orElseThrow();
+        assertNull(output.inventory().getItem(0));
+        assertTrue(service.commit(plan, input, output));
+        assertNull(input.inventory().getItem(0));
+        assertEquals(2, output.inventory().getItem(0).getAmount());
+        assertEquals("custom", metadata.get(output.inventory().getItem(0)));
+        assertEquals(64, output.inventory().getItem(1).getAmount());
+        assertEquals("custom", metadata.get(output.inventory().getItem(1)));
+        assertEquals(64, output.inventory().getItem(2).getAmount());
+        assertNull(metadata.get(output.inventory().getItem(2)));
+    }
+
+    @Test
     void failedOutputWriteRestoresAllTouchedSlots() {
         var service = service(recipe("rollback",
-                List.of(new FoliaIngredient(IFoliaIngredientMatcher.plain(firstMaterial), 1, true)),
+                List.of(new FoliaIngredient(FoliaIngredientMatchers.plain(firstMaterial), 1, true)),
                 stack(resultMaterial, 2, null)));
         var input = FoliaInventorySlots.storage(inventory(stack(firstMaterial, 2, null)));
         var output = FoliaInventorySlots.storage(inventory((ItemStack) null));
@@ -156,9 +179,27 @@ class FoliaRecipeServiceTest {
     }
 
     @Test
+    void providerCannotWaitOnTheRegistrationLockOrPublishAfterShutdown() {
+        var provider = mock(IFoliaRecipeProvider.class);
+        var service = new FoliaRecipeService(catalog(provider), items);
+        services.add(service);
+        var plugin = mock(JavaPlugin.class);
+        try (var worker = Executors.newVirtualThreadPerTaskExecutor()) {
+            doAnswer(invocation -> {
+                worker.submit(service::close).get(2, TimeUnit.SECONDS);
+                return List.of();
+            }).doReturn(List.of()).when(provider).recipes(items);
+            assertThrows(IllegalStateException.class, () -> service.initialize(plugin));
+            assertThrows(IllegalStateException.class, () -> service.recipes(SCOPE));
+            service.initialize(plugin);
+            assertTrue(service.recipes(SCOPE).isEmpty());
+        }
+    }
+
+    @Test
     void publishesCompleteRegistryAndInvalidatesOldPlansAfterClose() {
         var declared = new ArrayList<>(List.of(recipe("registered",
-                List.of(new FoliaIngredient(IFoliaIngredientMatcher.plain(firstMaterial), 1, true)),
+                List.of(new FoliaIngredient(FoliaIngredientMatchers.plain(firstMaterial), 1, true)),
                 stack(resultMaterial, 1, null))));
         IFoliaRecipeProvider provider = ignored -> declared;
         var service = new FoliaRecipeService(catalog(provider), items);

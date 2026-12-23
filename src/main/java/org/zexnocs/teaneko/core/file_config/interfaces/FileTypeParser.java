@@ -9,22 +9,17 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * 根据 {@link FileConfigType} 来解析文件类型的注解。
- * <br>需要实现 {@link IFileTypeParser} 接口。
+ * 声明解析器负责的文件格式。同一格式只能注册一个解析器。
  *
  * @author zExNocs
- * @date 2026/03/12
+ * @date 2026/12/20
  * @since 4.2.0
+ * @version MC-1.0.0
  */
 @Component
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface FileTypeParser {
-    /**
-     * 解析的 type。
-     * <br>一个 {@link FileConfigType} 只允许一个 {@link IFileTypeParser} 来解析。
-     *
-     * @return {@link FileConfigType }
-     */
+    /** @return 由当前解析器处理的文件格式 */
     FileConfigType value();
 }
