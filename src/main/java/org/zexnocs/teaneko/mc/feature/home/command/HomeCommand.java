@@ -24,9 +24,9 @@ import java.util.concurrent.CompletionStage;
  * 通过单一 {@code /home} 入口异步管理和传送玩家的家。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/23
  * @since paperMC-1.0.0alpha
- * @version MC-1.0.0
+ * @version MC-1.1.0
  * @see HomeService
  */
 @Command(
@@ -39,7 +39,7 @@ import java.util.concurrent.CompletionStage;
 @TeaNekoMCCommand(
         description = "管理并传送到玩家的家。",
         usage = "/home；/home <tp|set|remove|list> [参数]",
-        permission = "teaneko.home.use",
+        permission = HomeService.PERMISSION,
         permissionDescription = "允许使用玩家家相关指令。"
 )
 public final class HomeCommand {

@@ -2,11 +2,21 @@
 
 TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提供异步任务、持久化与指令能力，MC 层负责按 Folia 的区域线程模型访问游戏状态。
 
-开发农业、机器和自动化扩展时，可用一个内容模块批量声明物品、单格方块及多原料加工规则，使用菜单和按实例唤醒组合交互。状态可按坐标或放置实例持久化，工作量可按经过时间和剩余库存空间结算。当前交付这些底层入口，不内置具体机器、种子或玩法配方；职责划分见 [项目结构](docs/architecture.md)，接入方式与限制见 [扩展基础 API](docs/extension-foundations.md)。
+进服后输入 `/menu` 打开[主菜单](docs/menu.md#主菜单与教程)。左键选择功能，右键阅读对应教程。输入 `/guide` 可直接进入只读教程目录。第一次种田可以先读「杂交选育」，点击书中章节查看摆法、等待时间和卷尾留种步骤。
+
+用一份火药和一份骨粉无序合成三份硝磷基肥，右键三格同高的空耕地。两边分别种小麦和蒲公英，中间一格留空，约五分钟可收下[双尾麦种子和猫尾穗](docs/crop-breeding.md)。空手右键查看进度，成熟后收获。潜行右键看出苗机会和品系。袋装种子保留基因，产物可跨品系合堆。作物架保留给后续高级作物。
+
+开发农业、机器和自动化扩展时，可用一个内容模块批量声明物品、单格方块及多原料加工规则，使用菜单和按实例唤醒组合交互。状态可按坐标或放置实例持久化，工作量可按经过时间和剩余库存空间结算。职责划分见 [项目结构](docs/architecture.md)，接入方式与限制见 [扩展基础 API](docs/extension-foundations.md)。
 
 菜单支持一至六行箱子、漏斗等容器布局、铁砧输入和书本确认。管理员可用 `/menutemplate create <ID>` 创建默认六行模板，在游戏内复制图标并编辑名称与描述，保存到 `plugins/TeaNekoMC/menus/<ID>.json`。模板支持热更新，代码通过注解绑定动作；命令、交互与开发示例见 [菜单与前端模板](docs/menu.md)。
 
-当前版本：`MC-1.0.0`
+玩家用 `/recipes` 打开[配方图鉴](docs/menu.md#物品浏览器)，选择分类后左键查看合成方式，右键查看用途。图鉴展示插件声明的工作站和机器配方。带插件身份的物品只能用于明确接受该身份的原料槽，不能充当原版载体参与合成。
+
+管理员可用 `/adminmenu` 打开[管理员菜单](docs/menu.md#管理员菜单)，查看插件状态、管理模板或预览物品。也可用 `/itembrowser` 按分类预览模型，普通左键领取一件物品。浏览与领取分别检查 `teaneko.item.browse` 和 `teaneko.item.give`，默认都授予 OP。启用资源包后，可在「模型测试」分类领取 [16×16 的猫猫抹茶](resourcepack/README.md#猫猫抹茶)。
+
+玩家可用 `/rtp` 在当前世界随机传送，也可用 `/tpa` 向在线玩家发出传送请求。用法与配置见[玩家传送](#玩家传送)。
+
+当前版本为 [`MC-1.3.2`](docs/changelog/MC-1.3.2.md)。[育种田](docs/images/field-journal-bed.png)换上深木边沿、铜扣和青釉猫爪牌。空手潜行右键打开[观察手册](docs/crop-breeding.md#看苗和留种)，按实际方位查看邻株，点击种子袋查看遗传机会。已有田块、植株和种子可继续使用。升级时请备份世界和插件数据，**同时更新插件、资源包下载地址和 SHA-1**。
 
 ## 项目标识
 
@@ -17,7 +27,8 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提
 | Gradle 项目名 | `TeaNeko-MC` |
 | 插件入口 | `org.zexnocs.teaneko.mc.TeaNekoMCPlugin` |
 | 数据目录 | `plugins/TeaNekoMC` |
-| 构建产物 | `TeaNeko-MC-1.0.0.jar` |
+| 插件产物 | `TeaNeko-MC-1.3.2.jar` |
+| 客户端资源包 | `TeaNeko-MC-1.3.2.zip` 和对应的 `.zip.sha1` |
 | 支持服务端 | Folia 26.3 稳定版 #31，Java 25 |
 
 本项目不提供 Paper 兼容层。代码中出现的 PaperMC Maven 仓库和 `xyz.jpenilla.run-paper` 是第三方官方名称，不属于插件平台兼容承诺。
@@ -31,9 +42,10 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提
 | `core` | 任务、持久化、配置、扫描、事件与通用指令。 | [Core 模块总览](src/main/java/org/zexnocs/teaneko/core/README.md) |
 | `app` | Spring 应用装配与已有应用服务。 | [App 模块总览](src/main/java/org/zexnocs/teaneko/app/README.md) |
 | `mc.core` | Folia 执行域、玩家引用、内容声明与平台运行服务。 | [MC 平台核心模块](src/main/java/org/zexnocs/teaneko/mc/core/README.md) |
-| `mc.feature` | Home、状态指令和菜单模板编辑器。 | [MC 业务扩展模块](src/main/java/org/zexnocs/teaneko/mc/feature/README.md) |
+| `mc.feature` | 田间杂交、Home、随机传送、玩家传送请求、状态指令、菜单模板编辑器与物品浏览器。 | [MC 业务扩展模块](src/main/java/org/zexnocs/teaneko/mc/feature/README.md) |
+| `resourcepack` | 从 PNG 生成平面图标，校验可选的立体模型与 `@FoliaItemModel` 引用并打包。 | [物品模型与资源包](resourcepack/README.md) |
 
-开发入口见 [MC 模块总览](src/main/java/org/zexnocs/teaneko/mc/README.md)、[项目结构](docs/architecture.md) 和 [扩展基础 API](docs/extension-foundations.md)。使用旧包名、任务或响应接口、平台指令适配器、数据库任务或原料匹配工厂的扩展请按[迁移表](docs/review/MC-1.0.0/completed.md#扩展迁移)调整调用并重新编译。部署验收见 [MC-1.0.0 模块审查](docs/review/MC-1.0.0/README.md)。
+开发入口见 [MC 模块总览](src/main/java/org/zexnocs/teaneko/mc/README.md)、[项目结构](docs/architecture.md) 和 [扩展基础 API](docs/extension-foundations.md)。已实现的玩法与后续设计见[策划目录](docs/schema/README.md#策划目录)。使用旧包名、任务或响应接口、平台指令适配器、数据库任务或原料匹配工厂的扩展请按[迁移表](docs/review/MC-1.0.0/completed.md#扩展迁移)调整调用并重新编译。部署验收见 [MC-1.0.0 模块审查](docs/review/MC-1.0.0/README.md)。
 
 ## 启动架构
 
@@ -44,8 +56,8 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提
 1. 在 `plugins/TeaNekoMC` 准备默认配置。
 2. 启动 Spring Boot，在 `org.zexnocs` 下发现 Bean 与扩展声明，建立各模块的索引。
 3. 初始化玩家快照目录与 Folia 执行域服务。
-4. 收集内容模块与独立声明（800），再初始化物品身份（700）、加工配方（650）和方块生命周期（600）。
-5. 启动模板文件服务、菜单会话、模板绑定、编辑器及 Home 补全缓存。
+4. 收集内容模块与独立声明（800），再初始化物品身份（700）、配方索引（650）、工作站配方与原料保护（640）和方块生命周期（600）。
+5. 启动模板文件服务、菜单会话、模板绑定、编辑器、物品浏览目录、传送服务及 Home 补全缓存。
 6. 使用 Core 指令清单验证并绑定 Minecraft 指令和补全。
 
 插件关闭时顺序相反：先停止接收指令并解除绑定，再取消补全与 Folia 调度任务，最后关闭 Spring 上下文、数据库连接池、线程池和 Reactor Scheduler。所有 `close()` 均按可重复调用设计。
@@ -60,6 +72,7 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提
 | `runAsync` / `supplyAsync` | Folia AsyncScheduler | 数据库、文件、序列化、纯业务计算 |
 | `runForPlayer` / `supplyForPlayer` | Entity Scheduler | 玩家状态、消息、玩家操作 |
 | `supplyAtRegion` | Region Scheduler | 指定世界位置的方块、区块与区域数据 |
+| `supplyAtChunk` | Global + Region Scheduler | 按条件异步加载或生成区块，回到所属区域查询 |
 | `runAtBlock` | Global + Region Scheduler | 用坐标快照访问已加载方块 |
 | `runAtBlockLater` | Region Scheduler | 从当前区域安排一次延迟方块访问 |
 | `forEachLoadedChunk` | Global + Region Scheduler | 在各区块所属区域恢复已加载状态 |
@@ -68,7 +81,7 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提
 Core 异步链中只传递以下不可变数据：
 
 - `FoliaCommandActor`：发送者身份、类型和安全消息函数。
-- `FoliaOnlinePlayerRef`：在线玩家 UUID 与名称。
+- `FoliaOnlinePlayerRef` 保存在线玩家 UUID 和名称。目录发布的引用还绑定本次连接，重连后旧任务失效。
 - `FoliaKnownPlayerRef`：历史玩家 UUID 与名称。
 - `FoliaLocationSnapshot`：世界名、坐标和朝向。
 - `FoliaBlockPosition`：世界 UUID 和整数方块坐标。
@@ -162,6 +175,31 @@ public CompletionStage<Void> setNumber(
 
 在线玩家参数使用 `FoliaOnlinePlayerRef`，历史玩家参数使用 `FoliaKnownPlayerRef`。Home 名称由独立的 `HomeNameCompletionProvider` 从内存缓存提供，Tab 回调禁止访问数据库。
 
+## 玩家传送
+
+以下指令仅供游戏内玩家使用，权限默认向普通玩家开放。
+
+| 指令 | 作用 | 权限 |
+|---|---|---|
+| `/rtp` | 在当前世界、以执行指令时的位置为圆心随机传送 | `teaneko.rtp.use` |
+| `/tpa <ID>` | 请求前往对方身边 | `teaneko.tpa.use` |
+| `/tpa here <ID>` | 邀请对方传送到自己身边 | `teaneko.tpa.use` |
+| 点击绿色「接受」 | 同意这条请求，按接受时的目的玩家位置传送 | `teaneko.tpa.use` |
+| 点击红色「拒绝」 | 拒绝这条请求，双方都留在原地 | `teaneko.tpa.use` |
+
+`<ID>` 使用当前可见的在线玩家名或 UUID，Tab 可补全玩家名。双方都要有请求权限。每位接收者同时只保留一条请求，60 秒内有效，其他请求不会覆盖它。聊天按钮只处理对应的请求，过期、已处理或重新登录后的旧按钮不会影响新请求。
+
+修改 `plugins/TeaNekoMC/config.yml` 后重启服务端。已有配置文件不会被覆盖，缺少 `rtp` 时使用以下默认值，可手动补入该节。
+
+```yaml
+rtp:
+  radius: 1000
+  cooldown-seconds: 60
+```
+
+- `radius` 是水平半径，单位为格，填正整数。搜索受世界边界限制，每次最多依次尝试 8 个候选点，可能异步生成新区块。主世界与末地检查地表，下界在逻辑高度以下查找。落点需要可支撑的地面和两格净空。
+- `cooldown-seconds` 是每名玩家成功随机传送后的冷却秒数，填非负整数，设为 `0` 可关闭冷却。传送失败不扣冷却，重新登录不会清除冷却。插件重启后冷却和未处理请求清空。
+
 ## Home
 
 玩家默认最多设置 3 个家：
@@ -222,22 +260,26 @@ runFolia -PacceptMinecraftEula=true -PspringProfile=dev
 产物位于：
 
 ```text
-build/libs/TeaNeko-MC-1.0.0.jar
+build/libs/TeaNeko-MC-1.3.2.jar
+build/resourcepack/TeaNeko-MC-1.3.2.zip
+build/resourcepack/TeaNeko-MC-1.3.2.zip.sha1
 ```
 
-部署到 Folia 服务器：
+单独构建客户端资源包可执行 `.\gradlew.bat resourcePack`。添加贴图和绑定注解的步骤见[资源包指南](resourcepack/README.md)。ZIP 和校验文件独立发布，只有插件 JAR 放入服务器的 `plugins/`。
+
+升级前正常停服，备份世界和 `plugins/TeaNekoMC/` 数据目录，再将旧版 TeaNeko JAR 移出 `plugins/`。可执行以下命令复制新版插件。
 
 ```powershell
 .\gradlew.bat deployPlugin -PserverDirectory="<本地目录>"
 ```
 
-也可以手动将 JAR 复制到目标服务器的 `plugins/`，首次启动后在 `plugins/TeaNekoMC/application-prod.properties` 配置数据库并重启。不要使用热重载插件替代完整重启。
+也可以手动将 JAR 复制到目标服务器的 `plugins/`，首次启动后在 `plugins/TeaNekoMC/application-prod.properties` 配置数据库并重启。启动后执行 `/teaneko` 核对版本。不要使用热重载插件替代完整重启。
 
 [版本配置](version.properties)统一指定 Folia 的游戏版本和稳定构建号，供编译、测试、`plugin.yml` 生成和本地 `runFolia` 使用。Linux 服务器的启动、稳定版更新、离线启动和回退步骤见 [Folia 部署说明](deploy/folia/README.md)。需要让 26.4 客户端加入 26.3 服务器时，可配套安装 ViaVersion 和 ViaBackwards 5.13.2。世界生成与服务端玩法仍以实际运行的 Folia 版本为准。
 
 ## JavaDoc 版本规则
 
 - `@since` 表示类型或 API 首次出现的版本，已有值不得因本次修改而覆盖。
-- `@version MC-1.0.0` 表示当前实现版本。
-- 新增的 TeaNeko MC / Folia 类型首次出现于本版本，使用 `@since MC-1.0.0`。
+- `@version MC-1.3.2` 表示当前实现版本。
+- 在本版本首次引入的类型使用 `@since MC-1.3.2`。
 - 所有新增或修改的注释、JavaDoc、配置注释和日志使用中文。

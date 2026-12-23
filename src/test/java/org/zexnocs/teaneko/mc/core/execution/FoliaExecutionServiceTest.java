@@ -34,9 +34,9 @@ import static org.mockito.Mockito.*;
  * 验证执行域调度、指令反馈、取消传播、关闭竞态和已加载区块恢复。
  *
  * @author zExNocs
- * @date 2026/12/21
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 class FoliaExecutionServiceTest {
     private final JavaPlugin plugin = mock(JavaPlugin.class);
@@ -250,6 +250,105 @@ class FoliaExecutionServiceTest {
     }
 
     @Test
+    void synchronousHandAccessRequiresCurrentOwnershipAndPreservesConnectionIdentity() {
+        var snapshot = new FoliaOnlinePlayerRef(UUID.randomUUID(), "种植者");
+        var current = new FoliaOnlinePlayerRef(snapshot.uuid(), snapshot.name(), UUID.randomUUID());
+        Player player = mock();
+        assertFalse(execution.visitOwnedPlayer(snapshot, (ref, handle) -> fail("离线不能修改背包")));
+        when(players.onlineHandle(snapshot.uuid()))
+                .thenReturn(Optional.of(new FoliaPlayerDirectory.PlayerHandle(player, current)));
+        assertFalse(execution.visitOwnedPlayer(snapshot, (ref, handle) -> fail("不能跨区域修改背包")));
+        when(server.isOwnedByCurrentRegion(player)).thenReturn(true);
+        var previous = new FoliaOnlinePlayerRef(snapshot.uuid(), snapshot.name(), UUID.randomUUID());
+        assertFalse(execution.visitOwnedPlayer(previous, (ref, handle) -> fail("旧连接不能操作新玩家")));
+        assertTrue(execution.visitOwnedPlayer(snapshot, (ref, handle) -> {
+            assertEquals(current, ref);
+            assertSame(player, handle);
+        }));
+        verifyNoInteractions(player);
+    }
+
+    @Test
+    void refusesToScheduleAnOldConnectionOnTheReplacementPlayer() {
+        var previous = new FoliaOnlinePlayerRef(UUID.randomUUID(), "原连接", UUID.randomUUID());
+        var replacement = new FoliaOnlinePlayerRef(previous.uuid(), previous.name(), UUID.randomUUID());
+        Player player = mock();
+        when(players.onlineHandle(previous.uuid()))
+                .thenReturn(Optional.of(new FoliaPlayerDirectory.PlayerHandle(player, replacement)));
+        var pending = execution.runForPlayer(previous, target -> fail("不应向新连接发送旧消息")).toCompletableFuture();
+        assertThrows(CancellationException.class, () -> pending.get(1, TimeUnit.SECONDS));
+        verifyNoInteractions(player);
+    }
+
+    @Test
+    void loadsOnlyEligibleChunksAndReturnsToTheOwningRegionBeforeReading() throws Exception {
+        var point = prepareRegion();
+        var load = new CompletableFuture<Chunk>();
+        when(world.isChunkLoaded(-2, -1)).thenReturn(false, true);
+        when(world.getChunkAtAsync(-2, -1, true)).thenReturn(load);
+        var skipped = execution.supplyAtChunk(point, location -> false, location -> fail("不可访问界外区块"));
+        globals.remove().fire();
+        regions.remove().fire();
+        assertTrue(skipped.toCompletableFuture().get(1, TimeUnit.SECONDS).isEmpty());
+        verify(world, never()).getChunkAtAsync(-2, -1, true);
+
+        var branch = new TaskScope<String>();
+        var result = branch.where("查找落点").call(() -> execution.supplyAtChunk(point,
+                location -> true, location -> Optional.of(branch.orElse("外部回调")))).toCompletableFuture();
+        globals.remove().fire();
+        regions.remove().fire();
+        assertFalse(result.isDone());
+        load.complete(mock(Chunk.class));
+        assertFalse(result.isDone());
+        regions.remove().fire();
+        assertEquals(Optional.of("查找落点"), result.get(1, TimeUnit.SECONDS));
+        verify(server, times(3)).isOwnedByCurrentRegion(any(Location.class));
+        verify(world, never()).getChunkAt(-2, -1);
+    }
+
+    @Test
+    void chunkUnloadedBeforeTheRegionCallbackDoesNotTriggerBlockAccess() throws Exception {
+        var point = prepareRegion();
+        when(world.isChunkLoaded(-2, -1)).thenReturn(false);
+        when(world.getChunkAtAsync(-2, -1, true)).thenReturn(CompletableFuture.completedFuture(mock(Chunk.class)));
+        var result = execution.supplyAtChunk(point, location -> true, location -> fail("已卸载的区块不可访问"));
+        globals.remove().fire();
+        regions.remove().fire();
+        regions.remove().fire();
+        assertTrue(result.toCompletableFuture().get(1, TimeUnit.SECONDS).isEmpty());
+        verify(world, times(2)).isChunkLoaded(-2, -1);
+    }
+
+    @Test
+    void closingDuringChunkGenerationDetachesTheServerResult() {
+        var point = prepareRegion();
+        var load = new CompletableFuture<Chunk>();
+        when(world.isChunkLoaded(-2, -1)).thenReturn(false);
+        when(world.getChunkAtAsync(-2, -1, true)).thenReturn(load);
+        var result = execution.supplyAtChunk(point, location -> true, location -> fail("关闭后不可读区块"))
+                .toCompletableFuture();
+        globals.remove().fire();
+        regions.remove().fire();
+        execution.close();
+        assertThrows(CancellationException.class, () -> result.get(1, TimeUnit.SECONDS));
+        assertFalse(load.isCancelled());
+        load.complete(mock(Chunk.class));
+        assertTrue(regions.isEmpty());
+    }
+
+    private FoliaLocationSnapshot prepareRegion() {
+        var point = new FoliaLocationSnapshot("目标世界", -17, 64, -1, 90, 0);
+        when(server.getWorld(point.worldName())).thenReturn(world);
+        when(server.isOwnedByCurrentRegion(any(Location.class))).thenReturn(true);
+        when(region.run(eq(plugin), any(Location.class), any())).thenAnswer(invocation -> {
+            var dispatch = new Dispatch(mock(ScheduledTask.class), invocation.getArgument(2));
+            regions.add(dispatch);
+            return dispatch.task();
+        });
+        return point;
+    }
+
+    @Test
     void teleportKeepsTheServerResultAndCancelsPendingRepliesOnClose() throws Exception {
         var reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "测试玩家");
         var destination = new FoliaLocationSnapshot("目标世界", -17, 64, -1, 90, 0);
@@ -280,6 +379,14 @@ class FoliaExecutionServiceTest {
         verify(player, never()).teleportAsync(any(Location.class));
         actions.remove().fire();
         assertFalse(first.get(1, TimeUnit.SECONDS));
+
+        var permission = new AtomicBoolean(true);
+        var guarded = execution.teleportPlayer(reference, destination, who -> permission.get());
+        globals.remove().fire();
+        permission.set(false);
+        actions.remove().fire();
+        assertFalse(guarded.toCompletableFuture().get(1, TimeUnit.SECONDS));
+        verify(player, times(1)).teleportAsync(any(Location.class));
 
         var branch = new TaskScope<String>();
         var received = branch.where("传送请求").call(() -> execution.teleportPlayer(reference, destination))

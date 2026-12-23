@@ -4,7 +4,7 @@ import org.bukkit.NamespacedKey;
 import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
-import org.zexnocs.teaneko.mc.core.recipe.api.FoliaProcessingRecipe;
+import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipe;
 
 import java.util.Collection;
 import java.util.List;
@@ -15,9 +15,9 @@ import java.util.List;
  * 定义及行为应保持稳定，并允许多个区域并发使用。已经由模块返回的定义无需再声明为独立 Bean。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 public interface IFoliaContentModule {
     /** @return 模块的唯一标识 */
@@ -42,12 +42,12 @@ public interface IFoliaContentModule {
     }
 
     /**
-     * 延迟到配方服务初始化时生成加工规则，此时可创建已注册的物品作为产物。
+     * 延迟到配方服务初始化时生成工作站配方与机器加工规则，此时可创建已注册的物品作为产物。
      *
      * @param items 已初始化的物品注册表
      * @return 不为 null 且不含 null 的配方声明集合，未贡献配方时返回空集合
      */
-    default Collection<FoliaProcessingRecipe> recipes(IFoliaItemRegistry items) {
+    default Collection<? extends IFoliaRecipe> recipes(IFoliaItemRegistry items) {
         return List.of();
     }
 }

@@ -12,10 +12,10 @@
 | [world](world/) | 提供可以跨执行域传递的世界位置值。 | `FoliaLocationSnapshot`、`FoliaBlockPosition`。 |
 | [command](command/README.md) | 适配 Core 指令、发送者、权限、参数与补全。 | 适配服务位于根包，发送者与上下文在 [api](command/api/)，补全扩展在 [completion/api](command/completion/api/)。 |
 | [content](content/) | 汇总业务模块与独立声明，发布内容目录。 | [FoliaContentLoader](content/FoliaContentLoader.java) 装载声明，[FoliaContentCatalog](content/FoliaContentCatalog.java) 实现三个只读接口，`api` 放 `IFoliaContentModule`。 |
-| [item](item/) | 管理自定义物品定义、身份识别和创建。 | `api` 放物品定义和注册表，[interfaces](item/interfaces/) 放 `IFoliaItemDeclarations`。 |
+| [item](item/) | 管理物品定义、模型绑定、身份识别和创建。 | `api` 放物品定义、注册表、[模型](item/api/FoliaItemModel.java)和[分类](item/api/FoliaItemCategory.java)声明，[interfaces](item/interfaces/) 放 `IFoliaItemDeclarations`。 |
 | [block](block/) | [FoliaBlockRuntime](block/FoliaBlockRuntime.java) 管理每轮的单格方块实例、事件接入与按需唤醒。 | `api` 放定义与回调，[storage](block/storage/) 放坐标字段，[state](block/state/) 放实例状态，[interfaces](block/interfaces/) 放 `IFoliaBlockDeclarations`。 |
 | [inventory](inventory/) | 共用库存容量计算、顺序写入及失败回滚。 | `FoliaInventoryPacking` 和 `FoliaInventoryChanges`。 |
-| [recipe](recipe/) | 组织加工配方，生成并提交库存变更计划。 | `api` 放配方、原料与库存槽位声明。内置条件见 [FoliaIngredientMatchers](recipe/api/FoliaIngredientMatchers.java)。[interfaces](recipe/interfaces/) 放 `IFoliaRecipeDeclarations`。 |
+| [recipe](recipe/) | 编译配方与产物、用途索引，生成并提交机器库存变更计划。 | [api](recipe/api/) 放配方、检索项与原料声明，[interfaces](recipe/interfaces/) 提供声明来源。[station](recipe/station/FoliaStationService.java) 注册工作站配方与原料保护。 |
 | [menu](menu/README.md) | 管理响应式菜单、输入确认与本地前端模板。 | 库存布局契约、会话和按钮位于根包，`api` 声明模板契约，`anvil`、`book` 管理原生交互，`template` 管理外观文件与代码绑定。 |
 | [machine](machine/) | 在普通容器间按配方份数批量转换物品。 | `FoliaBatchProcessor` 与 `FoliaBatchRecipe`。 |
 | [logger](logger/) | 将 Core 日志接口接入插件日志。 | `JavaLogger`。 |

@@ -14,10 +14,14 @@ TeaNeko MC 当前交付一个 Folia 插件。代码按通用能力、应用装�
 | `mc.core.command` | 指令发送者、平台适配、参数及补全 | 组合 Core 指令契约和 Folia 执行域 |
 | `mc.core.content` | `FoliaContentLoader` 收集声明，`FoliaContentCatalog` 发布三个只读视图 | 运行服务只注入所需的声明接口，运行期不查询容器 |
 | `mc.core.inventory` | 计算整份产物的可用空间，提交库存写入并在失败时回滚 | 只由所属执行域同步借用，不依赖配方或机器 |
-| `mc.core.item/block/recipe/menu/machine` | 身份、实例状态、加工与菜单会话 | 各服务维护自己的校验和运行规则 |
+| `mc.core.item/block/menu/machine` | 身份、实例状态、菜单会话与批量转换 | 各服务维护自己的校验和运行规则 |
+| `mc.core.recipe` | [统一配方声明与原料保护](extension-foundations.md#配方声明与原料保护) | 注册表编译产物和用途索引，机器按范围提交库存计划，`station` 负责工作站的注册和事件校验 |
+| `mc.feature.itembrowser` | [配方图鉴与管理员模型预览](menu.md#物品浏览器) | 合并物品分类、图标与配方检索项。通用菜单负责分页与窗口权限，领取动作单独复核权限 |
+| `mc.feature.breeding` | [田间杂交与双尾麦](crop-breeding.md) | `api` 定义物种、配对与品系，`genetics` 只读取快照计算遗传与概率。`BreedingField` 负责改土和田间交互，`CropField` 用区块字段和到期唤醒管理种植与授粉，`LegacyCropRacks` 随区块加载迁移旧架 |
 | `mc.feature` | 具体扩展的定义、业务状态及行为 | 组合平台契约，平台不反向引用扩展 |
+| `mc.build` | 扫描生产类，生成插件描述与[物品模型资源包](../resourcepack/README.md) | 仅构建期运行，与物品注册共用模型标识规则，生成器和客户端资源均不进入插件 JAR |
 
-应用入口用 `TeaNekoAppApplication.ROOT_SCAN_PACKAGE` 统一 Bean、普通类、JPA 实体和仓库的扫描范围，构建期指令描述生成器也使用该范围。
+应用入口用 `TeaNekoAppApplication.ROOT_SCAN_PACKAGE` 统一 Bean、普通类、JPA 实体和仓库的扫描范围。构建期共用该根包，指令扫描顶层类，物品模型还检查嵌套定义。
 Spring 使用插件类加载器读取配置和自动配置清单。扫描组件时，如果插件资源中找不到所需的类文件，
 则从提供 Folia API 的类加载器读取其字节码，以便解析菜单服务等组件实现的 Bukkit 接口。
 
@@ -51,7 +55,7 @@ flowchart TD
 | `mc.core.content.api`、`mc.core.item.api` | 声明内容与物品，向配方和方块提供 `IFoliaItemRegistry`。 |
 | `mc.core.block.api` | 方块定义、实例身份及交互和移除回调数据。 |
 | `mc.core.block.storage`、`mc.core.block.state` | 坐标存储只访问目标区块。实例状态写入时通过方块服务复核身份，与服务共用坐标存储。 |
-| `mc.core.recipe.api` | `IFoliaIngredientMatcher` 定义匹配与校验契约，`FoliaIngredientMatchers` 组合内置条件。配方声明和库存槽位视图也在此包。 |
+| `mc.core.recipe.api` | `IFoliaRecipe` 统一工作站和机器声明。`IFoliaIngredientMatcher` 约定条件与样品，`IFoliaRecipeItem` 区分注册物品与普通材料。 |
 | `mc.core.command.api`、`mc.core.command.completion.api` | [指令接入](../src/main/java/org/zexnocs/teaneko/mc/core/command/README.md)和补全扩展分别使用自己的上下文。编译后的补全定义留在 `completion.model`。 |
 | `mc.core.menu`、`mc.core.menu.api` | [库存布局](menu.md)与会话和按钮同包。模板注解和定制接口依赖公开构建器。 |
 
@@ -65,7 +69,11 @@ flowchart TD
 
 | 扩展模块 | 模块内部职责 | 复用的底层能力 |
 |---|---|---|
+| [mainmenu](../src/main/java/org/zexnocs/teaneko/mc/feature/mainmenu/FoliaMainMenuService.java) | [玩家主菜单与教程](menu.md#主菜单与教程)和[管理员菜单](menu.md#管理员菜单)共用注解，按入口归属和各自权限分开展示 | 启动扫描、不可变快照、库存会话、玩家实体域权限复核 |
 | [home](../src/main/java/org/zexnocs/teaneko/mc/feature/home/README.md) | 位置、名称规则、数量限制和名称补全 | 玩家引用、串行队列、EasyData |
+| [modeltest](../src/main/java/org/zexnocs/teaneko/mc/feature/modeltest/MatchaKittenItem.java) | 猫猫抹茶样品和模型测试分类 | 独立物品定义、分类图标、[资源包生成](../resourcepack/README.md#猫猫抹茶) |
+| [rtp](../src/main/java/org/zexnocs/teaneko/mc/feature/rtp/RtpService.java) | 搜索范围、落点检查、按玩家计时和同一玩家的并发限制 | 区块异步加载、区域查询、实体传送 |
+| [tpa](../src/main/java/org/zexnocs/teaneko/mc/feature/tpa/TpaService.java) | 双向传送请求、按请求标识单次确认、过期与拒绝 | 在线玩家参数、连接快照、聊天指令按钮、实体读写与传送 |
 | [menueditor](../src/main/java/org/zexnocs/teaneko/mc/feature/menueditor/README.md) | 管理员权限、编辑窗口、单人草稿、保存及补全 | 菜单渲染、模板文件与执行域 |
 | [status](../src/main/java/org/zexnocs/teaneko/mc/feature/status/command/TeaNekoStatusCommand.java) | 插件状态查询 | 通用指令分发及发送者反馈 |
 
@@ -122,6 +130,7 @@ flowchart TD
 |---|---|---|
 | `FoliaItemService` | [IFoliaItemDeclarations](../src/main/java/org/zexnocs/teaneko/mc/core/item/interfaces/IFoliaItemDeclarations.java) | 无 |
 | `FoliaRecipeService` | [IFoliaRecipeDeclarations](../src/main/java/org/zexnocs/teaneko/mc/core/recipe/interfaces/IFoliaRecipeDeclarations.java) | `IFoliaItemRegistry` |
+| `FoliaStationService` | `FoliaRecipeService.entries()` 编译后的配方 | `FoliaRecipeService`、`IFoliaItemRegistry`，保护不可用时停止启用 |
 | `FoliaBlockService` | [IFoliaBlockDeclarations](../src/main/java/org/zexnocs/teaneko/mc/core/block/interfaces/IFoliaBlockDeclarations.java) | `IFoliaItemRegistry`、`FoliaExecutionService` |
 
 一个 `IFoliaContentModule` Bean 可以贡献相关物品、方块及配方。参数化定义可以共享实现，由模块提供不同参数。独立的 `IFoliaItemDefinition`、`IFoliaBlockDefinition` 和 `IFoliaRecipeProvider` Bean 仍使用同一收集入口；同一对象不要同时以模块成员和独立 Bean 重复登记。

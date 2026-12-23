@@ -15,9 +15,9 @@ import java.lang.annotation.Target;
  * 未标注本注解的 Core 指令不会写入 plugin.yml，也不会绑定到 Folia。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/23
  * @since paperMC-1.0.0alpha
- * @version MC-1.0.0
+ * @version MC-1.1.0
  * @see Command
  */
 @Retention(RetentionPolicy.RUNTIME)
@@ -57,6 +57,30 @@ public @interface TeaNekoMCCommand {
      * @return 默认授权策略
      */
     PermissionDefault permissionDefault() default PermissionDefault.TRUE;
+
+    /** @return 指令打开界面后的独立动作权限，由动作在执行时校验 */
+    ActionPermission[] actions() default {};
+
+    /**
+     * 把界面操作所需权限写入插件描述，不改变指令本身的准入条件。
+     *
+     * @author zExNocs
+     * @date 2026/12/23
+     * @since MC-1.1.0
+     * @version MC-1.1.0
+     */
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target({})
+    @interface ActionPermission {
+        /** @return 动作权限节点 */
+        String value();
+
+        /** @return 管理员可见的权限说明 */
+        String description();
+
+        /** @return 默认授权策略 */
+        PermissionDefault permissionDefault() default PermissionDefault.OP;
+    }
 
     /**
      * 定义 Bukkit 权限节点支持的默认授权策略。

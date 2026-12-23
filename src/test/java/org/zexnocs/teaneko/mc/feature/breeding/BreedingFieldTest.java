@@ -1,0 +1,1129 @@
+package org.zexnocs.teaneko.mc.feature.breeding;
+
+import io.papermc.paper.event.player.PlayerInventorySlotChangeEvent;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.TextComponent;
+import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.GameMode;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.Registry;
+import org.bukkit.Sound;
+import org.bukkit.SoundCategory;
+import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.BlockState;
+import org.bukkit.block.BlockType;
+import org.bukkit.block.data.type.Farmland;
+import org.bukkit.entity.Item;
+import org.bukkit.entity.Player;
+import org.bukkit.event.Event;
+import org.bukkit.event.block.Action;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockFadeEvent;
+import org.bukkit.event.block.BlockMultiPlaceEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.inventory.ClickType;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.MockedStatic;
+import org.zexnocs.teaneko.core.logger.ILogger;
+import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
+import org.zexnocs.teaneko.mc.core.block.FoliaChunkDataFixture;
+import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
+import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInteraction;
+import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryChanges;
+import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
+import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
+import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuActionFixture;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
+import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredientMatchers;
+import org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe;
+import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaIngredientMatcher;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropGenes;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
+import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
+
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalog;
+
+/**
+ * 在模拟区域内通过真实物品注册、育种田回调、区块字段和库存提交走完施肥、两类收获和复种。
+ *
+ * @author zExNocs
+ * @date 2026/12/24
+ * @since MC-1.1.0
+ * @version MC-1.3.2
+ */
+class BreedingFieldTest {
+    private final NekoCrops crops = new NekoCrops();
+    private final CropBreeding breeding = new CropBreeding(List.of(crops));
+    private final FoliaItemService items = new FoliaItemService(catalog(crops));
+    private final FoliaItemStackFixture stacks = new FoliaItemStackFixture();
+    private final FoliaBlockService blocks = mock(FoliaBlockService.class);
+    private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
+    private final FoliaMenuService menus = mock(FoliaMenuService.class);
+    private final CropVisuals visuals = mock(CropVisuals.class);
+    private final ILogger logger = mock(ILogger.class);
+    private final CropField field = new CropField(blocks, breeding, visuals, logger);
+    private final LegacyCropRacks legacy = new LegacyCropRacks(blocks, breeding, field, execution, logger);
+    private final BreedingField bed = new BreedingField(field, breeding, items, blocks, execution, menus, logger, legacy);
+    private final CropRack support = new CropRack(blocks, field, legacy, visuals, execution);
+    private final CropEvents.Handler events =
+            new CropEvents.Handler(items, blocks, bed, field, execution, logger, breeding);
+    private final Player player = mock(Player.class);
+    private final PlayerInventory inventory = mock(PlayerInventory.class);
+    private final ItemStack[] slots = new ItemStack[36];
+    private final FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "玩家", UUID.randomUUID());
+    private final FoliaMenuActionFixture actions = new FoliaMenuActionFixture(player, reference, UUID.randomUUID());
+    private final Farmland soil = mock(Farmland.class);
+    private final Map<Block, FoliaBlockInstance> placed = new HashMap<>();
+    private Map<Integer, FoliaMenuButton> buttons;
+    private FoliaChunkDataFixture region;
+    private MockedStatic<ItemStack> factory;
+    private Block center;
+    private Block wheat;
+    private Block flower;
+
+    @BeforeAll
+    static void registries() {
+        FoliaMenuTypeFixture.initialize();
+        var type = mock(BlockType.class);
+        for (var name : List.of("stone", "oak_fence_gate", "dandelion")) {
+            doReturn(type).when(Registry.BLOCK).get(NamespacedKey.minecraft(name));
+        }
+    }
+
+    @BeforeEach
+    void prepare() {
+        region = new FoliaChunkDataFixture(0, 0);
+        var world = region.chunk.getWorld();
+        var air = mock(Block.class);
+        when(air.getType()).thenReturn(Material.AIR);
+        when(world.isChunkLoaded(0, 0)).thenReturn(true);
+        when(world.getBlockAt(anyInt(), anyInt(), anyInt())).thenAnswer(call -> {
+            int y = call.getArgument(1);
+            if (y != 65) {
+                return air;
+            }
+            Block at = region.chunk.getBlock(call.getArgument(0), y, call.getArgument(2));
+            return at == null ? air : at;
+        });
+        when(blocks.find(any())).thenAnswer(call -> Optional.ofNullable(placed.get(call.getArgument(0, Block.class))));
+        when(blocks.wakeAfter(any(), any(), anyLong())).thenReturn(CompletableFuture.completedFuture(null));
+        when(blocks.attach(any(), eq(NekoCrops.FIELD), isNull())).thenAnswer(call -> {
+            Block block = call.getArgument(0);
+            var instance = new FoliaBlockInstance(bed.key(), UUID.randomUUID(), bed.carrier());
+            assertNull(placed.putIfAbsent(block, instance));
+            try {
+                bed.onPlaced(block, instance, null);
+            } catch (RuntimeException failure) {
+                placed.remove(block);
+                throw failure;
+            }
+            return instance;
+        });
+        when(blocks.detach(any(), any())).thenAnswer(call -> {
+            Block block = call.getArgument(0);
+            var instance = placed.remove(block);
+            if (instance != null) {
+                if (instance.type().equals(NekoCrops.FIELD)) {
+                    bed.onRemoved(block, instance, call.getArgument(1));
+                } else {
+                    support.onRemoved(block, instance, call.getArgument(1));
+                }
+            }
+            return Optional.ofNullable(instance);
+        });
+        when(soil.getMoisture()).thenReturn(7);
+        when(player.getName()).thenReturn(reference.name());
+        when(player.getUniqueId()).thenReturn(reference.uuid());
+        when(player.getWorld()).thenReturn(world);
+        when(player.getGameMode()).thenReturn(GameMode.SURVIVAL);
+        when(player.getInventory()).thenReturn(inventory);
+        when(inventory.getMaxStackSize()).thenReturn(64);
+        when(inventory.getStorageContents()).thenAnswer(call -> slots.clone());
+        var empty = stacks.stack(Material.AIR, 0, new HashMap<>());
+        when(inventory.getItemInMainHand()).thenAnswer(call -> slots[0] == null ? empty : slots[0]);
+        doAnswer(call -> {
+            slots[call.getArgument(0, Integer.class)] = call.getArgument(1);
+            return null;
+        }).when(inventory).setItem(anyInt(), nullable(ItemStack.class));
+        when(execution.visitOwnedPlayer(any(), any())).thenAnswer(call -> {
+            BiConsumer<FoliaOnlinePlayerRef, Player> action = call.getArgument(1);
+            action.accept(reference, player);
+            return true;
+        });
+        when(menus.openForViewer(eq(reference), eq(""), any())).thenAnswer(call -> {
+            Function<Player, ?> render = call.getArgument(2);
+            buttons = assertInstanceOf(FoliaMenu.class, render.apply(player)).buttons();
+            return CompletableFuture.completedFuture(null);
+        });
+        when(menus.update(eq(reference), eq(actions.session()), any())).thenAnswer(call -> {
+            buttons = call.getArgument(2);
+            return CompletableFuture.completedFuture(null);
+        });
+        var sample = mock(Material.class);
+        when(sample.isItem()).thenReturn(true);
+        factory = mockStatic(ItemStack.class);
+        factory.when(() -> ItemStack.of(any(Material.class)))
+                .thenAnswer(call -> stacks.stack(sample, 1, new HashMap<>()));
+        factory.when(() -> ItemStack.of(any(Material.class), anyInt()))
+                .thenAnswer(call -> stacks.stack(call.getArgument(0), call.getArgument(1), new HashMap<>()));
+        var plugin = mock(JavaPlugin.class);
+        when(plugin.namespace()).thenReturn("teanekomc");
+        items.initialize(plugin);
+        center = place(6, 6);
+        wheat = place(5, 5);
+        flower = place(7, 7);
+    }
+
+    @AfterEach
+    void release() {
+        items.close();
+        if (factory != null) {
+            factory.close();
+        }
+        region.close();
+    }
+
+    private Block ordinary(int x, int z) {
+        var block = region.block(x, 65, z, Material.FARMLAND);
+        var air = mock(Material.class);
+        when(air.isAir()).thenReturn(true);
+        var above = region.block(x, 66, z, air);
+        when(above.isEmpty()).thenAnswer(call -> above.getType() == air);
+        when(block.getBlockData()).thenReturn(soil);
+        when(block.getRelative(BlockFace.UP)).thenReturn(above);
+        when(above.getRelative(BlockFace.DOWN)).thenReturn(block);
+        return block;
+    }
+
+    private Block place(int x, int z) {
+        var block = ordinary(x, z);
+        blocks.attach(block, NekoCrops.FIELD, null);
+        return block;
+    }
+
+    private CropFieldState state(Block block) {
+        return field.read(block, placed.get(block));
+    }
+
+    private void interact(Block block, boolean sneaking) {
+        assertTrue(bed.onInteract(block, placed.get(block), new FoliaBlockInteraction(reference, sneaking)));
+    }
+
+    /** 写入一株有确切播种时间的作物，测试无需等待真实时间。 */
+    private void sow(Block block, CropStrain strain, long time) {
+        var plant = new CropPlant(UUID.randomUUID(), strain, time, null);
+        field.change(block, placed.get(block), state(block), new CropFieldState(false, time, -1, plant),
+                new FoliaInventoryChanges(), time);
+    }
+
+    private void pollinate(long time) {
+        sow(wheat, breeding.starter(Material.WHEAT_SEEDS).orElseThrow(), time);
+        sow(flower, breeding.starter(Material.DANDELION).orElseThrow(), time);
+        var instance = placed.get(center);
+        field.change(center, instance, state(center), CropFieldState.empty(time),
+                new FoliaInventoryChanges(), time);
+        field.settle(center, instance, state(center), time + 126_000, true);
+    }
+
+    private CropStrain decode(ItemStack stack) {
+        var bytes = stack.getPersistentDataContainer().get(ICropSeedItem.STRAIN, PersistentDataType.BYTE_ARRAY);
+        assertNotNull(bytes);
+        return CropData.seed(bytes, items.keyOf(stack).orElseThrow(), breeding);
+    }
+
+    @Test
+    void placingAndRestoringAnEmptyFieldBothRenderThePersistedState() {
+        var instance = placed.get(center);
+        var empty = state(center);
+        assertNull(empty.plant());
+        assertFalse(empty.supported());
+        verify(visuals).render(eq(center), eq(instance), eq(empty), anyLong(), eq(false));
+
+        bed.onLoaded(center, instance);
+        verify(visuals, times(2)).render(eq(center), eq(instance), eq(empty), anyLong(), eq(false));
+        assertEquals(empty, state(center));
+    }
+
+    @Test
+    void displayedAndHarvestedVariantsUseTheRegisteredModelsAndKeepTheSameIdentity() {
+        for (var definition : crops.items()) {
+            if (!(definition instanceof ICropSeedItem seed)) {
+                continue;
+            }
+            var type = seed.species();
+            var initial = type.initial();
+            var binding = seed.getClass().getDeclaredAnnotation(FoliaItemModel.class);
+            assertEquals(type.model(initial).asString(), binding.value());
+            assertEquals(8, binding.stages());
+            assertFalse(binding.stageTemplate().isEmpty());
+            var alternative = initial.genes().form() == CropGenes.Pair.RECESSIVE
+                    ? CropGenes.parse("GG yy RR TT") : CropGenes.parse("gg YY rr tt");
+            var other = new CropStrain(initial.species(), 5, 5, 5, initial.traits(), alternative);
+            assertArrayEquals(new String[]{type.model(other).asString()}, binding.variants());
+            var stack = ICropSeedItem.create(items, type, other, 2);
+            verify(stack.getItemMeta()).setItemModel(type.model(other));
+            assertEquals(other, decode(stack));
+            assertEquals(2, stack.getAmount());
+        }
+    }
+
+    @Test
+    void shapelessFertilizerCreatesThreeFieldsAndTheThirdCanReceivePollen() {
+        try (var materials = mockStatic(FoliaIngredientMatchers.class)) {
+            var powder = mock(IFoliaIngredientMatcher.class);
+            var meal = mock(IFoliaIngredientMatcher.class);
+            materials.when(() -> FoliaIngredientMatchers.material(Material.GUNPOWDER)).thenReturn(powder);
+            materials.when(() -> FoliaIngredientMatchers.material(Material.BONE_MEAL)).thenReturn(meal);
+            var recipes = crops.recipes(items);
+            assertEquals(1, recipes.size());
+            var recipe = recipes.getFirst();
+            assertEquals(NekoCrops.FERTILIZER, recipe.id());
+            assertEquals(FoliaStationRecipe.Station.SHAPELESS, recipe.station());
+            assertEquals(2, recipe.inputs().size());
+            slots[0] = recipe.outputs().getFirst();
+        }
+        assertEquals(3, slots[0].getAmount());
+        assertEquals(NekoCrops.FERTILIZER, items.keyOf(slots[0]).orElseThrow());
+        assertTrue(items.keys().contains(NekoCrops.RACK));
+        center = ordinary(11, 11);
+        wheat = ordinary(11, 10);
+        flower = ordinary(10, 10);
+        when(soil.getMoisture()).thenReturn(0);
+        bed.fertilize(center, player);
+        assertEquals(2, slots[0].getAmount());
+        bed.fertilize(center, player);
+        assertEquals(2, slots[0].getAmount());
+        bed.fertilize(wheat, player);
+        when(soil.getMoisture()).thenReturn(7);
+        bed.fertilize(flower, player);
+        assertNull(slots[0]);
+        assertNull(state(center).plant());
+        slots[0] = stacks.stack(Material.WHEAT_SEEDS, 2, new HashMap<>());
+        interact(wheat, false);
+        assertEquals(1, slots[0].getAmount());
+        assertEquals("GG yy RR tt", state(wheat).plant().strain().genes().notation());
+        slots[0] = stacks.stack(Material.DANDELION, 1, new HashMap<>());
+        interact(flower, false);
+        assertNull(slots[0]);
+        assertEquals("gg YY rr TT", state(flower).plant().strain().genes().notation());
+        verify(blocks, atLeastOnce()).wakeAfter(eq(center), eq(placed.get(center)), anyLong());
+        interact(flower, false);
+        assertNotNull(state(flower).plant());
+    }
+
+    @Test
+    void timersProduceOnePlantAcrossLoadsAndHarvestRetainsTheActualStrain() {
+        pollinate(0);
+        var instance = placed.get(center);
+        assertEquals(126_000, state(center).pollenSince());
+        verify(visuals).pollen(eq(center), argThat(list -> list.size() == 2));
+        field.settle(center, instance, state(center), 174_000, true);
+        var birth = state(center).plant();
+        assertNotNull(birth);
+        assertEquals(NekoCrops.CAT_TAIL, birth.strain().species());
+        assertEquals("Gg Yy Rr Tt", birth.strain().genes().notation());
+        assertEquals(174_000, birth.plantedAt());
+        assertTrue(birth.matureAt() >= 288_000 && birth.matureAt() <= 300_000);
+        bed.onLoaded(center, instance);
+        bed.onLoaded(center, instance);
+        assertEquals(birth, state(center).plant());
+        var drops = bed.drops(center, instance, () -> fail("育种田没有同键放置物。"));
+        assertEquals(3, drops.size());
+        assertEquals(1, drops.getFirst().getAmount());
+        assertEquals(birth.strain(), decode(drops.get(1)));
+        assertEquals(NekoCrops.CAT_TAIL_EAR, items.keyOf(drops.getLast()).orElseThrow());
+        assertFalse(drops.getLast().getPersistentDataContainer().has(ICropSeedItem.STRAIN));
+        interact(center, false);
+        assertEquals(drops.get(1).getAmount(), slots[0].getAmount());
+        assertTrue(slots[0].getAmount() == 2 || slots[0].getAmount() == 3);
+        assertEquals(drops.getLast().getAmount(), slots[1].getAmount());
+        assertTrue(drops.getLast().isSimilar(slots[1]));
+        assertTrue(slots[1].getAmount() == 1 || slots[1].getAmount() == 2);
+        assertEquals(birth.strain(), decode(slots[0]));
+        assertFalse(state(center).supported());
+        assertNull(state(center).plant());
+        assertTrue(state(center).pollenSince() > birth.matureAt());
+        assertNotNull(state(wheat).plant());
+        assertNotNull(state(flower).plant());
+        var next = place(11, 11);
+        interact(next, false);
+        assertEquals(drops.get(1).getAmount() - 1, slots[0].getAmount());
+        assertEquals(birth.strain(), state(next).plant().strain());
+        assertNull(state(next).plant().pedigree());
+    }
+
+    @Test
+    void deniedItemsAndInvalidStrainsDoNotConsumeOrPlantAnything() {
+        slots[0] = items.create(NekoCrops.CAT_TAIL, 1);
+        bed.onInteract(center, placed.get(center), new FoliaBlockInteraction(reference, false, false));
+        assertNull(state(center).plant());
+        slots[0].editPersistentDataContainer(data -> data.set(ICropSeedItem.STRAIN, PersistentDataType.BYTE_ARRAY,
+                new byte[]{99}));
+        interact(center, false);
+        assertNull(state(center).plant());
+        assertEquals(1, slots[0].getAmount());
+        verify(inventory, never()).setItem(anyInt(), nullable(ItemStack.class));
+        verify(center.getWorld(), never()).playSound(any(Location.class), nullable(Sound.class),
+                eq(SoundCategory.BLOCKS), anyFloat(), anyFloat());
+    }
+
+    @Test
+    void harvestingAfterTheDeadlineCannotEraseTheChildWhenTheRegionWakeIsLate() {
+        long start = System.currentTimeMillis() - 190_000;
+        pollinate(start);
+        interact(wheat, false);
+        var child = state(center).plant();
+        assertNotNull(child);
+        assertEquals(start + 174_000, child.plantedAt());
+        assertEquals(NekoCrops.CAT_TAIL, child.strain().species());
+        bed.onWake(center, placed.get(center));
+        assertEquals(child, state(center).plant());
+    }
+
+    @Test
+    void disassemblyStopsWaitingButDoesNotChangeAnExistingChild() {
+        long start = System.currentTimeMillis() - 130_000;
+        pollinate(start);
+        var instance = placed.remove(wheat);
+        bed.onRemoved(wheat, instance, FoliaBlockRemoval.PLAYER_BREAK);
+        assertEquals(-1, state(center).pollenSince());
+        verify(blocks, atLeastOnce()).cancelWake(center, placed.get(center));
+        wheat = place(5, 5);
+        sow(wheat, breeding.starter(Material.WHEAT_SEEDS).orElseThrow(), start + 200_000);
+        field.settle(center, placed.get(center), state(center), start + 400_000, false);
+        var child = state(center).plant();
+        assertNotNull(child);
+        assertEquals(start + 374_000, child.plantedAt());
+        var other = placed.remove(flower);
+        bed.onRemoved(flower, other, FoliaBlockRemoval.PLAYER_BREAK);
+        assertEquals(child, state(center).plant());
+    }
+
+    @Test
+    void corruptOldSeedsAndCurrentProductsAreNeverConvertedOnJoin() {
+        var damaged = items.create(NekoCrops.CAT_TAIL, 2);
+        damaged.editPersistentDataContainer(data ->
+                data.set(ICropSeedItem.STRAIN, PersistentDataType.BYTE_ARRAY, new byte[]{99}));
+        var product = items.create(NekoCrops.CAT_TAIL_EAR, 6);
+        when(damaged.getItemMeta().itemName()).thenReturn(Component.text("猫尾穗"));
+        when(product.getItemMeta().itemName()).thenReturn(Component.text("猫尾穗"));
+        slots[0] = damaged;
+        slots[1] = product;
+        when(inventory.getContents()).thenReturn(slots);
+        var login = mock(PlayerJoinEvent.class);
+        when(login.getPlayer()).thenReturn(player);
+        events.onJoin(login);
+        verify(inventory, never()).setItem(anyInt(), nullable(ItemStack.class));
+        verify(logger).error(eq("育种田"), contains("旧种子"), isA(IllegalArgumentException.class));
+        assertSame(damaged, slots[0]);
+        assertSame(product, slots[1]);
+    }
+
+    // 三份品系字节由 MC-1.3.0 的 CropData.seed 直接导出，包含携带隐性基因的非初始品系。
+    @ParameterizedTest
+    @CsvSource({
+            "wheat_seedling,小麦种苗,育种小麦种子,"
+                    + "AQAWdGVhbmVrbzp3aGVhdF9zZWVkbGluZwQGBAALR0cgeXkgUlIgdHQAAAABAAd0aWxsZXJzBA==",
+            "dandelion_seedling,蒲公英种苗,蒲公英种子,"
+                    + "AQAadGVhbmVrbzpkYW5kZWxpb25fc2VlZGxpbmcGCAYAC2dnIFlZIHJyIFR0AAAAAQAFZmx1ZmYI",
+            "cat_tail,猫尾穗,双尾麦种子,AQAQdGVhbmVrbzpjYXRfdGFpbAYEBQALR2cgWXkgUnIgVHQAAAABAAZzcHJpbmcG"
+    })
+    void oldSeedLabelsUpdateOnceWithoutChangingStrainOrQuantity(
+            String id, String oldLabel, String label, String encoded) {
+        var key = new NamespacedKey("teaneko", id);
+        var old = items.create(key, 2);
+        byte[] bytes = Base64.getDecoder().decode(encoded);
+        old.editPersistentDataContainer(data -> data.set(ICropSeedItem.STRAIN, PersistentDataType.BYTE_ARRAY, bytes));
+        var strain = decode(old);
+        when(old.getItemMeta().itemName()).thenReturn(Component.text(oldLabel, NamedTextColor.GOLD));
+        slots[0] = old;
+        when(inventory.getContents()).thenAnswer(call -> slots.clone());
+        var login = mock(PlayerJoinEvent.class);
+        when(login.getPlayer()).thenReturn(player);
+        events.onJoin(login);
+        var refreshed = slots[0];
+        assertNotSame(old, refreshed);
+        verify(refreshed.getItemMeta()).itemName(Component.text(label, NamedTextColor.GOLD));
+        assertEquals(2, refreshed.getAmount());
+        assertEquals(key, items.keyOf(refreshed).orElseThrow());
+        assertArrayEquals(bytes, refreshed.getPersistentDataContainer()
+                .get(ICropSeedItem.STRAIN, PersistentDataType.BYTE_ARRAY));
+        when(refreshed.getItemMeta().itemName()).thenReturn(Component.text(label, NamedTextColor.GOLD));
+        events.onJoin(login);
+        assertSame(refreshed, slots[0]);
+        interact(center, false);
+        interact(wheat, false);
+        assertNull(slots[0]);
+        assertEquals(strain, state(center).plant().strain());
+        assertEquals(strain, state(wheat).plant().strain());
+    }
+
+    @Test
+    void movingOldEarsIntoInventoryRefreshesOnlyTheCurrentSlot() {
+        var old = items.create(NekoCrops.CAT_TAIL, 2);
+        when(old.getItemMeta().itemName()).thenReturn(Component.text("猫尾穗", NamedTextColor.GOLD));
+        slots[8] = old;
+        when(inventory.getSize()).thenReturn(slots.length);
+        when(inventory.getItem(8)).thenAnswer(call -> slots[8]);
+        var change = mock(PlayerInventorySlotChangeEvent.class);
+        var incoming = stacks.stack(Material.PAPER, 2, new HashMap<>());
+        when(change.getNewItemStack()).thenReturn(incoming);
+        when(change.getPlayer()).thenReturn(player);
+        when(change.getSlot()).thenReturn(8);
+        events.onSlotChange(change);
+        assertEquals(decode(old), decode(slots[8]));
+        verify(slots[8].getItemMeta()).itemName(Component.text("双尾麦种子", NamedTextColor.GOLD));
+        slots[8] = items.create(NekoCrops.CAT_TAIL_EAR, 2);
+        events.onSlotChange(change);
+        verify(inventory).setItem(eq(8), any());
+        verify(inventory, never()).getContents();
+        assertEquals(NekoCrops.CAT_TAIL_EAR, items.keyOf(slots[8]).orElseThrow());
+    }
+
+    @Test
+    void stageWakeSkipsExpiredStagesAndDoesNotRecalculatePollen() {
+        var instance = placed.get(center);
+        sow(center, breeding.starter(Material.WHEAT_SEEDS).orElseThrow(), 0);
+        verify(blocks).wakeAfter(center, instance, 360L);
+        var immature = state(center);
+        clearInvocations(blocks, visuals);
+        field.settle(center, instance, immature, 65_000L, true);
+        assertEquals("阶段 3/7 · 51% · 还需 61 秒", immature.plant().progress(65_000L));
+        verify(blocks).wakeAfter(center, instance, 140L);
+        verify(blocks, never()).find(wheat);
+        verify(blocks, never()).find(flower);
+        verify(visuals).render(center, instance, immature, 65_000L, true);
+        assertEquals(immature, state(center));
+    }
+
+    @Test
+    void immatureCropShowsProgressAndBothPreviewsWithoutGivingAnyHarvest() {
+        sow(center, breeding.starter(Material.WHEAT_SEEDS).orElseThrow(), System.currentTimeMillis());
+        var before = state(center);
+        interact(center, false);
+        verify(player).sendActionBar(argThat((Component message) -> message instanceof TextComponent line
+                && line.content().startsWith("小麦 · 阶段 0/7 · ") && line.content().contains("还需")));
+        interact(center, true);
+        assertTrue(buttons.keySet().containsAll(List.of(6, 15, 20, 23, 24, 25)));
+        assertEquals(1, bed.drops(center, placed.get(center), () -> fail("育种田没有放置物。")).size());
+        assertEquals(before, state(center));
+        verify(inventory, never()).setItem(anyInt(), nullable(ItemStack.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"4, 1, 2, 1", "4, 2, 3, 1", "4, 12, 2, 2", "4, 18, 3, 2",
+            "4, 17, 2, 1", "0, 18, 2, 1", "10, 19, 3, 2"})
+    void eachPlantRollsTwoBonusesIndependentlyAndKeepsThemAfterReload(int points, long id, int seeds, int ears) {
+        var initial = breeding.species(NekoCrops.CAT_TAIL).initial();
+        var strain = new CropStrain(initial.species(), 6, points, 3, Map.of("spring", 8), initial.genes());
+        // 固定已存档的植株标识，覆盖两次增产的四种组合、概率边界与零产量。
+        var plant = new CropPlant(new UUID(0, id), strain, 0, null);
+        var instance = placed.get(center);
+        field.change(center, instance, state(center), new CropFieldState(false, 0, -1, plant),
+                new FoliaInventoryChanges(), 0);
+        var drops = bed.drops(center, instance, () -> fail("育种田没有放置物。"));
+        assertEquals(seeds, drops.get(1).getAmount());
+        assertEquals(ears, drops.get(2).getAmount());
+        bed.onLoaded(center, instance);
+        interact(center, false);
+        assertEquals(seeds, slots[0].getAmount());
+        assertEquals(strain, decode(slots[0]));
+        assertEquals(ears, slots[1].getAmount());
+        assertEquals(NekoCrops.CAT_TAIL_EAR, items.keyOf(slots[1]).orElseThrow());
+        assertFalse(slots[1].getPersistentDataContainer().has(ICropSeedItem.STRAIN));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"WHEAT_SEEDS, WHEAT, 3", "DANDELION, DANDELION, 2"})
+    void vanillaProductsJoinExistingStacksAndOnlySeedsPreserveTheSelectedStrain(
+            Material starter, Material product, int count) {
+        var initial = breeding.starter(starter).orElseThrow();
+        var strain = new CropStrain(initial.species(), 8, 0, 7, initial.traits(), CropGenes.parse("gg yy Rr Tt"));
+        slots[1] = stacks.stack(product, 63, new HashMap<>());
+        for (int slot = 2; slot < slots.length; slot++) {
+            slots[slot] = stacks.stack(Material.STICK, 64, new HashMap<>());
+        }
+        sow(center, strain, 0);
+        interact(center, false);
+        assertNull(state(center).plant());
+        assertEquals(count, slots[0].getAmount());
+        assertEquals(strain, decode(slots[0]));
+        assertEquals(64, slots[1].getAmount());
+        assertEquals(product, slots[1].getType());
+        assertFalse(items.hasIdentity(slots[1]));
+        assertFalse(slots[1].getPersistentDataContainer().has(ICropSeedItem.STRAIN));
+        if (product == Material.DANDELION) {
+            slots[0] = slots[1];
+            slots[1] = null;
+            interact(center, false);
+            assertEquals(initial, state(center).plant().strain());
+            assertEquals(63, slots[0].getAmount());
+        }
+    }
+
+    @Test
+    void failedInventoryWriteRestoresTheSameCropAndLetsThePlayerRetry() {
+        var strain = breeding.species(NekoCrops.CAT_TAIL).initial();
+        sow(center, strain, 0);
+        var prior = state(center);
+        var expected = bed.drops(center, placed.get(center), () -> fail("育种田没有放置物。"));
+        var first = new AtomicBoolean(true);
+        doAnswer(call -> {
+            slots[1] = call.getArgument(1);
+            if (first.getAndSet(false)) {
+                throw new IllegalStateException("背包写入失败");
+            }
+            return null;
+        }).when(inventory).setItem(eq(1), nullable(ItemStack.class));
+        assertThrows(IllegalStateException.class, () -> interact(center, false));
+        assertEquals(prior, state(center));
+        assertNull(slots[0]);
+        assertNull(slots[1]);
+        bed.onLoaded(center, placed.get(center));
+        interact(center, false);
+        assertEquals(strain, decode(slots[0]));
+        assertEquals(expected.get(1).getAmount(), slots[0].getAmount());
+        assertEquals(expected.get(2).getAmount(), slots[1].getAmount());
+        assertNull(state(center).plant());
+    }
+
+    @Test
+    void spaceForSeedsButNotForTheProductLeavesTheCropAndInventoryUntouched() {
+        var strain = breeding.species(NekoCrops.CAT_TAIL).initial();
+        sow(center, strain, 0);
+        var prior = state(center);
+        for (int i = 1; i < slots.length; i++) {
+            slots[i] = stacks.stack(Material.STICK, 1, new HashMap<>());
+        }
+        interact(center, false);
+        assertEquals(prior, state(center));
+        assertNull(slots[0]);
+        verify(inventory, never()).setItem(anyInt(), nullable(ItemStack.class));
+    }
+
+    @Test
+    void matchingSeedStacksMergeButAHiddenDifferenceKeepsThemSeparate() {
+        var carrier = breeding.species(NekoCrops.CAT_TAIL).initial();
+        var pure = new CropStrain(carrier.species(), 5, 5, 5, carrier.traits(), CropGenes.parse("Gg Yy Rr TT"));
+        sow(center, pure, 0);
+        slots[1] = items.create(carrier.species(), 1);
+        interact(center, false);
+        assertEquals(1, slots[1].getAmount());
+        assertEquals(pure, decode(slots[0]));
+        int seeds = slots[0].getAmount();
+        int ears = slots[2].getAmount();
+        slots[3] = slots[0];
+        slots[0] = null;
+        sow(center, pure, 0);
+        interact(center, false);
+        assertTrue(slots[3].getAmount() >= seeds + 2 && slots[3].getAmount() <= seeds + 3);
+        assertTrue(slots[2].getAmount() >= ears + 1 && slots[2].getAmount() <= ears + 2);
+        assertEquals(1, slots[1].getAmount());
+        assertNull(slots[0]);
+        ears = slots[2].getAmount();
+        sow(center, carrier, 0);
+        interact(center, false);
+        assertTrue(slots[1].getAmount() >= 3);
+        assertTrue(slots[2].getAmount() > ears);
+        assertFalse(slots[2].getPersistentDataContainer().has(ICropSeedItem.STRAIN));
+        assertNull(slots[0]);
+        ears = slots[2].getAmount();
+        var curled = new CropStrain(carrier.species(), 6, 0, 4, Map.of("spring", 9), CropGenes.parse("GG yy Rr tt"));
+        sow(center, curled, 0);
+        interact(center, false);
+        assertEquals(curled, decode(slots[0]));
+        assertEquals(ears + 1, slots[2].getAmount());
+        slots[4] = slots[0];
+        slots[0] = slots[2];
+        slots[2] = null;
+        interact(center, false);
+        assertNull(state(center).plant());
+        assertEquals(NekoCrops.CAT_TAIL_EAR, items.keyOf(slots[0]).orElseThrow());
+    }
+
+    @Test
+    void menuNavigatesToTheSpeciesProbabilitiesAndBackWithoutConsumingTheSeed() throws Exception {
+        pollinate(System.currentTimeMillis() - 127_000);
+        slots[0] = items.create(NekoCrops.CAT_TAIL, 1);
+        interact(center, true);
+        var home = buttons.keySet();
+        assertTrue(home.containsAll(List.of(10, 20, 30, 15, 24, 33, 42)));
+        actions.click(buttons, 33, ClickType.LEFT);
+        assertTrue(buttons.keySet().containsAll(List.of(13, 19, 21, 23, 25, 31, 38, 40)));
+        actions.click(buttons, 42, ClickType.LEFT);
+        assertTrue(placed.containsKey(center));
+        verify(player, never()).closeInventory();
+        actions.click(buttons, 38, ClickType.LEFT);
+        assertEquals(home, buttons.keySet());
+        actions.click(buttons, 44, ClickType.LEFT);
+        verify(player).closeInventory();
+        assertEquals(1, slots[0].getAmount());
+        assertNull(state(center).plant());
+    }
+
+    @Test
+    void everyPredictedSpeciesIsSelectableFromTheFieldMap() throws Exception {
+        long time = System.currentTimeMillis() - 127_000;
+        pollinate(time);
+        sow(place(5, 7), breeding.starter(Material.WHEAT_SEEDS).orElseThrow(), time);
+        interact(center, true);
+        assertTrue(buttons.keySet().containsAll(List.of(32, 34)));
+        assertFalse(buttons.containsKey(33));
+
+        sow(place(7, 5), breeding.starter(Material.DANDELION).orElseThrow(), time);
+        interact(center, true);
+        var home = buttons.keySet();
+        for (int slot : List.of(32, 33, 34)) {
+            assertTrue(home.contains(slot));
+            actions.click(buttons, slot, ClickType.LEFT);
+            assertTrue(buttons.keySet().containsAll(List.of(19, 21, 23, 25, 31)));
+            actions.click(buttons, 38, ClickType.LEFT);
+            assertEquals(home, buttons.keySet());
+        }
+        assertNull(state(center).plant());
+        assertNull(slots[0]);
+    }
+
+    @Test
+    void cropJournalShowsTheGuaranteedSeedsAndUsesOnlyLoadedModels() throws Exception {
+        var strain = breeding.starter(Material.WHEAT_SEEDS).orElseThrow();
+        var type = breeding.species(strain.species());
+        sow(center, strain, System.currentTimeMillis());
+        int count = type.seedCount(strain);
+        var harvest = stacks.stack(Material.PAPER, count, new HashMap<>());
+        factory.when(() -> ItemStack.of(Material.PAPER, count)).thenReturn(harvest);
+
+        interact(center, true);
+        factory.verify(() -> ItemStack.of(Material.COMPASS));
+        factory.verify(() -> ItemStack.of(Material.WHEAT_SEEDS, count));
+        factory.verify(() -> ItemStack.of(Material.WHEAT, 1));
+        verify(harvest.getItemMeta(), never()).setItemModel(any());
+        var fallback = buttons.keySet();
+
+        when(player.hasResourcePack()).thenReturn(true);
+        interact(center, true);
+        assertEquals(fallback, buttons.keySet());
+        assertTrue(buttons.keySet().containsAll(List.of(20, 23, 24, 25, 32, 33, 34)));
+        actions.click(buttons, 42, ClickType.LEFT);
+        verify(player, never()).closeInventory();
+        verify(harvest.getItemMeta()).setItemModel(type.model(strain));
+        assertNull(slots[0]);
+        assertEquals(strain, state(center).plant().strain());
+    }
+
+    @Test
+    void clearingOnlyAppliesToTheSelectedYoungPlantAndRequiresAReachableField() throws Exception {
+        long start = System.currentTimeMillis() - 175_000;
+        pollinate(start);
+        var instance = placed.get(center);
+        bed.onWake(center, instance);
+        var first = state(center).plant();
+        assertNotNull(first);
+        var eye = standNearCenter();
+        interact(center, true);
+        assertTrue(buttons.keySet().containsAll(List.of(6, 15, 20, 33, 42)));
+        var before = buttons;
+        actions.click(before, 42, ClickType.RIGHT);
+        assertEquals(first, state(center).plant());
+        eye.add(10, 0, 0);
+        actions.click(before, 42, ClickType.LEFT);
+        assertEquals(first, state(center).plant());
+        eye.subtract(10, 0, 0);
+        actions.click(before, 42, ClickType.LEFT);
+        assertNull(state(center).plant());
+        assertFalse(state(center).supported());
+        assertNull(slots[0]);
+        long now = System.currentTimeMillis();
+        var replacement = new CropPlant(UUID.randomUUID(), first.strain(), now, first.pedigree());
+        var newState = new CropFieldState(false, state(center).emptySince(), -1, replacement);
+        field.change(center, instance, state(center), newState, new FoliaInventoryChanges(), now);
+        actions.click(before, 42, ClickType.LEFT);
+        assertEquals(replacement, state(center).plant());
+    }
+
+    private Location standNearCenter() {
+        var reach = mock(AttributeInstance.class);
+        when(reach.getValue()).thenReturn(4.5);
+        when(player.getAttribute(any())).thenReturn(reach);
+        var eye = center.getLocation().add(0.5, 1, 0.5);
+        when(player.getEyeLocation()).thenReturn(eye);
+        when(execution.visitLoadedBlock(eq(region.chunk.getWorld()), any(), any())).thenAnswer(call -> {
+            Consumer<Block> action = call.getArgument(2);
+            action.accept(center);
+            return true;
+        });
+        return eye;
+    }
+
+    @Test
+    void onlyAuthorizedEmptyFarmlandConsumesFertilizerAndInventoryFailureRollsBack() {
+        var ground = ordinary(10, 11);
+        var interaction = mock(PlayerInteractEvent.class);
+        slots[0] = items.create(NekoCrops.FERTILIZER, 3);
+        when(interaction.getPlayer()).thenReturn(player);
+        when(interaction.getClickedBlock()).thenReturn(ground);
+        when(interaction.getHand()).thenReturn(EquipmentSlot.HAND);
+        when(interaction.getItem()).thenReturn(slots[0]);
+        when(interaction.getAction()).thenReturn(Action.RIGHT_CLICK_BLOCK);
+        when(interaction.useInteractedBlock()).thenReturn(Event.Result.DENY);
+        events.interact(interaction);
+        when(interaction.useInteractedBlock()).thenReturn(Event.Result.DEFAULT);
+        when(interaction.useItemInHand()).thenReturn(Event.Result.DENY);
+        events.interact(interaction);
+        when(interaction.useItemInHand()).thenReturn(Event.Result.DEFAULT);
+        when(player.getGameMode()).thenReturn(GameMode.ADVENTURE);
+        events.interact(interaction);
+        when(player.getGameMode()).thenReturn(GameMode.SURVIVAL);
+        var above = ground.getRelative(BlockFace.UP);
+        var air = above.getType();
+        var occupied = mock(Material.class);
+        when(above.getType()).thenReturn(occupied);
+        events.interact(interaction);
+        when(above.getType()).thenReturn(air);
+        when(ground.getType()).thenReturn(Material.DIRT);
+        events.interact(interaction);
+        when(ground.getType()).thenReturn(Material.FARMLAND);
+        assertEquals(3, slots[0].getAmount());
+        verify(blocks, never()).attach(eq(ground), any(), any());
+        doThrow(new IllegalStateException("背包写入失败")).doAnswer(call -> {
+            slots[0] = call.getArgument(1);
+            return null;
+        }).when(inventory).setItem(eq(0), any());
+        assertThrows(IllegalStateException.class, () -> bed.fertilize(ground, player));
+        assertFalse(placed.containsKey(ground));
+        assertEquals(3, slots[0].getAmount());
+        verify(ground.getWorld(), never()).playSound(any(Location.class), nullable(Sound.class),
+                eq(SoundCategory.BLOCKS), anyFloat(), anyFloat());
+        events.interact(interaction);
+        assertTrue(placed.containsKey(ground));
+        assertEquals(2, slots[0].getAmount());
+        events.interact(interaction);
+        assertEquals(2, slots[0].getAmount());
+        verify(ground.getWorld()).playSound(ground.getLocation().add(0.5, 15.0 / 16, 0.5),
+                Sound.ITEM_BONE_MEAL_USE, SoundCategory.BLOCKS, 0.75f, 0.9f);
+    }
+
+    @Test
+    void ordinarySowingEndsThePollenWindowButLateSowingKeepsTheNaturalChildAndSeed() {
+        pollinate(System.currentTimeMillis() - 130_000);
+        assertTrue(state(center).pollenSince() >= 0);
+        slots[0] = stacks.stack(Material.WHEAT_SEEDS, 2, new HashMap<>());
+        interact(center, false);
+        assertNull(state(center).plant().pedigree());
+        assertEquals(-1, state(center).pollenSince());
+        assertEquals(1, slots[0].getAmount());
+        bed.onWake(center, placed.get(center));
+        assertNull(state(center).plant().pedigree());
+        bed.onLoaded(center, placed.get(center));
+        verify(center.getWorld()).playSound(center.getLocation().add(0.5, 15.0 / 16, 0.5),
+                Sound.ITEM_CROP_PLANT, SoundCategory.BLOCKS, 0.75f, 1.0f);
+        interact(center, true);
+        factory.verify(() -> ItemStack.of(Material.SHEARS), never());
+
+        center = place(10, 10);
+        wheat = place(10, 9);
+        flower = place(9, 9);
+        pollinate(System.currentTimeMillis() - 180_000);
+        interact(center, false);
+        assertEquals(NekoCrops.CAT_TAIL, state(center).plant().strain().species());
+        assertNotNull(state(center).plant().pedigree());
+        assertEquals(1, slots[0].getAmount());
+    }
+
+    @Test
+    void restoringTheEmptyFieldChecksReachIdentityAndDoesNotRefundFertilizer() throws Exception {
+        var eye = standNearCenter();
+        interact(center, true);
+        assertTrue(buttons.keySet().containsAll(List.of(15, 20, 23, 24, 25, 33, 42)));
+        factory.verify(() -> ItemStack.of(Material.IRON_HOE));
+        var before = buttons;
+        actions.click(before, 42, ClickType.RIGHT);
+        assertTrue(placed.containsKey(center));
+        eye.add(9, 0, 0);
+        actions.click(before, 42, ClickType.LEFT);
+        assertTrue(placed.containsKey(center));
+        eye.subtract(9, 0, 0);
+        var instance = placed.get(center);
+        actions.click(before, 42, ClickType.LEFT);
+        assertFalse(placed.containsKey(center));
+        verify(center.getWorld()).playSound(center.getLocation().add(0.5, 15.0 / 16, 0.5),
+                Sound.ITEM_HOE_TILL, SoundCategory.BLOCKS, 0.75f, 1.0f);
+        assertEquals(Material.FARMLAND, center.getType());
+        assertNull(slots[0]);
+        verify(visuals).remove(center, instance);
+        var replacement = blocks.attach(center, bed.key(), null);
+        actions.click(before, 42, ClickType.LEFT);
+        assertEquals(replacement, placed.get(center));
+        interact(center, true);
+        var emptyView = buttons;
+        sow(center, breeding.starter(Material.WHEAT_SEEDS).orElseThrow(), System.currentTimeMillis());
+        actions.click(emptyView, 42, ClickType.LEFT);
+        assertNotNull(state(center).plant());
+        verify(inventory, never()).setItem(anyInt(), nullable(ItemStack.class));
+    }
+
+    @Test
+    void supportCannotStackOrReceivePollenAndTakingItDownRestartsTheWindow() throws Exception {
+        pollinate(System.currentTimeMillis() - 130_000);
+        slots[0] = items.create(NekoCrops.RACK, 1);
+        assertFalse(bed.onInteract(center, placed.get(center), new FoliaBlockInteraction(reference, false)));
+        var gate = center.getRelative(BlockFace.UP);
+        assertNull(support.placementProblem(gate));
+        var abovePlant = wheat.getRelative(BlockFace.UP);
+        assertNotNull(support.placementProblem(abovePlant));
+        when(gate.getType()).thenReturn(Material.OAK_FENCE_GATE);
+        var instance = new FoliaBlockInstance(NekoCrops.RACK, UUID.randomUUID(), Material.OAK_FENCE_GATE);
+        placed.put(gate, instance);
+        support.onPlaced(gate, instance, slots[0]);
+        assertTrue(state(center).supported());
+        interact(center, true);
+        assertTrue(buttons.keySet().containsAll(List.of(15, 20, 24, 33)));
+        assertFalse(buttons.containsKey(23));
+        actions.click(buttons, 42, ClickType.LEFT);
+        verify(player, never()).closeInventory();
+        assertTrue(state(center).supported());
+        assertEquals(-1, state(center).pollenSince());
+        verify(blocks, atLeastOnce()).cancelWake(center, placed.get(center));
+        assertNotNull(support.placementProblem(gate));
+        assertTrue(support.onInteract(gate, instance, new FoliaBlockInteraction(reference, false)));
+        verify(player).sendActionBar(any(Component.class));
+        field.settle(center, placed.get(center), state(center), System.currentTimeMillis() + 150_000, false);
+        assertNull(state(center).plant());
+        assertEquals(-1, state(center).pollenSince());
+        assertEquals(1, support.drops(gate, instance, () -> slots[0]).size());
+        long time = System.currentTimeMillis();
+        placed.remove(gate);
+        support.onRemoved(gate, instance, FoliaBlockRemoval.PLAYER_BREAK);
+        assertFalse(state(center).supported());
+        assertTrue(state(center).pollenSince() >= time);
+    }
+
+    @Test
+    void buildingBlocksPassThroughOnEmptyAndPlantedFieldsEvenWhenSneaking() {
+        var stack = stacks.stack(Material.STONE, 8, new HashMap<>());
+        slots[0] = stack;
+        sow(wheat, breeding.starter(Material.WHEAT_SEEDS).orElseThrow(), System.currentTimeMillis());
+        var plant = state(wheat).plant();
+        for (var target : List.of(center, wheat)) {
+            for (boolean sneaking : List.of(false, true)) {
+                assertFalse(bed.onInteract(target, placed.get(target), new FoliaBlockInteraction(reference, sneaking)));
+            }
+        }
+        assertSame(stack, slots[0]);
+        assertEquals(8, stack.getAmount());
+        assertEquals(plant, state(wheat).plant());
+        assertNull(state(center).plant());
+        assertNull(buttons);
+        assertTrue(bed.onInteract(center, placed.get(center), new FoliaBlockInteraction(reference, false, false)));
+    }
+
+    @Test
+    void onlyTheActualPlacementTargetCanRejectCoveringAnExistingPlant() {
+        var stack = stacks.stack(Material.STONE, 8, new HashMap<>());
+        var event = mock(BlockPlaceEvent.class);
+        when(event.getPlayer()).thenReturn(player);
+        when(event.getItemInHand()).thenReturn(stack);
+        var above = center.getRelative(BlockFace.UP);
+        when(above.getType()).thenReturn(Material.STONE);
+        when(event.getBlockPlaced()).thenReturn(above);
+        events.above(event);
+        verify(event, never()).setCancelled(true);
+        sow(wheat, breeding.starter(Material.WHEAT_SEEDS).orElseThrow(), System.currentTimeMillis());
+        var occupied = wheat.getRelative(BlockFace.UP);
+        when(occupied.getType()).thenReturn(Material.STONE);
+        when(event.getBlockPlaced()).thenReturn(occupied);
+        events.above(event);
+        verify(event).setCancelled(true);
+        assertNotNull(state(wheat).plant());
+    }
+
+    @Test
+    void onlyConfirmedPlacementPausesPollenAndBreakingTheBlockStartsAFreshWindow() {
+        pollinate(System.currentTimeMillis() - 130_000);
+        var instance = placed.get(center);
+        var waiting = state(center);
+        assertTrue(waiting.pollenSince() >= 0);
+        var above = center.getRelative(BlockFace.UP);
+        var air = above.getType();
+        when(above.getType()).thenReturn(Material.STONE);
+        var event = mock(BlockPlaceEvent.class);
+        var stone = stacks.stack(Material.STONE, 1, new HashMap<>());
+        when(event.getBlockPlaced()).thenReturn(above);
+        when(event.getItemInHand()).thenReturn(stone);
+        events.above(event);
+        verify(event, never()).setCancelled(true);
+        assertEquals(waiting, state(center));
+        when(event.canBuild()).thenReturn(false, true);
+        events.covered(event);
+        assertEquals(waiting, state(center));
+        events.covered(event);
+        assertEquals(-1, state(center).pollenSince());
+        verify(blocks, atLeastOnce()).cancelWake(center, instance);
+
+        slots[0] = stacks.stack(Material.DANDELION, 1, new HashMap<>());
+        interact(center, false);
+        assertEquals(1, slots[0].getAmount());
+        bed.onLoaded(center, instance);
+        long late = System.currentTimeMillis() + 180_000;
+        field.settle(wheat, placed.get(wheat), state(wheat), late, true);
+        field.settle(center, instance, state(center), late, true);
+        assertNull(state(center).plant());
+        assertEquals(-1, state(center).pollenSince());
+
+        var broken = mock(BlockBreakEvent.class);
+        when(broken.getBlock()).thenReturn(above);
+        long removedAt = System.currentTimeMillis();
+        events.uncovered(broken);
+        when(above.getType()).thenReturn(air);
+        var reopened = state(center);
+        assertTrue(reopened.pollenSince() >= removedAt);
+        assertEquals(instance, placed.get(center));
+        field.settle(center, instance, reopened, reopened.pollenSince() + 48_000, true);
+        assertEquals(NekoCrops.CAT_TAIL, state(center).plant().strain().species());
+    }
+
+    @Test
+    void aMultiBlockPlacementCannotBuryAnOffspringAwaitingItsWake() {
+        pollinate(System.currentTimeMillis() - 180_000);
+        var before = state(center);
+        var first = mock(BlockState.class);
+        var second = mock(BlockState.class);
+        var other = ordinary(12, 12).getRelative(BlockFace.UP);
+        var above = center.getRelative(BlockFace.UP);
+        var air = above.getType();
+        when(above.getType()).thenReturn(Material.STONE);
+        when(first.getBlock()).thenReturn(other);
+        when(second.getBlock()).thenReturn(above);
+        var event = mock(BlockMultiPlaceEvent.class);
+        when(event.getPlayer()).thenReturn(player);
+        when(event.getReplacedBlockStates()).thenReturn(List.of(first, second));
+        var stone = stacks.stack(Material.STONE, 1, new HashMap<>());
+        when(event.getItemInHand()).thenReturn(stone);
+        events.above(event);
+        verify(event).setCancelled(true);
+        assertEquals(before, state(center));
+        when(above.getType()).thenReturn(air);
+        bed.onWake(center, placed.get(center));
+        assertEquals(NekoCrops.CAT_TAIL, state(center).plant().strain().species());
+    }
+
+    @Test
+    void aVanillaGateDoesNotLockTheFieldLikeARegisteredRack() {
+        var gate = center.getRelative(BlockFace.UP);
+        when(gate.getType()).thenReturn(Material.OAK_FENCE_GATE);
+        var event = mock(BlockPlaceEvent.class);
+        var hand = stacks.stack(Material.OAK_FENCE_GATE, 1, new HashMap<>());
+        when(event.getItemInHand()).thenReturn(hand);
+        when(event.getBlockPlaced()).thenReturn(gate);
+        events.above(event);
+        verify(event, never()).setCancelled(true);
+        var breaking = mock(BlockBreakEvent.class);
+        when(breaking.getBlock()).thenReturn(center);
+        when(breaking.getPlayer()).thenReturn(player);
+        events.breakSoil(breaking);
+        verify(breaking, never()).setCancelled(true);
+        placed.put(gate, new FoliaBlockInstance(NekoCrops.RACK, UUID.randomUUID(), Material.OAK_FENCE_GATE));
+        events.breakSoil(breaking);
+        verify(breaking).setCancelled(true);
+    }
+
+    @Test
+    void onlyManagedSoilResistsDryingTramplingAndVanillaPlantingFromAnotherFace() {
+        var ordinary = ordinary(12, 12);
+        var fade = mock(BlockFadeEvent.class);
+        var dirt = mock(BlockState.class);
+        when(dirt.getType()).thenReturn(Material.DIRT);
+        when(fade.getNewState()).thenReturn(dirt);
+        when(fade.getBlock()).thenReturn(ordinary, center);
+        events.dry(fade);
+        verify(fade, never()).setCancelled(true);
+        events.dry(fade);
+        verify(fade).setCancelled(true);
+        var change = mock(EntityChangeBlockEvent.class);
+        when(change.getBlock()).thenReturn(ordinary, center);
+        when(change.getTo()).thenReturn(Material.DIRT);
+        events.trample(change);
+        verify(change, never()).setCancelled(true);
+        events.trample(change);
+        verify(change).setCancelled(true);
+        var place = mock(BlockPlaceEvent.class);
+        when(place.getPlayer()).thenReturn(player);
+        var seeds = stacks.stack(Material.WHEAT_SEEDS, 1, new HashMap<>());
+        when(place.getItemInHand()).thenReturn(seeds);
+        var plain = ordinary.getRelative(BlockFace.UP);
+        var managed = center.getRelative(BlockFace.UP);
+        when(plain.getType()).thenReturn(Material.WHEAT);
+        when(managed.getType()).thenReturn(Material.WHEAT);
+        when(place.getBlockPlaced()).thenReturn(plain, managed);
+        events.above(place);
+        verify(place, never()).setCancelled(true);
+        events.above(place);
+        verify(place).setCancelled(true);
+    }
+
+    @Test
+    void firstSeedHintOnlyRunsOnceForOrdinaryWheatSeeds() {
+        var data = mock(PersistentDataContainer.class);
+        var shown = new AtomicBoolean();
+        when(player.getPersistentDataContainer()).thenReturn(data);
+        when(data.has(any(NamespacedKey.class))).thenAnswer(call -> shown.get());
+        doAnswer(call -> {
+            shown.set(true);
+            return null;
+        }).when(data).set(any(), eq(PersistentDataType.BOOLEAN), eq(true));
+        var entity = mock(Item.class);
+        var event = mock(EntityPickupItemEvent.class);
+        when(event.getEntity()).thenReturn(player);
+        when(event.getItem()).thenReturn(entity);
+        var ordinary = stacks.stack(Material.WHEAT_SEEDS, 1, new HashMap<>());
+        var other = items.create(NekoCrops.CAT_TAIL, 1);
+        when(entity.getItemStack()).thenReturn(other, ordinary);
+        events.show(event);
+        assertFalse(shown.get());
+        events.show(event);
+        events.show(event);
+        assertTrue(shown.get());
+        verify(player).discoverRecipe(NekoCrops.FERTILIZER);
+        verify(player).sendActionBar(any(Component.class));
+    }
+}

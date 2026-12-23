@@ -1,3 +1,9 @@
 # TeaNeko MC 插件配置。
-# 在此添加 Folia 专用配置；旧 Spring Boot 应用配置不会被加载。
+# 修改后重启服务端生效。
 debug: false
+
+rtp:
+  # 以玩家使用指令时的位置为圆心，水平搜索半径，单位为格，必须为正整数。
+  radius: 1000
+  # 每名玩家成功传送后独立计时，单位为秒，设为 0 关闭冷却。
+  cooldown-seconds: 60

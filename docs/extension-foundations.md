@@ -1,6 +1,6 @@
 # 扩展基础 API
 
-当前提供物品身份、单格方块生命周期、加工配方、只读动作菜单和按需唤醒等基础能力。平台不注册具体机器、种子、加工规则或玩家菜单；扩展通过声明和生命周期回调组合这些入口。
+当前提供物品身份、单格方块生命周期、工作站与机器配方、响应式菜单和按需唤醒等基础能力。扩展通过声明和生命周期回调组合这些入口。[田间杂交与双尾麦](crop-breeding.md#扩展与存档)展示了如何在业务模块中登记物品、方块与配方，并用同一品系生成种苗、外观与观察菜单。
 
 ## 源码与包导航
 
@@ -11,11 +11,11 @@
 | 执行域与玩家引用 | `core.execution` | [FoliaExecutionService](../src/main/java/org/zexnocs/teaneko/mc/core/execution/FoliaExecutionService.java)、`FoliaPlayerDirectory`、在线与已知玩家引用。 |
 | 位置快照与方块坐标 | `core.world` | [FoliaLocationSnapshot](../src/main/java/org/zexnocs/teaneko/mc/core/world/FoliaLocationSnapshot.java)、`FoliaBlockPosition`。 |
 | 内容模块声明 | `core.content.api` | [IFoliaContentModule](../src/main/java/org/zexnocs/teaneko/mc/core/content/api/IFoliaContentModule.java)。 |
-| 物品声明 | `core.item.api` | [IFoliaItemDefinition](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/IFoliaItemDefinition.java)、[IFoliaItemRegistry](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/IFoliaItemRegistry.java)。 |
+| 物品声明 | `core.item.api` | [IFoliaItemDefinition](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/IFoliaItemDefinition.java)、[IFoliaItemRegistry](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/IFoliaItemRegistry.java)、[FoliaItemModel](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaItemModel.java)。 |
 | 方块声明与回调数据 | `core.block.api` | [IFoliaBlockDefinition](../src/main/java/org/zexnocs/teaneko/mc/core/block/api/IFoliaBlockDefinition.java)、实例身份、交互及移除数据。 |
 | 坐标持久字段 | `core.block.storage` | [FoliaBlockField](../src/main/java/org/zexnocs/teaneko/mc/core/block/storage/FoliaBlockField.java) 按世界和方块坐标访问区块字段。 |
 | 放置实例状态 | `core.block.state` | [FoliaBlockState](../src/main/java/org/zexnocs/teaneko/mc/core/block/state/FoliaBlockState.java) 增加实例隔离与写前校验。 |
-| 配方声明及库存视图 | `core.recipe.api` | [IFoliaRecipeProvider](../src/main/java/org/zexnocs/teaneko/mc/core/recipe/api/IFoliaRecipeProvider.java)、匹配器、原料、加工配方与库存槽位。 |
+| 配方声明及库存视图 | `core.recipe.api` | [IFoliaRecipeProvider](../src/main/java/org/zexnocs/teaneko/mc/core/recipe/api/IFoliaRecipeProvider.java)、工作站与加工配方、原料条件、检索项和库存槽位。 |
 | 库存操作与批处理 | `core.inventory`、`core.machine` | 整份产物装入、库存提交与回滚、普通物品批量加工。 |
 | 菜单与编辑器 | `core.menu`、`feature.menueditor` | [平台菜单](../src/main/java/org/zexnocs/teaneko/mc/core/menu/README.md) 及 [管理员编辑器](../src/main/java/org/zexnocs/teaneko/mc/feature/menueditor/README.md)。 |
 
@@ -41,12 +41,16 @@
 | `FoliaExecutionService` | 900 | 统一执行域及可观察调度阶段 |
 | `FoliaContentLoader` | 800 | 合并独立声明与模块，向 `FoliaContentCatalog` 发布快照，配方工厂延后执行 |
 | `FoliaItemService` | 700 | 完整校验物品声明后发布身份注册表 |
-| `FoliaRecipeService` | 650 | 在物品服务就绪后收集配方，发布按加工范围分组的索引 |
-| `FoliaBlockService` | 600 | 验证同键物品与方块载体，接入事件和已加载区块恢复 |
+| `FoliaRecipeService` | 650 | 物品服务就绪后编译全部配方，发布按标识、产物、用途和加工范围建立的索引 |
+| `FoliaStationService` | 640 | 依赖物品注册表和配方服务，注册工作站配方与特殊原料保护监听器 |
+| `FoliaBlockService` | 600 | 验证方块载体与放置方式，接入事件和已加载区块恢复 |
 | `FoliaMenuTemplateService` | 550 | 依赖执行域服务，异步加载并监听模板目录 |
 | `FoliaMenuService`、`FoliaAnvilMenuService`、`FoliaBookMenuService` | 500 | 依赖执行域服务，分别管理库存、铁砧与书本会话 |
 | `FoliaTemplatedMenuService` | 460 | 依赖库存菜单和模板服务，绑定代码声明与刷新中的窗口 |
 | `FoliaMenuEditorService` | 450 | 依赖执行域和模板服务，维护管理员窗口和草稿 |
+| `FoliaItemBrowser` | 450 | 依赖物品注册表、配方服务和菜单会话，构建玩家图鉴和管理员预览目录 |
+| `RtpService`、`TpaService` | 150 | 依赖执行域和玩家目录，分别维护随机传送冷却与玩家传送请求 |
+| `CropEvents` | 0 | 依赖方块服务、物品注册表和工作站服务，处理施肥、育种田保护、旧种子说明更新与首次拾种的配方解锁提示 |
 
 新增初始化器使用 `@TeaNekoInitializer(dependsOn = ...)`。例如，读取已注册物品的组件可声明 `@TeaNekoInitializer(dependsOn = IFoliaItemRegistry.class)` 并通过构造器注入该接口。
 
@@ -54,7 +58,7 @@
 
 同一提供者的不同接口合并为一项依赖。缺失、多个提供者、重复声明同一类型、自依赖或循环都会令本次扫描失败。依赖就绪后才比较优先级。可选依赖失败会跳过消费者，必须组件无法就绪则逆序回滚。重扫失败保留已发布的完整计划，正在运行的组件不会重新启动。 `publication()` 不得重入扫描。若启动回调请求关闭，当前回调退出后终止后续初始化，已启动的组件由启动流程统一逆序释放。
 
-内容加载器、物品、配方、方块和菜单服务默认是可选初始化器。服务未就绪或已关闭时入口明确失败，不能把失败当作空注册表继续使用。所有可复用声明应保持稳定，并允许不同区域并发读取。项目层次与资源归属见 [项目结构](architecture.md)。
+`FoliaStationService` 是必需初始化器。即使没有工作站配方，已发放的特殊物品也需要保护。内容目录、物品身份或配方编译失败导致保护无法安装时，插件停止启用。服务未就绪或已关闭时入口明确失败。所有可复用声明应保持稳定，并允许不同区域并发读取。项目层次与资源归属见 [项目结构](architecture.md)。
 
 `FoliaExecutionService` 在 Global、Entity、Region 和 Async 操作中恢复提交时的 `TaskScope` 标记。传送、菜单确认和方块唤醒被替换时的后续阶段也按分支交接。外部阶段在注册回调前用 `ScopedStage.from(stage)` 接入，只能交付回调或执行器时使用 `TaskContext.capture()`。详见[跨线程交接](../src/main/java/org/zexnocs/teaneko/core/actuator/README.md#跨线程交接)。标记只用于识别调用关系，访问玩家或方块仍须进入相应执行域。
 
@@ -63,6 +67,10 @@
 ## 注册和创建自定义物品
 
 `IFoliaItemDefinition` 声明稳定的 `key()`、正整数 `version()` 和 `createStack()`。平台初始化时调用工厂校验材料，之后每次创建取得独立副本，填写数量及身份。工厂可能被不同区域并发调用，只能创建本次调用拥有的物品，不访问世界、玩家或共享库存。
+
+物品实现类可以用 `@FoliaItemModel` 选择外观。初始化时解析目标类型的注解，创建时只在副本上应用已保存的模型。多个身份可以引用同一个模型，未声明时保留工厂外观。`iconTemplate` 让主图和变体共用底图，`stages` 与 `stageTemplate` 为每个形态生成阶段模型。模板只在构建时使用，见[共用种子袋](../resourcepack/README.md#共用种子袋)。
+
+`IFoliaItemRegistry.modelCategories()` 发布带模型的物品标识到分类标识的只读映射。[物品浏览器](menu.md#物品浏览器)在初始化阶段合并[分类图标声明](../resourcepack/README.md#分类与图标)，翻页按需调用 `create(key, 1)`，无需重新扫描类型。
 
 运行时可以组合已登记的工厂。同一次同步创建中，若 A 调用 B 后又要求创建 A，平台会报告循环涉及的物品标识。调用结束后标记随分支释放，其他区域独立创建相同物品不受影响。
 
@@ -88,25 +96,36 @@ Optional<NamespacedKey> identified = items.keyOf(created);
 
 `forEachLoadedChunk(action)` 用于启动或显式恢复：先读取已加载区块坐标快照，再到各自 Region 复核加载状态并调用。它不负责识别自定义方块，区块加载期间的重复恢复由使用方去重；`FoliaBlockService` 已为自己的生命周期处理这一点。以上入口均不主动加载缺失区块。
 
+需要主动加载远处区块时，使用 [FoliaExecutionService](../src/main/java/org/zexnocs/teaneko/mc/core/execution/FoliaExecutionService.java) 的 `supplyAtChunk(snapshot, eligible, action)`。`eligible` 在区域内筛选边界和连接状态，只能读取无需加载目标区块的信息。区块未加载时服务异步请求生成，回执到达后重新调度并复核归属、加载状态和条件。`action` 返回不可变查询结果，不能将方块或世界活对象交给下一阶段。[随机传送](../src/main/java/org/zexnocs/teaneko/mc/feature/rtp/RtpService.java) 使用该接口逐次检查落点。
+
+目录发布的 `FoliaOnlinePlayerRef` 带连接标识，指令发送者和在线玩家参数均绑定本次登录。两参数构造器仍可用于只按 UUID 查找的操作。传送到其他玩家身边时，在目标玩家的实体执行域捕获位置，再用 `teleportPlayer(player, snapshot, allowed)` 在移动方的实体执行域复核条件。见[玩家传送请求](../src/main/java/org/zexnocs/teaneko/mc/feature/tpa/TpaService.java)。
+
 ## 接入单格方块生命周期
 
-`IFoliaBlockDefinition` 使用与物品定义相同的标识，其 `carrier()` 必须是同键物品的可放置方块材料。`FoliaBlockService` 为每次放置生成 `FoliaBlockInstance`，其中包含类型、实例 UUID 和存档时的载体。迟到的工作应核对实例，避免把同一坐标后来放置的方块当作旧实例。
+`FoliaExecutionService.visitOwnedPlayer(reference, action)` 供玩家发起的同步事件短暂借用玩家。只有在线、连接匹配且当前区域持有玩家时才调用动作并返回 `true`。动作接收绑定本次连接的引用和玩家，回调以外只传递引用。其他执行域需要通过 `runForPlayer` 等入口调度。
+
+默认情况下，`IFoliaBlockDefinition` 使用与物品定义相同的标识，`carrier()` 必须是同键物品的可放置方块材料。
+
+对[育种田](crop-breeding.md#扩展与存档)这类在原有地形上登记的方块，覆写 `programmaticOnly()` 返回 `true`。这种定义只需声明非空气的方块载体，不要求同键物品。扩展在目标区域完成交互授权和环境检查，再调用 `attach(block, type, null)`。平台拒绝用放置物登记这类方块，扩展负责处理材料的扣除和失败撤销。
+
+`FoliaBlockService` 为每次放置生成 `FoliaBlockInstance`，其中包含类型、实例 UUID 和存档时的载体。迟到的工作应核对实例，避免把同一坐标后来放置的方块当作旧实例。
 
 | 回调 | 执行域 | 用途 |
 |---|---|---|
-| `onPlaced` | 方块所属 Region | 身份写入后，根据实际放置物的独立单个副本初始化字段 |
+| `placementProblem` | 方块所属 Region | 可撤销放置阶段只读检查，返回空值放行，返回中文原因则取消并反馈。程序化登记由调用方自行检查 |
+| `onPlaced` | 方块所属 Region | 身份写入后初始化字段。物品放置时提供单件副本，程序登记时可为空 |
 | `onLoaded` | 方块所属 Region | 恢复已存实例，读取状态并按需重新唤醒 |
-| `onInteract` | 方块所属 Region | 处理主手右键，输入包含玩家安全引用和蹲伏快照 |
+| `onInteract` | 方块所属 Region | 处理主手右键。输入包含玩家引用、蹲伏状态和 `itemAllowed`。使用手持物前须确认该值允许 |
 | `drops` | 方块所属 Region | 在可取消的破坏阶段读取状态并准备全部掉落 |
 | `onRemoved` | 方块所属 Region | 身份解除后清理业务字段与实例资源 |
 | `onUnloaded` | 方块所属 Region | 释放已激活实例的运行期资源，保留持久状态 |
 | `close` | Global 生命周期 | 幂等释放定义拥有的运行期资源 |
 
-放置、交互和破坏事件尊重入口的取消结果。玩家破坏使用同键物品工厂生成默认掉落，创造模式不掉落；载体固定在当前坐标，活塞不能搬运带平台身份的方块。框架还处理区块加载/卸载、爆炸、烧毁、自然消退和实体替换等入口。爆炸保留服务端原版掉落规则，平台只清理身份，不自动返还自定义物品；其他非玩家破坏入口同样不自动生成自定义掉落。只支持单格声明，多格结构需要扩展自行编排。
+放置、交互和破坏事件尊重入口的取消结果。有放置物的方块默认掉落同键物品，创造模式不掉落。载体固定在当前坐标，活塞不能搬运带平台身份的方块。框架还处理区块加载/卸载、爆炸、烧毁、自然消退和实体替换等入口。爆炸保留服务端原版掉落规则，平台只清理身份，不自动返还自定义物品；其他非玩家破坏入口同样不自动生成自定义掉落。只支持单格声明，多格结构需要扩展自行编排。
 
 `attach(block, type, sourceItem)` 只给已经存在的载体登记身份，不放置原版方块，也不代做权限检查。实际物品会以数量一的独立副本进入 `onPlaced(block, instance, sourceItem)`；程序化登记没有来源时显式传 `null`。扩展在回调中提取需要的耐久、附魔或自定义数据保存为自己的状态，不长期缓存物品副本。平台不自动序列化整个来源物品。
 
-`drops(block, instance, defaultItem)` 默认返回同键工厂物品。扩展可读取自身字段并返回保留个体数据的掉落列表，空列表表示不掉落；此阶段可能被后续保护插件取消，不能消费业务状态。平台准备并校验独立副本，只有最终破坏事件确认且实例一致时才解除身份并交付。准备失败会取消破坏，创造模式和禁止掉落的事件不调用掉落工厂。
+`drops(block, instance, defaultItem)` 默认返回同键工厂物品。仅程序登记的方块默认无掉落，覆写时直接提供掉落列表，不调用 `defaultItem`。扩展可读取自身字段并保留个体数据，空列表表示不掉落。此阶段可能被后续保护插件取消，不能消费业务状态。平台准备并校验独立副本，只有最终破坏事件确认且实例一致时才解除身份并交付。准备失败会取消破坏，创造模式和禁止掉落的事件不调用掉落工厂。
 
 `detach(block, reason)` 只解除身份并调用移除回调，实际方块改变与掉落由调用方完成。`find(block)` 能读出暂未注册类型的持久身份；损坏格式会抛出并保留原记录。直接修改世界的其他扩展应显式调用这些入口；未经事件的同材质覆盖不能仅靠材质比较识别。
 
@@ -134,16 +153,56 @@ Optional<Integer> saved = progress.read(block, instance);
 
 `write` 复核当前位置的身份和载体，旧实例不能写入新实例的位置。`read` 与 `remove` 只访问传入实例自己的字段，允许 `onRemoved` 在身份解除后读取并清理旧数据。扩展应在移除和放置失败时清理自己拥有的字段；卸载通常保留数据。持久类型错误明确传播，平台不把损坏数据当作空值，也不提供通用格式迁移。
 
-## 多原料与多产物加工
+## 配方声明与原料保护
 
-`IFoliaRecipeProvider.recipes(items)` 在物品服务初始化后提供 `FoliaProcessingRecipe`。每条规则有全局唯一配方标识和扩展自定的加工范围 `scope`；`recipes(scope)` 返回按标识排序的不可变列表，`find(id)` 按标识查询。平台在完整验证后一次发布索引，失败的重扫保留此前完整版本。
+将 `IFoliaRecipeProvider` 注册为 Spring Bean，或在现有 `IFoliaContentModule` 覆写 `recipes(items)`。两者均在物品服务就绪后返回 `Collection<? extends IFoliaRecipe>`，同一集合可混合工作站与机器配方。已有仅返回 `Collection<FoliaProcessingRecipe>` 的提供器可以继续使用。下列参数、配方标识和注册物品均由扩展提供，示例不会自动加载。
 
-`FoliaIngredient` 声明匹配器、正数数量及是否消耗。数量可以跨槽凑齐；`consumed = false` 表示催化剂，其数量仍被占用，不能同时分给另一个输入。扩展实现 `IFoliaIngredientMatcher`。内置条件通过 [FoliaIngredientMatchers](../src/main/java/org/zexnocs/teaneko/mc/core/recipe/api/FoliaIngredientMatchers.java) 创建和组合。
+```java
+IFoliaRecipeProvider provider = items -> {
+    var part = FoliaIngredientMatchers.custom(inputKey);
+    var paper = FoliaIngredientMatchers.material(Material.PAPER);
+    return List.of(
+            FoliaStationRecipe.shaped(craftingId, items.create(outputKey, 1),
+                    Map.of('A', part, 'P', paper), " A ", "PPP"),
+            new FoliaProcessingRecipe(processingId, scope,
+                    List.of(new FoliaIngredient(part, 2, true), new FoliaIngredient(paper, 1, false)),
+                    List.of(items.create(outputKey, 1))));
+};
+```
 
+[FoliaStationRecipe](../src/main/java/org/zexnocs/teaneko/mc/core/recipe/api/FoliaStationRecipe.java) 构造器入口如下。工作站配方的原料每格消耗一件，单次产物必须能装入一个物品堆。
+
+| 工厂方法 | 声明约定 |
+|---|---|
+| `shaped(id, result, symbols, rows...)` | 一到三行、每行一到三格的等宽图案，空格表示空槽。允许平移和水平镜像，不能保留整条空白外边 |
+| `shapeless(id, result, conditions...)` | 一到九项条件，重复原料分别占格，候选重叠时重新分配可用槽 |
+| `cooking(id, station, result, input, experience, ticks)` | 使用 `Station.FURNACE`、`BLAST_FURNACE`、`SMOKER` 或 `CAMPFIRE`，经验非负，刻数为正 |
+| `stonecutting(id, result, input)` | 切石机，一种输入条件 |
+| `smithing(id, result, template, equipment, addition)` | 固定产物的锻造转换，按模板、装备和添加材料声明，不从原装备继承数据组件 |
+
+两种配方共用 [FoliaIngredientMatchers](../src/main/java/org/zexnocs/teaneko/mc/core/recipe/api/FoliaIngredientMatchers.java)。
+
+- `material(material)` 按普通材料匹配，允许改名等组件差异，排除平台身份。
 - `plain(material)` 匹配原版默认物品的完整组件，排除改名及平台身份。
 - `exact(stack)` 复制样本并按完整组件匹配，样本数量不参与匹配。
-- `custom(key)` 按已注册物品身份匹配并校验数据版本，未知或损坏身份明确失败。
+- `custom(key)` 接受指定注册身份，核对材料与数据版本。声明引用了未知身份会在初始化时失败。
 - `anyOf(...)` 接受多个候选条件中的任意一种。
+
+自定义 `IFoliaIngredientMatcher` 在 `examples(items)` 中返回候选样品。平台在编译时校验样品能匹配该条件，为每个槽单独收集允许的特殊身份，运行时仍检查实际输入。工作站每个条件至少需要一个样品。没有样品的旧机器条件只能使用普通物品，在图鉴中显示「自定义条件」，无法按该条件反查原料。需要接收特殊物品的旧匹配器请改用 `custom(key)` 或补齐样品。匹配器可能在多个区域并发执行，不能修改物品或访问玩家、世界和外部存储。
+
+### 注册、合成与查询
+
+- `FoliaRecipeService.entries()` 按配方标识排序，机器与工作站的标识必须全局唯一。所有原料和产物校验成功后才发布完整索引，重建失败保留上一份完整快照。
+- `FoliaStationService` 在全局生命周期检查服务端重名后批量注册，禁止覆盖已存在的配方。失败时撤回本轮监听和已写入的配方，停用时旧原料谓词失效。修改工作站声明后需重启服务端，单独重建查询索引不会重装服务端配方。
+- 物品只要携带平台身份或版本字段，就不能进入未声明的原版和第三方配方。缺失字段、错误版本或未知身份同样受保护。只设置同款名称或模型的原版物品按普通材料处理。
+- 玩家背包、工作台、锻造台和切石机在预览或选配方以及取出时检查实际原料。自动合成器和烧制在方块事件中检查。带身份的物品也不能作为普通熔炉燃料。工作站匹配后仍由服务端完成扣料与产出。平台不接管其他插件自行直接修改库存的逻辑。
+- [图鉴](menu.md#物品浏览器)与执行路径共用声明。`producing(item)` 查产物，`using(item)` 查消耗品、催化剂及备选，每条配方只出现一次。用 `new IFoliaRecipeItem.Registered(key)` 查注册物品，或 `new IFoliaRecipeItem.Vanilla(Material.PAPER)` 查插件配方中的普通纸。普通物品按材料归类，具体组件要求看配方样品。图鉴不导入原版配方全集。
+
+## 多原料与多产物加工
+
+`FoliaProcessingRecipe` 的加工范围 `scope` 由扩展定义。`recipes(scope)` 返回按标识排序的不可变列表，`find(id)` 仅查询机器加工规则。
+
+`FoliaIngredient` 声明匹配器、正数数量及是否消耗。数量可以跨槽凑齐，`consumed = false` 表示催化剂，其数量仍被占用，不能同时分给另一个输入。
 
 候选条件可以重叠，分配会重新安排已占用原料，避免因声明顺序误判缺料。输出列表包含全部产物及返还容器，构造和读取时均复制物品。输入列表允许为空，输出必须非空；是否允许无输入加工由扩展自己的业务规则决定。
 
@@ -196,6 +255,8 @@ int completedBatches = processor.process(inputInventory, outputInventory);
 - `process(input, output, maxBatches)` 给本次所有配方设置总份数上限，返回实际完成数。限额为零时跳过槽位读取。
 
 ## 按需唤醒一个方块实例
+
+调用 `blocks.cancelWake(block, instance)` 可在等待条件消失时撤销该实例的待执行工作。检查时若发现位置已经换成另一实例，保留新实例的任务。
 
 在所属 Region 中调用 `blocks.wakeAfter(block, instance, delayTicks)`，延迟至少一 tick。同位置的新请求替换尚未开始的旧请求；到期前复核服务状态、持久实例和实际载体，再执行一次 `onWake`。实例被替换、区块卸载、显式取消或服务关闭时，尚未开始的返回阶段以取消结束。`onWake` 可以为同一实例安排下一次唤醒，本次已经开始的工作仍反馈自己的完成结果。
 

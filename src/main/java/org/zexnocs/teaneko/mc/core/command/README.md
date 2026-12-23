@@ -41,6 +41,8 @@ public final class ExampleCommand {
 
 扫描阶段会拒绝返回 `void` 或其他同步类型的方法。权限拒绝、参数错误、事件取消、正常执行和异常执行都通过独立完成阶段结束。
 
+若指令打开的菜单有独立动作权限，可通过 `@TeaNekoMCCommand.actions` 声明 `@TeaNekoMCCommand.ActionPermission`。构建时自动写入 `plugin.yml`，默认授予 OP。动作回调执行前仍须检查玩家当前权限。示例见[模型预览指令](../../feature/itembrowser/command/FoliaItemBrowserCommand.java)。
+
 指令分发、执行通知、方法返回值和取消反馈共用本次调用的终止条件。注销或超时时，尚在登记的反馈也会撤回。指令方法交付本次独占操作，借用共享结果时请返回 [ScopedStage.readOnly](../../../core/actuator/task/result/ScopedStage.java) 视图。
 
 ## 参数补全
@@ -76,6 +78,10 @@ public final class RegionCompletionProvider
 [补全编译器](completion/FoliaCommandCompletionDefinitionCompiler.java)在注册指令时显式初始化提供器。单独使用[提供器注册表](completion/interfaces/IFoliaCommandCompletionProviderRegistry.java)时，先调用 `initialize()`，再用 `resolve` 查询已发布的快照。清理后需重新初始化。扫描或编译期间调用 `clear()` 会撤销未完成的发布，查询不会触发 Spring 扫描。
 
 使用 `FoliaCommandActor.sendMessage` 把反馈接入指令返回的完成阶段。玩家通过安全引用回复。非玩家的回复句柄由适配器借用，执行域服务按控制台、实体或命令方块选择调度方式。指令与反馈结束或插件关闭后，旧句柄不能继续发送消息。示例见 [状态指令](../../feature/status/command/TeaNekoStatusCommand.java)。
+
+业务操作返回反馈文字时，可使用 `actor.replyAfter(operation)`。指令被取消时会撤回它独占的操作及未发送的反馈。涉及其他玩家的指令请使用目录发布的连接引用，示例见[传送请求指令](../../feature/tpa/command/TpaCommand.java)。
+
+[FoliaCommandUtils.commandButton](utils/FoliaCommandUtils.java) 用文字、颜色、带斜杠的指令和悬停说明生成 Adventure 组件。由业务在接收玩家的实体域发送。指令由玩家点击执行，仍经过指令权限与参数校验。一次性确认应携带待处理请求的标识，避免旧消息处理新请求，见[传送请求服务](../../feature/tpa/TpaService.java)。
 
 ## Folia 约束
 

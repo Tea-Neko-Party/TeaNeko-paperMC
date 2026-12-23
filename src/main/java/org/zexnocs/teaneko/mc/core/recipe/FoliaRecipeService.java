@@ -9,30 +9,33 @@ import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryPacking;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
-import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredient;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaInventorySlots;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaProcessingRecipe;
+import org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe;
+import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipe;
+import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeItem;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeProvider;
 import org.zexnocs.teaneko.mc.core.recipe.interfaces.IFoliaRecipeDeclarations;
 
 import java.util.*;
+import java.util.stream.Stream;
 
 /**
- * 发布扩展加工规则并在同时拥有输入和输出库存的执行域内计算及提交一次加工。
+ * 统一发布工作站与机器配方、产物及用途索引。机器可在同时拥有输入和输出库存的执行域内计算及提交加工。
  * 从统一内容目录取得配方工厂，初始化依赖优先级为 700 的物品服务。
  * 高频路径只读取已发布的范围索引，不再查询 Spring 提供器。
  * 服务不拥有调用方的库存，也不持有可被关闭释放的库存资源。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 @TeaNekoInitializer(priority = 650, dependsOn = {IFoliaRecipeDeclarations.class, IFoliaItemRegistry.class})
 public final class FoliaRecipeService implements ITeaNekoInitializer {
     private final IFoliaRecipeDeclarations declarations;
     private final IFoliaItemRegistry items;
-    private final RegistrationSlot<Snapshot> recipes = new RegistrationSlot<>("加工配方服务");
+    private final RegistrationSlot<Snapshot> recipes = new RegistrationSlot<>("配方服务");
 
     /**
      * @param declarations 初始化时读取的配方工厂来源
@@ -55,22 +58,70 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
 
     /** @return 通过提供器与原料校验的完整配方索引 */
     private Snapshot compileRecipes() {
-        Map<NamespacedKey, FoliaProcessingRecipe> byId = new HashMap<>();
+        Map<NamespacedKey, IFoliaRecipe> declared = new TreeMap<>(Comparator.comparing(NamespacedKey::asString));
         for (IFoliaRecipeProvider provider : declarations.recipeProviders()) {
-            var declared = Objects.requireNonNull(provider.recipes(items), "加工配方提供器不能返回空集合。");
-            for (FoliaProcessingRecipe recipe : declared) {
-                Objects.requireNonNull(recipe, "加工配方提供器不能包含空规则。");
-                if (byId.putIfAbsent(recipe.id(), recipe) != null) {
-                    throw new IllegalArgumentException("加工配方标识重复：" + recipe.id());
+            for (var recipe : Objects.requireNonNull(provider.recipes(items), "配方提供器不能返回空值。")) {
+                Objects.requireNonNull(recipe, "配方提供器不能包含空规则。");
+                if (!(recipe instanceof FoliaProcessingRecipe || recipe instanceof FoliaStationRecipe)) {
+                    throw new IllegalArgumentException("未支持的配方声明类型：" + recipe.getClass().getName());
                 }
-                recipe.inputs().forEach(ingredient -> ingredient.matcher().validate(items));
+                if (declared.putIfAbsent(recipe.id(), recipe) != null) {
+                    throw new IllegalArgumentException("配方标识重复：" + recipe.id());
+                }
             }
         }
+        Map<NamespacedKey, FoliaRecipeEntry> entries = new LinkedHashMap<>();
         Map<NamespacedKey, List<FoliaProcessingRecipe>> grouped = new HashMap<>();
-        byId.values().stream().sorted(Comparator.comparing(recipe -> recipe.id().toString()))
-                .forEach(recipe -> grouped.computeIfAbsent(recipe.scope(), ignored -> new ArrayList<>()).add(recipe));
-        grouped.replaceAll((scope, recipes) -> List.copyOf(recipes));
-        return new Snapshot(Map.copyOf(byId), Map.copyOf(grouped));
+        Map<IFoliaRecipeItem, List<FoliaRecipeEntry>> products = new HashMap<>();
+        Map<IFoliaRecipeItem, List<FoliaRecipeEntry>> uses = new HashMap<>();
+        for (var recipe : declared.values()) {
+            var entry = new FoliaRecipeEntry(recipe, items);
+            entries.put(recipe.id(), entry);
+            if (recipe instanceof FoliaProcessingRecipe processing) {
+                grouped.computeIfAbsent(processing.scope(), ignored -> new ArrayList<>()).add(processing);
+            }
+            recipe.outputs().stream().map(entry::itemOf).distinct()
+                    .forEach(key -> products.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry));
+            entry.ingredients().forEach(key -> uses.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry));
+        }
+        return new Snapshot(Collections.unmodifiableMap(entries), freeze(grouped), freeze(products), freeze(uses));
+    }
+
+    /** 同时冻结索引和每个标识下按配方顺序排列的结果。 */
+    private static <K, T> Map<K, List<T>> freeze(Map<K, List<T>> groups) {
+        groups.replaceAll((key, entries) -> List.copyOf(entries));
+        return Map.copyOf(groups);
+    }
+
+    /** @return 按标识排序的完整声明索引，供工作站在初始化时一次性注册 */
+    public Map<NamespacedKey, FoliaRecipeEntry> entries() {
+        return recipes.requireReady().byId();
+    }
+
+    /** @return 声明中实际出现的普通材料，供图鉴初始化时建立独立分类 */
+    public List<IFoliaRecipeItem> vanillaItems() {
+        var current = recipes.requireReady();
+        return Stream.concat(current.products().keySet().stream(), current.uses().keySet().stream())
+                .filter(IFoliaRecipeItem.Vanilla.class::isInstance)
+                .distinct()
+                .sorted(Comparator.comparing(item -> item.key().asString()))
+                .toList();
+    }
+
+    /**
+     * @param item 已注册的物品身份或普通材料
+     * @return 产出此物品的全部配方，重复产物只计一次
+     */
+    public List<FoliaRecipeEntry> producing(IFoliaRecipeItem item) {
+        return recipes.requireReady().products().getOrDefault(item, List.of());
+    }
+
+    /**
+     * @param item 已注册的物品身份或普通材料
+     * @return 使用此物品作为原料、备选或催化剂的全部配方
+     */
+    public List<FoliaRecipeEntry> using(IFoliaRecipeItem item) {
+        return recipes.requireReady().uses().getOrDefault(item, List.of());
     }
 
     /**
@@ -84,10 +135,12 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
 
     /**
      * @param id 配方标识
-     * @return 已注册的配方
+     * @return 已注册的机器加工配方
      */
     public Optional<FoliaProcessingRecipe> find(NamespacedKey id) {
-        return Optional.ofNullable(recipes.requireReady().byId().get(id));
+        var entry = entries().get(id);
+        return entry != null && entry.recipe() instanceof FoliaProcessingRecipe processing
+                ? Optional.of(processing) : Optional.empty();
     }
 
     /**
@@ -109,7 +162,7 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
         ItemStack[] destinations = capture(output);
         int outputLimit = output.inventory().getMaxStackSize();
         for (FoliaProcessingRecipe recipe : current.byScope().getOrDefault(scope, List.of())) {
-            int[] consumed = allocate(recipe.inputs(), sources, input.inventory().getMaxStackSize());
+            int[] consumed = allocate(current.byId().get(recipe.id()), sources, input.inventory().getMaxStackSize());
             if (consumed == null) {
                 continue;
             }
@@ -177,8 +230,9 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
      * 将库存容量与各需求连接为整数流网络。反向边允许重新分配重叠候选，
      * 因而不依赖原料需求的声明顺序，也不按物品个数执行递归搜索。
      */
-    private int @Nullable [] allocate(List<FoliaIngredient> ingredients, @Nullable ItemStack[] sources,
-                                      int inventoryLimit) {
+    private static int @Nullable [] allocate(FoliaRecipeEntry entry, @Nullable ItemStack[] sources,
+                                             int inventoryLimit) {
+        var ingredients = entry.recipe().inputs();
         int firstIngredient = sources.length + 1;
         int sink = firstIngredient + ingredients.size();
         long[][] remaining = new long[sink + 1][sink + 1];
@@ -190,11 +244,11 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
             }
         }
         for (int index = 0; index < ingredients.size(); index++) {
-            FoliaIngredient ingredient = ingredients.get(index);
+            var ingredient = ingredients.get(index);
             requested += ingredient.amount();
             remaining[firstIngredient + index][sink] = ingredient.amount();
             for (int slot = 0; slot < sources.length; slot++) {
-                if (remaining[0][slot + 1] > 0 && ingredient.matcher().matches(sources[slot], items)) {
+                if (remaining[0][slot + 1] > 0 && entry.matches(index, sources[slot])) {
                     remaining[slot + 1][firstIngredient + index] = remaining[0][slot + 1];
                 }
             }
@@ -252,14 +306,16 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
     }
 
     /**
-     * 同时发布的配方与范围索引，其实例身份也用于验证加工计划的版本。
+     * 同时发布的声明、加工范围、产物与用途索引，其实例身份也用于验证加工计划的版本。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/23
      * @since MC-1.0.0
-     * @version MC-1.0.0
+     * @version MC-1.1.0
      */
-    private record Snapshot(Map<NamespacedKey, FoliaProcessingRecipe> byId,
-                            Map<NamespacedKey, List<FoliaProcessingRecipe>> byScope) {
+    private record Snapshot(Map<NamespacedKey, FoliaRecipeEntry> byId,
+                            Map<NamespacedKey, List<FoliaProcessingRecipe>> byScope,
+                            Map<IFoliaRecipeItem, List<FoliaRecipeEntry>> products,
+                            Map<IFoliaRecipeItem, List<FoliaRecipeEntry>> uses) {
     }
 }

@@ -9,7 +9,7 @@
 | `TeaNekoMCPlugin` | 插件启停入口，交接平台生命周期。 | [入口类](TeaNekoMCPlugin.java) |
 | `core` | Folia 执行域、初始化、指令适配、内容注册和运行服务。 | [平台核心模块](core/README.md) |
 | `feature` | 具体业务模块，组合 Core 与 MC 平台能力。 | [业务扩展模块](feature/README.md) |
-| `build` | 构建期间扫描指令声明并生成插件描述文件。 | [描述文件生成器](build/TeaNekoPluginDescriptorGenerator.java) |
+| `build` | 在构建期间扫描指令和模型声明，生成插件描述与资源包文档。 | [描述文件生成器](build/TeaNekoPluginDescriptorGenerator.java)、[资源包生成器](build/TeaNekoResourcePackGenerator.java) |
 
 ## 阅读顺序
 

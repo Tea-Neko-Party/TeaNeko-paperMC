@@ -1,0 +1,181 @@
+package org.zexnocs.teaneko.mc.feature.mainmenu;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.Material;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
+import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
+import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
+import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
+import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
+import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMainMenuEntry;
+import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMenuLinks;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+
+/**
+ * 一次登记玩家与管理员入口。教程目录复用玩家布局，管理员的操作和教程只在独立窗口中展示。
+ *
+ * @author zExNocs
+ * @date 2026/12/23
+ * @since MC-1.1.0
+ * @version MC-1.3.0
+ */
+@TeaNekoInitializer(priority = 100, dependsOn = FoliaMenuService.class)
+public final class FoliaMainMenuService implements ITeaNekoInitializer {
+    private final IBeanScanner scanner;
+    private final FoliaMenuService menus;
+    private final RegistrationSlot<List<FoliaMenuDestination>> directory = new RegistrationSlot<>("功能菜单目录");
+
+    /**
+     * @param scanner 仅在初始化时查找声明入口的组件
+     * @param menus 管理库存会话与实体回调
+     */
+    public FoliaMainMenuService(IBeanScanner scanner, FoliaMenuService menus) {
+        this.scanner = scanner;
+        this.menus = menus;
+    }
+
+    /**
+     * 一次发布全部有效入口，冲突时报告两个来源，禁止互相覆盖。
+     *
+     * @throws IllegalArgumentException 入口声明无效、标识重复或在同一菜单内占用同一位置
+     */
+    @Override
+    public void initialize(JavaPlugin plugin) {
+        directory.register(() -> {
+            var ids = new HashMap<String, String>();
+            var playerSlots = new HashMap<Integer, String>();
+            var adminSlots = new HashMap<Integer, String>();
+            var entries = new ArrayList<FoliaMenuDestination>();
+            scanner.getBeansWithAnnotation(FoliaMainMenuEntry.class).forEach((name, pair) -> {
+                var entry = pair.first();
+                if (entry.id().isBlank() || !entry.id().equals(entry.id().strip())) {
+                    throw new IllegalArgumentException("菜单入口标识为空或带有首尾空白：" + name);
+                }
+                var previous = ids.putIfAbsent(entry.id(), name);
+                if (previous != null) {
+                    throw new IllegalArgumentException("菜单入口标识重复：" + entry.id() + "，来自 " + previous + " 和 " + name);
+                }
+                if (entry.slot() < 0 || entry.slot() >= FoliaMenu.sizeForRows(FoliaMenu.DEFAULT_ROWS - 1)) {
+                    throw new IllegalArgumentException("菜单槽位须在 0 至 44 之间：" + name + " 使用了 " + entry.slot());
+                }
+                var slots = entry.adminOnly() ? adminSlots : playerSlots;
+                previous = slots.putIfAbsent(entry.slot(), name);
+                if (previous != null) {
+                    String menu = entry.adminOnly() ? "管理员菜单" : "主菜单";
+                    throw new IllegalArgumentException(menu + "槽位冲突：" + entry.slot() + "，来自 " + previous + " 和 " + name);
+                }
+                entries.add(FoliaMenuDestination.bind(entry, pair.second()));
+            });
+            return List.copyOf(entries);
+        });
+    }
+
+    /**
+     * 在玩家所属实体域按最新权限生成面板。控制台与打开前撤权的玩家由原指令通道接收反馈。
+     *
+     * @param actor 指令发送者快照
+     * @param tutorials 是否只展示教程入口
+     * @return 打开界面或反馈完成的阶段
+     */
+    public CompletionStage<Void> open(FoliaCommandActor actor, boolean tutorials) {
+        return open(actor, tutorials ? Panel.GUIDE : Panel.PLAYER);
+    }
+
+    /**
+     * 使用独立的管理员权限创建会话，后续点击与更新由菜单服务按同一权限复核。
+     *
+     * @param actor 指令发送者快照
+     * @return 窗口打开或拒绝提示完成的阶段
+     * @since MC-1.3.0
+     */
+    public CompletionStage<Void> openAdmin(FoliaCommandActor actor) {
+        return open(actor, Panel.ADMIN);
+    }
+
+    /** 指令和窗口使用同一权限节点，切换到实体域后撤权也会拒绝打开。 */
+    private CompletionStage<Void> open(FoliaCommandActor actor, Panel panel) {
+        var player = actor.player();
+        if (player.isEmpty()) {
+            return actor.sendMessage("请在游戏内打开" + panel.label + "。");
+        }
+        return menus.openForViewer(player.get(), panel.permission, viewer -> layout(viewer, panel))
+                .exceptionallyCompose(failure -> {
+                    var cause = TaskFuture.unwrapException(failure);
+                    if (cause instanceof SecurityException) {
+                        return actor.sendMessage("你没有打开此菜单的权限。");
+                    }
+                    return CompletableFuture.failedStage(cause);
+                });
+    }
+
+    /** 先按入口归属隔离，再过滤权限。用本菜单声明的最末行定位导航，不因个别玩家缺少权限而移动按钮。 */
+    private FoliaMenu layout(Player viewer, Panel panel) {
+        var buttons = new HashMap<Integer, FoliaMenuButton>();
+        boolean tutorials = panel == Panel.GUIDE;
+        boolean canRead = tutorials || viewer.hasPermission(FoliaMenuLinks.GUIDE_PERMISSION);
+        int lastSlot = 0;
+        for (var entry : directory.requireReady()) {
+            if (entry.adminOnly() != (panel == Panel.ADMIN)) {
+                continue;
+            }
+            lastSlot = Math.max(lastSlot, entry.slot());
+            if (!entry.allowed(viewer)) {
+                continue;
+            }
+            var button = entry.button(tutorials, canRead);
+            if (button != null) {
+                buttons.put(entry.slot(), button);
+            }
+        }
+        // 家和玩家传送在原窗口内分页，须保留六行容量。管理员菜单按实际入口行数另加一行导航。
+        int rows = panel == Panel.ADMIN ? lastSlot / 9 + 2 : FoliaMenu.DEFAULT_ROWS;
+        int navigation = FoliaMenu.sizeForRows(rows - 1);
+        if (tutorials && viewer.hasPermission(FoliaMenuLinks.MENU_PERMISSION)) {
+            buttons.put(navigation, FoliaMenuLinks.back());
+        }
+        buttons.put(navigation + 4, FoliaMenuButton.named(Material.BARRIER, Component.text("关闭", NamedTextColor.RED))
+                .withPlayerAction((click, player) -> player.closeInventory()));
+        String title = tutorials ? panel.label : "TeaNeko · " + panel.label;
+        return new FoliaMenu(Component.text(title), rows, buttons);
+    }
+
+    /** 撤回目录与所有功能组件的引用，窗口由菜单服务统一关闭。 */
+    @Override
+    public void close() {
+        directory.close();
+    }
+
+    /**
+     * 将每个窗口的名称和权限绑定在一起，避免管理入口误用玩家窗口权限。
+     *
+     * @author zExNocs
+     * @date 2026/12/23
+     * @since MC-1.3.0
+     * @version MC-1.3.0
+     */
+    private enum Panel {
+        PLAYER("主菜单", FoliaMenuLinks.MENU_PERMISSION),
+        GUIDE("教程目录", FoliaMenuLinks.GUIDE_PERMISSION),
+        ADMIN("管理员菜单", FoliaMenuLinks.ADMIN_PERMISSION);
+
+        private final String label;
+        private final String permission;
+
+        Panel(String label, String permission) {
+            this.label = label;
+            this.permission = permission;
+        }
+    }
+}

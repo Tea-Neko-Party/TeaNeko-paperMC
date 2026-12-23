@@ -1,0 +1,183 @@
+{
+  "ambientocclusion": false,
+  "gui_light": "side",
+  "textures": {"particle":"#layer0","layer0":"teaneko:item/crops/breeding_field"},
+  "elements": [
+    {
+      "name": "北侧土层", "from": [0.9,15.01,0.9], "to": [15.1,15.1,8],
+      "faces": {
+        "up": {"uv":[0,0,14,1],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "南侧土层", "from": [0.9,15.01,8], "to": [15.1,15.1,15.1],
+      "faces": {
+        "up": {"uv":[0,3,14,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "北外西垄", "from": [1.035,15.1,1.55], "to": [7.65,15.42,4.05],
+      "faces": {
+        "up": {"uv":[0,1,7,3],"texture":"#layer0"},
+        "north": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "south": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "east": {"uv":[0,3,7,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "北外东垄", "from": [8.35,15.1,1.55], "to": [14.965,15.42,4.05],
+      "faces": {
+        "up": {"uv":[7,1,14,3],"texture":"#layer0"},
+        "north": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "south": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "west": {"uv":[0,3,7,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "北内西垄", "from": [1.035,15.1,4.7], "to": [7.65,15.39,7.2],
+      "faces": {
+        "up": {"uv":[0,5,7,7],"texture":"#layer0"},
+        "north": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "south": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "east": {"uv":[0,3,7,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "北内东垄", "from": [8.35,15.1,4.7], "to": [14.965,15.39,7.2],
+      "faces": {
+        "up": {"uv":[7,5,14,7],"texture":"#layer0"},
+        "north": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "south": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "west": {"uv":[0,3,7,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "南内西垄", "from": [1.035,15.1,8.7], "to": [7.65,15.41,11.04],
+      "faces": {
+        "up": {"uv":[14,1,7,3],"texture":"#layer0"},
+        "north": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "south": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "east": {"uv":[0,3,7,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "南内东垄", "from": [8.35,15.1,8.7], "to": [14.965,15.41,11.04],
+      "faces": {
+        "up": {"uv":[7,1,0,3],"texture":"#layer0"},
+        "north": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "south": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "west": {"uv":[0,3,7,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "南外西垄", "from": [1.035,15.1,11.95], "to": [7.65,15.4,14.45],
+      "faces": {
+        "up": {"uv":[14,5,7,7],"texture":"#layer0"},
+        "north": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "south": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "east": {"uv":[0,3,7,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "南外东垄", "from": [8.35,15.1,11.95], "to": [14.965,15.4,14.45],
+      "faces": {
+        "up": {"uv":[7,5,0,7],"texture":"#layer0"},
+        "north": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "south": {"uv":[0,3,7,4],"texture":"#layer0"},
+        "west": {"uv":[0,3,7,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "北侧木沿", "from": [1.65,15.012,0.035], "to": [14.35,15.68,1.035],
+      "faces": {
+        "up": {"uv":[0,8,14,9],"texture":"#layer0"},
+        "north": {"uv":[0,9,8,10],"texture":"#layer0"},
+        "south": {"uv":[0,9,8,10],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "南侧木沿", "from": [1.65,15.012,14.965], "to": [14.35,15.68,15.965],
+      "faces": {
+        "up": {"uv":[0,8,14,9],"texture":"#layer0"},
+        "north": {"uv":[0,9,8,10],"texture":"#layer0"},
+        "south": {"uv":[0,9,8,10],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "西侧木沿", "from": [0.035,15.012,1.65], "to": [1.035,15.68,14.35],
+      "faces": {
+        "up": {"uv":[0,8,1,16],"texture":"#layer0"},
+        "west": {"uv":[0,9,14,10],"texture":"#layer0"},
+        "east": {"uv":[0,9,14,10],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "东侧木沿", "from": [14.965,15.012,1.65], "to": [15.965,15.68,14.35],
+      "faces": {
+        "up": {"uv":[0,8,1,16],"texture":"#layer0"},
+        "west": {"uv":[0,9,14,10],"texture":"#layer0"},
+        "east": {"uv":[0,9,14,10],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "西北角铜扣", "from": [0.016,15.012,0.016], "to": [1.65,15.83,1.65],
+      "faces": {
+        "up": {"uv":[1,10,6,15],"texture":"#layer0"},
+        "north": {"uv":[14,0,16,3],"texture":"#layer0"},
+        "south": {"uv":[14,0,16,3],"texture":"#layer0"},
+        "west": {"uv":[14,0,16,3],"texture":"#layer0"},
+        "east": {"uv":[14,0,16,3],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "东北角铜扣", "from": [14.35,15.012,0.016], "to": [15.984,15.83,1.65],
+      "faces": {
+        "up": {"uv":[1,10,6,15],"texture":"#layer0"},
+        "north": {"uv":[14,0,16,3],"texture":"#layer0"},
+        "south": {"uv":[14,0,16,3],"texture":"#layer0"},
+        "west": {"uv":[14,0,16,3],"texture":"#layer0"},
+        "east": {"uv":[14,0,16,3],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "西南角铜扣", "from": [0.016,15.012,14.35], "to": [1.65,15.83,15.984],
+      "faces": {
+        "up": {"uv":[1,10,6,15],"texture":"#layer0"},
+        "north": {"uv":[14,0,16,3],"texture":"#layer0"},
+        "south": {"uv":[14,0,16,3],"texture":"#layer0"},
+        "west": {"uv":[14,0,16,3],"texture":"#layer0"},
+        "east": {"uv":[14,0,16,3],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "东南角铜扣", "from": [14.35,15.012,14.35], "to": [15.984,15.83,15.984],
+      "faces": {
+        "up": {"uv":[1,10,6,15],"texture":"#layer0"},
+        "north": {"uv":[14,0,16,3],"texture":"#layer0"},
+        "south": {"uv":[14,0,16,3],"texture":"#layer0"},
+        "west": {"uv":[14,0,16,3],"texture":"#layer0"},
+        "east": {"uv":[14,0,16,3],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "猫爪牌底托", "from": [5.44,15.1,12.2], "to": [10.56,15.82,15.99],
+      "faces": {
+        "up": {"uv":[14,0,15,1],"texture":"#layer0"},
+        "north": {"uv":[14,0,16,2],"texture":"#layer0"},
+        "south": {"uv":[14,0,16,2],"texture":"#layer0"},
+        "west": {"uv":[14,0,16,2],"texture":"#layer0"},
+        "east": {"uv":[14,0,16,2],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "青釉猫爪牌", "from": [5.72,15.82,12.47], "to": [10.28,15.94,15.77],
+      "faces": {
+        "up": {"uv":[8,9,16,16],"texture":"#layer0"},
+        "north": {"uv":[14,2,16,3],"texture":"#layer0"},
+        "south": {"uv":[14,2,16,3],"texture":"#layer0"},
+        "west": {"uv":[14,2,16,3],"texture":"#layer0"},
+        "east": {"uv":[14,2,16,3],"texture":"#layer0"}
+      }
+    }
+  ]
+}

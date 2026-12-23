@@ -3,6 +3,8 @@
 | 目录 | 职责 |
 |---|---|
 | 当前目录 | [监听生命周期](FoliaMenuListener.java)、[库存布局契约](IFoliaInventoryMenu.java)、箱子、普通容器、按钮、响应式会话和构建器 |
+| [分页布局](FoliaPagedMenu.java) | 按页创建条目，提供翻页按钮、页码和返回上级的入口 |
+| [主菜单与教程](../../feature/mainmenu/FoliaMainMenuService.java) | 业务模块声明入口，库存服务按当前玩家权限生成界面并保护子页面 |
 | [api](api/) | 模板绑定注解与代码定制契约 |
 | [anvil](anvil/) | 原生铁砧输入及一次确认结果 |
 | [book](book/) | 书本文字及有期限的确认结果 |

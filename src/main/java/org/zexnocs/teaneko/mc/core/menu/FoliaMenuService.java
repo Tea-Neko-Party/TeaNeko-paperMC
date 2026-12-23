@@ -22,6 +22,8 @@ import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 
 /**
@@ -30,9 +32,9 @@ import java.util.logging.Level;
  * 会话仅保存身份、定义和完成阶段。依赖优先级为 900 的执行域服务。
  *
  * @author zExNocs
- * @date 2026/12/21
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 @TeaNekoInitializer(priority = 500, dependsOn = FoliaExecutionService.class)
 public final class FoliaMenuService extends FoliaMenuListener {
@@ -58,21 +60,51 @@ public final class FoliaMenuService extends FoliaMenuListener {
     }
 
     /**
+     * 在实际打开窗口的玩家实体域复核权限，再创建首屏。后续点击、更新和替换沿用同一权限。
+     *
+     * @param player 玩家安全身份
+     * @param permission Bukkit 权限节点，空字符串表示公开菜单
+     * @param factory 当前玩家独享的布局工厂，仅在本次打开仍有效时调用
+     * @return 实际打开后的完成阶段，权限不足时以安全异常结束
+     */
+    public CompletionStage<Void> open(FoliaOnlinePlayerRef player, String permission,
+                                      Supplier<? extends IFoliaInventoryMenu> factory) {
+        Objects.requireNonNull(factory, "菜单布局工厂不能为空。");
+        return openForViewer(player, permission, ignored -> factory.get());
+    }
+
+    /**
+     * 在玩家实体域复核窗口权限后，按当前玩家状态生成独享布局。
+     * 工厂只在调用期间借用玩家，返回的按钮和闭包不能保留玩家对象。
+     *
+     * @param player 本次连接的身份快照
+     * @param permission 窗口权限，空字符串表示公开菜单
+     * @param factory 可读取玩家权限等实时信息的布局工厂
+     * @return 窗口实际打开的完成阶段
+     */
+    public CompletionStage<Void> openForViewer(FoliaOnlinePlayerRef player, String permission,
+                                               Function<Player, ? extends IFoliaInventoryMenu> factory) {
+        return openSession(player, factory, null, permission).thenApply(ignored -> null);
+    }
+
+    /**
      * 打开菜单并返回可供异步业务更新的会话句柄。
      * @param player 玩家安全身份
      * @param menu 不可变库存菜单声明
      * @return 实际打开后的会话；旧请求被替换时异常完成
      */
     public CompletionStage<FoliaMenuSession> openSession(FoliaOnlinePlayerRef player, IFoliaInventoryMenu menu) {
-        return openSession(player, menu, null);
+        Objects.requireNonNull(menu, "菜单定义不能为空。");
+        return openSession(player, ignored -> menu, null, "");
     }
 
     /** 同一入口负责首次打开与按旧会话标识进行的响应式替换。 */
-    private CompletionStage<FoliaMenuSession> openSession(FoliaOnlinePlayerRef player, IFoliaInventoryMenu menu,
-                                                         @Nullable UUID expected) {
+    private CompletionStage<FoliaMenuSession> openSession(FoliaOnlinePlayerRef player,
+                                                         Function<Player, ? extends IFoliaInventoryMenu> factory,
+                                                         @Nullable UUID expected, String permission) {
         Objects.requireNonNull(player, "菜单玩家身份不能为空。");
-        Objects.requireNonNull(menu, "菜单定义不能为空。");
-        Session session = new Session(player, menu);
+        Objects.requireNonNull(factory, "菜单布局工厂不能为空。");
+        Session session = new Session(player, Objects.requireNonNull(permission, "菜单权限不能为空。"));
         Session previous;
         synchronized (this) {
             if (!accepting()) {
@@ -95,9 +127,15 @@ public final class FoliaMenuService extends FoliaMenuListener {
                 if (!accepting() || sessions.get(player.uuid()) != session || session.closing.get()) {
                     throw new CancellationException("菜单打开请求已失效。");
                 }
-                var holder = new MenuHolder(serviceId, session);
+                requirePermission(session.permission, borrowed, false);
+                var menu = Objects.requireNonNull(factory.apply(borrowed), "菜单布局工厂不能返回空值。");
+                session.buttons = IFoliaInventoryMenu.snapshotSlots(menu.size(), menu.buttons());
+                var holder = new MenuHolder(serviceId, session, menu);
                 for (var button : session.buttons.entrySet()) {
                     holder.inventory.setItem(button.getKey(), button.getValue().createIcon());
+                }
+                if (session.work.isClosed() || sessions.get(player.uuid()) != session) {
+                    throw new CancellationException("菜单渲染期间会话已失效。");
                 }
                 boolean opened = borrowed.openInventory(holder.inventory) != null;
                 if (!opened || !current(session, borrowed)) {
@@ -127,7 +165,7 @@ public final class FoliaMenuService extends FoliaMenuListener {
         return ScopedStage.readOnly(session.opened).thenApply(ignored -> new FoliaMenuSession(
                 player, id, closed,
                 buttons -> update(player, id, buttons),
-                replacement -> openSession(player, replacement, id),
+                replacement -> openSession(player, viewer -> replacement, id, permission),
                 () -> close(player, id)));
     }
 
@@ -141,6 +179,23 @@ public final class FoliaMenuService extends FoliaMenuListener {
     public CompletionStage<Void> update(FoliaOnlinePlayerRef player, UUID sessionId,
                                         Map<Integer, FoliaMenuButton> buttons) {
         Map<Integer, FoliaMenuButton> snapshot = Map.copyOf(buttons);
+        return updateForViewer(player, sessionId, null, ignored -> snapshot);
+    }
+
+    /**
+     * 在原窗口内进入具有独立权限的子页面。先复核会话与权限，再在玩家实体域创建图标，
+     * 使异步查询迟到时无法重新打开窗口。普通更新和翻页沿用当前页面权限。
+     *
+     * @param player 当前连接的身份快照
+     * @param sessionId 目标窗口
+     * @param permission 子页面权限，空字符串表示只需窗口权限，空值表示沿用当前页面权限
+     * @param factory 借用当前玩家生成完整布局，不能将玩家存入按钮
+     * @return 当前窗口实际完成更新的阶段
+     */
+    public CompletionStage<Void> updateForViewer(FoliaOnlinePlayerRef player, UUID sessionId,
+                                                 @Nullable String permission,
+                                                 Function<Player, Map<Integer, FoliaMenuButton>> factory) {
+        Objects.requireNonNull(factory, "菜单页面工厂不能为空。");
         Session session = sessions.get(player.uuid());
         if (session == null || !session.id.equals(sessionId) || session.work.isClosed()) {
             return CompletableFuture.failedFuture(new CancellationException("待更新的菜单会话已失效。"));
@@ -149,7 +204,18 @@ public final class FoliaMenuService extends FoliaMenuListener {
             if (!current(session, borrowed)) {
                 throw new CancellationException("待更新的菜单会话已失效。");
             }
-            ItemStack[] contents = new ItemStack[session.menu.size()];
+            requirePermission(session.permission, borrowed, true);
+            requirePermission(session.pagePermission, borrowed, true);
+            String next = permission == null ? session.pagePermission : permission;
+            if (!next.equals(session.pagePermission)) {
+                requirePermission(next, borrowed, true);
+            }
+            var snapshot = Map.copyOf(factory.apply(borrowed));
+            if (!current(session, borrowed)) {
+                throw new CancellationException("菜单页面渲染期间会话已失效。");
+            }
+            Inventory inventory = borrowed.getOpenInventory().getTopInventory();
+            ItemStack[] contents = new ItemStack[inventory.getSize()];
             for (var entry : snapshot.entrySet()) {
                 int slot = entry.getKey();
                 if (slot < 0 || slot >= contents.length) {
@@ -157,7 +223,8 @@ public final class FoliaMenuService extends FoliaMenuListener {
                 }
                 contents[slot] = entry.getValue().createIcon();
             }
-            borrowed.getOpenInventory().getTopInventory().setContents(contents);
+            inventory.setContents(contents);
+            session.pagePermission = next;
             session.buttons = snapshot;
             session.revision++;
         });
@@ -267,7 +334,9 @@ public final class FoliaMenuService extends FoliaMenuListener {
                 if (!current(session, borrowed) || session.revision != revision) {
                     throw new CancellationException("菜单按钮所属会话已失效。");
                 }
-                return button.execute(request, session.work);
+                requirePermission(session.permission, borrowed, true);
+                requirePermission(session.pagePermission, borrowed, true);
+                return button.execute(request, borrowed, session.work);
             });
             ScopedStage.from(session.work.track(launch)).thenCompose(stage -> stage)
                     .whenComplete((ignored, failure) -> finishAction(session, failure));
@@ -384,6 +453,19 @@ public final class FoliaMenuService extends FoliaMenuListener {
         }
     }
 
+    /** 只在实体域调用。撤权时只关闭已确认属于本会话的窗口，不影响首屏打开前的其他库存。 */
+    private static void requirePermission(String permission, Player player, boolean displayed) {
+        if (permission.isEmpty() || player.hasPermission(permission)) {
+            return;
+        }
+        if (displayed) {
+            player.sendMessage("你已没有查看此菜单的权限。");
+            player.closeInventory();
+            throw new CancellationException("菜单权限已撤销。");
+        }
+        throw new SecurityException("你没有查看此菜单的权限。");
+    }
+
     /** 当前回调位于玩家实体域，重新确认会话和打开的库存身份。 */
     private boolean current(Session session, Player player) {
         return accepting() && !session.closing.get() && sessions.get(session.player.uuid()) == session
@@ -395,9 +477,9 @@ public final class FoliaMenuService extends FoliaMenuListener {
      * 菜单视图拥有的身份和库存。服务映射不会持有本对象。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/23
      * @since MC-1.0.0
-     * @version MC-1.0.0
+     * @version MC-1.1.0
      */
     private static final class MenuHolder implements InventoryHolder {
         private final UUID serviceId;
@@ -406,13 +488,13 @@ public final class FoliaMenuService extends FoliaMenuListener {
         private final Session session;
         private final Inventory inventory;
 
-        private MenuHolder(UUID serviceId, Session session) {
+        private MenuHolder(UUID serviceId, Session session, IFoliaInventoryMenu menu) {
             this.serviceId = serviceId;
             this.owner = session.player.uuid();
             this.sessionId = session.id;
             this.session = session;
-            this.inventory = session.menu.createInventory(this);
-            if (inventory.getSize() != session.menu.size() || inventory.getHolder(false) != this) {
+            this.inventory = menu.createInventory(this);
+            if (inventory.getSize() != menu.size() || inventory.getHolder(false) != this) {
                 throw new IllegalArgumentException("菜单布局必须使用指定的会话所有者和槽位大小。");
             }
         }
@@ -427,15 +509,17 @@ public final class FoliaMenuService extends FoliaMenuListener {
      * 跨执行域可见的单次打开状态，所有玩家状态读取均在外部实体回调执行。
      *
      * @author zExNocs
-     * @date 2026/12/21
+     * @date 2026/12/23
      * @since MC-1.0.0
-     * @version MC-1.0.0
+     * @version MC-1.1.0
      */
     private static final class Session {
         private final UUID id = UUID.randomUUID();
         private final FoliaOnlinePlayerRef player;
-        private final IFoliaInventoryMenu menu;
-        private volatile Map<Integer, FoliaMenuButton> buttons;
+        private final String permission;
+        // 仅在所属玩家实体域随布局切换，普通翻页仍受子页面权限保护。
+        private String pagePermission = "";
+        private volatile Map<Integer, FoliaMenuButton> buttons = Map.of();
         private long revision;
         private final AtomicBoolean busy = new AtomicBoolean();
         private final AtomicBoolean closing = new AtomicBoolean();
@@ -444,10 +528,9 @@ public final class FoliaMenuService extends FoliaMenuListener {
         private @Nullable CompletableFuture<Void> closeAttempt;
         private final StageScope work = new StageScope();
 
-        private Session(FoliaOnlinePlayerRef player, IFoliaInventoryMenu menu) {
+        private Session(FoliaOnlinePlayerRef player, String permission) {
             this.player = player;
-            this.menu = menu;
-            this.buttons = IFoliaInventoryMenu.snapshotSlots(menu.size(), menu.buttons());
+            this.permission = permission;
         }
 
         /** 只撤回窗口工作与按钮观察，实际关闭库存的调度独立于此范围。 */

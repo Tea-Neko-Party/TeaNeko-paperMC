@@ -18,12 +18,13 @@ import java.util.function.Supplier;
  * 使用 GeneralEasyData 异步管理玩家家的位置、数量上限和补全快照。
  *
  * @author zExNocs
- * @date 2026/12/21
+ * @date 2026/12/23
  * @since paperMC-1.0.0alpha
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 @Service
 public class HomeService implements AutoCloseable {
+    public static final String PERMISSION = "teaneko.home.use";
     public static final int DEFAULT_HOME_LIMIT = 3;
     static final String HOME_NAMESPACE = "teaneko-mc-home";
     private static final String HOME_KEY_PREFIX = "home:";

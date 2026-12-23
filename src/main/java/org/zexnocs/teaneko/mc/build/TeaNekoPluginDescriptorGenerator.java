@@ -1,6 +1,5 @@
 package org.zexnocs.teaneko.mc.build;
 
-import org.zexnocs.teaneko.app.TeaNekoAppApplication;
 import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.api.SubCommand;
 import org.zexnocs.teaneko.mc.TeaNekoMCPlugin;
@@ -18,9 +17,9 @@ import java.util.*;
  * 在构建期扫描已编译的 Minecraft 指令类并生成 Folia plugin.yml。
  *
  * @author zExNocs
- * @date 2026/12/22
+ * @date 2026/12/23
  * @since paperMC-1.0.0alpha
- * @version MC-1.0.0
+ * @version MC-1.1.0
  * @see TeaNekoMCCommand
  */
 public final class TeaNekoPluginDescriptorGenerator {
@@ -49,7 +48,7 @@ public final class TeaNekoPluginDescriptorGenerator {
         String foliaVersion = args[2];
         List<Class<?>> classes = new ArrayList<>();
         for (int index = 3; index < args.length; index++) {
-            classes.addAll(scanClasses(Path.of(args[index])));
+            classes.addAll(TeaNekoClassScanner.scan(Path.of(args[index]), false));
         }
 
         List<CommandDefinition> commands = classes.stream()
@@ -62,55 +61,6 @@ public final class TeaNekoPluginDescriptorGenerator {
         Files.createDirectories(outputFile.getParent());
         Files.writeString(outputFile, buildYaml(version, foliaVersion, commands), StandardCharsets.UTF_8);
         System.out.println("已自动生成 plugin.yml，共包含 " + commands.size() + " 个 Minecraft 指令。");
-    }
-
-    /**
-     * 扫描一个编译输出目录中的 TeaNeko MC 类。
-     *
-     * @param classesDirectory 编译类目录
-     * @return 成功加载的类
-     * @throws IOException 遍历目录失败时抛出
-     * @throws ClassNotFoundException 类无法加载时抛出
-     */
-    private static List<Class<?>> scanClasses(Path classesDirectory)
-            throws IOException, ClassNotFoundException {
-        if (!Files.isDirectory(classesDirectory)) {
-            return List.of();
-        }
-
-        List<String> classNames;
-        try (var paths = Files.walk(classesDirectory)) {
-            classNames = paths
-                    .filter(Files::isRegularFile)
-                    .filter(path -> path.toString().endsWith(".class"))
-                    .map(path -> toClassName(classesDirectory, path))
-                    // 与 Spring 使用同一根包，避免构建期遗漏其他功能包中的 Minecraft 指令。
-                    .filter(name -> name.startsWith(TeaNekoAppApplication.ROOT_SCAN_PACKAGE + "."))
-                    .filter(name -> !name.contains("$"))
-                    .sorted()
-                    .toList();
-        }
-
-        List<Class<?>> classes = new ArrayList<>(classNames.size());
-        ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
-        for (String className : classNames) {
-            classes.add(Class.forName(className, false, classLoader));
-        }
-        return classes;
-    }
-
-    /**
-     * 将类文件路径转换为完整类名。
-     *
-     * @param classesDirectory 编译类根目录
-     * @param classFile 类文件
-     * @return 完整类名
-     */
-    private static String toClassName(Path classesDirectory, Path classFile) {
-        String relativeName = classesDirectory.relativize(classFile).toString();
-        return relativeName.substring(0, relativeName.length() - ".class".length())
-                .replace('/', '.')
-                .replace('\\', '.');
     }
 
     /**
@@ -280,6 +230,12 @@ public final class TeaNekoPluginDescriptorGenerator {
                         metadata.permissionDescription(),
                         metadata.permissionDefault()
                 );
+            }
+            for (var action : metadata.actions()) {
+                if (action.value().isBlank()) {
+                    throw new IllegalStateException("指令动作权限不能为空：" + command.commandClass().getName());
+                }
+                collectPermission(permissions, action.value(), action.description(), action.permissionDefault());
             }
             for (var method : command.commandClass().getDeclaredMethods()) {
                 TeaNekoMCSubCommand subCommand = method.getAnnotation(TeaNekoMCSubCommand.class);

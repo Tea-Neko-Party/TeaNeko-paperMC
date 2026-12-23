@@ -1,0 +1,50 @@
+package org.zexnocs.teaneko.mc.feature.mainmenu.command;
+
+import org.zexnocs.teaneko.core.command.api.Command;
+import org.zexnocs.teaneko.core.command.api.CommandData;
+import org.zexnocs.teaneko.core.command.api.CommandPermission;
+import org.zexnocs.teaneko.core.command.api.CommandScope;
+import org.zexnocs.teaneko.core.command.api.DefaultCommand;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandClient;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
+import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
+import org.zexnocs.teaneko.mc.feature.mainmenu.FoliaMainMenuService;
+import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMenuLinks;
+
+import java.util.List;
+import java.util.concurrent.CompletionStage;
+
+/**
+ * 为玩家打开由各功能模块共同声明的主菜单。
+ *
+ * @author zExNocs
+ * @date 2026/12/23
+ * @since MC-1.1.0
+ * @version MC-1.1.0
+ */
+@Command(value = "/menu", permission = CommandPermission.ALL, scope = CommandScope.ALL,
+        supportedClients = FoliaCommandClient.class, taskNamespace = "mc-menu-command")
+@TeaNekoMCCommand(description = "打开主菜单。", usage = "/menu",
+        permission = FoliaMenuLinks.MENU_PERMISSION, permissionDescription = "允许打开主菜单。")
+public final class FoliaMainMenuCommand {
+    private final FoliaMainMenuService menus;
+
+    /** @param menus 主菜单与教程目录 */
+    public FoliaMainMenuCommand(FoliaMainMenuService menus) {
+        this.menus = menus;
+    }
+
+    /**
+     * @param data 已校验权限的指令上下文
+     * @param args 未消费的指令参数
+     * @return 窗口打开或用法提示发送完成的阶段
+     */
+    @DefaultCommand
+    public CompletionStage<Void> open(CommandData<FoliaCommandContext> data, List<String> args) {
+        var actor = data.getRawData().actor();
+        if (!args.isEmpty()) {
+            return actor.sendMessage("用法：/menu");
+        }
+        return menus.open(actor, false);
+    }
+}

@@ -33,9 +33,9 @@ import java.util.concurrent.ConcurrentMap;
  * 玩家破坏先准备独立掉落，事件确认后解除身份并交付，避免重复原版掉落。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.2.0
  */
 final class FoliaBlockListener implements Listener, AutoCloseable {
     private final FoliaBlockRuntime blocks;
@@ -56,10 +56,16 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
         try {
             var type = items.keyOf(event.getItemInHand()).orElseThrow();
             var definition = blocks.definition(type);
-            if (definition == null || event instanceof BlockMultiPlaceEvent
+            if (definition == null || definition.programmaticOnly() || event instanceof BlockMultiPlaceEvent
                     || event.getBlockPlaced().getType() != definition.carrier()) {
                 event.setCancelled(true);
                 event.getPlayer().sendMessage("此物品当前没有对应的单格方块定义。");
+                return;
+            }
+            var problem = definition.placementProblem(event.getBlockPlaced());
+            if (problem != null) {
+                event.setCancelled(true);
+                event.getPlayer().sendMessage(problem);
             }
         } catch (RuntimeException failure) {
             event.setCancelled(true);
@@ -113,7 +119,8 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
             }
             var player = event.getPlayer();
             var input = new FoliaBlockInteraction(
-                    new FoliaOnlinePlayerRef(player.getUniqueId(), player.getName()), player.isSneaking());
+                    new FoliaOnlinePlayerRef(player.getUniqueId(), player.getName()), player.isSneaking(),
+                    event.useItemInHand() != Event.Result.DENY);
             if (definition.onInteract(block, instance, input)) {
                 event.setUseInteractedBlock(Event.Result.DENY);
                 event.setUseItemInHand(Event.Result.DENY);

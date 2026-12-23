@@ -5,6 +5,7 @@ import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.initializer.api.IFoliaInitializerDependency;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -13,9 +14,9 @@ import java.util.Set;
  * 库存中的物品只能在所属实体或区域执行域内借用，注册表不持有传入的物品。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 public interface IFoliaItemRegistry extends IFoliaInitializerDependency {
     /**
@@ -25,7 +26,7 @@ public interface IFoliaItemRegistry extends IFoliaInitializerDependency {
      * @param amount 物品数量，范围为一至该物品的堆叠上限
      * @return 带身份和版本的独立物品
      * @throws IllegalArgumentException 标识未注册或数量超出堆叠范围时抛出
-     * @throws IllegalStateException 服务未就绪，或工厂在初始化后改变了材料声明时抛出
+     * @throws IllegalStateException 服务未就绪、工厂改变了材料或无法写入模型和持久身份
      */
     ItemStack create(NamespacedKey key, int amount);
 
@@ -50,6 +51,12 @@ public interface IFoliaItemRegistry extends IFoliaInitializerDependency {
 
     /** @return 已注册物品标识的不可变快照 */
     Set<NamespacedKey> keys();
+
+    /**
+     * @return 带有 {@link FoliaItemModel} 的已注册物品标识及其分类。快照只读，共用模型的物品分别保留。
+     * @throws IllegalStateException 服务尚未就绪或已经关闭
+     */
+    Map<NamespacedKey, String> modelCategories();
 
     /**
      * @param key 需要查询的物品标识

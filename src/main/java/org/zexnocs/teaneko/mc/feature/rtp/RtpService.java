@@ -1,0 +1,224 @@
+package org.zexnocs.teaneko.mc.feature.rtp;
+
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
+import org.bukkit.HeightMap;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.BlockSupport;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
+import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
+import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
+import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
+import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
+import org.zexnocs.teaneko.mc.core.world.FoliaLocationSnapshot;
+
+import java.time.Duration;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 在当前世界逐个检查随机落点。同一玩家只有一次查找可以进行，冷却从实际传送成功时开始。
+ *
+ * @author zExNocs
+ * @date 2026/12/23
+ * @since MC-1.0.0
+ * @version MC-1.1.0
+ */
+@TeaNekoInitializer(priority = 150, dependsOn = {FoliaExecutionService.class, FoliaPlayerDirectory.class})
+public final class RtpService implements ITeaNekoInitializer {
+    public static final String PERMISSION = "teaneko.rtp.use";
+    private static final int MAX_ATTEMPTS = 8;
+    private final FoliaExecutionService execution;
+    private final FoliaPlayerDirectory players;
+    private final RegistrationSlot<State> runtime = new RegistrationSlot<>("随机传送", State::close);
+
+    /**
+     * @param execution 区域查询与玩家传送执行域
+     * @param players 本次登录的连接目录
+     */
+    public RtpService(FoliaExecutionService execution, FoliaPlayerDirectory players) {
+        this.execution = execution;
+        this.players = players;
+    }
+
+    /**
+     * 旧配置缺少字段时使用默认值，不覆盖管理员已有配置。
+     *
+     * @param plugin 当前插件
+     * @throws IllegalArgumentException 范围或秒数不符合配置约定
+     */
+    @Override
+    public void initialize(JavaPlugin plugin) {
+        runtime.register(() -> {
+            var config = plugin.getConfig();
+            if (config.contains("rtp") && !config.isConfigurationSection("rtp")) {
+                throw new IllegalArgumentException("config.yml 中的 rtp 必须是配置节。");
+            }
+            if (!(config.get("rtp.radius", 1000) instanceof Integer radius) || radius < 1) {
+                throw new IllegalArgumentException("config.yml 中的 rtp.radius 必须为正整数，单位为格。");
+            }
+            if (!(config.get("rtp.cooldown-seconds", 60) instanceof Integer seconds) || seconds < 0) {
+                throw new IllegalArgumentException("config.yml 中的 rtp.cooldown-seconds 必须为非负整数，单位为秒。");
+            }
+            return new State(radius, seconds);
+        });
+    }
+
+    /**
+     * 在指令入口位置周围查找落点，玩家跨世界或断线后不再提交传送。
+     *
+     * @param player 发起传送的玩家
+     * @param origin 指令入口位置
+     * @return 搜索、冷却或传送结果，供指令回复
+     */
+    public CompletionStage<String> randomTeleport(FoliaOnlinePlayerRef player, FoliaLocationSnapshot origin) {
+        var state = runtime.current();
+        if (state == null) {
+            return CompletableFuture.completedFuture("随机传送暂不可用，请联系管理员检查配置。");
+        }
+        var id = player.uuid();
+        if (!state.searching.add(id)) {
+            return CompletableFuture.completedFuture("正在为你寻找落点，请稍候。");
+        }
+        var until = state.cooldowns.getIfPresent(id);
+        long remaining = until == null ? 0 : until - System.nanoTime();
+        if (remaining > 0) {
+            state.searching.remove(id);
+            long seconds = Math.ceilDiv(remaining, TimeUnit.SECONDS.toNanos(1));
+            return CompletableFuture.completedFuture("随机传送冷却中，还需等待 " + seconds + " 秒。");
+        }
+        var work = new StageScope();
+        try {
+            var area = execution.supplyAtRegion(origin, location -> RtpArea.capture(location, state.radius));
+            var search = ScopedStage.from(work.track(area))
+                    .thenCompose(bounds -> search(state, work, player, bounds, MAX_ATTEMPTS));
+            var result = state.tasks.track(work.bind(search));
+            result.whenComplete((message, failure) -> state.searching.remove(id));
+            return ScopedStage.from(result);
+        } catch (RuntimeException failure) {
+            work.close();
+            state.searching.remove(id);
+            throw failure;
+        }
+    }
+
+    /** 只有前一个落点确实不可用时才继续，避免同时生成多个远处区块。 */
+    private CompletionStage<String> search(State state, StageScope work, FoliaOnlinePlayerRef player,
+                                           RtpArea area, int attempts) {
+        if (work.isClosed() || runtime.current() != state || !players.isOnline(player)) {
+            return CompletableFuture.completedFuture("玩家连接已失效，随机传送已取消。");
+        }
+        var candidate = attempts > 0 ? area.sample() : Optional.<FoliaLocationSnapshot>empty();
+        if (candidate.isEmpty()) {
+            return CompletableFuture.completedFuture("范围内未找到安全落点，请稍后重试。本次不计冷却。");
+        }
+        var query = execution.supplyAtChunk(candidate.get(),
+                location -> !work.isClosed() && runtime.current() == state && players.isOnline(player)
+                        && location.getWorld().getWorldBorder().isInside(location),
+                RtpService::findLanding);
+        return ScopedStage.from(work.track(query)).thenCompose(result -> {
+            if (result.isEmpty()) {
+                return search(state, work, player, area, attempts - 1);
+            }
+            var target = result.get();
+            var transfer = execution.teleportPlayer(player, target, entity -> !work.isClosed()
+                    && runtime.current() == state && entity.hasPermission(PERMISSION)
+                    && entity.getWorld().getName().equals(area.origin().worldName()));
+            return ScopedStage.from(work.track(transfer)).thenApply(success -> {
+                if (!success) {
+                    return "随机传送未完成，本次不计冷却。";
+                }
+                if (runtime.current() == state && state.cooldownNanos > 0) {
+                    state.cooldowns.put(player.uuid(), System.nanoTime() + state.cooldownNanos);
+                }
+                return "已随机传送到 " + (int) Math.floor(target.x()) + " " + (int) target.y()
+                        + " " + (int) Math.floor(target.z()) + "。";
+            });
+        });
+    }
+
+    /** 普通世界和末地只检查地表。下界从逻辑高度以下寻找有两格净空的地面，避开基岩顶。 */
+    private static Optional<FoliaLocationSnapshot> findLanding(Location location) {
+        var world = location.getWorld();
+        int x = location.getBlockX();
+        int z = location.getBlockZ();
+        int min = world.getMinHeight();
+        boolean nether = world.getEnvironment() == World.Environment.NETHER;
+        int top = nether ? Math.min(world.getMaxHeight(), min + world.getLogicalHeight()) - 3
+                : world.getHighestBlockYAt(x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES);
+        if (top < min || top + 2 >= world.getMaxHeight()) {
+            return Optional.empty();
+        }
+        int bottom = nether ? min : top;
+        for (int y = top; y >= bottom; y--) {
+            var ground = world.getBlockAt(x, y, z);
+            if (!ground.isSolid() || ground.isLiquid() || !clear(world.getBlockAt(x, y + 1, z))
+                    || !clear(world.getBlockAt(x, y + 2, z))) {
+                continue;
+            }
+            var type = ground.getType();
+            if (type == Material.MAGMA_BLOCK || type == Material.CACTUS || type == Material.FROSTED_ICE
+                    || type == Material.POWDER_SNOW
+                    || !ground.getBlockData().isFaceSturdy(BlockFace.UP, BlockSupport.FULL)) {
+                continue;
+            }
+            return Optional.of(new FoliaLocationSnapshot(world.getName(), x + 0.5, y + 1, z + 0.5,
+                    location.getYaw(), location.getPitch()));
+        }
+        return Optional.empty();
+    }
+
+    /** 仅允许空气和可穿过的普通草丛，避免把火、液体、传送门或细雪当作净空。 */
+    private static boolean clear(Block block) {
+        return block.isEmpty() || block.getType() == Material.SHORT_GRASS || block.getType() == Material.TALL_GRASS;
+    }
+
+    /** 停止本轮搜索并释放玩家冷却。 */
+    @Override
+    public void close() {
+        runtime.close();
+    }
+
+    /**
+     * 本轮插件独享的任务和计时。过期缓存按写入时间失效，查询不会延长冷却。
+     *
+     * @author zExNocs
+     * @date 2026/12/23
+     * @since MC-1.0.0
+     * @version MC-1.1.0
+     */
+    private static final class State implements AutoCloseable {
+        private final int radius;
+        private final long cooldownNanos;
+        private final Cache<UUID, Long> cooldowns;
+        private final Set<UUID> searching = ConcurrentHashMap.newKeySet();
+        private final StageScope tasks = new StageScope();
+
+        private State(int radius, int seconds) {
+            this.radius = radius;
+            cooldownNanos = TimeUnit.SECONDS.toNanos(seconds);
+            cooldowns = CacheBuilder.newBuilder().expireAfterWrite(Duration.ofSeconds(seconds)).build();
+        }
+
+        /** 取消本轮尚未完成的查询，服务端已接收的传送由服务端处理。 */
+        @Override
+        public void close() {
+            tasks.close();
+            searching.clear();
+            cooldowns.invalidateAll();
+        }
+    }
+}

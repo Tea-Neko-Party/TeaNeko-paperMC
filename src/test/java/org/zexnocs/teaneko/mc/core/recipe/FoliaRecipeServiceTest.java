@@ -9,6 +9,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+import org.zexnocs.teaneko.mc.core.content.api.IFoliaContentModule;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
 import org.zexnocs.teaneko.mc.core.recipe.api.*;
 
@@ -25,9 +26,9 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * 通过配方提供器、计划与提交入口验证候选分配、催化剂保留和完整库存事务。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 class FoliaRecipeServiceTest {
     private static final NamespacedKey SCOPE = new NamespacedKey("example", "processing");
@@ -46,6 +47,8 @@ class FoliaRecipeServiceTest {
         when(items.hasIdentity(any())).thenAnswer(call -> metadata.get(call.getArgument(0)) != null);
         when(items.keyOf(any())).thenAnswer(call -> Optional.ofNullable(metadata.get(call.getArgument(0)))
                 .map(value -> new NamespacedKey("example", value)));
+        when(items.create(any(), eq(1))).thenAnswer(call ->
+                stack(firstMaterial, 1, call.getArgument(0, NamespacedKey.class).getKey()));
     }
 
     @AfterEach
@@ -111,6 +114,86 @@ class FoliaRecipeServiceTest {
         assertTrue(service.commit(plan, mixed, output));
         assertEquals("offspring", metadata.get(output.inventory().getItem(0)));
         verify(items).definitionVersion(custom);
+    }
+
+    @Test
+    void mixedDeclarationsShareOneReverseIndexAndKeepMachinesInTheirOwnScope() {
+        var custom = new NamespacedKey("example", "seed");
+        var product = new IFoliaRecipeItem.Registered(new NamespacedKey("example", "harvest"));
+        var registered = new IFoliaRecipeItem.Registered(custom);
+        var input = FoliaIngredientMatchers.custom(custom);
+        var alternatives = FoliaIngredientMatchers.anyOf(input, FoliaIngredientMatchers.material(firstMaterial));
+        var result = stack(resultMaterial, 2, "harvest");
+        var process = recipe("b_machine", List.of(new FoliaIngredient(alternatives, 1, true),
+                new FoliaIngredient(input, 5, false)), result, result);
+        var station = FoliaStationRecipe.shapeless(new NamespacedKey("example", "a_mix"), result, input, input);
+        IFoliaRecipeProvider provider = ignored -> List.of(process, station);
+        var module = mock(IFoliaContentModule.class);
+        when(module.key()).thenReturn(new NamespacedKey("example", "module"));
+        doReturn(List.of(FoliaStationRecipe.stonecutting(new NamespacedKey("example", "c_cut"), result, input)))
+                .when(module).recipes(items);
+        var service = new FoliaRecipeService(catalog(provider, module), items);
+        services.add(service);
+        service.initialize(mock(JavaPlugin.class));
+        result.setAmount(50);
+        var uses = service.using(registered);
+        assertEquals(3, uses.size());
+        assertEquals(uses, service.producing(product));
+        assertEquals(List.of("a_mix", "b_machine", "c_cut"),
+                uses.stream().map(entry -> entry.recipe().id().getKey()).toList());
+        assertTrue(service.producing(registered).isEmpty());
+        assertTrue(service.using(product).isEmpty());
+        var carrier = new IFoliaRecipeItem.Vanilla(firstMaterial);
+        assertEquals(List.of(carrier), service.vanillaItems());
+        assertEquals(List.of(process), service.using(carrier).stream().map(FoliaRecipeEntry::recipe).toList());
+        assertTrue(service.producing(carrier).isEmpty());
+        assertEquals(List.of(process), service.recipes(SCOPE));
+        assertTrue(service.find(station.id()).isEmpty());
+        assertEquals(process, service.find(process.id()).orElseThrow());
+        assertEquals(2, uses.getFirst().recipe().outputs().getFirst().getAmount());
+        assertEquals(2, uses.get(1).examples(0).size());
+        uses.get(1).examples(0).getFirst().setAmount(12);
+        assertEquals(1, uses.get(1).examples(0).getFirst().getAmount());
+        assertFalse(uses.get(1).recipe().inputs().get(1).consumed());
+        assertThrows(UnsupportedOperationException.class, uses::clear);
+        assertThrows(UnsupportedOperationException.class, () -> service.entries().clear());
+        service.close();
+        assertThrows(IllegalStateException.class, () -> service.using(registered));
+    }
+
+    @Test
+    void rejectsDuplicateIdentifiersAcrossWorkstationsAndInvalidStationDeclarations() {
+        var result = stack(resultMaterial, 1, null);
+        var material = FoliaIngredientMatchers.material(firstMaterial);
+        var machine = recipe("same", List.of(new FoliaIngredient(material, 1, true)), result);
+        var id = machine.id();
+        var mixed = FoliaStationRecipe.shapeless(id, result, material);
+        IFoliaRecipeProvider both = ignored -> List.of(machine, mixed);
+        var service = new FoliaRecipeService(catalog(both), items);
+        services.add(service);
+        assertThrows(IllegalArgumentException.class, () -> service.initialize(mock(JavaPlugin.class)));
+        assertThrows(IllegalStateException.class, service::entries);
+        assertThrows(IllegalArgumentException.class, () -> FoliaStationRecipe.shapeless(id, result));
+        assertThrows(IllegalArgumentException.class, () -> FoliaStationRecipe.shaped(id, result,
+                Map.of('A', material), "AB"));
+        assertThrows(IllegalArgumentException.class, () -> FoliaStationRecipe.shaped(id, result,
+                Map.of('A', material), "A ", "A "));
+        assertThrows(IllegalArgumentException.class, () -> FoliaStationRecipe.cooking(id,
+                FoliaStationRecipe.Station.SMOKER, result, material, Float.NaN, 1));
+        assertThrows(IllegalArgumentException.class, () -> FoliaStationRecipe.cooking(id,
+                FoliaStationRecipe.Station.STONECUTTER, result, material, 0, 10));
+    }
+
+    @Test
+    void broadMachinePredicatesCannotConsumeAnUndeclaredSpecialIdentity() {
+        IFoliaIngredientMatcher broad = (stack, registry) -> stack.getType() == firstMaterial;
+        var service = service(recipe("broad", List.of(new FoliaIngredient(broad, 1, true)),
+                stack(resultMaterial, 1, null)));
+        var input = FoliaInventorySlots.storage(inventory(stack(firstMaterial, 1, "seed")));
+        var output = FoliaInventorySlots.storage(inventory((ItemStack) null));
+        assertTrue(service.plan(SCOPE, input, output).isEmpty());
+        input.inventory().setItem(0, stack(firstMaterial, 1, null));
+        assertTrue(service.plan(SCOPE, input, output).isPresent());
     }
 
     @Test
@@ -250,7 +333,7 @@ class FoliaRecipeServiceTest {
         when(stack.isSimilar(any())).thenAnswer(call -> {
             ItemStack other = call.getArgument(0);
             return other != null && other.getType() == material
-                    && java.util.Objects.equals(data, metadata.get(other));
+                    && Objects.equals(data, metadata.get(other));
         });
         doAnswer(call -> {
             amount.set(call.getArgument(0));

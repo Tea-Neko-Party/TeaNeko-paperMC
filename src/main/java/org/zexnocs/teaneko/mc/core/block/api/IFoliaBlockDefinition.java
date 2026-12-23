@@ -12,22 +12,41 @@ import java.util.function.Supplier;
 
 /**
  * 声明单格自定义方块及其区域内生命周期。实现注册为独立 Spring Bean 或由内容模块提供，
- * 同键物品定义提供放置物与默认掉落；回调中借用的方块只在当前调用期间有效。
+ * 同键物品定义提供放置物与默认掉落。对已有地形的原地登记可以不提供放置物。
+ * 回调中借用的方块只在当前调用期间有效。
  * 放置和移除期间可读写实例业务字段，不能在回调中再次变更同一位置的身份。
  * 标识与载体在服务运行期间保持不变。不同区域可以同时进入同一个定义，
  * 因此共享状态及关闭逻辑必须支持并发，不能依赖全服单线程。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.2.0
  */
 public interface IFoliaBlockDefinition extends AutoCloseable {
-    /** @return 与已注册物品相同的唯一标识 */
+    /** @return 唯一的方块类型标识，允许物品放置时与物品标识相同 */
     NamespacedKey key();
 
-    /** @return 占据此位置的原版方块材质，须与物品载体一致 */
+    /** @return 占据此位置的原版方块材质，允许物品放置时须与物品载体一致 */
     Material carrier();
+
+    /**
+     * @return 是否只允许在已有方块上通过程序登记。此类方块无需同键物品，默认没有掉落。
+     * @since MC-1.2.0
+     */
+    default boolean programmaticOnly() {
+        return false;
+    }
+
+    /**
+     * 在玩家放置仍可取消时检查环境。只读当前区域，不能预写状态、扣除物品或安排唤醒。
+     *
+     * @param block 本次放置的目标方块
+     * @return 拒绝放置时给玩家的提示，允许放置时返回 null
+     */
+    default @Nullable String placementProblem(Block block) {
+        return null;
+    }
 
     /**
      * 在身份写入后初始化业务字段。失败时平台撤销此次身份登记。
@@ -47,11 +66,11 @@ public interface IFoliaBlockDefinition extends AutoCloseable {
      *
      * @param block 当前区域内尚未移除的方块
      * @param instance 即将破坏的实例
-     * @param defaultItem 按同键物品定义创建一个默认掉落的工厂，仅在本次回调中使用
+     * @param defaultItem 按同键物品定义创建默认掉落的工厂，仅有放置物时可在本次回调中使用
      * @return 全部掉落，空列表表示不掉落，不能包含空物品或超过堆叠上限的物品
      */
     default List<ItemStack> drops(Block block, FoliaBlockInstance instance, Supplier<ItemStack> defaultItem) {
-        return List.of(defaultItem.get());
+        return programmaticOnly() ? List.of() : List.of(defaultItem.get());
     }
 
     /**

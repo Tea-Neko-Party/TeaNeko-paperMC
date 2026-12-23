@@ -21,6 +21,7 @@ import org.zexnocs.teaneko.mc.feature.home.command.completion.HomeNameCompletion
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -30,9 +31,9 @@ import static org.mockito.Mockito.*;
  * 使用注册给服务端的玩家监听器，验证目录索引与预加载只接受当前轮次的事件。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 class FoliaPlayerLifecycleTest {
     @Test
@@ -160,10 +161,24 @@ class FoliaPlayerLifecycleTest {
             var quit = mock(PlayerQuitEvent.class);
             when(quit.getPlayer()).thenReturn(player);
             deliver(listeners.subList(2, 4), join);
+            var original = directory.referenceOf(player);
+            assertTrue(directory.isOnline(original));
+            assertEquals(original, directory.findOnline("neko").orElseThrow());
             deliver(listeners.subList(0, 2), quit);
             assertEquals(List.of("Neko"), directory.onlinePlayerNames());
             deliver(listeners.subList(2, 4), quit);
             assertTrue(directory.findOnline(id.toString()).isEmpty());
+            assertFalse(directory.isOnline(original));
+
+            var reconnected = mock(Player.class);
+            when(reconnected.getUniqueId()).thenReturn(id);
+            when(reconnected.getName()).thenReturn("Neko");
+            when(join.getPlayer()).thenReturn(reconnected);
+            deliver(listeners.subList(2, 4), join);
+            deliver(listeners.subList(2, 4), quit);
+            assertFalse(directory.isOnline(original));
+            assertTrue(directory.isOnline(directory.referenceOf(reconnected)));
+            assertThrows(CancellationException.class, () -> directory.referenceOf(player));
         } finally {
             provider.close();
             directory.close();

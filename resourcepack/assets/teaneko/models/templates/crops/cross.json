@@ -1,0 +1,22 @@
+{
+  "ambientocclusion": false,
+  "textures": {"particle": "#layer0"},
+  "elements": [
+    {
+      "name": "左斜枝叶", "from": [0,0,8], "to": [16,16,8], "shade": false,
+      "rotation": {"origin": [8,0,8], "axis": "y", "angle": 45},
+      "faces": {
+        "north": {"uv": [16,0,0,16], "texture": "#layer0"},
+        "south": {"uv": [0,0,16,16], "texture": "#layer0"}
+      }
+    },
+    {
+      "name": "右斜枝叶", "from": [0,0,8], "to": [16,16,8], "shade": false,
+      "rotation": {"origin": [8,0,8], "axis": "y", "angle": -45},
+      "faces": {
+        "north": {"uv": [0,0,16,16], "texture": "#layer0"},
+        "south": {"uv": [16,0,0,16], "texture": "#layer0"}
+      }
+    }
+  ]
+}

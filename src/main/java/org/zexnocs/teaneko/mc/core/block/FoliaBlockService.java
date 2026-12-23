@@ -19,6 +19,7 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -26,13 +27,13 @@ import java.util.concurrent.CompletionStage;
 import java.util.logging.Level;
 
 /**
- * 将物品定义接入单格方块身份、区域生命周期和按实例合并的到期唤醒。
+ * 为物品放置和已有地形登记提供单格方块身份、区域生命周期和按实例合并的到期唤醒。
  * 依赖内容目录、物品和执行域服务，在声明收集完成后校验载体并接入世界事件。
  *
  * @author zExNocs
- * @date 2026/12/21
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.2.0
  */
 @TeaNekoInitializer(priority = 600, dependsOn = {
         IFoliaBlockDeclarations.class, IFoliaItemRegistry.class, FoliaExecutionService.class
@@ -83,7 +84,7 @@ public final class FoliaBlockService implements ITeaNekoInitializer {
             NamespacedKey key = Objects.requireNonNull(definition.key(), "方块标识不能为空。");
             Material carrier = definition.carrier();
             if (carrier == null || !carrier.isBlock() || carrier.isAir()
-                    || items.create(key, 1).getType() != carrier) {
+                    || !definition.programmaticOnly() && items.create(key, 1).getType() != carrier) {
                 throw new IllegalArgumentException("方块与同键物品的载体不一致：" + key);
             }
             if (indexed.putIfAbsent(key, definition) != null) {
@@ -143,6 +144,19 @@ public final class FoliaBlockService implements ITeaNekoInitializer {
      */
     public CompletionStage<Void> wakeAfter(Block block, FoliaBlockInstance instance, long delayTicks) {
         return ScopedStage.from(current().wakeAfter(block, instance, delayTicks));
+    }
+
+    /**
+     * 当运行条件消失时撤销本实例尚未触发的唤醒，不影响同一坐标的新实例。
+     *
+     * @param block 当前区域借用的方块
+     * @param instance 原来安排唤醒的方块身份
+     */
+    public void cancelWake(Block block, FoliaBlockInstance instance) {
+        var runtime = current();
+        if (runtime.find(block).filter(instance::equals).isPresent()) {
+            runtime.cancelWake(FoliaBlockPosition.capture(block));
+        }
     }
 
     /** 每次外部操作只取一次运行实例，服务未发布定义或已停用时拒绝访问世界数据。 */

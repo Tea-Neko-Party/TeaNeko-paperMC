@@ -1,0 +1,447 @@
+package org.zexnocs.teaneko.mc.build;
+
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.inventory.ItemStack;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.autoconfigure.AutoConfigurationPackages;
+import org.springframework.context.support.GenericApplicationContext;
+import org.zexnocs.teaneko.core.scanner.ClassScanner;
+import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
+import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
+import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
+import tools.jackson.databind.json.JsonMapper;
+
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * 在临时源目录中执行构建入口，检查生产类发现、资源路径、生成文档和重复构建结果。
+ *
+ * @author zExNocs
+ * @date 2026/12/23
+ * @since MC-1.0.0
+ * @version MC-1.3.1
+ */
+class TeaNekoResourcePackGeneratorTest {
+    private static final JsonMapper JSON = new JsonMapper();
+    private static final String FRAME = """
+            {
+              "textures": {"layer0": "icons:item/rack"},
+              "elements": [{
+                "from": [0, -1, 7], "to": [16, 21, 9],
+                "faces": {"south": {"uv": [0, 0, 16, 4], "texture": "#layer0"}}
+              }]
+            }
+            """;
+    @TempDir
+    Path root;
+
+    @Test
+    void generatesVanillaModelsAcrossNamespacesAndFindsNestedDefinitions() throws Exception {
+        includeDefinition(NestedDefinition.class);
+        writeTexture("icons/textures/item/shared/test.png");
+        writeTexture("other/textures/item/shared/test.png");
+        writeTexture("other/textures/item/plain.png");
+        generate();
+
+        var pack = JSON.readTree(root.resolve("output/pack.mcmeta").toFile()).get("pack");
+        assertEquals(JSON.valueToTree(List.of(97, 1)), pack.get("min_format"));
+        assertEquals(pack.get("min_format"), pack.get("max_format"));
+        for (String namespace : List.of("icons", "other")) {
+            Path assets = root.resolve("output/assets").resolve(namespace);
+            String model = namespace + ":item/shared/test";
+            var item = JSON.readTree(assets.resolve("items/shared/test.json").toFile());
+            assertEquals("minecraft:model", item.at("/model/type").asString());
+            assertEquals(model, item.at("/model/model").asString());
+            var definition = JSON.readTree(assets.resolve("models/item/shared/test.json").toFile());
+            assertEquals("minecraft:item/generated", definition.get("parent").asString());
+            assertEquals(model, definition.at("/textures/layer0").asString());
+        }
+        assertTrue(Files.isRegularFile(root.resolve("output/assets/other/items/plain.json")));
+        assertFalse(Files.exists(root.resolve("assets/icons/items")));
+    }
+
+    @Test
+    void pairedGeometryChangesOnlyTheModelAndRemovingItRestoresTheFlatIcon() throws Exception {
+        writeTexture("icons/textures/item/rack.png");
+        var source = root.resolve("assets/icons/models/item/rack.json");
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, FRAME);
+        generate();
+
+        var output = root.resolve("output/assets/icons/models/item/rack.json");
+        var item = root.resolve("output/assets/icons/items/rack.json");
+        assertEquals(JSON.readTree(FRAME), JSON.readTree(output.toFile()));
+        var entry = JSON.readTree(item.toFile());
+        assertEquals("icons:item/rack", entry.at("/model/model").asString());
+        Files.delete(source);
+        generate();
+        assertEquals(entry, JSON.readTree(item.toFile()));
+        assertEquals("minecraft:item/generated", JSON.readTree(output.toFile()).path("parent").asString());
+    }
+
+    @Test
+    void invalidGeometryOrMissingAtlasKeepsTheLastGeneratedModel() throws Exception {
+        var texture = writeTexture("icons/textures/item/rack.png");
+        var source = root.resolve("assets/icons/models/item/rack.json");
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, FRAME);
+        generate();
+        var output = root.resolve("output/assets/icons/models/item/rack.json");
+        for (var invalid : List.of("{", FRAME.replace("icons:item/rack", "icons:item/missing"),
+                FRAME.replace("#layer0", "#other"), FRAME.replace("16, 4", "17, 4"),
+                FRAME.replace("south", "diagonal"), FRAME.replace("21, 9", "33, 9"),
+                FRAME.replace("21, 9", "21, 6"))) {
+            Files.writeString(source, invalid);
+            var failure = assertThrows(IllegalArgumentException.class, this::generate);
+            assertTrue(failure.getMessage().contains("rack.json"));
+            assertEquals(JSON.readTree(FRAME), JSON.readTree(output.toFile()));
+        }
+        Files.writeString(source, FRAME);
+        Files.delete(texture);
+        var missing = assertThrows(IllegalArgumentException.class, this::generate);
+        assertTrue(missing.getMessage().contains("rack.json"));
+        assertEquals(JSON.readTree(FRAME), JSON.readTree(output.toFile()));
+    }
+
+    @Test
+    void missingTextureReportsTheOwnerAndDoesNotReplaceAnExistingPack() throws Exception {
+        includeDefinition(NestedDefinition.class);
+        var texture = writeTexture("icons/textures/item/shared/test.png");
+        generate();
+        Files.delete(texture);
+        var failure = assertThrows(IllegalArgumentException.class, this::generate);
+        assertTrue(failure.getMessage().contains(NestedDefinition.class.getName()));
+        assertTrue(failure.getMessage().contains("assets/icons/textures/item/shared/test.png"));
+        assertTrue(Files.isRegularFile(root.resolve("output/assets/icons/items/shared/test.json")));
+    }
+
+    @Test
+    void emptyPackIsValidAndRemovedTexturesLeaveNoGeneratedModels() throws Exception {
+        generate();
+        assertTrue(Files.isRegularFile(root.resolve("output/pack.mcmeta")));
+        var source = writeTexture("icons/textures/item/old.png");
+        generate();
+        Path entry = root.resolve("output/assets/icons/items/old.json");
+        Path model = root.resolve("output/assets/icons/models/item/old.json");
+        assertTrue(Files.isRegularFile(entry));
+        assertTrue(Files.isRegularFile(model));
+        Files.delete(source);
+        generate();
+        assertFalse(Files.exists(entry));
+        assertFalse(Files.exists(model));
+        assertFalse(Files.exists(root.resolve("output/assets/icons/textures/item/old.png")));
+    }
+
+    @Test
+    void rejectsInvalidPngAndNonCanonicalPathsBeforeWriting() throws IOException {
+        var texture = writeTexture("icons/textures/item/bad.png");
+        Files.writeString(texture, "这不是 PNG 文件");
+        var broken = assertThrows(IOException.class, this::generate);
+        assertTrue(broken.getMessage().contains("bad.png"));
+        Files.delete(texture);
+        for (var invalid : List.of("icons/textures/item/Bad.png", "icons/items/bad.json")) {
+            var file = writeTexture(invalid);
+            var failure = assertThrows(IllegalArgumentException.class, this::generate);
+            assertTrue(failure.getMessage().contains(file.getFileName().toString()));
+            Files.delete(file);
+        }
+        assertFalse(Files.exists(root.resolve("output")));
+    }
+
+    @Test
+    void rejectsLargerAndNonSquareTexturesBeforePackaging() throws IOException {
+        var texture = writeTexture("icons/textures/item/size.png");
+        for (int[] size : new int[][]{{32, 32}, {16, 32}, {8, 16}}) {
+            var image = new BufferedImage(size[0], size[1], BufferedImage.TYPE_INT_ARGB);
+            assertTrue(ImageIO.write(image, "png", texture.toFile()));
+            var failure = assertThrows(IllegalArgumentException.class, this::generate);
+            assertTrue(failure.getMessage().contains("16×16"));
+            assertTrue(failure.getMessage().contains("size.png"));
+        }
+        assertFalse(Files.exists(root.resolve("output")));
+    }
+
+    @Test
+    void checksSecondaryModelsWithoutRegisteringExtraItems() throws Exception {
+        includeDefinition(ChangingDefinition.class);
+        writeTexture("icons/textures/item/normal.png");
+        var missing = assertThrows(IllegalArgumentException.class, this::generate);
+        assertTrue(missing.getMessage().contains("assets/icons/textures/item/curled.png"));
+        writeTexture("icons/textures/item/curled.png");
+        generate();
+        assertTrue(Files.isRegularFile(root.resolve("output/assets/icons/items/curled.json")));
+    }
+
+    @Test
+    void printsEachVariantOnOneTemplateWithoutChangingInputsOrPackingTheTemplate() throws Exception {
+        includeDefinition(PrintedDefinition.class);
+        var base = writeTexture("icons/textures/templates/packet.png");
+        var front = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        front.setRGB(2, 2, 0xffffcc66);
+        front.setRGB(11, 12, 0xff235247);
+        assertTrue(ImageIO.write(front, "png", base.toFile()));
+        Files.writeString(base.resolveSibling("packet.json"), "{\"print\":[4,6,12,13]}");
+        var colors = List.of(0xffffbb22, 0xff55bb22);
+        for (int index = 0; index < colors.size(); index++) {
+            var source = writeTexture("icons/textures/item/form" + index + ".png");
+            var symbol = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+            for (int x = 0; x < 8; x++) {
+                for (int y = 0; y < 8; y++) {
+                    symbol.setRGB(x, y, colors.get(index));
+                }
+            }
+            assertTrue(ImageIO.write(symbol, "png", source.toFile()));
+        }
+        var other = writeTexture("icons/textures/item/separate.png");
+        generate();
+        var output = root.resolve("output/assets/icons/textures");
+        assertFalse(Files.exists(output.resolve("templates")));
+        assertFalse(Files.exists(root.resolve("output/assets/icons/items/packet.json")));
+        assertArrayEquals(Files.readAllBytes(other), Files.readAllBytes(output.resolve("item/separate.png")));
+        for (int index = 0; index < colors.size(); index++) {
+            var target = ImageIO.read(output.resolve("item/form" + index + ".png").toFile());
+            assertEquals(16, target.getWidth());
+            assertEquals(16, target.getHeight());
+            assertEquals(0xffffcc66, target.getRGB(2, 2));
+            assertEquals(0, target.getRGB(3, 6));
+            assertEquals(colors.get(index), target.getRGB(4, 6));
+            assertEquals(0xff235247, target.getRGB(11, 12));
+            assertEquals(0, target.getRGB(12, 13));
+        }
+        assertEquals(0, ImageIO.read(base.toFile()).getRGB(4, 6));
+        assertEquals(0, ImageIO.read(root.resolve("assets/icons/textures/item/form0.png").toFile()).getRGB(11, 12));
+    }
+
+    @Test
+    void rejectsMissingOrOutOfBoundsPrintAreaBeforeReplacingThePreviousPack() throws Exception {
+        includeDefinition(PrintedDefinition.class);
+        writeTexture("icons/textures/item/form0.png");
+        writeTexture("icons/textures/item/form1.png");
+        assertTrue(assertThrows(IllegalArgumentException.class, this::generate).getMessage().contains("icons:packet"));
+        var base = writeTexture("icons/textures/templates/packet.png");
+        var config = base.resolveSibling("packet.json");
+        assertTrue(assertThrows(IllegalArgumentException.class, this::generate).getMessage().contains("icons:packet"));
+        Files.writeString(config, "{\"print\":[0,0,16,16]}");
+        generate();
+        var output = root.resolve("output/assets/icons/textures/item/form0.png");
+        var previous = Files.readAllBytes(output);
+        for (String invalid : List.of("[]", "[1,2,3]", "[0,0,17,16]", "[0,1,8,1]", "[0,0,2.5,3]")) {
+            Files.writeString(config, "{\"print\":" + invalid + "}");
+            var failure = assertThrows(IllegalArgumentException.class, this::generate);
+            assertTrue(failure.getMessage().contains("packet.json"));
+            assertArrayEquals(previous, Files.readAllBytes(output));
+        }
+        Files.delete(base);
+        assertTrue(assertThrows(IllegalArgumentException.class, this::generate).getMessage().contains("packet.json"));
+    }
+
+    @Test
+    void stagesShareGeometryButKeepTheirOwnTextureAndFlatInventoryIcon() throws Exception {
+        includeDefinition(StagedDefinition.class);
+        for (String shape : List.of("a", "b")) {
+            writeTexture("icons/textures/item/" + shape + ".png");
+            writeTexture("icons/textures/item/" + shape + "/0.png");
+            writeTexture("icons/textures/item/" + shape + "/1.png");
+        }
+        var missing = assertThrows(IllegalArgumentException.class, this::generate);
+        assertTrue(missing.getMessage().contains("icons:rows"));
+        var template = root.resolve("assets/icons/models/templates/rows.json");
+        Files.createDirectories(template.getParent());
+        Files.writeString(template, FRAME);
+        assertTrue(assertThrows(IllegalArgumentException.class, this::generate).getMessage().contains("layer0"));
+        Files.writeString(template, FRAME.replace("\"layer0\": \"icons:item/rack\"", "\"particle\": \"#layer0\""));
+        generate();
+
+        var output = root.resolve("output/assets/icons/models");
+        assertFalse(Files.exists(output.resolve("templates")));
+        for (String shape : List.of("a", "b")) {
+            var item = JSON.readTree(output.resolve("item/" + shape + ".json").toFile());
+            assertEquals("minecraft:item/generated", item.get("parent").asString());
+            for (int stage = 0; stage < 2; stage++) {
+                var path = shape + "/" + stage;
+                var model = JSON.readTree(output.resolve("item/" + path + ".json").toFile());
+                assertEquals("icons:item/" + path, model.at("/textures/layer0").asString());
+                assertEquals(JSON.readTree(FRAME).get("elements"), model.get("elements"));
+            }
+        }
+
+        var model = output.resolve("item/b/1.json");
+        var previous = Files.readString(model);
+        var conflict = root.resolve("assets/icons/models/item/b/1.json");
+        Files.createDirectories(conflict.getParent());
+        Files.writeString(conflict, previous);
+        assertTrue(assertThrows(IllegalArgumentException.class, this::generate).getMessage().contains("icons:b/1"));
+        Files.delete(conflict);
+        Files.delete(root.resolve("assets/icons/textures/item/b/1.png"));
+        var absent = assertThrows(IllegalArgumentException.class, this::generate);
+        assertTrue(absent.getMessage().contains("icons/textures/item/b/1.png"));
+        assertEquals(previous, Files.readString(model));
+    }
+
+    @Test
+    void runtimeScannerFindsTheSameCategoryDeclarationsWithoutCreatingBeans() {
+        try (var context = new GenericApplicationContext()) {
+            AutoConfigurationPackages.register(context, getClass().getPackageName());
+            context.refresh();
+            var categories = new ClassScanner(context).getClassesWithAnnotation(FoliaItemCategory.class);
+            assertEquals("materials", categories.get(VanillaCategory.class).value());
+            assertEquals(Material.IRON_INGOT, categories.get(VanillaCategory.class).icon());
+            assertEquals("icons:category", categories.get(ModelCategory.class).model());
+            assertTrue(context.getBeansWithAnnotation(FoliaItemCategory.class).isEmpty());
+        }
+    }
+
+    @Test
+    void validatesCategoryModelsWithoutRequiringTexturesForVanillaIcons() throws Exception {
+        includeDefinition(VanillaCategory.class);
+        generate();
+        includeDefinition(ModelCategory.class);
+        var failure = assertThrows(IllegalArgumentException.class, this::generate);
+        assertTrue(failure.getMessage().contains("assets/icons/textures/item/category.png"));
+        writeTexture("icons/textures/item/category.png");
+        generate();
+        assertTrue(Files.isRegularFile(root.resolve("output/assets/icons/items/category.json")));
+    }
+
+    @Test
+    void rejectsModelAnnotationsOnUnrelatedClasses() throws IOException {
+        includeDefinition(WrongTarget.class);
+        var failure = assertThrows(IllegalArgumentException.class, this::generate);
+        assertTrue(failure.getMessage().contains(WrongTarget.class.getName()));
+    }
+
+    private void generate() throws IOException, ClassNotFoundException {
+        TeaNekoResourcePackGenerator.main(new String[]{
+                root.resolve("assets").toString(), root.resolve("output").toString(), "97.1",
+                root.resolve("classes").toString()
+        });
+    }
+
+    private Path writeTexture(String relative) throws IOException {
+        Path file = root.resolve("assets").resolve(relative);
+        Files.createDirectories(file.getParent());
+        var image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        assertTrue(ImageIO.write(image, "png", file.toFile()));
+        return file;
+    }
+
+    /** 每次只向编译目录提供本用例需要的类，其他测试声明不应被构建扫描发现。 */
+    private void includeDefinition(Class<?> type) throws IOException {
+        String name = type.getName().replace('.', '/') + ".class";
+        Path file = root.resolve("classes").resolve(name);
+        Files.createDirectories(file.getParent());
+        try (var input = type.getResourceAsStream("/" + name)) {
+            assertNotNull(input);
+            Files.copy(input, file);
+        }
+    }
+
+    /**
+     * 使用同一物品身份的两种外观。
+     *
+     * @author zExNocs
+     * @date 2026/12/23
+     * @since MC-1.1.0
+     * @version MC-1.1.0
+     */
+    @FoliaItemModel(value = "icons:normal", variants = "icons:curled")
+    private record ChangingDefinition(NamespacedKey key) implements IFoliaItemDefinition {
+        @Override
+        public ItemStack createStack() {
+            throw new AssertionError("构建期间不得调用运行时物品工厂。");
+        }
+    }
+
+    /**
+     * 共用一张底图的两种印记。
+     *
+     * @author zExNocs
+     * @date 2026/12/23
+     * @since MC-1.3.1
+     * @version MC-1.3.1
+     */
+    @FoliaItemModel(value = "icons:form0", variants = "icons:form1", iconTemplate = "icons:packet")
+    private record PrintedDefinition(NamespacedKey key) implements IFoliaItemDefinition {
+        @Override
+        public ItemStack createStack() {
+            throw new AssertionError("构建期间不得调用运行时物品工厂。");
+        }
+    }
+
+    /**
+     * 主图和变体各有两个田间阶段，共用一份立体模板。
+     *
+     * @author zExNocs
+     * @date 2026/12/23
+     * @since MC-1.3.1
+     * @version MC-1.3.1
+     */
+    @FoliaItemModel(value = "icons:a", variants = "icons:b", stages = 2, stageTemplate = "icons:rows")
+    private record StagedDefinition(NamespacedKey key) implements IFoliaItemDefinition {
+        @Override
+        public ItemStack createStack() {
+            throw new AssertionError("构建期间不得调用运行时物品工厂。");
+        }
+    }
+
+    /**
+     * 模拟内容模块中的嵌套物品定义，构建时无需创建实例。
+     *
+     * @author zExNocs
+     * @date 2026/12/23
+     * @since MC-1.0.0
+     * @version MC-1.1.0
+     */
+    @FoliaItemModel("icons:shared/test")
+    private record NestedDefinition(NamespacedKey key) implements IFoliaItemDefinition {
+        @Override
+        public ItemStack createStack() {
+            throw new AssertionError("构建期间不得调用运行时物品工厂。");
+        }
+    }
+
+    /**
+     * 声明模型但未实现物品定义的错误用例。
+     *
+     * @author zExNocs
+     * @date 2026/12/23
+     * @since MC-1.0.0
+     * @version MC-1.1.0
+     */
+    @FoliaItemModel("icons:shared/test")
+    private static final class WrongTarget {
+    }
+
+    /**
+     * 无需自定义贴图的分类声明。
+     *
+     * @author zExNocs
+     * @date 2026/12/23
+     * @since MC-1.0.0
+     * @version MC-1.1.0
+     */
+    @FoliaItemCategory(value = "materials", name = "材料", icon = Material.IRON_INGOT)
+    private static final class VanillaCategory {
+    }
+
+    /**
+     * 使用独立模型的分类声明。
+     *
+     * @author zExNocs
+     * @date 2026/12/23
+     * @since MC-1.0.0
+     * @version MC-1.1.0
+     */
+    @FoliaItemCategory(value = "machines", name = "机器", icon = Material.PAPER, model = "icons:category")
+    private static final class ModelCategory {
+    }
+}

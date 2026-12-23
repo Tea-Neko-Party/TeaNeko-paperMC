@@ -13,7 +13,6 @@ import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -28,6 +27,7 @@ import org.zexnocs.teaneko.mc.core.content.api.IFoliaContentModule;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
+import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
@@ -39,7 +39,6 @@ import org.zexnocs.teaneko.mc.core.recipe.api.FoliaProcessingRecipe;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
@@ -52,16 +51,16 @@ import static org.mockito.Mockito.*;
  * Bukkit 库存、PDC 与调度器使用受控替身，服务之间不互相模拟。
  *
  * @author zExNocs
- * @date 2026/12/22
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 class FoliaContentIntegrationTest {
     private static final NamespacedKey TYPE = new NamespacedKey("test", "fixture");
     private static final NamespacedKey INPUT = new NamespacedKey("test", "input");
     private static final NamespacedKey OUTPUT = new NamespacedKey("test", "output");
     private static final NamespacedKey PROGRESS = new NamespacedKey("test", "completed");
-    private final Map<ItemStack, Map<NamespacedKey, Object>> itemData = new IdentityHashMap<>();
+    private final FoliaItemStackFixture stacks = new FoliaItemStackFixture();
 
     @Test
     void identityPlacementProcessingAndUnloadRecoverySharePersistentState() throws Exception {
@@ -84,9 +83,9 @@ class FoliaContentIntegrationTest {
             Inventory inventory = inventory(null, null);
             var definition = new BlockDefinition(carrier, recipes, inventory, blocks);
             var declarations = List.<IFoliaItemDefinition>of(
-                    new ItemDefinition(TYPE, () -> stack(carrier, 1, new HashMap<>())),
-                    new ItemDefinition(INPUT, () -> stack(carrier, 1, new HashMap<>())),
-                    new ItemDefinition(OUTPUT, () -> stack(carrier, 1, new HashMap<>())));
+                    new ItemDefinition(TYPE, () -> stacks.stack(carrier, 1, new HashMap<>())),
+                    new ItemDefinition(INPUT, () -> stacks.stack(carrier, 1, new HashMap<>())),
+                    new ItemDefinition(OUTPUT, () -> stacks.stack(carrier, 1, new HashMap<>())));
             var module = new TestModule(declarations, List.of(definition));
             var loader = new FoliaContentLoader(catalog, List.of(module), List.of(), List.of(), List.of());
             try {
@@ -190,42 +189,6 @@ class FoliaContentIntegrationTest {
                     return dispatch.task();
                 });
         return plugin;
-    }
-
-    /** 同时保留组件身份、数量修改和独立副本，使物品盖章与配方相似性检查通过真实服务连接。 */
-    private ItemStack stack(Material material, int initialAmount, Map<NamespacedKey, Object> values) {
-        var data = mock(PersistentDataContainer.class);
-        when(data.has(any(NamespacedKey.class))).thenAnswer(call -> values.containsKey(call.getArgument(0)));
-        when(data.get(any(), any())).thenAnswer(call -> values.get(call.getArgument(0)));
-        doAnswer(call -> {
-            values.put(call.getArgument(0), call.getArgument(2));
-            return null;
-        }).when(data).set(any(), any(), any());
-        var amount = new AtomicInteger(initialAmount);
-        var stack = mock(ItemStack.class);
-        itemData.put(stack, values);
-        when(stack.getType()).thenReturn(material);
-        when(stack.getAmount()).thenAnswer(call -> amount.get());
-        when(stack.isEmpty()).thenAnswer(call -> amount.get() <= 0);
-        when(stack.getMaxStackSize()).thenReturn(64);
-        when(stack.getPersistentDataContainer()).thenReturn(data);
-        when(stack.isSimilar(any())).thenAnswer(call -> {
-            ItemStack other = call.getArgument(0);
-            return other != null && other.getType() == material && values.equals(itemData.get(other));
-        });
-        when(stack.clone()).thenAnswer(call -> stack(material, amount.get(), new HashMap<>(values)));
-        when(stack.asQuantity(anyInt()))
-                .thenAnswer(call -> stack(material, call.getArgument(0), new HashMap<>(values)));
-        doAnswer(call -> {
-            amount.set(call.getArgument(0));
-            return null;
-        }).when(stack).setAmount(anyInt());
-        when(stack.editPersistentDataContainer(any())).thenAnswer(call -> {
-            Consumer<PersistentDataContainer> editor = call.getArgument(0);
-            editor.accept(data);
-            return true;
-        });
-        return stack;
     }
 
     private static Inventory inventory(ItemStack... contents) {

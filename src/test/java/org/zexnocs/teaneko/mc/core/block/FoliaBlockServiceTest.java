@@ -44,9 +44,9 @@ import static org.mockito.Mockito.*;
  * 通过注册、持久字段恢复及受控区域任务验证实例生命周期，不依赖真实服务器 tick。
  *
  * @author zExNocs
- * @date 2026/12/21
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.2.0
  */
 class FoliaBlockServiceTest {
     private static final NamespacedKey TYPE = new NamespacedKey("test", "component");
@@ -104,6 +104,32 @@ class FoliaBlockServiceTest {
         service.close();
         materials.close();
         fixture.close();
+    }
+
+    @Test
+    void terrainRegistrationNeedsNoInventoryItemAndRejectsPlacementSources() {
+        service.close();
+        clearInvocations(items, manager);
+        when(definition.programmaticOnly()).thenReturn(true);
+        service.initialize(plugin);
+        verify(items, never()).create(TYPE, 1);
+        var terrain = FoliaChunkDataFixture.registeredListener(plugin);
+        var placedItem = mock(ItemStack.class);
+        when(items.hasIdentity(placedItem)).thenReturn(true);
+        when(items.keyOf(placedItem)).thenReturn(Optional.of(TYPE));
+        var event = mock(BlockPlaceEvent.class);
+        when(event.getItemInHand()).thenReturn(placedItem);
+        when(event.getBlockPlaced()).thenReturn(block);
+        when(event.getPlayer()).thenReturn(mock(Player.class));
+        terrain.validatePlacement(event);
+        verify(event).setCancelled(true);
+        assertThrows(IllegalArgumentException.class, () -> service.attach(block, TYPE, placedItem));
+        assertTrue(service.find(block).isEmpty());
+        var instance = service.attach(block, TYPE, null);
+        assertEquals(instance, service.find(block).orElseThrow());
+        verify(definition).onPlaced(block, instance, null);
+        service.detach(block, FoliaBlockRemoval.PROGRAMMATIC);
+        assertTrue(service.find(block).isEmpty());
     }
 
     @Test
@@ -243,6 +269,21 @@ class FoliaBlockServiceTest {
         verify(definition, times(1)).onWake(any(), any());
         assertTrue(service.wakeAfter(block, first, 1).toCompletableFuture().isCompletedExceptionally());
         assertThrows(IllegalArgumentException.class, () -> service.wakeAfter(block, second, 0));
+    }
+
+    @Test
+    void onlyTheCurrentInstanceMayCancelItsPendingWake() {
+        var prior = service.attach(block, TYPE, null);
+        service.detach(block, FoliaBlockRemoval.REPLACED);
+        var current = service.attach(block, TYPE, null);
+        var pending = service.wakeAfter(block, current, 5).toCompletableFuture();
+        service.cancelWake(block, prior);
+        assertFalse(pending.isDone());
+        service.cancelWake(block, current);
+        service.cancelWake(block, current);
+        assertTrue(pending.isCompletedExceptionally());
+        scheduled.getFirst().run();
+        verify(definition, never()).onWake(any(), any());
     }
 
     @Test

@@ -22,9 +22,9 @@ import static org.mockito.Mockito.*;
  * 模拟一个区域内的已加载区块，以内存保存简单 PDC 字段供方块状态与库存组合测试使用。
  *
  * @author zExNocs
- * @date 2026/12/22
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 public final class FoliaChunkDataFixture implements AutoCloseable {
     public final UUID worldId = UUID.randomUUID();
@@ -80,7 +80,7 @@ public final class FoliaChunkDataFixture implements AutoCloseable {
      * @param material 初始载体
      * @return 可由测试调整载体的方块
      */
-    Block block(int x, int y, int z, Material material) {
+    public Block block(int x, int y, int z, Material material) {
         Block block = mock(Block.class);
         when(block.getWorld()).thenReturn(world);
         when(block.getChunk()).thenReturn(chunk);

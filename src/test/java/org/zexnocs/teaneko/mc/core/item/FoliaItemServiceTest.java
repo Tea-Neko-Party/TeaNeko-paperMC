@@ -3,18 +3,19 @@ package org.zexnocs.teaneko.mc.core.item;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
+import org.zexnocs.teaneko.mc.core.content.api.IFoliaContentModule;
+import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
+import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -24,20 +25,21 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * 从初始化、创建和身份解析入口验证物品声明隔离、持久标记和关闭契约。
  *
  * @author zExNocs
- * @date 2026/12/22
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 class FoliaItemServiceTest {
     private static final NamespacedKey ITEM = new NamespacedKey("test", "component");
     private static final NamespacedKey TYPE = new NamespacedKey("teanekomc", "item/type");
     private static final NamespacedKey VERSION = new NamespacedKey("teanekomc", "item/version");
+    private final FoliaItemStackFixture stacks = new FoliaItemStackFixture();
     private final Material material = mock(Material.class);
 
     @Test
     void createsIndependentStampedItemsWithoutMutatingTheFactoryValue() {
         when(material.isItem()).thenReturn(true);
-        ItemStack template = stack(material, 1, new HashMap<>());
+        ItemStack template = stacks.stack(material, 1, new HashMap<>());
         var service = new FoliaItemService(catalog(definition(ITEM, 2, template)));
         service.initialize(plugin());
         try {
@@ -50,6 +52,8 @@ class FoliaItemServiceTest {
             assertEquals(1, second.getAmount());
             assertEquals(1, template.getAmount());
             assertFalse(service.hasIdentity(template));
+            verify(first, never()).editMeta(any());
+            assertTrue(service.modelCategories().isEmpty());
             assertEquals(Optional.of(ITEM), service.keyOf(first));
             assertEquals(2, service.definitionVersion(ITEM));
             assertEquals(2, first.getPersistentDataContainer().get(VERSION, PersistentDataType.INTEGER));
@@ -60,14 +64,99 @@ class FoliaItemServiceTest {
     }
 
     @Test
+    void appliesTheSharedModelToCopiesFromModuleAndProxiedDefinitionsOnly() {
+        when(material.isItem()).thenReturn(true);
+        var template = stacks.stack(material, 1, new HashMap<>());
+        var other = new NamespacedKey("test", "other");
+        var module = mock(IFoliaContentModule.class);
+        when(module.key()).thenReturn(new NamespacedKey("test", "module"));
+        when(module.items()).thenReturn(List.of(new ModeledItem(ITEM, template)));
+        var proxy = new ProxyFactory(new ModeledItem(other, template)).getProxy();
+        var service = new FoliaItemService(catalog(module, proxy));
+        try {
+            service.initialize(plugin());
+            assertEquals(Map.of(ITEM, "其他", other, "其他"), service.modelCategories());
+            assertThrows(UnsupportedOperationException.class, () -> service.modelCategories().clear());
+            for (var key : List.of(ITEM, other)) {
+                var copy = stacks.stack(material, 1, new HashMap<>());
+                doReturn(copy).when(template).clone();
+                var created = service.create(key, 4);
+                verify(created.getItemMeta()).setItemModel(new NamespacedKey("icons", "shared/test"));
+                assertEquals(Optional.of(key), service.keyOf(created));
+                assertEquals(4, created.getAmount());
+            }
+            verify(template, never()).editMeta(any());
+            assertFalse(service.hasIdentity(template));
+        } finally {
+            service.close();
+        }
+        assertThrows(IllegalStateException.class, service::modelCategories);
+    }
+
+    @Test
+    void indexesOnlyAnnotatedIdentitiesAndKeepsTheCategoryIndependentOfTheModel() {
+        when(material.isItem()).thenReturn(true);
+        var template = stacks.stack(material, 1, new HashMap<>());
+        var categorized = new CategorizedItem(template);
+        var service = new FoliaItemService(catalog(categorized, definition(ITEM, 1, template)));
+        try {
+            service.initialize(plugin());
+            assertEquals(Map.of(categorized.key(), "materials"), service.modelCategories());
+            assertEquals(2, service.keys().size());
+        } finally {
+            service.close();
+        }
+    }
+
+    @Test
+    void refusesToReturnAnItemWhenTheDeclaredModelCannotBeApplied() {
+        when(material.isItem()).thenReturn(true);
+        var template = stacks.stack(material, 1, new HashMap<>());
+        var invalid = template.clone();
+        doReturn(false).when(invalid).editMeta(any());
+        doReturn(invalid).when(template).clone();
+        var item = new ModeledItem(ITEM, template);
+        var service = new FoliaItemService(catalog(item));
+        try {
+            service.initialize(plugin());
+            var failure = assertThrows(IllegalStateException.class, () -> service.create(ITEM, 1));
+            assertTrue(failure.getMessage().contains("icons:shared/test"));
+        } finally {
+            service.close();
+        }
+    }
+
+    @Test
+    void invalidModelPreventsPublishingEvenAnOtherwiseValidItem() {
+        when(material.isItem()).thenReturn(true);
+        var template = stacks.stack(material, 1, new HashMap<>());
+        var service = new FoliaItemService(catalog(definition(ITEM, 1, template), new InvalidModel(template)));
+        try {
+            var failure = assertThrows(IllegalArgumentException.class, () -> service.initialize(plugin()));
+            assertTrue(failure.getMessage().contains(InvalidModel.class.getName()));
+            assertThrows(IllegalStateException.class, service::keys);
+        } finally {
+            service.close();
+        }
+    }
+
+    @Test
+    void modelKeysRequireAnExplicitNamespaceAndUnambiguousPath() {
+        for (String value : List.of("icon", ":icon", "Icons:icon", "..:icon", "icons:/a", "icons:a/",
+                "icons:a//b", "icons:a/./b", "icons:a/../b")) {
+            assertThrows(IllegalArgumentException.class, () -> FoliaItemModelUtils.parse(value, "测试声明"), value);
+        }
+    }
+
+    @Test
     void preservesUnknownAndDamagedIdentityAsCustomInsteadOfPlainMaterial() {
         when(material.isItem()).thenReturn(true);
-        var service = new FoliaItemService(catalog(definition(ITEM, 1, stack(material, 1, new HashMap<>()))));
+        var service = new FoliaItemService(catalog(definition(ITEM, 1, stacks.stack(material, 1, new HashMap<>()))));
         service.initialize(plugin());
         try {
             assertFalse(service.hasIdentity(null));
             assertTrue(service.keyOf(null).isEmpty());
-            ItemStack ordinary = stack(material, 1, new HashMap<>());
+            ItemStack ordinary = stacks.stack(material, 1, new HashMap<>());
             assertFalse(service.hasIdentity(ordinary));
             assertTrue(service.keyOf(ordinary).isEmpty());
 
@@ -81,7 +170,7 @@ class FoliaItemServiceTest {
                     Map.of(TYPE, ITEM.asString(), VERSION, 0),
                     Map.of(TYPE, ITEM.asString(), VERSION, 2));
             for (var data : invalid) {
-                ItemStack damaged = stack(material, 1, new HashMap<>(data));
+                ItemStack damaged = stacks.stack(material, 1, new HashMap<>(data));
                 assertTrue(service.hasIdentity(damaged));
                 assertThrows(IllegalArgumentException.class, () -> service.keyOf(damaged));
                 assertEquals(data.get(TYPE), damaged.getPersistentDataContainer().get(TYPE, PersistentDataType.STRING));
@@ -94,7 +183,7 @@ class FoliaItemServiceTest {
     @Test
     void duplicateOrInvalidDefinitionsNeverPublishAPartialRegistry() {
         when(material.isItem()).thenReturn(true);
-        ItemStack template = stack(material, 1, new HashMap<>());
+        ItemStack template = stacks.stack(material, 1, new HashMap<>());
         var definition = definition(ITEM, 1, template);
         var duplicate = new FoliaItemService(catalog(definition, definition));
         assertThrows(IllegalStateException.class, () -> duplicate.initialize(plugin()));
@@ -105,7 +194,7 @@ class FoliaItemServiceTest {
         assertThrows(IllegalStateException.class, () -> invalidVersion.initialize(plugin()));
         assertThrows(IllegalStateException.class, () -> invalidVersion.create(ITEM, 1));
 
-        ItemStack stamped = stack(material, 1, new HashMap<>(Map.of(TYPE, ITEM.asString())));
+        ItemStack stamped = stacks.stack(material, 1, new HashMap<>(Map.of(TYPE, ITEM.asString())));
         var reserved = new FoliaItemService(catalog(definition(ITEM, 1, stamped)));
         assertThrows(IllegalStateException.class, () -> reserved.initialize(plugin()));
         assertThrows(IllegalStateException.class, reserved::keys);
@@ -114,7 +203,7 @@ class FoliaItemServiceTest {
     @Test
     void rejectsWrongMaterialCountsAndFactoryChanges() {
         when(material.isItem()).thenReturn(true);
-        var definition = definition(ITEM, 1, stack(material, 1, new HashMap<>()));
+        var definition = definition(ITEM, 1, stacks.stack(material, 1, new HashMap<>()));
         var service = new FoliaItemService(catalog(definition));
         service.initialize(plugin());
         try {
@@ -123,9 +212,9 @@ class FoliaItemServiceTest {
             assertThrows(IllegalArgumentException.class,
                     () -> service.create(new NamespacedKey("test", "missing"), 1));
             Material another = mock(Material.class);
-            ItemStack changed = stack(another, 1, new HashMap<>(Map.of(TYPE, ITEM.asString(), VERSION, 1)));
+            ItemStack changed = stacks.stack(another, 1, new HashMap<>(Map.of(TYPE, ITEM.asString(), VERSION, 1)));
             assertThrows(IllegalArgumentException.class, () -> service.keyOf(changed));
-            ItemStack changedFactoryValue = stack(another, 1, new HashMap<>());
+            ItemStack changedFactoryValue = stacks.stack(another, 1, new HashMap<>());
             when(definition.createStack()).thenReturn(changedFactoryValue);
             assertThrows(IllegalStateException.class, () -> service.create(ITEM, 1));
         } finally {
@@ -136,7 +225,7 @@ class FoliaItemServiceTest {
     @Test
     void shutdownInItemFactoryDiscardsTheUnpublishedRegistry() {
         when(material.isItem()).thenReturn(true);
-        var template = stack(material, 1, new HashMap<>());
+        var template = stacks.stack(material, 1, new HashMap<>());
         var item = definition(ITEM, 1, template);
         var service = new FoliaItemService(catalog(item));
         doAnswer(invocation -> {
@@ -157,7 +246,7 @@ class FoliaItemServiceTest {
     void rejectsAFactoryCallingItselfThroughAnotherDefinitionButPermitsIndependentCalls() {
         when(material.isItem()).thenReturn(true);
         var otherKey = new NamespacedKey("test", "other");
-        var template = stack(material, 1, new HashMap<>());
+        var template = stacks.stack(material, 1, new HashMap<>());
         var first = definition(ITEM, 1, template);
         var second = definition(otherKey, 1, template);
         var service = new FoliaItemService(catalog(first, second));
@@ -193,45 +282,67 @@ class FoliaItemServiceTest {
         return definition;
     }
 
+    /**
+     * 不同身份共享外观，工厂返回同一个样品以验证服务端的副本边界。
+     *
+     * @author zExNocs
+     * @date 2026/12/23
+     * @since MC-1.0.0
+     * @version MC-1.1.0
+     */
+    @FoliaItemModel("icons:shared/test")
+    private record ModeledItem(NamespacedKey key, ItemStack template) implements IFoliaItemDefinition {
+        @Override
+        public ItemStack createStack() {
+            return template;
+        }
+    }
+
+    /**
+     * 声明与模型标识无关的自定义分类。
+     *
+     * @author zExNocs
+     * @date 2026/12/23
+     * @since MC-1.0.0
+     * @version MC-1.1.0
+     */
+    @FoliaItemModel(value = "icons:shared/test", category = "materials")
+    private record CategorizedItem(ItemStack template) implements IFoliaItemDefinition {
+        @Override
+        public NamespacedKey key() {
+            return new NamespacedKey("test", "categorized");
+        }
+
+        @Override
+        public ItemStack createStack() {
+            return template;
+        }
+    }
+
+    /**
+     * 不允许把物品模型映射到声明路径以外的目录。
+     *
+     * @author zExNocs
+     * @date 2026/12/23
+     * @since MC-1.0.0
+     * @version MC-1.1.0
+     */
+    @FoliaItemModel("icons:../test")
+    private record InvalidModel(ItemStack template) implements IFoliaItemDefinition {
+        @Override
+        public NamespacedKey key() {
+            return new NamespacedKey("test", "invalid");
+        }
+
+        @Override
+        public ItemStack createStack() {
+            return template;
+        }
+    }
+
     private static JavaPlugin plugin() {
         var plugin = mock(JavaPlugin.class);
         when(plugin.namespace()).thenReturn("teanekomc");
         return plugin;
-    }
-
-    private static ItemStack stack(Material material, int initialAmount, Map<NamespacedKey, Object> values) {
-        var data = mock(PersistentDataContainer.class);
-        when(data.has(any(NamespacedKey.class)))
-                .thenAnswer(call -> values.containsKey(call.getArgument(0, NamespacedKey.class)));
-        when(data.get(any(), any())).thenAnswer(call -> {
-            PersistentDataType<?, ?> type = call.getArgument(1);
-            Object value = values.get(call.getArgument(0, NamespacedKey.class));
-            if (value != null && !type.getComplexType().isInstance(value)) {
-                throw new IllegalArgumentException("物品字段的持久化类型不兼容。");
-            }
-            return value;
-        });
-        doAnswer(call -> {
-            values.put(call.getArgument(0), call.getArgument(2));
-            return null;
-        }).when(data).set(any(), any(), any());
-        var amount = new AtomicInteger(initialAmount);
-        var stack = mock(ItemStack.class);
-        when(stack.getType()).thenReturn(material);
-        when(stack.getAmount()).thenAnswer(call -> amount.get());
-        when(stack.isEmpty()).thenAnswer(call -> amount.get() <= 0);
-        when(stack.getMaxStackSize()).thenReturn(64);
-        when(stack.getPersistentDataContainer()).thenReturn(data);
-        when(stack.clone()).thenAnswer(call -> stack(material, amount.get(), new HashMap<>(values)));
-        doAnswer(call -> {
-            amount.set(call.getArgument(0));
-            return null;
-        }).when(stack).setAmount(anyInt());
-        when(stack.editPersistentDataContainer(any())).thenAnswer(call -> {
-            Consumer<PersistentDataContainer> editor = call.getArgument(0);
-            editor.accept(data);
-            return true;
-        });
-        return stack;
     }
 }

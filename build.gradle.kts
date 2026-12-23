@@ -1,4 +1,7 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import java.io.OutputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.util.*
 
 plugins {
@@ -78,30 +81,84 @@ tasks.withType<JavaCompile>().configureEach {
     options.release.set(25)
 }
 
+val mainClasses = sourceSets.main.get().output.classesDirs
+
+// 两种生成器共用生产目录和 Folia 编译类路径，不启动插件，也不扫描测试源集。
+fun JavaExec.configureFoliaGenerator(entryPoint: String) {
+    group = "构建"
+    dependsOn(tasks.compileJava)
+    classpath = files(mainClasses, sourceSets.main.get().compileClasspath, configurations.runtimeClasspath)
+    mainClass.set("org.zexnocs.teaneko.mc.build.$entryPoint")
+    jvmArgs("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8")
+    inputs.files(mainClasses)
+}
+
 val generatedPluginResourcesDirectory = layout.buildDirectory.dir("generated/resources/pluginYml")
 val generatedPluginYmlFile = generatedPluginResourcesDirectory.map { it.file("plugin.yml") }
 val generatePluginYml = tasks.register<JavaExec>("generatePluginYml") {
-    group = "构建"
+    configureFoliaGenerator("TeaNekoPluginDescriptorGenerator")
     description = "扫描 @TeaNekoMCCommand 并自动生成 Folia plugin.yml。"
-    dependsOn(tasks.compileJava)
-
-    val mainClasses = sourceSets.main.get().output.classesDirs
-    // 扫描类可能引用 Folia 的 compileOnly 类型，生成器必须同时拥有编译与运行时类路径。
-    classpath = files(mainClasses, sourceSets.main.get().compileClasspath, configurations.runtimeClasspath)
-    mainClass.set("org.zexnocs.teaneko.mc.build.TeaNekoPluginDescriptorGenerator")
-    jvmArgs("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8")
-    inputs.files(mainClasses)
     inputs.property("version", project.version)
     inputs.property("foliaVersion", foliaVersion)
     outputs.file(generatedPluginYmlFile)
 
-    doFirst {
-        args = listOf(
-            generatedPluginYmlFile.get().asFile.absolutePath,
-            project.version.toString(),
-            foliaVersion
-        ) + mainClasses.files.map { it.absolutePath }
+    args(listOf(
+        generatedPluginYmlFile.get().asFile.absolutePath,
+        project.version.toString(),
+        foliaVersion
+    ) + mainClasses.files.map { it.absolutePath })
+}
+
+val resourcePackAssets = layout.projectDirectory.dir("resourcepack/assets")
+val generatedPackDirectory = layout.buildDirectory.dir("generated/resourcepack")
+val packFormat: String = versionProperties.getProperty("resourcePackFormat")
+val generateResourcePack = tasks.register<JavaExec>("generateResourcePack") {
+    configureFoliaGenerator("TeaNekoResourcePackGenerator")
+    description = "校验物品模型和贴图，按模板合成图标，生成资源包描述、物品入口和模型。"
+    inputs.files(resourcePackAssets.asFileTree).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.property("resourcePackFormat", packFormat)
+    outputs.dir(generatedPackDirectory)
+    args(listOf(
+        resourcePackAssets.asFile.absolutePath,
+        generatedPackDirectory.get().asFile.absolutePath,
+        packFormat
+    ) + mainClasses.files.map { it.absolutePath })
+}
+
+val resourcePackZip = tasks.register<Zip>("resourcePackZip") {
+    group = "构建"
+    description = "将生成目录内的最终贴图和模型打成可复现的客户端资源包。"
+    archiveFileName.set("TeaNeko-${project.version}.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("resourcepack"))
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    includeEmptyDirs = false
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    from(generateResourcePack) {
+        include("pack.mcmeta", "assets/*/items/**/*.json", "assets/*/models/item/**/*.json", "assets/*/textures/item/**/*.png")
     }
+}
+
+val resourcePack = tasks.register("resourcePack") {
+    group = "构建"
+    description = "生成客户端资源包并计算供服务器配置使用的 SHA-1。"
+    val archive = resourcePackZip.flatMap { it.archiveFile }
+    val checksum = archive.map { it.asFile.resolveSibling(it.asFile.name + ".sha1") }
+    inputs.file(archive)
+    outputs.file(checksum)
+    doLast {
+        val digest = MessageDigest.getInstance("SHA-1")
+        DigestInputStream(archive.get().asFile.inputStream(), digest).use {
+            it.transferTo(OutputStream.nullOutputStream())
+        }
+        val sha1 = HexFormat.of().formatHex(digest.digest())
+        checksum.get().writeText("$sha1\n")
+        logger.lifecycle("资源包 SHA-1 为 $sha1")
+    }
+}
+
+tasks.check {
+    dependsOn(generateResourcePack)
 }
 
 tasks.processResources {
@@ -113,9 +170,10 @@ tasks.processResources {
 }
 
 tasks.withType<ShadowJar>().configureEach {
+    dependsOn(resourcePack)
     archiveClassifier.set("")
     archiveFileName.set("TeaNeko-${project.version}.jar")
-    // 构建期描述文件生成器不属于服务器运行时代码。
+    // 插件描述和资源包生成器只在构建时使用。
     exclude("org/zexnocs/teaneko/mc/build/**")
     // Spring Boot 依赖 META-INF 中的自动配置资源，不能重定位其包名。
     duplicatesStrategy = DuplicatesStrategy.INCLUDE

@@ -4,6 +4,85 @@
 
 [菜单服务](../src/main/java/org/zexnocs/teaneko/mc/core/menu/README.md) 提供会话、交互和模板。独立的 [模板编辑器](../src/main/java/org/zexnocs/teaneko/mc/feature/menueditor/README.md) 维护权限、窗口和草稿。预览与注解菜单都从 `FoliaMenuTemplate.render()` 获得独立布局，代码定制只改动本次渲染结果。
 
+## 主菜单与教程
+
+输入 `/menu` 打开六行主菜单，左键进入功能，右键阅读教程。主菜单和教程目录只收录玩家功能，管理员也一样。管理工具集中在独立的[管理员菜单](#管理员菜单)。
+
+输入 `/guide` 或点击主菜单顶部的书进入教程目录。各功能的位置与主菜单一致，左右键都打开教程书。点击章节可跳页，页脚的「章节」回到本章所在的目录页，「教程目录」回到选书界面。
+
+| 槽位 | 入口 | 从主菜单进入后的操作 |
+|---|---|---|
+| 4 | 教程手册 | 打开只读教程目录 |
+| 11 | 我的家 | 选一个已保存的家，左键传送。还没有家时提示用 `/home set` 设家 |
+| 13 | 随机传送 | 左键绿色染料确认，点箭头取消。直接执行 `/rtp` 仍立即开始搜索 |
+| 15 | 玩家传送 | 左键玩家申请前往，右键邀请对方。对方在聊天栏点击接受或拒绝 |
+| 21 | 杂交选育 | 两键都打开[八章田间手册](crop-breeding.md)，从施肥开田读到卷尾遗传。第一次收获页介绍保种和产物合堆 |
+| 23 | 配方图鉴 | 在[图鉴](#物品浏览器)中左键物品看合成方式，右键看用途 |
+
+`teaneko.menu.use` 和 `teaneko.guide.use` 分别控制主菜单和教程目录，默认授予所有玩家。两者可分别授权，入口与其教程沿用所属功能的权限。只有教程权限时可以直接用 `/guide` 选书。撤销教程权限会隐藏书本、纯教程入口和右键阅读提示。主菜单不会授予传送、领取、管理等额外权限。
+
+## 管理员菜单
+
+游戏内输入 `/adminmenu` 打开三行管理菜单，独立权限为 `teaneko.adminmenu.use`，默认只授予 OP。可用权限插件向指定管理员授予这一节点和所需的功能节点。仅有模板管理或模型预览权限仍无法进入管理菜单。
+
+| 槽位 | 入口 | 左键操作 | 所需功能权限 |
+|---|---|---|---|
+| 11 | 模型预览 | 打开 `/itembrowser`。领取还需要 `teaneko.item.give` | `teaneko.item.browse` |
+| 13 | 菜单模板 | 通过 `/menutemplate list` 列出已保存模板 | `teaneko.menu.admin` |
+| 15 | 插件状态 | 执行 `/teaneko`，在聊天栏查看版本与核心就绪状态 | `teaneko.command.status` |
+
+有 `teaneko.guide.use` 时，右键可读相应管理教程，书页底部的「管理员菜单」返回 `/adminmenu`。每次打开和点击都会复核窗口权限，撤销权限后旧窗口的操作和阅读都会被拒绝。各功能指令仍使用原有权限，玩家仍可直接用 `/teaneko` 查询状态。
+
+## 注册主菜单入口
+
+在功能模块中新增一个带 [`@FoliaMainMenuEntry`](../src/main/java/org/zexnocs/teaneko/mc/feature/mainmenu/api/FoliaMainMenuEntry.java) 的具体类。注解已包含 Spring 组件注册。以下示例展示已有指令与教程的组合，实际接入时使用自己模块的指令和权限。
+
+```java
+@FoliaMainMenuEntry(id = "recipe_shortcut", slot = 40, icon = Material.BOOK,
+        title = "配方速查", description = {"查找材料的加工方法。", "可按分类浏览。"},
+        permission = FoliaItemBrowser.RECIPE_PERMISSION, command = "recipes", actionLabel = "查配方")
+public final class RecipeShortcut implements IFoliaGuide {
+    @Override
+    public List<FoliaGuidePage> pages() {
+        return List.of(new FoliaGuidePage("选物品", "左键看做法。\n右键看用途。"));
+    }
+}
+```
+
+- 默认注册到玩家主菜单。管理入口在注解中写 `adminOnly = true`，例如[模型预览](../src/main/java/org/zexnocs/teaneko/mc/feature/itembrowser/FoliaModelTutorial.java)。归属由声明决定，`permission` 只决定能否操作该功能及阅读对应教程。
+- `id` 全局唯一，`slot` 在所属菜单内唯一。左上角为 0，向右逐格递增，下一行从 9 开始。功能可使用 0 至 44，末行留给导航。玩家主菜单和教程目录保持六行，管理员菜单按最大声明槽位增加一行导航。启动时统一校验并发布完整目录，修改注解需重新构建并重启。
+- 简单入口使用 `command`，填写本插件指令名和固定参数，省略斜杠。点击以玩家身份调用插件命名空间下的指令。只访问指令时无需实现接口。
+- 需要选择目标或确认时，省略 `command`，实现 [`IFoliaMainMenuAction`](../src/main/java/org/zexnocs/teaneko/mc/feature/mainmenu/api/IFoliaMainMenuAction.java)。可参考[随机传送确认](../src/main/java/org/zexnocs/teaneko/mc/feature/rtp/RtpMenuEntry.java)与[在线玩家选择](../src/main/java/org/zexnocs/teaneko/mc/feature/tpa/TpaMenuEntry.java)。同时声明两种操作会使目录注册失败。
+- 实现 [`IFoliaGuide`](../src/main/java/org/zexnocs/teaneko/mc/feature/mainmenu/api/IFoliaGuide.java) 即可提供对应教程。若只提供书页，所属菜单左右键都打开这本书，见[杂交教程](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropTutorial.java)。一章一页，多章时每八章自动增加一页可点击目录，总计最多一百页。正文建议每页九行以内，每行约十个汉字，给标题和导航留空。只读书使用客户端翻页，不占用书本确认会话。
+
+[`FoliaMenuService`](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaMenuService.java) 的 `openForViewer` 与 `updateForViewer` 在玩家实体域复核窗口权限和会话后生成布局。子页面可指定额外权限，普通更新和翻页沿用该权限。异步查询完成后使用原点击的玩家快照和会话标识更新，参见[家的选择页](../src/main/java/org/zexnocs/teaneko/mc/feature/home/HomeMenuEntry.java)。`withPlayerStage` 在回调期间借用玩家并返回可观察的工作阶段，按钮与后续阶段不得保留玩家对象。
+
+## 物品浏览器
+
+| 入口或动作 | 权限 | 默认授权 | 操作 |
+|---|---|---|---|
+| `/recipes` | `teaneko.recipe.browse` | 所有玩家 | 左键查看该物品的合成方式，右键查看用途。管理员在图鉴内也只能查看 |
+| `/itembrowser` | `teaneko.item.browse` | OP | 按分类预览所有已注册且带 `@FoliaItemModel` 的物品 |
+| 模型预览中普通左键点击物品 | `teaneko.item.give` | OP | 在仍有浏览权限时领取一件由物品注册表新建的物品 |
+
+打开、点击和更新均在玩家实体域复核窗口权限。领取时单独检查发放权限，背包已满时提示玩家，不覆盖物品或向地面掉落。背包中的成品保留原始名称、描述、模型和持久身份，不附加目录操作提示。右键、Shift、数字键、拖动或双击均不能领取。
+
+1. 首页先显示「全部物品」，再按分类标识排序列出有物品的分类。图标提示包含分类名称和物品种数。
+2. 选择分类或「全部物品」。共用模型的不同物品分别列出，保留原名和描述，附加物品标识和操作提示。图鉴还收录「无模型物品」和插件配方实际涉及的「原版材料与产物」，空分类不显示。
+3. 两级目录每页最多 45 格。底栏左右箭头翻页，书本显示当前目录和页码，指南针返回进入前的分类页。没有条目时保留一页并显示「暂无内容」。
+
+图鉴只查询[插件声明的配方](extension-foundations.md#配方声明与原料保护)。详情页只供查看，制作时请打开对应的工作站或背包。
+
+- **工作台合成**的顶部中央是工作台，左侧白色玻璃框内的 3×3 九宫格显示原料，右侧显示单次产物和数量。有序合成按图案保留空格。查看用途时，左上角显示正在查询的物品。
+- **无序合成**在工作台右边多一本绿色知识之书。每份材料各占一格，位置不限。悬停查看制作条件，原料占一至四格时也可使用背包的 2×2 合成栏，五至九格时需用工作台。
+- **其他工作站与机器**仍在中央显示设备，左侧显示原料，右侧显示产物。催化剂标明保留。原料或产物超过九项时，用倒数第二行的箭头切换分组。
+
+点有备选提示的原料可查看全部候选。底栏箭头切换配方，书本显示页码，指南针逐级返回并保留来源页。工作台配方的这些按钮都在右下角。没有合成方式或用途时显示对应提示。
+
+只有 PNG 或仅有物品模型注解、尚未注册的工厂不会进入目录。声明方法和图标示例见[分类与图标](../resourcepack/README.md#分类与图标)。启用配套资源包后，在「模型测试」或「全部物品」可查看[猫猫抹茶](../resourcepack/README.md#猫猫抹茶)。该样品没有玩法配方。移除所有模型物品后，预览目录仍可打开「全部物品」。
+
+在「猫猫科技」中左键硝磷基肥可查看无序配方。火药和骨粉各放一份，得到三份硝磷基肥。并排的双尾麦种子和猫尾穗都标有[田间来源](crop-breeding.md#第一次收获)。种子袋可留种复种，单支猫尾穗用作材料，暂时没有工坊配方。自然杂交没有工作台产物条目，实际出苗机会在田间潜行右键空育种田查看。管理员领取的种子使用初始样品，双尾麦为三维和回弹均为 5 的直尾携带者。
+
 ## 管理权限与指令
 
 使用游戏内玩家执行 `/menutemplate`。权限为 `teaneko.menu.admin`，默认授予 OP；编辑器在实际打开、点击修改和保存时重新检查权限，撤销权限后不能继续变更草稿或保存。
@@ -31,7 +110,7 @@ ID 使用一至六十四位小写字母、数字、下划线或短横线，以�
 3. 右键点击顶部格清除图标。Shift、数字键、丢弃键、双击、交换副手和拖拽均不会移动物品。
 4. 关闭界面后，用 `name`、`lore`、`title` 等指令调整文字，使用 `/menutemplate edit` 重新查看草稿，最后执行 `save`。
 
-所有库存移动都会被取消，原背包物品和光标物品保持原样；模板中的副本只能展示，不能取回背包。复制保留物品数量及完整组件，不要求额外客户端或资源包。
+所有库存移动都会被取消，原背包物品和光标物品保持原样。模板中的副本只能展示，不能取回背包。复制保留数量及完整组件。原版图标可直接显示，使用自定义模型的图标需要客户端加载对应的[资源包](../resourcepack/README.md)。
 
 关闭编辑窗口或打开预览会保留当前纯数据草稿。退出服务器、插件停用或执行新的 `create` / `edit <ID>` 会丢弃未保存草稿。保存中的草稿暂不接受修改或替换，等待文件任务完成后可继续编辑。
 
@@ -73,7 +152,9 @@ var menu = new FoliaMenu(Component.text("操作"), Map.of(
 return menus.open(playerRef, menu);
 ```
 
-图标从当前 Entity 域拥有的物品捕获为独立序列化快照。按钮回调在后续 Entity 任务中执行，不能从库存事件中直接换窗口。其 `CompletionStage<Void>` 应覆盖全部业务副作用。同一会话的前一个动作未结束时不接收第二次动作。按钮闭包只持有服务和不可变业务信息，不缓存 `Player`、库存或世界活对象。
+图标从当前 Entity 域拥有的物品捕获为独立序列化快照。`FoliaMenuButton.described(stack, hints...)` 将提示追加到副本的描述，保留原始物品。按钮回调在后续 Entity 任务中执行，不能从库存事件中直接换窗口。异步动作的 `CompletionStage<Void>` 应覆盖全部业务副作用。同一会话的前一个动作未结束时不接收第二次动作。按钮闭包只持有服务和不可变业务信息，不缓存 `Player`、库存或世界活对象。
+
+仅需在当前玩家实体域同步操作背包时，可用 `withPlayerAction((click, player) -> { ... })`。会话、布局版本和窗口权限验证通过后才借出玩家对象，动作需要额外权限时在回调内复核。借用只持续到回调返回，不可将玩家或库存传入后续异步任务。
 
 | 动作来源 | 窗口替换、关闭或离线时 |
 |---|---|
@@ -89,6 +170,28 @@ return menus.open(playerRef, menu);
 异步更新也可以使用点击快照中的 `sessionId` 调用 `menus.update(player, sessionId, buttons)`。旧请求无法改动后来打开的窗口。已排队但尚未执行的旧布局点击会取消。 窗口失效还会撤回排队的打开、更新、点击与结果反馈任务。实际关闭库存的调度单独保留。
 
 `session.closed()` 可用于解除业务订阅。`session.close()` 只关闭自身，`menus.close(playerRef)` 关闭本服务拥有的该玩家窗口。运行期间停用组件须先组合 `closeAll()` 等待 Entity 清理，再调用同步 `close()`；完整停服期间只能尽力安排窗口关闭。关闭失败时窗口继续保有物品移动保护，允许恢复条件后显式再关闭。
+
+## 通用翻页菜单
+
+[FoliaPagedMenu](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaPagedMenu.java) 适合有序的只读条目列表。构造时冻结顺序，页面从 1 开始。支持 2 至 6 行，末行为导航。条目可以是物品标识或其他不可变业务数据。每次只为当前页调用渲染器，按钮可各自绑定异步动作。
+
+以下示例中 `menus` 为 `FoliaMenuService`，`items` 为 `IFoliaItemRegistry`，`keys` 为有序物品标识列表。权限留空表示公开菜单。
+
+```java
+var pages = new FoliaPagedMenu<>(menus, 4, Component.text("目录"), keys,
+        (key, page) -> new FoliaMenuButton(items.create(key, 1)), null);
+return menus.open(playerRef, "", () ->
+        new FoliaMenu(Component.text("浏览"), pages.rows(), pages.page(1)));
+```
+
+`open(playerRef, permission, factory)` 会在玩家实体域校验权限后调用首屏工厂。上一页和下一页自动更新同一窗口。渲染器收到的第二个参数是该条目所在的页码，进入子目录时可以把它保存在返回按钮中。
+
+```java
+var back = FoliaMenuButton.named(Material.COMPASS, Component.text("返回分类"))
+        .withAction(click -> categories.show(click, originPage));
+```
+
+将 `back` 作为子目录的最后一个构造参数，进入时从分类按钮返回 `children.show(click, 1)`。两级使用相同行数。窗口标题保持不变，导航栏标签随目录切换。页码随按钮绑定，不在共享服务中记录玩家当前页。
 
 ## 注解模板与代码定制
 
@@ -155,6 +258,6 @@ return books.open(playerRef, book).thenCompose(submitted ->
 
 ## 验证边界
 
-自动化验证覆盖受控实体调度下的复制、权限、保存冲突和窗口关闭。真实 Folia 多区域、客户端库存交互及其他插件的事件配合仍需独立实机验收。
+自动化验证覆盖受控实体调度下的复制、权限、分页、分类返回、保存冲突和窗口关闭。真实 Folia 多区域、客户端库存交互及其他插件的事件配合仍需独立实机验收。
 
-本轮范围及构建证据见 [菜单底层实施记录](plan/old/menu-foundations.md)。
+实施记录见[菜单底层](plan/old/menu-foundations.md)和[翻页与物品浏览](plan/old/item-browser.md)。

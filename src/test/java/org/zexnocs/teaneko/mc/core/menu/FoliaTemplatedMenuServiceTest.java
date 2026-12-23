@@ -42,9 +42,9 @@ import static org.mockito.Mockito.*;
  * 验证模板声明缓存、响应式行为重新绑定和异步请求所属生命周期。
  *
  * @author zExNocs
- * @date 2026/12/21
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 class FoliaTemplatedMenuServiceTest {
     private IBeanScanner scanner;
@@ -129,10 +129,11 @@ class FoliaTemplatedMenuServiceTest {
         assertSame(handle, service.open(player, ActionMenu.class).toCompletableFuture().get(1, TimeUnit.SECONDS));
         var click = new FoliaMenuClick(player, handle.id(), 0, ClickType.LEFT);
         try (var work = new StageScope()) {
-            opened.get().buttons().get(0).execute(click, work).toCompletableFuture().get(1, TimeUnit.SECONDS);
+            var viewer = mock(Player.class);
+            opened.get().buttons().get(0).execute(click, viewer, work).toCompletableFuture().get(1, TimeUnit.SECONDS);
             assertEquals(1, customizer.actions.get());
             service.refresh(handle).toCompletableFuture().get(1, TimeUnit.SECONDS);
-            updated.get().get(0).execute(click, work).toCompletableFuture().get(1, TimeUnit.SECONDS);
+            updated.get().get(0).execute(click, viewer, work).toCompletableFuture().get(1, TimeUnit.SECONDS);
             assertEquals(3, customizer.actions.get());
         }
         changes.get().accept(Set.of("actions"));

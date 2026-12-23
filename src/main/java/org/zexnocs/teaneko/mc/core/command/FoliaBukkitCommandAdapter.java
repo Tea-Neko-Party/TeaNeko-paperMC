@@ -31,9 +31,9 @@ import java.util.logging.Level;
  * 将 Bukkit 指令回调转换为不携带 Bukkit 活对象的 Folia 指令上下文。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabCompleter {
     private final JavaPlugin plugin;
@@ -188,9 +188,7 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
         List<String> visibleOnlineNames;
         List<String> onlineNames = playerDirectory.onlinePlayerNames();
         if (sender instanceof Player player) {
-            FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(
-                    player.getUniqueId(), player.getName()
-            );
+            FoliaOnlinePlayerRef reference = playerDirectory.referenceOf(player);
             location = FoliaLocationSnapshot.capture(player.getLocation());
             visibleOnlineNames = playerDirectory.visibleOnlinePlayerNames(player);
             actor = new FoliaCommandActor(

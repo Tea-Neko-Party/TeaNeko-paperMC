@@ -1,12 +1,19 @@
 package org.zexnocs.teaneko.mc.core.menu;
 
+import net.kyori.adventure.text.Component;
+import org.bukkit.Material;
+import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
 import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
@@ -14,13 +21,13 @@ import java.util.function.UnaryOperator;
  * 保存按钮图标的独立序列化快照与扩展动作。动作闭包只应持有服务和不可变业务数据。
  *
  * @author zExNocs
- * @date 2026/12/21
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 public final class FoliaMenuButton {
     private final byte[] icon;
-    private final Function<FoliaMenuClick, CompletionStage<Void>> action;
+    private final BiFunction<FoliaMenuClick, Player, CompletionStage<Void>> action;
     private final boolean owned;
 
     /**
@@ -28,7 +35,7 @@ public final class FoliaMenuButton {
      * @param action 在玩家实体域启动的动作，会话只观察其返回阶段，不接管共享工作
      */
     public FoliaMenuButton(ItemStack icon, Function<FoliaMenuClick, CompletionStage<Void>> action) {
-        this(snapshot(icon), action, false);
+        this(snapshot(icon), adapt(action), false);
     }
 
     /** 保存当前执行域内的独立图标，后续变换保留原动作的所有权约定。 */
@@ -50,12 +57,95 @@ public final class FoliaMenuButton {
     }
 
     /**
+     * 在玩家实体域创建带标题的原版图标，供导航和提示共用。
+     *
+     * @param material 图标材料
+     * @param name 玩家可见的名称
+     * @return 可继续绑定动作的静态按钮
+     * @throws IllegalStateException 无法写入图标名称
+     */
+    public static FoliaMenuButton named(Material material, Component name) {
+        return named(material, name, List.of());
+    }
+
+    /**
+     * 为新图标一次写入名称与说明，避免先序列化再为添加提示而还原物品。
+     *
+     * @param material 图标材料
+     * @param name 玩家可见的名称
+     * @param lore 按显示顺序排列的说明
+     * @return 保存独立图标的静态按钮
+     * @throws IllegalStateException 无法写入图标信息
+     */
+    public static FoliaMenuButton named(Material material, Component name, List<? extends Component> lore) {
+        var icon = ItemStack.of(material);
+        if (!icon.editMeta(meta -> {
+            meta.itemName(name);
+            if (!lore.isEmpty()) {
+                meta.lore(lore);
+            }
+        })) {
+            throw new IllegalStateException("无法写入菜单图标信息：" + material);
+        }
+        return new FoliaMenuButton(icon);
+    }
+
+    /**
+     * 保留物品自身的名称和说明，只在菜单图标副本末尾追加操作提示。
+     *
+     * @param item 当前执行域可读的原物品
+     * @param hints 按显示顺序追加的说明
+     * @return 保存独立图标的静态按钮
+     * @throws IllegalStateException 无法写入物品说明
+     */
+    public static FoliaMenuButton described(ItemStack item, Component... hints) {
+        var icon = item.clone();
+        if (!icon.editMeta(meta -> {
+            var original = meta.lore();
+            var lines = new ArrayList<Component>();
+            if (original != null) {
+                lines.addAll(original);
+            }
+            lines.addAll(List.of(hints));
+            meta.lore(lines);
+        })) {
+            throw new IllegalStateException("无法为菜单图标追加说明。");
+        }
+        return new FoliaMenuButton(icon);
+    }
+
+    /**
      * 为原图标绑定新行为，复用内部不可变字节快照，避免重复序列化。
      * @param action 新的完整异步动作
      * @return 保存独立图标的新按钮
      */
     public FoliaMenuButton withAction(Function<FoliaMenuClick, CompletionStage<Void>> action) {
-        return new FoliaMenuButton(icon, action, false);
+        return new FoliaMenuButton(icon, adapt(action), false);
+    }
+
+    /**
+     * 在已复核权限、布局与会话的实体回调中同步操作当前玩家。玩家只在回调期间借用，不能缓存或传给异步链。
+     *
+     * @param action 点击信息与本次借用的玩家
+     * @return 绑定同步实体动作的按钮
+     */
+    public FoliaMenuButton withPlayerAction(BiConsumer<FoliaMenuClick, Player> action) {
+        Objects.requireNonNull(action, "菜单实体动作不能为空。");
+        return withPlayerStage((click, player) -> {
+            action.accept(click, player);
+            return CompletableFuture.completedFuture(null);
+        });
+    }
+
+    /**
+     * 在实体域复核实时状态后启动异步动作，例如读取玩家权限后切换子菜单。
+     * 玩家仅在调用期间借用，后续阶段只使用点击中的身份快照。会话仅观察返回阶段。
+     *
+     * @param action 借用当前玩家并返回实际工作阶段的动作
+     * @return 绑定新动作的按钮
+     */
+    public FoliaMenuButton withPlayerStage(BiFunction<FoliaMenuClick, Player, CompletionStage<Void>> action) {
+        return new FoliaMenuButton(icon, Objects.requireNonNull(action, "菜单实体动作不能为空。"), false);
     }
 
     /**
@@ -66,14 +156,22 @@ public final class FoliaMenuButton {
      * @return 保留当前图标的新按钮
      */
     public FoliaMenuButton withOwnedAction(Function<FoliaMenuClick, CompletionStage<Void>> action) {
-        return new FoliaMenuButton(icon, action, true);
+        return new FoliaMenuButton(icon, adapt(action), true);
+    }
+
+    /** 普通异步动作只获得不可变点击信息，不能借用实体。 */
+    private static BiFunction<FoliaMenuClick, Player, CompletionStage<Void>> adapt(
+            Function<FoliaMenuClick, CompletionStage<Void>> action) {
+        Objects.requireNonNull(action, "菜单按钮动作不能为空。");
+        return (click, player) -> action.apply(click);
     }
 
     /** 字节数组仅来自本类从未暴露的只读快照，允许多个不可变按钮共享。 */
-    private FoliaMenuButton(byte[] icon, Function<FoliaMenuClick, CompletionStage<Void>> action, boolean owned) {
+    private FoliaMenuButton(byte[] icon, BiFunction<FoliaMenuClick, Player, CompletionStage<Void>> action,
+                            boolean owned) {
         this.icon = icon;
         this.owned = owned;
-        this.action = Objects.requireNonNull(action, "菜单按钮动作不能为空。");
+        this.action = action;
     }
 
     /**
@@ -92,11 +190,12 @@ public final class FoliaMenuButton {
 
     /**
      * @param click 已校验的按钮操作
+     * @param player 已复核当前会话的在线玩家，仅在本次调用期间借用
      * @param work 当前窗口的工作范围，接收动作内部关闭窗口后才返回的句柄
      * @return 会话结束时可独立撤回的观察结果
      */
-    CompletionStage<Void> execute(FoliaMenuClick click, StageScope work) {
-        var stage = Objects.requireNonNull(action.apply(click), "菜单动作必须返回完成阶段。");
+    CompletionStage<Void> execute(FoliaMenuClick click, Player player, StageScope work) {
+        var stage = Objects.requireNonNull(action.apply(click, player), "菜单动作必须返回完成阶段。");
         if (owned) {
             stage = work.track(stage);
         }

@@ -24,9 +24,9 @@ import java.util.logging.Logger;
  * 关闭后到达的旧回调不能通过重新初始化的服务访问下一批定义。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.2.0
  */
 final class FoliaBlockRuntime implements AutoCloseable {
     private final IFoliaItemRegistry items;
@@ -60,7 +60,7 @@ final class FoliaBlockRuntime implements AutoCloseable {
             }
             ItemStack placedItem = null;
             if (sourceItem != null) {
-                if (items.keyOf(sourceItem).filter(type::equals).isEmpty()) {
+                if (definition.programmaticOnly() || items.keyOf(sourceItem).filter(type::equals).isEmpty()) {
                     throw new IllegalArgumentException("放置物身份与登记的方块类型不符：" + type);
                 }
                 placedItem = sourceItem.clone();
@@ -297,7 +297,8 @@ final class FoliaBlockRuntime implements AutoCloseable {
         return snapshot;
     }
 
-    private void cancelWake(FoliaBlockPosition position) {
+    /** 在当前区域撤销已核对归属的唤醒，回调结束后仍允许同一位置安排新工作。 */
+    void cancelWake(FoliaBlockPosition position) {
         var bucket = wakes.get(new ChunkKey(position.worldId(), position.chunkX(), position.chunkZ()));
         if (bucket != null) {
             var pending = bucket.remove(position);

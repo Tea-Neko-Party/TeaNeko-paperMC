@@ -52,9 +52,9 @@ import static org.mockito.Mockito.*;
  * 用实际注册的监听器和 Bukkit 取消分派规则验证放置、破坏与交互的权限边界。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 class FoliaBlockListenerTest {
     private static final NamespacedKey TYPE = new NamespacedKey("test", "component");
@@ -135,6 +135,18 @@ class FoliaBlockListenerTest {
         verify(definition).onPlaced(eq(block), eq(instance), placedItem.capture());
         assertNotSame(item, placedItem.getValue());
         assertEquals(1, placedItem.getValue().getAmount());
+    }
+
+    @Test
+    void placementProblemCancelsBeforeTheFirstPersistentWrite() throws Exception {
+        when(definition.placementProblem(block)).thenReturn("需要湿润耕地。");
+        var event = placement(item);
+        dispatch("validatePlacement", event);
+        dispatch("placed", event);
+        assertTrue(event.isCancelled());
+        verify(player).sendMessage("需要湿润耕地。");
+        verify(definition, never()).onPlaced(any(), any(), any());
+        assertTrue(service.find(block).isEmpty());
     }
 
     @Test
@@ -349,11 +361,13 @@ class FoliaBlockListenerTest {
 
         when(player.isSneaking()).thenReturn(true);
         var allowed = interaction(EquipmentSlot.HAND);
+        allowed.setUseItemInHand(Event.Result.DENY);
         dispatch("interacted", allowed);
         var input = ArgumentCaptor.forClass(FoliaBlockInteraction.class);
         verify(definition).onInteract(eq(block), eq(instance), input.capture());
         assertEquals(player.getUniqueId(), input.getValue().player().uuid());
         assertTrue(input.getValue().sneaking());
+        assertFalse(input.getValue().itemAllowed());
         assertEquals(Event.Result.DENY, allowed.useInteractedBlock());
         assertEquals(Event.Result.DENY, allowed.useItemInHand());
     }

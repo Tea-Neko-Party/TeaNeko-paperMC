@@ -11,11 +11,11 @@ import java.util.Objects;
  * 成品及返还物共同声明在输出列表中，容纳检查覆盖整个列表。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
-public final class FoliaProcessingRecipe {
+public final class FoliaProcessingRecipe implements IFoliaRecipe {
     private final NamespacedKey id;
     private final NamespacedKey scope;
     private final List<FoliaIngredient> inputs;
@@ -40,6 +40,7 @@ public final class FoliaProcessingRecipe {
     }
 
     /** @return 配方标识 */
+    @Override
     public NamespacedKey id() {
         return id;
     }
@@ -50,11 +51,13 @@ public final class FoliaProcessingRecipe {
     }
 
     /** @return 不可变的输入需求列表 */
+    @Override
     public List<FoliaIngredient> inputs() {
         return inputs;
     }
 
     /** @return 产物的独立副本列表 */
+    @Override
     public List<ItemStack> outputs() {
         return outputs.stream().map(ItemStack::clone).toList();
     }

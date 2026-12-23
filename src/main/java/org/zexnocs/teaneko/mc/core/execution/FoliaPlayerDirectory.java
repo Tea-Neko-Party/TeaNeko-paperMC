@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -25,9 +26,9 @@ import java.util.concurrent.ConcurrentMap;
  * 维护在线与历史玩家的线程安全身份快照，并在内部保留实体调度所需句柄。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 @TeaNekoInitializer(required = true, priority = 1000)
 public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
@@ -64,6 +65,30 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
         return current == null ? Optional.empty() : current.findUuid(input)
                 .map(current.onlinePlayers::get)
                 .map(PlayerHandle::reference);
+    }
+
+    /**
+     * 在指令入口绑定发送者的实际连接，避免异步回执被同一账号的新连接接收。
+     *
+     * @param player 实体执行域内的发送者
+     * @return 当前登录的安全引用
+     * @throws CancellationException 发送者的连接已经失效
+     */
+    public FoliaOnlinePlayerRef referenceOf(Player player) {
+        return onlineHandle(player.getUniqueId())
+                .filter(handle -> handle.player() == player)
+                .map(PlayerHandle::reference)
+                .orElseThrow(() -> new CancellationException("玩家连接已经失效。"));
+    }
+
+    /**
+     * 只查询内存目录，已绑定连接的引用在玩家重新登录后仍然失效。
+     *
+     * @param reference 玩家引用
+     * @return 当前是否仍可向该连接提交任务
+     */
+    public boolean isOnline(FoliaOnlinePlayerRef reference) {
+        return onlineHandle(reference.uuid()).filter(handle -> reference.accepts(handle.reference())).isPresent();
     }
 
     /**
@@ -157,9 +182,9 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
      * 每轮监听只更新自己的玩家索引。停服时先撤下整个目录，迟到事件无法写入新一轮。
      *
      * @author zExNocs
-     * @date 2026/12/20
+     * @date 2026/12/23
      * @since MC-1.0.0
-     * @version MC-1.0.0
+     * @version MC-1.1.0
      */
     private static final class PlayerDirectoryListener implements Listener, AutoCloseable {
         private volatile boolean closed;
@@ -180,7 +205,7 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
 
         private void playerJoined(Player player) {
             FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(
-                    player.getUniqueId(), player.getName()
+                    player.getUniqueId(), player.getName(), UUID.randomUUID()
             );
             onlinePlayers.put(reference.uuid(), new PlayerHandle(player, reference));
             remember(reference.uuid(), reference.name());
@@ -205,7 +230,9 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
         /** 退出时释放该玩家的调度句柄。 */
         @EventHandler
         public void onQuit(PlayerQuitEvent event) {
-            onlinePlayers.remove(event.getPlayer().getUniqueId());
+            var player = event.getPlayer();
+            onlinePlayers.computeIfPresent(player.getUniqueId(), (id, handle) ->
+                    handle.player() == player ? null : handle);
         }
 
         /** 异步预登录仅写入名称快照。 */

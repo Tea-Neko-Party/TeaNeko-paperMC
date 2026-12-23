@@ -1,6 +1,8 @@
 package org.zexnocs.teaneko.mc.core.command.api;
 
 import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
+import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 
 import java.util.Objects;
@@ -13,9 +15,9 @@ import java.util.function.Function;
  * 表示一次指令的不可变发送者，并通过受控函数切回正确的 Folia 执行域发送消息。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 public final class FoliaCommandActor {
     private final @Nullable UUID uuid;
@@ -87,6 +89,18 @@ public final class FoliaCommandActor {
      */
     public CompletionStage<Void> sendMessage(String message) {
         return messenger.apply(Objects.requireNonNull(message, "消息不能为空。"));
+    }
+
+    /**
+     * 将本次指令独占的业务操作和随后的消息回复绑定到同一取消范围。
+     *
+     * @param operation 可由当前指令取消、完成后产生反馈文字的操作
+     * @return 操作和回复均已完成的阶段
+     */
+    public CompletionStage<Void> replyAfter(CompletionStage<String> operation) {
+        var work = new StageScope();
+        var reply = ScopedStage.from(work.track(operation)).thenCompose(message -> work.track(sendMessage(message)));
+        return ScopedStage.from(work.bind(reply));
     }
 
     /**

@@ -22,13 +22,16 @@ import org.zexnocs.teaneko.mc.core.world.FoliaLocationSnapshot;
 
 import java.util.ArrayList;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 
@@ -36,9 +39,9 @@ import java.util.logging.Level;
  * 统一管理 Folia 全局、异步、区域和实体执行域，并跟踪插件拥有的任务。
  *
  * @author zExNocs
- * @date 2026/12/21
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 @TeaNekoInitializer(required = true, priority = 900, dependsOn = FoliaPlayerDirectory.class)
 public final class FoliaExecutionService implements ITeaNekoInitializer {
@@ -166,6 +169,26 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
         return ScopedStage.from(future);
     }
 
+    /**
+     * 在玩家发起的区域事件中同步借用玩家，以便本次交互同时提交方块和手中物品的变更。
+     * 不切换执行域，不可将玩家对象交给后续任务。
+     *
+     * @param playerRef 触发事件的玩家快照
+     * @param action 在实体所属区域执行的操作，首个参数绑定当前连接
+     * @return 玩家仍在线且当前线程拥有该实体时执行并返回 true
+     * @throws IllegalStateException 执行域服务尚未启动或已关闭
+     */
+    public boolean visitOwnedPlayer(FoliaOnlinePlayerRef playerRef, BiConsumer<FoliaOnlinePlayerRef, Player> action) {
+        var current = requireRunning();
+        var handle = playerDirectory.onlineHandle(playerRef.uuid()).orElse(null);
+        if (handle == null || !playerRef.accepts(handle.reference())
+                || !current.plugin.getServer().isOwnedByCurrentRegion(handle.player())) {
+            return false;
+        }
+        action.accept(handle.reference(), handle.player());
+        return true;
+    }
+
     /** 在请求所属的生命周期中取得在线句柄，玩家离线或服务已关闭时结束阶段。 */
     private void schedulePlayer(RuntimeState current, FoliaOnlinePlayerRef playerRef,
                                 CompletableFuture<?> future, Consumer<Player> action) {
@@ -173,11 +196,16 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
             return;
         }
         var handle = playerDirectory.onlineHandle(playerRef.uuid()).orElse(null);
-        if (handle == null) {
+        if (handle == null || !playerRef.accepts(handle.reference())) {
             future.completeExceptionally(new CancellationException("玩家已经离线。"));
             return;
         }
-        scheduleEntity(current, handle.player(), future, () -> action.accept(handle.player()));
+        scheduleEntity(current, handle.player(), future, () -> {
+            if (playerRef.connectionId() != null && !playerDirectory.isOnline(playerRef)) {
+                throw new CancellationException("玩家连接已经失效。");
+            }
+            action.accept(handle.player());
+        });
     }
 
     /**
@@ -271,27 +299,51 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
     public CompletionStage<Boolean> teleportPlayer(
             FoliaOnlinePlayerRef playerRef,
             FoliaLocationSnapshot destination) {
+        return teleportPlayer(playerRef, destination, player -> true);
+    }
+
+    /**
+     * 在实际发起传送的实体回调内复核条件，避免排队期间目的玩家离线或来源世界变化。
+     *
+     * @param playerRef 被传送的玩家
+     * @param destination 目标位置快照
+     * @param allowed 仅在被传送玩家的实体执行域中调用的条件
+     * @return 条件不再满足或服务端拒绝传送时返回假
+     */
+    public CompletionStage<Boolean> teleportPlayer(
+            FoliaOnlinePlayerRef playerRef,
+            FoliaLocationSnapshot destination,
+            Predicate<Player> allowed) {
         RuntimeState current = requireRunning();
         return scheduleGlobal(current, future -> {
             Location target = resolveLocation(current, destination);
             schedulePlayer(current, playerRef, future, player -> {
-                var scope = TaskScope.current();
-                // 服务端持有原传送。撤回本次观察时摘除转发回调，迟到结果不再持有请求上下文。
-                var observer = ScopedStage.observe(player.teleportAsync(target));
-                future.whenComplete((ignored, failure) -> {
-                    if (!observer.isDone()) {
-                        observer.cancel(false);
-                    }
-                });
-                observer.whenComplete((success, failure) -> scope.run(() -> {
-                    if (failure == null) {
-                        future.complete(success);
-                    } else {
-                        future.completeExceptionally(TaskFuture.unwrapException(failure));
-                    }
-                }));
+                if (!allowed.test(player)) {
+                    future.complete(false);
+                    return;
+                }
+                observeServerResult(current, future, player.teleportAsync(target), future::complete);
             });
         });
+    }
+
+    /** 传送和区块加载归服务端所有。撤回观察时释放回调，外部回执只在原请求仍有效时继续。 */
+    private <T> void observeServerResult(RuntimeState current, CompletableFuture<?> future,
+                                         CompletionStage<T> operation, Consumer<T> action) {
+        var scope = TaskScope.current();
+        var observer = ScopedStage.observe(operation);
+        future.whenComplete((ignored, failure) -> {
+            if (!observer.isDone()) {
+                observer.cancel(false);
+            }
+        });
+        observer.whenComplete((result, failure) -> scope.run(() -> executeTracked(current, future, () -> {
+            if (failure == null) {
+                action.accept(result);
+            } else {
+                future.completeExceptionally(TaskFuture.unwrapException(failure));
+            }
+        })));
     }
 
     /** 只在全局执行域解析世界，位置仅供紧随其后的实体或区域调度使用。 */
@@ -315,18 +367,63 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
             FoliaLocationSnapshot snapshot,
             Function<Location, T> action) {
         RuntimeState current = requireRunning();
-        return scheduleGlobal(current, future -> {
-            Location location = resolveLocation(current, snapshot);
-            var task = current.plugin.getServer().getRegionScheduler().run(
-                    current.plugin, location, scheduledAction(current, future, () -> {
-                        if (!current.plugin.getServer().isOwnedByCurrentRegion(location)) {
-                            throw new IllegalStateException("世界操作未运行在所属 Folia 区域执行域。");
-                        }
+        return scheduleGlobal(current, future -> scheduleRegion(current, future, resolveLocation(current, snapshot),
+                location -> future.complete(action.apply(location))));
+    }
+
+    /**
+     * 在目标区域筛选位置，按需异步加载或生成区块。回执可能来自其他线程，访问方块前重新调度并复核。
+     *
+     * @param snapshot 目标位置
+     * @param eligible 加载前和实际访问前的条件，不得读取未加载区块内的方块
+     * @param action 仅在区域拥有且区块已加载时执行的查询
+     * @param <T> 可跨执行域返回的快照类型
+     * @return 条件不满足、区块已卸载或查询没有结果时为空
+     */
+    public <T> CompletionStage<Optional<T>> supplyAtChunk(
+            FoliaLocationSnapshot snapshot, Predicate<Location> eligible, Function<Location, Optional<T>> action) {
+        RuntimeState current = requireRunning();
+        return scheduleGlobal(current, future -> scheduleRegion(current, future, resolveLocation(current, snapshot),
+                location -> {
+                    if (!eligible.test(location)) {
+                        future.complete(Optional.empty());
+                        return;
+                    }
+                    var world = location.getWorld();
+                    int x = location.getBlockX() >> 4;
+                    int z = location.getBlockZ() >> 4;
+                    if (world.isChunkLoaded(x, z)) {
                         future.complete(action.apply(location));
-                    })
-            );
-            track(current, task, future);
-        });
+                        return;
+                    }
+                    observeServerResult(current, future, world.getChunkAtAsync(x, z, true), chunk -> {
+                        if (chunk == null) {
+                            future.complete(Optional.empty());
+                            return;
+                        }
+                        scheduleRegion(current, future, location, target -> {
+                            if (world.isChunkLoaded(x, z) && eligible.test(target)) {
+                                future.complete(action.apply(target));
+                            } else {
+                                future.complete(Optional.empty());
+                            }
+                        });
+                    });
+                }));
+    }
+
+    /** 将区域任务登记到同一个请求，确保关闭或取消也覆盖异步加载后的第二次调度。 */
+    private void scheduleRegion(RuntimeState current, CompletableFuture<?> future,
+                                Location location, Consumer<Location> action) {
+        var task = current.plugin.getServer().getRegionScheduler().run(
+                current.plugin, location, scheduledAction(current, future, () -> {
+                    if (!current.plugin.getServer().isOwnedByCurrentRegion(location)) {
+                        throw new IllegalStateException("世界操作未运行在所属 Folia 区域执行域。");
+                    }
+                    action.accept(location);
+                })
+        );
+        track(current, task, future);
     }
 
     /**

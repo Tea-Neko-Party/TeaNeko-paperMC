@@ -6,24 +6,27 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
+import org.springframework.aop.support.AopUtils;
 import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
+import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.item.interfaces.IFoliaItemDeclarations;
+import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 
 import java.util.*;
 
 /**
- * 注册扩展物品并创建带持久身份的独立实例。只保留定义和材料声明，库存物品由调用方持有。
+ * 注册扩展物品并创建带持久身份的独立实例。初始化时解析模型声明，库存物品由调用方持有。
  * 初始化顺序位于内容目录之后、消费物品声明的方块和配方服务之前。
  * 查询和创建使用调用开始时取得的完整快照；关闭拒绝后续调用，已取得快照的操作可以完成。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/23
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.1.0
  */
 @TeaNekoInitializer(priority = 700, dependsOn = IFoliaItemDeclarations.class)
 public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRegistry {
@@ -41,6 +44,7 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
      * 校验全部定义并原子发布注册表。身份字段保存于插件命名空间的 item/type 和 item/version。
      *
      * @param plugin 当前插件
+     * @throws IllegalArgumentException 物品模型声明无效
      * @throws IllegalStateException 服务已启动，或某个物品重复声明、材料无效、版本无效时抛出
      */
     @Override
@@ -53,6 +57,7 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
         var identityKey = new NamespacedKey(plugin, "item/type");
         var versionKey = new NamespacedKey(plugin, "item/version");
         Map<NamespacedKey, RegisteredItem> items = new HashMap<>();
+        Map<NamespacedKey, String> categories = new HashMap<>();
         for (IFoliaItemDefinition definition : declarations.itemDefinitions()) {
             NamespacedKey key = Objects.requireNonNull(definition.key(), "物品标识不能为空。");
             int version = definition.version();
@@ -67,12 +72,19 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
             if (data.has(identityKey) || data.has(versionKey)) {
                 throw new IllegalStateException("物品定义使用了平台保留的身份字段：" + key);
             }
-            var item = new RegisteredItem(version, sample.getType(), definition, ScopedValue.newInstance());
+            var type = AopUtils.getTargetClass(definition);
+            var annotation = type.getDeclaredAnnotation(FoliaItemModel.class);
+            NamespacedKey model = null;
+            if (annotation != null) {
+                model = FoliaItemModelUtils.itemModel(type, annotation);
+                categories.put(key, annotation.category());
+            }
+            var item = new RegisteredItem(version, sample.getType(), definition, model, ScopedValue.newInstance());
             if (items.putIfAbsent(key, item) != null) {
                 throw new IllegalStateException("物品标识重复声明：" + key);
             }
         }
-        return new Registry(identityKey, versionKey, Map.copyOf(items));
+        return new Registry(identityKey, versionKey, Map.copyOf(items), Map.copyOf(categories));
     }
 
     /** {@inheritDoc} */
@@ -98,6 +110,10 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
             throw new IllegalArgumentException("物品数量超过堆叠上限：" + key);
         }
         stack.setAmount(amount);
+        NamespacedKey model = item.model();
+        if (model != null && !stack.editMeta(meta -> meta.setItemModel(model))) {
+            throw new IllegalStateException("无法为物品 " + key + " 设置模型：" + model);
+        }
         boolean stamped = stack.editPersistentDataContainer(data -> {
             data.set(current.identityKey(), PersistentDataType.STRING, key.asString());
             data.set(current.versionKey(), PersistentDataType.INTEGER, item.version());
@@ -163,6 +179,12 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
 
     /** {@inheritDoc} */
     @Override
+    public Map<NamespacedKey, String> modelCategories() {
+        return registry.requireReady().categories();
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public int definitionVersion(NamespacedKey key) {
         RegisteredItem item = registry.requireReady().items().get(key);
         if (item == null) {
@@ -178,26 +200,26 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
     }
 
     /**
-     * 固定声明的版本和材料。每个物品在自己的调用分支标记工厂执行，允许其他区域并发创建。
+     * 固定声明的版本、材料和可选模型。每个物品在自己的调用分支标记工厂执行，允许其他区域并发创建。
      *
      * @author zExNocs
-     * @date 2026/12/20
+     * @date 2026/12/23
      * @since MC-1.0.0
-     * @version MC-1.0.0
+     * @version MC-1.1.0
      */
     private record RegisteredItem(int version, Material material, IFoliaItemDefinition definition,
-                                  ScopedValue<Boolean> creating) {
+                                  @Nullable NamespacedKey model, ScopedValue<Boolean> creating) {
     }
 
     /**
-     * 身份字段与物品声明一起发布的注册快照。
+     * 身份字段、物品声明与模型分类一起发布，避免浏览器重新扫描定义或调用工厂。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/23
      * @since MC-1.0.0
-     * @version MC-1.0.0
+     * @version MC-1.1.0
      */
     private record Registry(NamespacedKey identityKey, NamespacedKey versionKey,
-                            Map<NamespacedKey, RegisteredItem> items) {
+                            Map<NamespacedKey, RegisteredItem> items, Map<NamespacedKey, String> categories) {
     }
 }
