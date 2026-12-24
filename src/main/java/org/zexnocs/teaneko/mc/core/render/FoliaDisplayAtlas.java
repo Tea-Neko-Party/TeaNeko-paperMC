@@ -21,7 +21,7 @@ import java.util.Map;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 final class FoliaDisplayAtlas {
     private final Map<Key, Entry> entries;
@@ -34,7 +34,7 @@ final class FoliaDisplayAtlas {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     private record Key(NamespacedKey model, boolean detail, FoliaViewRotation rotation) {
     }
@@ -45,9 +45,9 @@ final class FoliaDisplayAtlas {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
-    record Entry(String code, FoliaDisplayImage image) {
+    record Entry(String code, FoliaDisplayImage image, int model) {
     }
 
     /** 启动时校验构建产物，拒绝用不完整的选择表绘制世界。 */
@@ -72,7 +72,8 @@ final class FoliaDisplayAtlas {
                 if (row.code().isBlank() || row.code().equals(FoliaGridModel.EMPTY) || !codes.add(row.code())) {
                     throw new IllegalStateException("组合模型短码重复或无效：" + row.model());
                 }
-                var entry = new Entry(row.code(), image);
+                // 两份表由同一轮构建顺序生成，下标独立于组合物品的短码格式。
+                var entry = new Entry(row.code(), image, codes.size() - 1);
                 if (row.links() == 0) {
                     if (!sourceKey.equals(model) || table.putIfAbsent(key, entry) != null) {
                         throw new IllegalStateException("组合模型重复或声明不一致：" + row.model());

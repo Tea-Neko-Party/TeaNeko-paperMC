@@ -5,6 +5,8 @@ import org.bukkit.NamespacedKey;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
+import org.zexnocs.teaneko.view.ViewCatalog;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.util.ArrayList;
@@ -15,16 +17,27 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * 把已校验的物品模型编译成两层原版选择器及服务端映射。每格单独选择，组合数按格数线性增长。
+ * 从同一份校验结果编译原版选择器、服务端映射和客户端外观目录。
  *
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 final class GridModelResources {
-    private final Map<String, FoliaViewModel> bases = new TreeMap<>();
-    private final Map<String, FoliaViewModel> details = new TreeMap<>();
+    private final Map<String, Binding> bases = new TreeMap<>();
+    private final Map<String, Binding> details = new TreeMap<>();
+
+    /**
+     * 展开阶段时保留原形态键，不从文件名反推阶段。数字结尾的静态模型仍是合法外观。
+     *
+     * @author zExNocs
+     * @date 2026/12/24
+     * @since MC-1.4.0
+     * @version MC-1.5.0
+     */
+    private record Binding(Class<?> source, FoliaViewModel view, String form, int stage) {
+    }
 
     /** 复用物品的阶段总数和贴图清单，防止展示形态与背包图标的变体声明分离。 */
     void bind(Class<?> type, FoliaViewModel view, Set<NamespacedKey> models, int stages,
@@ -51,8 +64,10 @@ final class GridModelResources {
                 throw new IllegalArgumentException(type.getName() + " 缺少世界展示贴图：" + key);
             }
             var layer = view.detail() ? details : bases;
-            if (layer.putIfAbsent(key.toString(), view) != null) {
-                throw new IllegalArgumentException("静态展示模型重复：" + key);
+            var other = layer.putIfAbsent(key.toString(), new Binding(type, view, key.toString(), -1));
+            if (other != null) {
+                throw new IllegalArgumentException("静态展示模型重复：" + key + "，"
+                        + other.source().getName() + " 与 " + type.getName());
             }
             return;
         }
@@ -62,20 +77,24 @@ final class GridModelResources {
         for (var model : models) {
             for (int stage = 0; stage < stages; stage++) {
                 var key = FoliaItemModelUtils.stage(model, stage);
-                if (details.putIfAbsent(key.toString(), view) != null) {
-                    throw new IllegalArgumentException("上层展示模型重复：" + key);
+                var other = details.putIfAbsent(key.toString(), new Binding(type, view, model.toString(), stage));
+                if (other != null) {
+                    throw new IllegalArgumentException("上层展示模型重复：" + key + "，"
+                            + other.source().getName() + " 与 " + type.getName());
                 }
             }
         }
     }
 
-    /** 同一次遍历为原版包与插件分配短码，先按层再按模型标识排序。 */
+    /** 同一次遍历展开两端的合法组合。原版分配短码，客户端只识别本次目录中的外观键。 */
     void addModels(Map<String, Object> documents) {
         var table = new ArrayList<FoliaGridModel>();
+        var catalog = new ArrayList<ViewCatalog.Model>();
         var connections = new TreeMap<String, List<String>>();
         for (boolean detail : List.of(false, true)) {
             var source = detail ? details : bases;
-            source.forEach((key, view) -> {
+            source.forEach((key, binding) -> {
+                var view = binding.view();
                 List<String> joined = view.connected().isEmpty() ? List.of()
                         : connections.computeIfAbsent(view.connected(), name -> connectedModels(name, documents));
                 for (var rotation : view.rotations()) {
@@ -83,35 +102,39 @@ final class GridModelResources {
                         String model = mask == 0 ? key : joined.get(mask - 1);
                         table.add(new FoliaGridModel(Integer.toString(table.size(), 36), model, detail, rotation,
                                 view.lift(), view.carrier(), key, mask));
+                        var id = new ViewCatalog.Key(binding.form(), binding.stage(), detail, rotation.ordinal(), mask);
+                        catalog.add(new ViewCatalog.Model(id, model, view.lift(), view.capability()));
                     }
                 }
             });
         }
         documents.put(FoliaGridModel.FILE, table);
+        documents.put(ViewCatalog.FILE, new ViewCatalog(ViewCatalog.FORMAT, catalog));
         if (table.isEmpty()) {
             return;
         }
         var lower = choices(table, false);
         var upper = choices(table, true);
-        for (int width : FoliaGridModel.WIDTHS) {
+        for (var size : FoliaGridSize.values()) {
             var parts = new ArrayList<Map<String, Object>>();
             for (boolean detail : List.of(false, true)) {
-                for (int z = 0; z < width; z++) {
-                    for (int x = 0; x < width; x++) {
-                        int index = FoliaGridModel.slot(width, x, z, detail);
+                for (int z = 0; z < size.depth(); z++) {
+                    for (int x = 0; x < size.width(); x++) {
+                        int index = size.slot(x, z, detail);
                         if (index != parts.size()) {
                             throw new IllegalStateException("展示槽位顺序不连续：" + index);
                         }
                         // 固定朝向的 ItemDisplay 在绘制物品前绕 Y 旋转半圈，模型空间的水平偏移须取反。
-                        float center = (width - 1) * 0.5f;
+                        float dx = (size.width() - 1) * 0.5f - x;
+                        float dz = (size.depth() - 1) * 0.5f - z;
                         parts.add(Map.of("type", "minecraft:select", "property", "minecraft:custom_model_data",
                                 "index", index, "cases", detail ? upper : lower,
-                                "transformation", List.of(1, 0, 0, center - x, 0, 1, 0, 0,
-                                        0, 0, 1, center - z, 0, 0, 0, 1)));
+                                "transformation", List.of(1, 0, 0, dx, 0, 1, 0, 0,
+                                        0, 0, 1, dz, 0, 0, 0, 1)));
                     }
                 }
             }
-            var item = FoliaGridModel.item(width);
+            var item = size.item();
             String path = "assets/" + item.namespace() + "/items/" + item.value() + ".json";
             var body = Map.of("model", Map.of("type", "minecraft:composite", "models", parts));
             if (documents.putIfAbsent(path, body) != null) {

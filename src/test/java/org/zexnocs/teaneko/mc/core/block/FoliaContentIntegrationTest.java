@@ -51,9 +51,9 @@ import static org.mockito.Mockito.*;
  * Bukkit 库存、PDC 与调度器使用受控替身，服务之间不互相模拟。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.5.0
  */
 class FoliaContentIntegrationTest {
     private static final NamespacedKey TYPE = new NamespacedKey("test", "fixture");
@@ -79,7 +79,7 @@ class FoliaContentIntegrationTest {
             var catalog = new FoliaContentCatalog();
             var items = new FoliaItemService(catalog);
             var recipes = new FoliaRecipeService(catalog, items);
-            var blocks = new FoliaBlockService(catalog, items, execution);
+            var blocks = new FoliaBlockService(catalog, items, execution, mock(FoliaBlockViews.class));
             Inventory inventory = inventory(null, null);
             var definition = new BlockDefinition(carrier, recipes, inventory, blocks);
             var declarations = List.<IFoliaItemDefinition>of(

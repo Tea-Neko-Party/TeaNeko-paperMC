@@ -19,14 +19,21 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.zexnocs.teaneko.core.actuator.task.TaskScope;
+import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
 import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
+import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockViewProvider;
 import org.zexnocs.teaneko.mc.core.block.state.FoliaBlockState;
 import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
+import org.zexnocs.teaneko.mc.core.render.FoliaRenderService;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.util.*;
@@ -44,9 +51,9 @@ import static org.mockito.Mockito.*;
  * 通过注册、持久字段恢复及受控区域任务验证实例生命周期，不依赖真实服务器 tick。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.2.0
+ * @version MC-1.5.0
  */
 class FoliaBlockServiceTest {
     private static final NamespacedKey TYPE = new NamespacedKey("test", "component");
@@ -94,7 +101,7 @@ class FoliaBlockServiceTest {
             scheduled.add(task);
             return task.result();
         });
-        service = new FoliaBlockService(FoliaContentTestFixture.catalog(definition), items, execution);
+        service = new FoliaBlockService(FoliaContentTestFixture.catalog(definition), items, execution, mock(FoliaBlockViews.class));
         service.initialize(plugin);
         listener = FoliaChunkDataFixture.registeredListener(plugin);
     }
@@ -104,6 +111,80 @@ class FoliaBlockServiceTest {
         service.close();
         materials.close();
         fixture.close();
+    }
+
+    /**
+     * 仅用一条模型注解接入现有实物生命周期。
+     *
+     * @author zExNocs
+     * @date 2026/12/24
+     * @since MC-1.4.0
+     * @version MC-1.5.0
+     */
+    @FoliaViewModel("test:marker")
+    private record Marker(NamespacedKey key, Material carrier) implements IFoliaBlockDefinition {
+    }
+
+    @Test
+    void staticBindingFollowsAttachmentRecoveryAndRemoval() {
+        service.close();
+        var catalog = FoliaContentTestFixture.catalog(new Marker(TYPE, carrier));
+        var render = mock(FoliaRenderService.class);
+        var providers = new DefaultListableBeanFactory().getBeanProvider(IFoliaBlockViewProvider.class);
+        var views = new FoliaBlockViews(catalog, providers, render, mock(ILogger.class));
+        try {
+            views.initialize(plugin);
+            service = new FoliaBlockService(catalog, items, execution, views);
+            service.initialize(plugin);
+            var instance = service.attach(block, TYPE, null);
+            var view = new FoliaBlockView(instance.instanceId(), new NamespacedKey("test", "marker"),
+                    FoliaViewRotation.NONE, null);
+            verify(render).show(block, view, null);
+            service.close();
+            service.initialize(plugin);
+            recoveryAction.get().accept(fixture.chunk);
+            verify(render, times(2)).show(block, view, null);
+            service.detach(block, FoliaBlockRemoval.PROGRAMMATIC);
+            verify(render).remove(block, instance.instanceId());
+            service.attach(block, TYPE, null);
+            service.refreshView(block, instance);
+            verify(render, times(2)).show(block, view, null);
+        } finally {
+            views.close();
+        }
+    }
+
+    @Test
+    void explicitProviderOverridesStaticViewAndRejectsDuplicates() {
+        service.close();
+        var catalog = FoliaContentTestFixture.catalog(new Marker(TYPE, carrier));
+        var render = mock(FoliaRenderService.class);
+        var provider = mock(IFoliaBlockViewProvider.class);
+        when(provider.key()).thenReturn(TYPE);
+        var factory = new DefaultListableBeanFactory();
+        factory.registerSingleton("first", provider);
+        var views = new FoliaBlockViews(catalog, factory.getBeanProvider(IFoliaBlockViewProvider.class),
+                render, mock(ILogger.class));
+        try {
+            views.initialize(plugin);
+            service = new FoliaBlockService(catalog, items, execution, views);
+            service.initialize(plugin);
+            var instance = service.attach(block, TYPE, null);
+            verify(render).remove(block, instance.instanceId());
+            var next = new FoliaBlockView(instance.instanceId(), TYPE, FoliaViewRotation.LEFT, null);
+            when(provider.view(block, instance)).thenReturn(next);
+            service.refreshView(block, instance);
+            verify(render).show(block, next, null);
+            verifyNoMoreInteractions(render);
+            views.close();
+            var other = mock(IFoliaBlockViewProvider.class);
+            when(other.key()).thenReturn(TYPE);
+            factory.registerSingleton("second", other);
+            var error = assertThrows(IllegalArgumentException.class, () -> views.initialize(plugin));
+            assertTrue(error.getMessage().contains(TYPE.toString()));
+        } finally {
+            views.close();
+        }
     }
 
     @Test
@@ -190,7 +271,7 @@ class FoliaBlockServiceTest {
         var instance = service.attach(block, TYPE, null);
         service.close();
         clearInvocations(definition);
-        service = new FoliaBlockService(FoliaContentTestFixture.catalog(definition), items, execution);
+        service = new FoliaBlockService(FoliaContentTestFixture.catalog(definition), items, execution, mock(FoliaBlockViews.class));
         service.initialize(plugin);
         recoveryAction.get().accept(fixture.chunk);
         recoveryAction.get().accept(fixture.chunk);
@@ -361,7 +442,7 @@ class FoliaBlockServiceTest {
     void emptyDefinitionsDoNotRegisterListenersOrScheduleRecovery() {
         service.close();
         clearInvocations(manager, execution);
-        service = new FoliaBlockService(FoliaContentTestFixture.catalog(), items, execution);
+        service = new FoliaBlockService(FoliaContentTestFixture.catalog(), items, execution, mock(FoliaBlockViews.class));
         service.initialize(plugin);
         assertTrue(service.keys().isEmpty());
         verifyNoInteractions(manager, execution);
@@ -372,7 +453,7 @@ class FoliaBlockServiceTest {
         service.close();
         clearInvocations(manager, execution);
         when(items.keys()).thenReturn(Set.of(TYPE));
-        service = new FoliaBlockService(FoliaContentTestFixture.catalog(), items, execution);
+        service = new FoliaBlockService(FoliaContentTestFixture.catalog(), items, execution, mock(FoliaBlockViews.class));
         service.initialize(plugin);
         var registered = ArgumentCaptor.forClass(Listener.class);
         verify(manager).registerEvents(registered.capture(), eq(plugin));
@@ -396,7 +477,7 @@ class FoliaBlockServiceTest {
         var duplicate = mock(IFoliaBlockDefinition.class);
         when(duplicate.key()).thenReturn(TYPE);
         when(duplicate.carrier()).thenReturn(carrier);
-        service = new FoliaBlockService(FoliaContentTestFixture.catalog(definition, duplicate), items, execution);
+        service = new FoliaBlockService(FoliaContentTestFixture.catalog(definition, duplicate), items, execution, mock(FoliaBlockViews.class));
         assertThrows(IllegalArgumentException.class, () -> service.initialize(plugin));
         assertThrows(IllegalStateException.class, service::keys);
         verifyNoInteractions(manager, execution);

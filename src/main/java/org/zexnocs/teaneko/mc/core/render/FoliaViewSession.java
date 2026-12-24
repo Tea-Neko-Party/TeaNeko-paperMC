@@ -8,9 +8,12 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayConnection;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaViewObserver;
+import org.zexnocs.teaneko.view.IViewPacket;
 
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -27,7 +30,7 @@ import java.util.function.Consumer;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 final class FoliaViewSession implements IFoliaViewObserver {
     /**
@@ -36,7 +39,7 @@ final class FoliaViewSession implements IFoliaViewObserver {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     private record Sent(int id, FoliaDisplayImage image) {
     }
@@ -53,6 +56,10 @@ final class FoliaViewSession implements IFoliaViewObserver {
     private final Set<FoliaViewChunk> failed = new HashSet<>();
     private final Map<FoliaViewChunk, Boolean> dirty = new HashMap<>();
     private final Map<FoliaViewChunk, Map<FoliaDisplayKey, Sent>> sent = new HashMap<>();
+    private final @Nullable FoliaClientChannel channel;
+    private final ArrayDeque<IViewPacket> requests = new ArrayDeque<>();
+    private @Nullable FoliaClientStream stream;
+    private boolean revoked;
     private boolean ready;
     private boolean stopped;
     private boolean reset;
@@ -63,7 +70,8 @@ final class FoliaViewSession implements IFoliaViewObserver {
                      ConcurrentMap<UUID, FoliaViewSession> sessions,
                      ConcurrentMap<FoliaViewChunk, Set<FoliaViewSession>> watchers,
                      ConcurrentMap<FoliaViewChunk, Map<FoliaDisplayKey, FoliaDisplayImage>> images,
-                     Consumer<Player> rebind) {
+                     @Nullable FoliaClientChannel channel, Consumer<Player> rebind) {
+        this.channel = channel;
         this.rebind = rebind;
         this.sessions = sessions;
         this.watchers = watchers;
@@ -97,8 +105,28 @@ final class FoliaViewSession implements IFoliaViewObserver {
             return;
         }
         ready = available;
+        if (!available) {
+            requests.clear();
+            revoked = channel != null;
+        }
         visible.forEach(chunk -> watch(chunk, available));
         schedule();
+    }
+
+    /** 只接收本次登录。控制队列有界，资源包回执到达前只暂存最近的主动声明。 */
+    synchronized void receive(FoliaOnlinePlayerRef sender, IViewPacket request) {
+        if (stopped || reset || channel == null || !reference.equals(sender)) {
+            return;
+        }
+        if (request instanceof IViewPacket.Hello) {
+            requests.clear();
+        } else if (!ready || requests.size() >= 32) {
+            return;
+        }
+        if (!requests.contains(request)) {
+            requests.add(request);
+            schedule();
+        }
     }
 
     @Override
@@ -130,7 +158,7 @@ final class FoliaViewSession implements IFoliaViewObserver {
                 current.add(this);
                 return current;
             });
-            if (images.containsKey(chunk)) {
+            if (images.containsKey(chunk) || channel != null && !channel.layers().snapshot(chunk).isEmpty()) {
                 dirty.putIfAbsent(chunk, false);
             }
         } else {
@@ -155,7 +183,8 @@ final class FoliaViewSession implements IFoliaViewObserver {
 
     /** 仅在持有会话锁时调用。同一玩家在任一时刻最多有一份待发送任务。 */
     private void schedule() {
-        if (stopped || connection == null || task != null || !reset && dirty.isEmpty()) {
+        if (stopped || connection == null || task != null
+                || !reset && dirty.isEmpty() && !revoked && (!ready || requests.isEmpty())) {
             return;
         }
         try {
@@ -189,12 +218,20 @@ final class FoliaViewSession implements IFoliaViewObserver {
         Map<FoliaViewChunk, Boolean> pending;
         IFoliaDisplayConnection link;
         boolean rebuild;
+        boolean revoke;
+        List<IViewPacket> controls;
         synchronized (this) {
             if (stopped || connection == null) {
                 return;
             }
             rebuild = reset;
-            pending = Map.copyOf(dirty);
+            revoke = revoked;
+            revoked = false;
+            controls = ready ? List.copyOf(requests) : List.of();
+            if (ready) {
+                requests.clear();
+            }
+            pending = new HashMap<>(dirty);
             dirty.clear();
             link = connection;
         }
@@ -203,6 +240,28 @@ final class FoliaViewSession implements IFoliaViewObserver {
             disconnected();
             rebind.accept(player);
             return;
+        }
+        if (channel != null && (stream != null || !controls.isEmpty())) {
+            boolean wasActive = stream != null && stream.active();
+            try {
+                if (synchronizeClient(player, channel, link, revoke, controls, pending)) {
+                    return;
+                }
+            } catch (RuntimeException failure) {
+                if (stream != null) {
+                    try {
+                        stream.signal(player, IViewPacket.Action.STOP);
+                    } catch (RuntimeException cleanup) {
+                        failure.addSuppressed(cleanup);
+                    }
+                    stream = null;
+                }
+                includeVisible(pending);
+                logger.warn("方块渲染", "客户端外观同步失败，恢复虚拟展示：" + reference.uuid(), failure);
+            }
+            if (wasActive) {
+                includeVisible(pending);
+            }
         }
         for (var entry : pending.entrySet()) {
             var chunk = entry.getKey();
@@ -234,6 +293,76 @@ final class FoliaViewSession implements IFoliaViewObserver {
                 }
             }
         }
+    }
+
+    /** 准备期间保留全部原版展示。确认前只发送首批，避免无应答的连接持续消耗带宽。 */
+    private boolean synchronizeClient(Player player, FoliaClientChannel channel, IFoliaDisplayConnection link,
+                                      boolean revoke, List<IViewPacket> controls,
+                                      Map<FoliaViewChunk, Boolean> pending) {
+        boolean preparing = false;
+        if (revoke && stream != null) {
+            stream.signal(player, IViewPacket.Action.STOP);
+            stream = null;
+        }
+        for (var request : controls) {
+            if (request instanceof IViewPacket.Hello hello) {
+                if (stream != null) {
+                    stream.signal(player, IViewPacket.Action.STOP);
+                }
+                stream = new FoliaClientStream(channel, player, world, hello.token());
+                preparing = true;
+                includeVisible(pending);
+            } else if (stream != null && stream.matches(request)) {
+                if (request instanceof IViewPacket.Signal signal) {
+                    if (signal.action() == IViewPacket.Action.STOP) {
+                        stream = null;
+                    } else if (!stream.active()) {
+                        preparing = true;
+                        stream.catchUp(pending);
+                        includeVisible(pending);
+                    }
+                } else if (request instanceof IViewPacket.Repair repair) {
+                    var chunk = new FoliaViewChunk(world, repair.x(), repair.z());
+                    if (watching(chunk)) {
+                        stream.sync(player, chunk, true, true);
+                    }
+                }
+            }
+        }
+        var current = stream;
+        if (current == null) {
+            return false;
+        }
+        if (!preparing && !current.active()) {
+            current.defer(pending);
+            return false;
+        }
+        for (var entry : pending.entrySet()) {
+            current.sync(player, entry.getKey(), watching(entry.getKey()), entry.getValue());
+        }
+        if (current.active()) {
+            return true;
+        }
+        if (!current.prepared(player)) {
+            return false;
+        }
+        // 有序连接先撤本轮确实下发的虚拟编号，再授权本地绘制，其他连接的编号始终不变。
+        if (!sent.isEmpty()) {
+            int[] ids = sent.values().stream().flatMap(group -> group.values().stream()).mapToInt(Sent::id).toArray();
+            link.remove(player, ids);
+            sent.clear();
+        }
+        current.signal(player, IViewPacket.Action.ACTIVATE);
+        return true;
+    }
+
+    private synchronized boolean watching(FoliaViewChunk chunk) {
+        return !stopped && !reset && ready && visible.contains(chunk);
+    }
+
+    /** 只在连接切换时合并完整订阅，普通变更仍只扫描本次受影响的区块。 */
+    private synchronized void includeVisible(Map<FoliaViewChunk, Boolean> pending) {
+        visible.forEach(chunk -> pending.putIfAbsent(chunk, false));
     }
 
     /** 同组只同步变化的物品或矩阵。区块内淘汰的多个编号合并到一个移除包。 */
@@ -280,6 +409,7 @@ final class FoliaViewSession implements IFoliaViewObserver {
             visible.clear();
             failed.clear();
             dirty.clear();
+            requests.clear();
             pending = task;
             link = connection;
             connection = null;

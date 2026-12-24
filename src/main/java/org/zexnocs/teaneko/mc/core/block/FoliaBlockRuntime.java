@@ -24,13 +24,14 @@ import java.util.logging.Logger;
  * 关闭后到达的旧回调不能通过重新初始化的服务访问下一批定义。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.2.0
+ * @version MC-1.5.0
  */
 final class FoliaBlockRuntime implements AutoCloseable {
     private final IFoliaItemRegistry items;
     private final FoliaExecutionService execution;
+    private final FoliaBlockViews views;
     private final ConcurrentMap<ChunkKey, ConcurrentMap<FoliaBlockPosition, CompletableFuture<Void>>> wakes =
             new ConcurrentHashMap<>();
     private final ConcurrentMap<ChunkKey, ConcurrentMap<FoliaBlockPosition, FoliaBlockInstance>> active =
@@ -41,10 +42,11 @@ final class FoliaBlockRuntime implements AutoCloseable {
     private volatile @Nullable Map<NamespacedKey, IFoliaBlockDefinition> registered;
 
     FoliaBlockRuntime(Map<NamespacedKey, IFoliaBlockDefinition> definitions, FoliaBlockField<String> identities,
-                      IFoliaItemRegistry items, FoliaExecutionService execution, Logger logger) {
+                      IFoliaItemRegistry items, FoliaExecutionService execution, FoliaBlockViews views, Logger logger) {
         this.identities = identities;
         this.items = items;
         this.execution = execution;
+        this.views = views;
         this.logger = logger;
         registered = Map.copyOf(definitions);
     }
@@ -78,13 +80,14 @@ final class FoliaBlockRuntime implements AutoCloseable {
             activated.put(position, instance);
             try {
                 definition.onPlaced(block, instance, placedItem);
-                return instance;
             } catch (RuntimeException | Error failure) {
                 identities.remove(block.getChunk(), position);
                 cancelWake(position);
                 activated.remove(position, instance);
                 throw failure;
             }
+            views.refresh(block, instance);
+            return instance;
         } finally {
             changing.remove(position);
         }
@@ -112,6 +115,7 @@ final class FoliaBlockRuntime implements AutoCloseable {
             if (activated != null) {
                 activated.remove(position, instance);
             }
+            views.remove(block, instance);
             var definition = registry().get(instance.type());
             if (definition != null) {
                 try {
@@ -247,6 +251,9 @@ final class FoliaBlockRuntime implements AutoCloseable {
                             bucket.remove(position, instance);
                             cancelWake(position);
                             throw failure;
+                        }
+                        if (instance.equals(bucket.get(position))) {
+                            views.refresh(block, instance);
                         }
                     }
                 }

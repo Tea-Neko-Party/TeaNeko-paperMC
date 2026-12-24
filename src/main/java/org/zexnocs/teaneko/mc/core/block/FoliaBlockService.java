@@ -31,9 +31,9 @@ import java.util.logging.Level;
  * 依赖内容目录、物品和执行域服务，在声明收集完成后校验载体并接入世界事件。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.2.0
+ * @version MC-1.5.0
  */
 @TeaNekoInitializer(priority = 600, dependsOn = {
         IFoliaBlockDeclarations.class, IFoliaItemRegistry.class, FoliaExecutionService.class
@@ -42,18 +42,21 @@ public final class FoliaBlockService implements ITeaNekoInitializer {
     private final IFoliaBlockDeclarations declarations;
     private final IFoliaItemRegistry items;
     private final FoliaExecutionService execution;
+    private final FoliaBlockViews views;
     private final RegistrationSlot<Binding> registrations = new RegistrationSlot<>("方块服务", Binding::close);
 
     /**
      * @param declarations 初始化时读取的方块定义来源
      * @param items 同键物品服务
      * @param execution 统一执行域
+     * @param views 可选外观绑定，即使没有展示也允许实物运行
      */
     public FoliaBlockService(IFoliaBlockDeclarations declarations, IFoliaItemRegistry items,
-                             FoliaExecutionService execution) {
+                             FoliaExecutionService execution, FoliaBlockViews views) {
         this.declarations = declarations;
         this.items = items;
         this.execution = execution;
+        this.views = views;
     }
 
     /** 在完整校验后发布注册表并接收方块事件，已加载区块随后在所属区域恢复。 */
@@ -92,7 +95,7 @@ public final class FoliaBlockService implements ITeaNekoInitializer {
             }
         }
         var identities = new FoliaBlockField<>(new NamespacedKey(plugin, "content/block"), PersistentDataType.STRING);
-        var started = new FoliaBlockRuntime(indexed, identities, items, execution, plugin.getLogger());
+        var started = new FoliaBlockRuntime(indexed, identities, items, execution, views, plugin.getLogger());
         return new Binding(started);
     }
 
@@ -121,6 +124,19 @@ public final class FoliaBlockService implements ITeaNekoInitializer {
      */
     public Optional<FoliaBlockInstance> find(Block block) {
         return current().find(block);
+    }
+
+    /**
+     * 在所属 Region 提交状态后调用。旧实例的迟到通知不会读取或替换新实例外观。
+     *
+     * @param block 当前方块
+     * @param expected 提交状态时的实物身份
+     * @since MC-1.4.0
+     */
+    public void refreshView(Block block, FoliaBlockInstance expected) {
+        if (find(block).filter(expected::equals).isPresent() && block.getType() == expected.carrier()) {
+            views.refresh(block, expected);
+        }
     }
 
     /**

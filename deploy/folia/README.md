@@ -43,6 +43,8 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 
 ## 同机分发资源包
 
+> [MC-1.5.0](../../docs/changelog/MC-1.5.0.md#升级与回退) 的虚拟展示使用锁定 Folia 26.3 Build 31 的独立引导。需停用原脚本的自动更新并保留普通入口供回退。只有客户端需要安装可选的 [Fabric Mod](../../client-mod/README.md)。
+>
 > [MC-1.4.0](../../docs/changelog/MC-1.4.0.md#升级与回退) 会更新田块与种子存档。正常停服后，先备份并验证全部世界、玩家与容器、插件目录、数据库、旧插件和分发配置。备份未通过校验时保留旧版。重新开启旧程序前须恢复同一时间点的完整数据。
 
 > 从 MC-1.2.0 升级到 [MC-1.3.0](../../docs/changelog/MC-1.3.0.md#升级与回退) 会迁移旧田。下列停服备份和回退步骤还须包括全部世界和 `plugins/TeaNekoMC/` 数据目录。
@@ -53,6 +55,14 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 2. 保留旧地址供回退。更新站点后从外部实际下载新文件，比对 ZIP 内容和 SHA-1，通过后再切换游戏配置。
 3. 确认已备份旧 JAR 和 `server.properties`，保持停服。替换插件，将完整下载地址和 SHA-1 写入 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。保持 `require-resource-pack=false`，玩家可以拒绝下载。
 4. 启动后用 `/teaneko` 核对版本和 Core 就绪状态，检查日志中已启用预期的[方块渲染模式](../../docs/block-rendering.md#部署和回退)。客户端将服务器资源包设为「提示」或「启用」后重新连接，按[猫猫抹茶的验证步骤](../../resourcepack/README.md#猫猫抹茶)查看图标。回退时正常停服，成套恢复数据备份、旧插件和下载配置。
+
+### 选装下载页
+
+客户端由[独立公开仓库](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render)的 [GitHub Releases](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.0.0) 分发。发布页包含简体中文安装步骤，Assets 中有[客户端 JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.0.0/TeaNeko-Render-26.3-1.0.0.jar) 和 [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.0.0/TeaNeko-Render-26.3-1.0.0.jar.sha256)。游戏服务器只沿用原来的资源包分发配置。不要将服务端插件、引导或私有代码复制到公开仓库。
+
+安装建议使用 `plugins/TeaNekoMC/config.yml` 中的 `render.install-url` 和 `render.download-url`，分别用于打开指南和下载 JAR。未填写此项的旧配置继承内置地址，已有配置无需整体覆盖。安装页留空关闭推荐，直链留空仅显示指南。更换地址后正常重启即可。地址会发给玩家，必须是公开的 HTTP 或 HTTPS 网页，不能包含凭据。无效地址会停用提示并记录原因。可选通道关闭时也不发送提示。
+
+开服前用未登录的浏览器访问安装页，确认 JAR 与校验文件可下载，内容和[发布记录](../../docs/changelog/MC-1.5.0.md#构建产物)一致。首次登录后，原版玩家应只收到一次可点击的推荐，已装玩家不收到提示。
 
 ## 后台控制台与日志
 

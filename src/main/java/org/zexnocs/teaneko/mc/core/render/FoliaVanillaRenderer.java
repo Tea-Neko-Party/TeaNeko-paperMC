@@ -6,6 +6,7 @@ import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewSwing;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
 
 /**
  * 原版客户端的外观投影。区域负责计算模型，输出端负责世界或观看者生命周期。
@@ -14,7 +15,7 @@ import org.zexnocs.teaneko.mc.core.render.api.FoliaViewSwing;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 final class FoliaVanillaRenderer implements IFoliaViewRenderer {
     private final FoliaDisplayAtlas atlas;
@@ -24,10 +25,10 @@ final class FoliaVanillaRenderer implements IFoliaViewRenderer {
     private final FoliaTileLinks links;
     private volatile boolean closed;
 
-    FoliaVanillaRenderer(FoliaDisplayAtlas atlas, int width, IFoliaDisplayOutput output,
-                         FoliaExecutionService execution, ILogger logger) {
+    FoliaVanillaRenderer(FoliaDisplayAtlas atlas, @Nullable FoliaGridSize size, FoliaGridMerge merge,
+                         IFoliaDisplayOutput output, FoliaExecutionService execution, ILogger logger) {
         this.atlas = atlas;
-        this.grids = width == 0 ? null : new FoliaGridBatch(width, output, execution, logger);
+        this.grids = size == null ? null : new FoliaGridBatch(size, merge, output, execution, logger);
         this.output = output;
         this.motions = new FoliaSwingBatch(grids, output, execution, logger);
         this.links = new FoliaTileLinks(grids, output, execution, logger);
@@ -52,11 +53,15 @@ final class FoliaVanillaRenderer implements IFoliaViewRenderer {
             detail = atlas.resolve(model, true, part.rotation());
         }
         base = links.update(block, position, base, atlas.connections(base));
+        var layers = output.layers();
+        if (layers != null) {
+            layers.show(frame, base.model(), detail == null ? -1 : detail.model(), swing);
+        }
         if (grids != null) {
             grids.update(block, position, frame.revision(), base, detail, swing != null);
         } else {
-            output.put(block, new FoliaDisplayKey(position, 1, false), base.image());
-            var top = new FoliaDisplayKey(position, 1, true);
+            output.put(block, new FoliaDisplayKey(position, FoliaGridSize.ONE, false), base.image());
+            var top = new FoliaDisplayKey(position, FoliaGridSize.ONE, true);
             if (detail == null) {
                 output.remove(block, top);
             } else {
@@ -73,12 +78,16 @@ final class FoliaVanillaRenderer implements IFoliaViewRenderer {
         var position = previous.position();
         motions.interrupt(position, null);
         links.remove(block, position);
+        var layers = output.layers();
+        if (layers != null) {
+            layers.remove(position);
+        }
         if (grids != null) {
             grids.update(block, position, revision, null, null, false);
             return;
         }
-        output.remove(block, new FoliaDisplayKey(position, 1, true));
-        output.remove(block, new FoliaDisplayKey(position, 1, false));
+        output.remove(block, new FoliaDisplayKey(position, FoliaGridSize.ONE, true));
+        output.remove(block, new FoliaDisplayKey(position, FoliaGridSize.ONE, false));
     }
 
     @Override

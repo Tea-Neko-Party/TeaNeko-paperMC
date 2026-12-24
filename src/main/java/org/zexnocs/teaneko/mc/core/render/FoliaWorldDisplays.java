@@ -7,25 +7,32 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.ItemDisplay;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
+import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.persistence.PersistentDataType;
 import org.jspecify.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.stream.Collectors;
 
 /**
  * 无启动组件时的真实展示。只索引自己创建的 UUID，区域内通过标识直接寻址，不逐格搜索附近实体。
- * 展示不持久化，退出区块时世界负责销毁。全局关闭回调只丢弃句柄。
+ * 展示不持久化。快速重载时服务端可能复用刚卸载的实体，加载事件负责回收已失去句柄的旧展示。
  *
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
-final class FoliaWorldDisplays implements IFoliaDisplayOutput {
+final class FoliaWorldDisplays implements IFoliaDisplayOutput, Listener {
     private static final NamespacedKey OWNER = new NamespacedKey("teaneko", "render/owner");
     private final String owner = UUID.randomUUID().toString();
     private final ConcurrentMap<FoliaViewChunk, Map<FoliaDisplayKey, Handle>> chunks = new ConcurrentHashMap<>();
@@ -37,7 +44,7 @@ final class FoliaWorldDisplays implements IFoliaDisplayOutput {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     private record Handle(UUID id, FoliaDisplayImage image) {
     }
@@ -88,11 +95,37 @@ final class FoliaWorldDisplays implements IFoliaDisplayOutput {
 
     /** 已经移除或在卸载边界失效的显示不再复用。 */
     private @Nullable ItemDisplay resolve(World world, UUID id) {
-        if (world.getEntity(id) instanceof ItemDisplay display && Bukkit.isOwnedByCurrentRegion(display)
-                && owner.equals(display.getPersistentDataContainer().get(OWNER, PersistentDataType.STRING))) {
+        if (world.getEntity(id) instanceof ItemDisplay display && owns(display)) {
             return display;
         }
         return null;
+    }
+
+    private boolean owns(ItemDisplay display) {
+        return Bukkit.isOwnedByCurrentRegion(display)
+                && owner.equals(display.getPersistentDataContainer().get(OWNER, PersistentDataType.STRING));
+    }
+
+    /**
+     * 区块卸载事件到达时，原展示可能已经离开世界索引。只核对本次加载事件送回的实体，
+     * 跳过其他来源的展示及区块恢复中刚创建的对象，不主动加载区块或搜索附近实体。
+     *
+     * @param event 当前 Region 的实体加载通知
+     */
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onLoad(EntitiesLoadEvent event) {
+        if (closed || event.getEntities().isEmpty()) {
+            return;
+        }
+        var chunk = event.getChunk();
+        var current = chunks.get(new FoliaViewChunk(chunk.getWorld().getUID(), chunk.getX(), chunk.getZ()));
+        var live = current == null ? Set.<UUID>of()
+                : current.values().stream().map(Handle::id).collect(Collectors.toSet());
+        for (var entity : event.getEntities()) {
+            if (entity instanceof ItemDisplay display && owns(display) && !live.contains(display.getUniqueId())) {
+                display.remove();
+            }
+        }
     }
 
     /** 只销毁当前会话在本区块创建的展示。 */
@@ -124,7 +157,10 @@ final class FoliaWorldDisplays implements IFoliaDisplayOutput {
     /** 停止新的显示操作，避免在 Global 访问区域实体。 */
     @Override
     public void close() {
-        closed = true;
-        chunks.clear();
+        if (!closed) {
+            closed = true;
+            HandlerList.unregisterAll(this);
+            chunks.clear();
+        }
     }
 }

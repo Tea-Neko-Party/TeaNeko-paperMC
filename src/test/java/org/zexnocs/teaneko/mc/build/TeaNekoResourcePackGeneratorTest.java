@@ -15,6 +15,8 @@ import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModels;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
+import org.zexnocs.teaneko.view.ViewCatalog;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -34,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 class TeaNekoResourcePackGeneratorTest {
     private static final JsonMapper JSON = new JsonMapper();
@@ -269,12 +271,22 @@ class TeaNekoResourcePackGeneratorTest {
 
         var table = JSON.readValue(root.resolve("output/teaneko-render.json").toFile(), FoliaGridModel[].class);
         assertEquals(4, table.length);
-        for (int width : List.of(1, 2, 4)) {
-            var entry = root.resolve("output/assets/teaneko/items/render/grid_" + width + ".json");
+        var catalog = JSON.readValue(root.resolve("output").resolve(ViewCatalog.FILE).toFile(), ViewCatalog.class);
+        assertEquals(4, catalog.models().size());
+        for (int i = 0; i < table.length; i++) {
+            var model = catalog.models().get(i);
+            assertEquals(new ViewCatalog.Key(i < 2 ? "icons:a" : "icons:b", i % 2, true, 0, 0), model.key());
+            assertEquals(table[i].model(), model.asset());
+            assertEquals(table[i].lift(), model.lift());
+        }
+        for (var shape : FoliaGridSize.values()) {
+            int width = shape.width();
+            int depth = shape.depth();
+            var entry = root.resolve("output/assets/teaneko/items/render/grid_" + shape + ".json");
             var composite = JSON.readTree(entry.toFile()).get("model");
             assertEquals("minecraft:composite", composite.get("type").asString());
             var parts = composite.get("models");
-            int size = width * width;
+            int size = width * depth;
             assertEquals(size * 2, parts.size());
             for (int i = 0; i < parts.size(); i++) {
                 var part = parts.get(i);
@@ -282,7 +294,7 @@ class TeaNekoResourcePackGeneratorTest {
                 assertEquals("minecraft:custom_model_data", part.get("property").asString());
                 assertEquals(i, part.get("index").asInt());
                 assertEquals((width - 1) / 2.0 - i % width, part.at("/transformation/3").asDouble());
-                assertEquals((width - 1) / 2.0 - i / width % width, part.at("/transformation/11").asDouble());
+                assertEquals((depth - 1) / 2.0 - i / width % depth, part.at("/transformation/11").asDouble());
                 assertFalse(part.has("fallback"));
                 var cases = part.get("cases");
                 assertEquals(i < size ? 1 : 5, cases.size());
@@ -385,7 +397,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     @FoliaViewModels({
             @FoliaViewModel(value = "icons:body", rotations = {FoliaViewRotation.NONE, FoliaViewRotation.LEFT,
@@ -423,8 +435,13 @@ class TeaNekoResourcePackGeneratorTest {
         var assets = root.resolve("output/assets/icons");
         var table = JSON.readValue(root.resolve("output/teaneko-render.json").toFile(), FoliaGridModel[].class);
         assertEquals(17, table.length);
+        var catalog = JSON.readValue(root.resolve("output").resolve(ViewCatalog.FILE).toFile(), ViewCatalog.class);
+        assertEquals(17, catalog.models().size());
         assertEquals("icons:panel", table[0].model());
         for (int mask = 1; mask <= 16; mask++) {
+            var variant = catalog.models().get(mask);
+            assertEquals(new ViewCatalog.Key("icons:panel", -1, false, 0, mask), variant.key());
+            assertEquals(table[mask].model(), variant.asset());
             String path = mask == 16 ? "rack" : "rack/joined_" + mask;
             assertEquals(mask, table[mask].links());
             assertEquals("icons:panel", table[mask].source());
@@ -476,10 +493,28 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     @FoliaViewModel(value = "icons:panel", connected = "icons:rack")
     private static final class ConnectedView {
+    }
+
+    @Test
+    void oneStaticDeclarationFeedsBothOutputsWithoutGuessingStagesFromThePath() throws Exception {
+        includeDefinition(Marker.class);
+        writeTexture("example/textures/item/marker/3.png");
+        generate();
+        var path = root.resolve("output").resolve(ViewCatalog.FILE);
+        var catalog = JSON.readValue(path.toFile(), ViewCatalog.class);
+        var expected = new ViewCatalog.Key("example:marker/3", -1, false, 0, 0);
+        assertEquals(List.of(new ViewCatalog.Model(expected, expected.form(), 0, ViewCatalog.ITEM)), catalog.models());
+        var grid = JSON.readTree(root.resolve("output/assets/teaneko/items/render/grid_4.json").toFile());
+        assertEquals("example:item/marker/3", grid.at("/model/models/0/cases/1/model/model").asString());
+        assertFalse(Files.readString(path).contains("\"code\""));
+    }
+
+    @FoliaViewModel("example:marker/3")
+    private static final class Marker {
     }
 
     @Test
@@ -503,7 +538,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     @FoliaItemModel("icons:base")
     @FoliaViewModel(value = "icons:base", rotations = {FoliaViewRotation.NONE, FoliaViewRotation.LEFT})
@@ -520,7 +555,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     @FoliaItemModel("icons:base")
     @FoliaViewModel("icons:base")
@@ -595,7 +630,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.1
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     @FoliaItemModel(value = "icons:a", variants = "icons:b", stages = 2, stageTemplate = "icons:rows")
     @FoliaViewModel(lift = 15f / 16)

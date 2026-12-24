@@ -1,7 +1,6 @@
 package org.zexnocs.teaneko.mc.core.render;
 
 import org.bukkit.Material;
-import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockSupport;
@@ -11,10 +10,12 @@ import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -27,33 +28,31 @@ import java.util.concurrent.ConcurrentMap;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 final class FoliaGridBatch implements AutoCloseable {
     private final ConcurrentMap<FoliaViewChunk, Batch> chunks = new ConcurrentHashMap<>();
-    private final int width;
-    private final NamespacedKey model;
+    private final FoliaGridSize size;
+    private final FoliaGridMerge merge;
     private final IFoliaDisplayOutput output;
     private final FoliaExecutionService execution;
     private final ILogger logger;
     private volatile boolean closed;
 
-    FoliaGridBatch(int width, IFoliaDisplayOutput output, FoliaExecutionService execution, ILogger logger) {
-        if (!FoliaGridModel.WIDTHS.contains(width)) {
-            throw new IllegalArgumentException("未生成该尺寸的组合模型：" + width);
-        }
-        this.width = width;
-        this.model = FoliaGridModel.item(width);
+    FoliaGridBatch(FoliaGridSize size, FoliaGridMerge merge, IFoliaDisplayOutput output,
+                   FoliaExecutionService execution, ILogger logger) {
+        this.merge = merge;
+        this.size = size;
         this.output = output;
         this.execution = execution;
         this.logger = logger;
     }
 
-    /** 按区块可整除的宽度对齐，负坐标也总是落在同一区块。 */
+    /** 按区块可整除的宽与深对齐，负坐标也总是落在同一区块。 */
     private FoliaDisplayKey key(FoliaBlockPosition position) {
-        int x = position.x() - Math.floorMod(position.x(), width);
-        int z = position.z() - Math.floorMod(position.z(), width);
-        return new FoliaDisplayKey(new FoliaBlockPosition(position.worldId(), x, position.y(), z), width, false);
+        int x = position.x() - Math.floorMod(position.x(), size.width());
+        int z = position.z() - Math.floorMod(position.z(), size.depth());
+        return new FoliaDisplayKey(new FoliaBlockPosition(position.worldId(), x, position.y(), z), size, false);
     }
 
     /** 只更新基础层边界，不改变上层实例、动画或实物修订。 */
@@ -86,7 +85,7 @@ final class FoliaGridBatch implements AutoCloseable {
         if (group.revisions[slot] == frame.revision() && group.moving[slot]) {
             group.moving[slot] = false;
             group.slots[key.slot(position, true)] = detail.code();
-            group.overlays.put(new FoliaDisplayKey(position, 1, true), null);
+            group.overlays.put(new FoliaDisplayKey(position, FoliaGridSize.ONE, true), null);
             enqueue(block, chunk, batch, key, group);
         }
     }
@@ -100,7 +99,7 @@ final class FoliaGridBatch implements AutoCloseable {
         var key = key(position);
         var chunk = FoliaViewChunk.of(position);
         var batch = chunks.computeIfAbsent(chunk, ignored -> new Batch());
-        var group = batch.groups.computeIfAbsent(key, ignored -> new Group(width));
+        var group = batch.groups.computeIfAbsent(key, ignored -> new Group(size.area()));
         int slot = key.slot(position, false);
         if (group.revisions[slot] > revision) {
             return;
@@ -109,14 +108,19 @@ final class FoliaGridBatch implements AutoCloseable {
         boolean wasEmpty = group.slots[slot].equals(FoliaGridModel.EMPTY);
         if (wasEmpty != (base == null)) {
             group.occupied += wasEmpty ? 1 : -1;
-            if (wasEmpty && width > 1 && batch.groups.size() > 1) {
+            if (merge != FoliaGridMerge.FIXED) {
+                batch.layers.computeIfAbsent(position.y(), ignored -> new FoliaGridLayout())
+                        .set(key, slot, wasEmpty);
+            }
+            if (wasEmpty && size != FoliaGridSize.ONE && batch.groups.size() > 1) {
                 var origin = key.origin();
                 var belowKey = new FoliaDisplayKey(new FoliaBlockPosition(position.worldId(),
-                        origin.x(), origin.y() - 1, origin.z()), width, false);
+                        origin.x(), origin.y() - 1, origin.z()), size, false);
                 var below = batch.groups.get(belowKey);
-                if (below != null && below.published != null
-                        && Math.floor(below.published.x()) == position.x()
-                        && Math.floor(below.published.z()) == position.z() && occludes(block)) {
+                var layout = batch.layers.get(position.y() - 1);
+                var light = batch.published.get(layout == null ? belowKey : layout.owner(belowKey));
+                if (below != null && light != null && Math.floor(light.x()) == position.x()
+                        && Math.floor(light.z()) == position.z() && occludes(block)) {
                     // 堆叠后只重选被新放置的实心载体盖住的取光点。下层槽位和动画保持原样。
                     batch.changed.put(belowKey, below);
                 }
@@ -127,7 +131,8 @@ final class FoliaGridBatch implements AutoCloseable {
         group.slots[top] = detail == null || swing ? FoliaGridModel.EMPTY : detail.code();
         // 隐藏和恢复上层必须和独立展示在同一回调内提交，避免一格同时出现两株。
         if (swing || group.moving[slot]) {
-            group.overlays.put(new FoliaDisplayKey(position, 1, true), swing && detail != null ? detail.image() : null);
+            var overlay = new FoliaDisplayKey(position, FoliaGridSize.ONE, true);
+            group.overlays.put(overlay, swing && detail != null ? detail.image() : null);
             group.moving[slot] = swing;
         }
         enqueue(block, chunk, batch, key, group);
@@ -159,70 +164,116 @@ final class FoliaGridBatch implements AutoCloseable {
         batch.pending = null;
         var changes = batch.changed;
         batch.changed = new HashMap<>();
+        var retire = new HashSet<FoliaDisplayKey>();
+        var draw = new HashSet<FoliaDisplayKey>();
+        var removals = new HashSet<FoliaDisplayKey>();
+        var updates = new HashMap<FoliaDisplayKey, FoliaDisplayImage>();
         changes.forEach((key, group) -> {
-            try {
-                publish(block, key, group);
-                if (group.occupied == 0 && !batch.changed.containsKey(key)) {
-                    batch.groups.remove(key);
+            int y = key.origin().y();
+            var layout = batch.layers.get(y);
+            if (layout != null) {
+                layout.arrange(merge, retire, draw);
+                if (layout.empty()) {
+                    batch.layers.remove(y);
                 }
-            } catch (RuntimeException failure) {
-                logger.warn("方块渲染", "发布组合展示失败：" + key.origin(), failure);
             }
+            if (group.occupied == 0) {
+                batch.groups.remove(key);
+                retire.add(key);
+            } else {
+                draw.add(layout == null ? key : layout.owner(key));
+            }
+            group.overlays.forEach((target, image) -> {
+                if (image == null) {
+                    removals.add(target);
+                } else {
+                    updates.put(target, image);
+                }
+            });
+            group.overlays.clear();
         });
-        if (batch.groups.isEmpty()) {
-            chunks.remove(chunk, batch);
+        retire.removeAll(draw);
+        for (var key : retire) {
+            var previous = batch.published.remove(key);
+            if (previous != null) {
+                removals.add(previous);
+            }
+        }
+        for (var key : draw) {
+            try {
+                var slots = compose(batch, key);
+                var next = anchor(block, key, slots);
+                var previous = batch.published.put(key, next);
+                if (previous != null && !previous.equals(next)) {
+                    removals.add(previous);
+                }
+                updates.put(next, new FoliaDisplayImage(key.size().item(), Material.PAPER, 0,
+                        FoliaViewRotation.NONE, 0, 0, Arrays.asList(slots)));
+            } catch (RuntimeException failure) {
+                logger.warn("方块渲染", "组合展示失败：" + key.origin(), failure);
+            }
+        }
+        try {
+            output.commit(block, chunk, removals, updates);
+        } finally {
+            if (batch.groups.isEmpty()) {
+                chunks.remove(chunk, batch);
+            }
         }
     }
 
-    /** 输出端按图像内容去重，重复恢复可以补建意外消失的实体。 */
-    private void publish(Block block, FoliaDisplayKey key, Group group) {
-        var next = group.occupied == 0 ? null : anchor(block, key, group);
-        if (group.published != null && !group.published.equals(next)) {
-            output.remove(block, group.published);
-            group.published = null;
+    /** 固定组直接使用工作区。合并组只在本轮有变化时按行复制两层，不改变原格的修订和摆动。 */
+    private String[] compose(Batch batch, FoliaDisplayKey key) {
+        var target = key.size();
+        if (target == size) {
+            return batch.groups.get(key).slots;
         }
-        if (next != null) {
-            output.put(block, next, new FoliaDisplayImage(model, Material.PAPER, 0,
-                    FoliaViewRotation.NONE, 0, 0, Arrays.asList(group.slots)));
-            group.published = next;
-        }
-        group.overlays.forEach((target, image) -> {
-            if (image == null) {
-                output.remove(block, target);
-            } else {
-                output.put(block, target, image);
+        var slots = new String[2 * target.area()];
+        var origin = key.origin();
+        for (int z = 0; z < target.depth(); z += size.depth()) {
+            for (int x = 0; x < target.width(); x += size.width()) {
+                var corner = new FoliaBlockPosition(origin.worldId(), origin.x() + x, origin.y(), origin.z() + z);
+                var source = batch.groups.get(new FoliaDisplayKey(corner, size, false)).slots;
+                for (int row = 0; row < size.depth(); row++) {
+                    int from = row * size.width();
+                    int to = target.slot(x, z + row, false);
+                    System.arraycopy(source, from, slots, to, size.width());
+                    System.arraycopy(source, from + size.area(), slots, to + target.area(), size.width());
+                }
             }
-        });
-        group.overlays.clear();
+        }
+        return slots;
     }
 
     /**
      * 原版客户端从展示所在方块取光。稀疏组优先在实际部件上方取光，避免空槽内的石柱遮黑整组。
      * 所有候选都在本组上方同一区块，只有中心不可用才继续查询，保留客户端的自然昼夜和局部光照。
      */
-    private FoliaDisplayKey anchor(Block block, FoliaDisplayKey key, Group group) {
-        if (width == 1 || key.y() >= block.getWorld().getMaxHeight()) {
+    private static FoliaDisplayKey anchor(Block block, FoliaDisplayKey key, String[] slots) {
+        var size = key.size();
+        if (size == FoliaGridSize.ONE || key.y() >= block.getWorld().getMaxHeight()) {
             return key;
         }
         var world = block.getWorld();
         var origin = key.origin();
         int y = (int) key.y();
-        int middle = width / 2;
-        if (!group.slots[middle * width + middle].equals(FoliaGridModel.EMPTY)
-                && !occludes(world.getBlockAt(origin.x() + middle, y, origin.z() + middle))) {
+        int middleX = size.width() / 2;
+        int middleZ = size.depth() / 2;
+        if (!slots[size.slot(middleX, middleZ, false)].equals(FoliaGridModel.EMPTY)
+                && !occludes(world.getBlockAt(origin.x() + middleX, y, origin.z() + middleZ))) {
             return key;
         }
         float distance = Float.POSITIVE_INFINITY;
         float dx = 0;
         float dz = 0;
-        for (int i = 0; i < width * width; i++) {
-            int x = i % width;
-            int z = i / width;
-            float ox = x + 0.5f - middle;
-            float oz = z + 0.5f - middle;
+        for (int i = 0; i < size.area(); i++) {
+            int x = i % size.width();
+            int z = i / size.width();
+            float ox = x + 0.5f - middleX;
+            float oz = z + 0.5f - middleZ;
             float score = ox * ox + oz * oz;
-            if (group.slots[i].equals(FoliaGridModel.EMPTY)) {
-                score += width * width;
+            if (slots[i].equals(FoliaGridModel.EMPTY)) {
+                score += size.area();
             }
             if (score < distance && !occludes(world.getBlockAt(origin.x() + x, y, origin.z() + z))) {
                 distance = score;
@@ -230,7 +281,7 @@ final class FoliaGridBatch implements AutoCloseable {
                 dz = oz;
             }
         }
-        return Float.isFinite(distance) ? new FoliaDisplayKey(origin, width, false, dx, dz) : key;
+        return Float.isFinite(distance) ? new FoliaDisplayKey(origin, size, false, dx, dz) : key;
     }
 
     /** 栅栏门等镂空载体也可能标为遮挡，完整的上表面才会截断从上方进入的光。 */
@@ -260,21 +311,20 @@ final class FoliaGridBatch implements AutoCloseable {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     private static final class Group {
         private final String[] slots;
         private final long[] revisions;
         private final boolean[] moving;
         private final Map<FoliaDisplayKey, @Nullable FoliaDisplayImage> overlays = new HashMap<>();
-        private @Nullable FoliaDisplayKey published;
         private int occupied;
 
-        private Group(int width) {
-            slots = new String[width * width * 2];
+        private Group(int area) {
+            slots = new String[area * 2];
             Arrays.fill(slots, FoliaGridModel.EMPTY);
-            revisions = new long[width * width];
-            moving = new boolean[width * width];
+            revisions = new long[area];
+            moving = new boolean[area];
         }
     }
 
@@ -284,10 +334,12 @@ final class FoliaGridBatch implements AutoCloseable {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     private static final class Batch {
         private final Map<FoliaDisplayKey, Group> groups = new HashMap<>();
+        private final Map<FoliaDisplayKey, FoliaDisplayKey> published = new HashMap<>();
+        private final Map<Integer, FoliaGridLayout> layers = new HashMap<>();
         private Map<FoliaDisplayKey, Group> changed = new HashMap<>();
         private volatile @Nullable CompletableFuture<Void> pending;
 

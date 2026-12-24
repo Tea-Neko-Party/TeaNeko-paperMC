@@ -12,13 +12,17 @@ import org.bukkit.block.BlockSupport;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.event.world.ChunkUnloadEvent;
+import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.packs.ResourcePack;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.MockedStatic;
@@ -29,6 +33,7 @@ import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewSwing;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.util.ArrayList;
@@ -37,6 +42,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -52,7 +58,7 @@ import static org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation.NONE;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 class FoliaGridBatchTest {
     private static final NamespacedKey SOIL = new NamespacedKey("teaneko", "crops/breeding_field");
@@ -61,7 +67,7 @@ class FoliaGridBatchTest {
     private static final NamespacedKey RACK = new NamespacedKey("teaneko", "crops/rack_single");
     private final FoliaDisplayAtlas atlas = new FoliaDisplayAtlas();
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
-    private final IFoliaDisplayOutput output = mock(IFoliaDisplayOutput.class);
+    private final IFoliaDisplayOutput output = mock(IFoliaDisplayOutput.class, CALLS_REAL_METHODS);
     private final ILogger logger = mock(ILogger.class);
     private final World world = mock(World.class);
     private final UUID worldId = UUID.randomUUID();
@@ -79,7 +85,7 @@ class FoliaGridBatchTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     private record Callback(long delay, Runnable action, CompletableFuture<Void> task) {
         void run() {
@@ -114,7 +120,7 @@ class FoliaGridBatchTest {
         });
         doAnswer(call -> {
             FoliaDisplayKey target = call.getArgument(1);
-            var logical = new FoliaDisplayKey(target.origin(), target.width(), target.detail());
+            var logical = new FoliaDisplayKey(target.origin(), target.size(), target.detail());
             assertEquals(target, anchors.getOrDefault(logical, target), "切换取光位置前应先回收原展示");
             anchors.put(logical, target);
             sent.put(logical, call.getArgument(2));
@@ -122,7 +128,7 @@ class FoliaGridBatchTest {
         }).when(output).put(any(), any(), any());
         doAnswer(call -> {
             FoliaDisplayKey target = call.getArgument(1);
-            var logical = new FoliaDisplayKey(target.origin(), target.width(), target.detail());
+            var logical = new FoliaDisplayKey(target.origin(), target.size(), target.detail());
             if (anchors.remove(logical, target)) {
                 sent.remove(logical);
             }
@@ -160,7 +166,25 @@ class FoliaGridBatchTest {
     }
 
     private FoliaDisplayKey key(int x, int y, int z, int width, boolean top) {
-        return new FoliaDisplayKey(new FoliaBlockPosition(worldId, x, y, z), width, top);
+        var origin = new FoliaBlockPosition(worldId, x, y, z);
+        return new FoliaDisplayKey(origin, FoliaGridSize.parse(Integer.toString(width)), top);
+    }
+
+    @Test
+    void onlyShippedGridSizesAndFourByFourMergingAreSelectable() {
+        for (var size : FoliaGridSize.values()) {
+            assertEquals(size, FoliaGridSize.parse(size.toString()));
+            assertEquals(FoliaGridMerge.FIXED, FoliaGridMerge.parse("fixed", size));
+            if (size != FoliaGridSize.FOUR) {
+                assertThrows(IllegalArgumentException.class, () -> FoliaGridMerge.parse("rectangle", size));
+                assertThrows(IllegalArgumentException.class, () -> FoliaGridMerge.parse("square", size));
+            }
+        }
+        assertEquals(FoliaGridMerge.RECTANGLE, FoliaGridMerge.parse("rectangle", FoliaGridSize.FOUR));
+        assertEquals(FoliaGridMerge.SQUARE, FoliaGridMerge.parse("square", FoliaGridSize.FOUR));
+        assertThrows(IllegalArgumentException.class, () -> FoliaGridMerge.parse("chunk", FoliaGridSize.FOUR));
+        assertThrows(IllegalArgumentException.class, () -> FoliaGridSize.parse("16"));
+        assertThrows(IllegalArgumentException.class, () -> FoliaGridSize.parse("16x16"));
     }
 
     @Test
@@ -194,9 +218,46 @@ class FoliaGridBatchTest {
     }
 
     @ParameterizedTest
+    @EnumSource(value = FoliaGridSize.class, names = {"WIDE", "DEEP"})
+    void rectanglesAlignBothAxesAndKeepEveryLayerAtItsOwnSlot(FoliaGridSize size) {
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, size,
+                FoliaGridMerge.FIXED, output, execution, logger));
+        int w = size.width();
+        int d = size.depth();
+        var target = new FoliaDisplayKey(new FoliaBlockPosition(worldId, -w, 65, -d), size, false);
+        scene.show(block(-w, 65, -d), plant(GRAIN, 0), null);
+        callbacks.removeFirst().run();
+        var offset = anchors.get(target);
+        assertEquals(-w + 0.5, offset.x());
+        assertEquals(-d + 0.5, offset.z());
+        assertTrue(offset.bounds() >= 2 * Math.max(w - 0.5, d - 0.5));
+        assertTrue(offset.range() * 64 >= 32 + Math.hypot(w - 0.5, d - 0.5));
+        for (int i = 0; i < w * d; i++) {
+            scene.show(block(i % w - w, 65, i / w - d), plant(GRAIN, i % 8), null);
+        }
+        callbacks.removeFirst().run();
+        assertEquals(Map.of(target, target), anchors);
+        assertEquals(-w * 0.5, target.x());
+        assertEquals(-d * 0.5, target.z());
+        var image = sent.get(target);
+        assertEquals("teaneko:render/grid_" + w + "x" + d, image.model().toString());
+        assertEquals(64, image.slots().size());
+        var edges = atlas.connections(atlas.resolve(SOIL, false, NONE));
+        for (int i = 0; i < w * d; i++) {
+            int mask = (i / w > 0 ? 1 : 0) | (i % w < w - 1 ? 2 : 0)
+                    | (i / w < d - 1 ? 4 : 0) | (i % w > 0 ? 8 : 0);
+            assertEquals(edges.get(mask).code(), image.slots().get(i));
+            var form = new NamespacedKey("teaneko", "crops/wheat_seedling/" + i % 8);
+            assertEquals(atlas.resolve(form, true, NONE).code(), image.slots().get(32 + i));
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(ints = {1, 2, 4})
     void mixedTilesKeepHolesAndOnlyPublishTheLastRevision(int width) {
-        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, width, output, execution, logger));
+        var shape = FoliaGridSize.parse(Integer.toString(width));
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, shape,
+                FoliaGridMerge.FIXED, output, execution, logger));
         var first = block(-width, 65, -width);
         var last = block(-1, 65, -1);
         var group = key(-width, 65, -width, width, false);
@@ -239,9 +300,213 @@ class FoliaGridBatchTest {
         assertTrue(sent.isEmpty());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void onlyASharedOccupiedEdgeJoinsAndLosingItSplitsInEitherDirection(boolean vertical) {
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                FoliaGridMerge.RECTANGLE, output, execution, logger));
+        var first = block(2, 65, 2);
+        var bridge = block(vertical ? 2 : 3, 65, vertical ? 3 : 2);
+        var far = block(vertical ? 2 : 4, 65, vertical ? 4 : 2);
+        var diagonal = block(3, 65, 3);
+        var left = key(0, 65, 0, 4, false);
+        var right = key(vertical ? 0 : 4, 65, vertical ? 4 : 0, 4, false);
+        var shape = vertical ? FoliaGridSize.DEEP : FoliaGridSize.WIDE;
+        var combined = new FoliaDisplayKey(left.origin(), shape, false);
+        var view = plant(GRAIN, 1);
+        scene.show(first, view, null);
+        scene.show(far, plant(FLOWER, 6), null);
+        scene.show(diagonal, view, null);
+        callbacks.removeFirst().run();
+        assertEquals(Set.of(left, right), sent.keySet());
+        var before = Map.copyOf(sent);
+        scene.show(bridge, view, null);
+        callbacks.removeFirst().run();
+        assertEquals(Set.of(combined), sent.keySet());
+        var merged = sent.get(combined);
+        assertEquals(8, merged.slots().stream().filter(code -> !code.equals("_")).count());
+        assertEquals(before.get(right).slots().get(vertical ? 18 : 24),
+                merged.slots().get(vertical ? 50 : 52));
+        scene.remove(bridge, soil);
+        scene.show(bridge, view, null);
+        clearInvocations(output);
+        callbacks.removeFirst().run();
+        verify(output, never()).remove(any(), any());
+        assertEquals(Map.of(combined, merged), sent);
+        scene.remove(bridge, soil);
+        callbacks.removeFirst().run();
+        assertEquals(before, sent);
+        for (var block : List.of(first, diagonal, far)) {
+            scene.remove(block, soil);
+        }
+        callbacks.removeFirst().run();
+        assertTrue(sent.isEmpty());
+        assertTrue(anchors.isEmpty());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = FoliaGridMerge.class, names = {"RECTANGLE", "SQUARE"})
+    void repeatedEditsKeepOneCopyOfEachOccupiedCellAcrossAnEntireNegativeChunk(FoliaGridMerge mode) {
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                mode, output, execution, logger));
+        var blocks = new Block[256];
+        var alive = new boolean[256];
+        var expected = new String[256];
+        var random = new Random(117);
+        for (int i = 0; i < blocks.length; i++) {
+            blocks[i] = block(i % 16 - 16, 65, i / 16 - 16);
+            var stage = new NamespacedKey("teaneko", "crops/wheat_seedling/" + i % 8);
+            expected[i] = atlas.resolve(stage, true, NONE).code();
+        }
+        for (int round = 0; round < 40; round++) {
+            for (int i = 0; i < blocks.length; i++) {
+                if (round != 0 && random.nextInt(8) != 0) {
+                    continue;
+                }
+                alive[i] = !alive[i];
+                if (alive[i]) {
+                    scene.show(blocks[i], plant(GRAIN, i % 8), null);
+                } else {
+                    scene.remove(blocks[i], soil);
+                }
+            }
+            assertEquals(1, callbacks.size());
+            callbacks.removeFirst().run();
+            if (round == 0) {
+                assertEquals(mode == FoliaGridMerge.SQUARE ? 4 : 8, sent.size());
+            }
+            var covered = new boolean[256];
+            sent.forEach((key, image) -> {
+                var size = key.size();
+                assertEquals(size.item(), image.model());
+                assertEquals(size.area() * 2, image.slots().size());
+                assertEquals(-1, key.origin().chunkX());
+                assertEquals(-1, key.origin().chunkZ());
+                assertTrue(key.origin().x() + size.width() <= 0);
+                assertTrue(key.origin().z() + size.depth() <= 0);
+                for (int cell = 0; cell < size.area(); cell++) {
+                    int x = key.origin().x() + cell % size.width() + 16;
+                    int z = key.origin().z() + cell / size.width() + 16;
+                    int i = z * 16 + x;
+                    assertEquals(alive[i], !image.slots().get(cell).equals("_"));
+                    assertEquals(alive[i] ? expected[i] : "_", image.slots().get(size.area() + cell));
+                    assertFalse(covered[i], "同一格不能由两个组合重复负责");
+                    covered[i] = true;
+                }
+            });
+            for (int i = 0; i < alive.length; i++) {
+                assertTrue(!alive[i] || covered[i], "占用格缺失 " + i);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void squarePromotesTwoIndependentRectanglesAndRestoresASwingToTheNewOwner(boolean vertical) {
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                FoliaGridMerge.SQUARE, output, execution, logger));
+        var stem = block(7, 65, 7);
+        var bridge = block(vertical ? 8 : 7, 65, vertical ? 7 : 8);
+        var view = plant(GRAIN, 4);
+        scene.show(stem, view, null);
+        scene.show(block(vertical ? 7 : 8, 65, vertical ? 8 : 7), view, null);
+        scene.show(block(vertical ? 9 : 7, 65, vertical ? 7 : 9), view, null);
+        scene.show(block(vertical ? 9 : 8, 65, vertical ? 8 : 9), view, null);
+        callbacks.removeFirst().run();
+        var shape = vertical ? FoliaGridSize.DEEP : FoliaGridSize.WIDE;
+        var origin = new FoliaBlockPosition(worldId, 4, 65, 4);
+        var first = new FoliaDisplayKey(origin, shape, false);
+        var second = new FoliaDisplayKey(
+                new FoliaBlockPosition(worldId, vertical ? 8 : 4, 65, vertical ? 4 : 8), shape, false);
+        var square = new FoliaDisplayKey(origin, FoliaGridSize.EIGHT, false);
+        assertEquals(Set.of(first, second), sent.keySet());
+        var before = sent.get(second);
+        scene.show(bridge, view, null);
+        callbacks.removeFirst().run();
+        assertEquals(Set.of(square), sent.keySet());
+        assertEquals(10, sent.get(square).slots().stream().filter(code -> !code.equals("_")).count());
+        var top = key(7, 65, 7, 1, true);
+        scene.show(stem, plant(GRAIN, 7), new FoliaViewSwing(0.2f, 4));
+        callbacks.removeFirst().run();
+        assertEquals(Set.of(square, top), sent.keySet());
+        assertEquals("_", sent.get(square).slots().get(64 + 27));
+        var phases = List.copyOf(callbacks);
+        callbacks.clear();
+        scene.remove(bridge, soil);
+        callbacks.removeFirst().run();
+        assertEquals(Set.of(first, second, top), sent.keySet());
+        assertEquals(before, sent.get(second));
+        phases.forEach(Callback::run);
+        callbacks.removeFirst().run();
+        assertEquals(Set.of(first, second), sent.keySet());
+        var mature = atlas.resolve(new NamespacedKey("teaneko", "crops/wheat_seedling/7"), true, NONE);
+        assertEquals(mature.code(), sent.get(first).slots().get(32 + 3 * shape.width() + 3));
+        assertEquals(before, sent.get(second));
+    }
+
+    @Test
+    void aLateAnimationCannotUndoAReplantInAMergedSquare() {
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                FoliaGridMerge.SQUARE, output, execution, logger));
+        var stem = block(4, 65, 4);
+        var moving = plant(GRAIN, 7);
+        scene.show(stem, moving, new FoliaViewSwing(0.2f, 4));
+        callbacks.removeFirst().run();
+        var late = List.copyOf(callbacks);
+        callbacks.clear();
+        for (int i = 0; i < 3; i++) {
+            scene.show(block(3 + i % 2, 65, 3 + i / 2), plant(GRAIN, 2), null);
+        }
+        callbacks.removeFirst().run();
+        var merged = key(0, 65, 0, 8, false);
+        assertEquals(Set.of(merged, key(4, 65, 4, 1, true)), sent.keySet());
+        var replanted = new FoliaBlockView(UUID.randomUUID(), SOIL, NONE,
+                new FoliaBlockView.Detail(UUID.randomUUID(), FLOWER, 0, NONE));
+        scene.show(stem, replanted, null);
+        scene.remove(stem, soil);
+        callbacks.removeFirst().run();
+        late.forEach(Callback::run);
+        assertTrue(callbacks.isEmpty());
+        assertEquals(Set.of(merged), sent.keySet());
+        var replacement = atlas.resolve(new NamespacedKey("teaneko", "crops/dandelion_tuft/0"), true, NONE);
+        assertEquals(replacement.code(), sent.get(merged).slots().get(64 + 36));
+    }
+
+    @Test
+    void shiftedPairsStayInOneLayerAndSurviveCompetingCandidates() {
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                FoliaGridMerge.RECTANGLE, output, execution, logger));
+        var view = plant(GRAIN, 3);
+        var west = block(-9, 65, 3);
+        var east = block(-8, 65, 3);
+        var south = block(-9, 65, 4);
+        var westKey = key(-12, 65, 0, 4, false);
+        var eastKey = key(-8, 65, 0, 4, false);
+        var vertical = new FoliaDisplayKey(westKey.origin(), FoliaGridSize.DEEP, false);
+        scene.show(south, view, null);
+        scene.show(west, view, null);
+        callbacks.removeFirst().run();
+        assertEquals(Set.of(vertical), sent.keySet());
+        scene.show(east, view, null);
+        callbacks.removeFirst().run();
+        assertEquals(Set.of(vertical, eastKey), sent.keySet());
+        scene.remove(south, soil);
+        callbacks.removeFirst().run();
+        var horizontal = new FoliaDisplayKey(westKey.origin(), FoliaGridSize.WIDE, false);
+        assertEquals(Set.of(horizontal), sent.keySet());
+        scene.show(block(-9, 66, 3), view, null);
+        scene.show(block(15, 65, 3), view, null);
+        scene.show(block(16, 65, 3), view, null);
+        crossings.forEach(Callback::run);
+        callbacks.forEach(Callback::run);
+        assertEquals(Set.of(horizontal, key(-12, 66, 0, 4, false), key(12, 65, 0, 4, false),
+                key(16, 65, 0, 4, false)), sent.keySet());
+    }
+
     @Test
     void boundariesAndRackHeightAreSeparateAndOldInstancesCannotEraseNewOnes() {
-        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, 4, output, execution, logger));
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                FoliaGridMerge.FIXED, output, execution, logger));
         var west = block(-1, 65, 0);
         var east = block(0, 65, 0);
         var above = block(0, 66, 0);
@@ -267,8 +532,48 @@ class FoliaGridBatchTest {
     }
 
     @Test
+    void aStackOverAnotherMemberMovesOnlyTheSharedLightSampleAndNeverJoinsWorlds() {
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                FoliaGridMerge.SQUARE, output, execution, logger));
+        var view = new FoliaBlockView(soil, RACK, NONE, null);
+        for (int i = 0; i < 4; i++) {
+            scene.show(block(3 + i % 2, 65, 3 + i / 2), view, null);
+        }
+        var other = mock(World.class);
+        var otherId = UUID.randomUUID();
+        when(other.getUID()).thenReturn(otherId);
+        when(other.getMaxHeight()).thenReturn(320);
+        var independent = block(4, 65, 4);
+        when(independent.getWorld()).thenReturn(other);
+        when(other.getBlockAt(anyInt(), anyInt(), anyInt())).thenReturn(independent);
+        scene.show(independent, view, null);
+        callbacks.forEach(Callback::run);
+        callbacks.clear();
+        var square = key(0, 65, 0, 8, false);
+        var foreign = new FoliaDisplayKey(new FoliaBlockPosition(otherId, 4, 65, 4), FoliaGridSize.FOUR, false);
+        assertEquals(Set.of(square, foreign), sent.keySet());
+        var initial = Map.copyOf(sent);
+        assertEquals(square, anchors.get(square));
+        var above = block(4, 66, 4);
+        var stone = above.getBlockData();
+        when(stone.isOccluding()).thenReturn(true);
+        when(stone.isFaceSturdy(BlockFace.UP, BlockSupport.FULL)).thenReturn(true);
+        when(world.getBlockAt(4, 66, 4)).thenReturn(above);
+        scene.show(above, view, null);
+        callbacks.removeFirst().run();
+        assertEquals(Set.of(square, foreign, key(4, 66, 4, 4, false)), sent.keySet());
+        assertEquals(initial.get(foreign), sent.get(foreign));
+        assertEquals(initial.get(square), sent.get(square));
+        var anchor = anchors.get(square);
+        assertNotEquals(square, anchor);
+        assertEquals(square.x(), anchor.x() + sent.get(square).matrix(anchor).m30());
+        assertEquals(square.z(), anchor.z() + sent.get(square).matrix(anchor).m32());
+    }
+
+    @Test
     void coveredGridCenterAndEmptySlotsCannotChangeTheWorldPoseOrLeaveAnOldDisplay() {
-        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, 4, output, execution, logger));
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                FoliaGridMerge.FIXED, output, execution, logger));
         var corner = block(-16, 65, -4);
         var center = block(-14, 65, -2);
         var covered = mock(Block.class);
@@ -317,11 +622,12 @@ class FoliaGridBatchTest {
         var models = mock(FoliaDisplayAtlas.class);
         for (var face : FoliaViewRotation.values()) {
             var image = new FoliaDisplayImage(body, Material.PAPER, 0, face, 0, 0, List.of());
-            when(models.resolve(body, false, face)).thenReturn(new FoliaDisplayAtlas.Entry(face.name(), image));
+            when(models.resolve(body, false, face)).thenReturn(new FoliaDisplayAtlas.Entry(face.name(), image, face.ordinal()));
         }
         var lamp = new FoliaDisplayImage(light, Material.PAPER, 0.25f, NONE, 0, 0, List.of());
-        when(models.resolve(light, true, NONE)).thenReturn(new FoliaDisplayAtlas.Entry("on", lamp));
-        scene = new FoliaRenderScene(new FoliaVanillaRenderer(models, 4, output, execution, logger));
+        when(models.resolve(light, true, NONE)).thenReturn(new FoliaDisplayAtlas.Entry("on", lamp, 4));
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(models, FoliaGridSize.FOUR,
+                FoliaGridMerge.FIXED, output, execution, logger));
         var middle = block(-16, 0, -17);
         for (int y = -1; y <= 1; y++) {
             var view = new FoliaBlockView(y == 0 ? soil : UUID.randomUUID(), body,
@@ -355,7 +661,9 @@ class FoliaGridBatchTest {
     @ParameterizedTest
     @ValueSource(ints = {0, 1, 2, 4})
     void perimeterMatchesAllSixteenShapesAndHolesInAnyBackend(int width) {
-        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, width, output, execution, logger));
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas,
+                width == 0 ? null : FoliaGridSize.parse(Integer.toString(width)), FoliaGridMerge.FIXED,
+                output, execution, logger));
         var center = block(8, 65, 8);
         var sides = List.of(block(8, 65, 7), block(9, 65, 8), block(8, 65, 9), block(7, 65, 8));
         var body = new FoliaBlockView(soil, SOIL, NONE, null);
@@ -395,7 +703,9 @@ class FoliaGridBatchTest {
     @ParameterizedTest
     @ValueSource(ints = {2, 4})
     void irregularFootprintsKeepHolesAndCornersThroughEditsInFourChunks(int width) {
-        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, width, output, execution, logger));
+        var shape = FoliaGridSize.parse(Integer.toString(width));
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, shape,
+                FoliaGridMerge.FIXED, output, execution, logger));
         var ring = List.of(
                 "###.....",
                 "#.####.#",
@@ -480,7 +790,8 @@ class FoliaGridBatchTest {
 
     @Test
     void twoLoadedChunksOwnedByOneRegionPublishTheCorrectBorderOnTheFirstTurn() {
-        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, 4, output, execution, logger));
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                FoliaGridMerge.FIXED, output, execution, logger));
         var west = block(-1, 65, 0);
         var east = block(0, 65, 0);
         ticks.when(() -> Bukkit.isOwnedByCurrentRegion(world, -1, 0)).thenReturn(true);
@@ -503,7 +814,8 @@ class FoliaGridBatchTest {
 
     @Test
     void unloadingAtTheNegativeBoundaryRecomputesOnlyLiveTiles() {
-        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, 4, output, execution, logger));
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                FoliaGridMerge.FIXED, output, execution, logger));
         var left = block(-1, 65, -1);
         var right = block(0, 65, -1);
         var view = new FoliaBlockView(soil, SOIL, NONE, null);
@@ -540,7 +852,8 @@ class FoliaGridBatchTest {
 
     @Test
     void simultaneousSwingsShareTurnsAndFinishAgainstTheCurrentBorder() {
-        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, 4, output, execution, logger));
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                FoliaGridMerge.FIXED, output, execution, logger));
         var one = block(2, 65, 2);
         var two = block(3, 65, 2);
         var group = key(0, 65, 0, 4, false);
@@ -551,10 +864,14 @@ class FoliaGridBatchTest {
         callbacks.removeFirst().run();
         var phases = List.copyOf(callbacks);
         callbacks.clear();
+        clearInvocations(output);
+        phases.getFirst().run();
+        verify(output).commit(any(), eq(new FoliaViewChunk(worldId, 0, 0)), eq(Set.of()),
+                argThat(images -> images.keySet().equals(Set.of(key(2, 65, 2, 1, true), key(3, 65, 2, 1, true)))));
         scene.remove(two, soil);
         callbacks.removeFirst().run();
         assertTrue(phases.stream().noneMatch(phase -> phase.task().isCancelled()));
-        phases.forEach(Callback::run);
+        phases.subList(1, phases.size()).forEach(Callback::run);
         callbacks.removeFirst().run();
         assertEquals(atlas.resolve(SOIL, false, NONE).code(), sent.get(group).slots().get(10));
         assertNotEquals("_", sent.get(group).slots().get(26));
@@ -564,7 +881,8 @@ class FoliaGridBatchTest {
 
     @Test
     void schedulingFailureRestoresThePartInTheSamePendingGrid() {
-        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, 2, output, execution, logger));
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.TWO,
+                FoliaGridMerge.FIXED, output, execution, logger));
         var origin = block(0, 65, 0);
         var failure = new IllegalStateException("区域拒绝调度");
         doReturn(CompletableFuture.failedFuture(failure))
@@ -581,7 +899,8 @@ class FoliaGridBatchTest {
 
     @Test
     void explicitRefreshAfterACancelledEndCannotLeaveTheTemporaryDisplay() {
-        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, 2, output, execution, logger));
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.TWO,
+                FoliaGridMerge.FIXED, output, execution, logger));
         var origin = block(0, 65, 0);
         var view = plant(GRAIN, 7);
         scene.show(origin, view, new FoliaViewSwing(0.22f, 4));
@@ -596,7 +915,8 @@ class FoliaGridBatchTest {
 
     @Test
     void swingingOnlyTemporarilyReplacesOneTopAndRejoinsTheLatestGrid() {
-        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, 2, output, execution, logger));
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.TWO,
+                FoliaGridMerge.FIXED, output, execution, logger));
         var origin = block(0, 65, 0);
         var other = block(1, 65, 0);
         var group = key(0, 65, 0, 2, false);
@@ -626,8 +946,82 @@ class FoliaGridBatchTest {
     }
 
     @Test
+    void fastReloadRetiresOnlyOurUntrackedWorldDisplays() {
+        var first = mock(ItemDisplay.class);
+        var restored = mock(ItemDisplay.class);
+        var foreign = mock(ItemDisplay.class);
+        var data = mock(PersistentDataContainer.class);
+        var tags = new HashMap<NamespacedKey, String>();
+        doAnswer(call -> tags.put(call.getArgument(0), call.getArgument(2)))
+                .when(data).set(any(), eq(PersistentDataType.STRING), anyString());
+        when(data.get(any(), eq(PersistentDataType.STRING))).thenAnswer(call -> tags.get(call.getArgument(0)));
+        for (var display : List.of(first, restored, foreign)) {
+            when(display.getUniqueId()).thenReturn(UUID.randomUUID());
+            when(display.getPersistentDataContainer()).thenReturn(
+                    display == foreign ? mock(PersistentDataContainer.class) : data);
+            ticks.when(() -> Bukkit.isOwnedByCurrentRegion(display)).thenReturn(true);
+        }
+        var created = List.of(first, restored).iterator();
+        when(world.spawn(any(), eq(ItemDisplay.class), ArgumentMatchers.<Consumer<? super ItemDisplay>>any()))
+                .thenAnswer(call -> {
+                    var display = created.next();
+                    call.<Consumer<? super ItemDisplay>>getArgument(2).accept(display);
+                    return display;
+                });
+        var load = mock(EntitiesLoadEvent.class);
+        var chunk = mock(Chunk.class);
+        when(chunk.getWorld()).thenReturn(world);
+        when(load.getChunk()).thenReturn(chunk);
+        when(load.getEntities()).thenReturn(List.of(first, restored, foreign));
+        var origin = block(1, 65, 1);
+        var key = key(0, 65, 0, 8, false);
+        var image = mock(FoliaDisplayImage.class);
+        try (var displays = new FoliaWorldDisplays()) {
+            displays.put(origin, key, image);
+            displays.unload(FoliaViewChunk.of(key.origin()));
+            displays.put(origin, key, image);
+            displays.onLoad(load);
+            verify(first).remove();
+            verify(restored, never()).remove();
+            verify(foreign, never()).remove();
+        }
+    }
+
+    @Test
+    void unloadingWithAPendingPromotionCannotReplaceTheReloadedChunk() {
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                FoliaGridMerge.SQUARE, output, execution, logger));
+        var first = block(3, 65, 3);
+        var plant = plant(GRAIN, 2);
+        scene.show(first, plant, null);
+        scene.show(block(4, 65, 3), plant, null);
+        callbacks.removeFirst().run();
+        assertEquals(FoliaGridSize.WIDE, sent.keySet().iterator().next().size());
+
+        scene.show(block(3, 65, 4), plant, null);
+        scene.show(block(4, 65, 4), plant, null);
+        var pending = callbacks.removeFirst();
+        var unload = mock(ChunkUnloadEvent.class);
+        var chunk = mock(Chunk.class);
+        when(unload.getChunk()).thenReturn(chunk);
+        when(chunk.getWorld()).thenReturn(world);
+        scene.onUnload(unload);
+        assertTrue(pending.task().isCancelled());
+        assertTrue(sent.isEmpty());
+
+        scene.show(first, plant(FLOWER, 1), null);
+        callbacks.removeFirst().run();
+        var reloaded = Map.copyOf(sent);
+        assertEquals(Set.of(key(0, 65, 0, 4, false)), reloaded.keySet());
+        pending.run();
+        assertEquals(reloaded, sent);
+        assertEquals(reloaded.keySet(), anchors.keySet());
+    }
+
+    @Test
     void replantAndUnloadRetireEvenLateCallbacks() {
-        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, 4, output, execution, logger));
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                FoliaGridMerge.FIXED, output, execution, logger));
         var block = block(0, 65, 0);
         scene.show(block, plant(GRAIN, 7), new FoliaViewSwing(0.22f, 4));
         callbacks.removeFirst().run();
@@ -659,6 +1053,6 @@ class FoliaGridBatchTest {
         assertThrows(IllegalArgumentException.class, () -> atlas.resolve(SOIL, false, LEFT));
         assertThrows(IllegalArgumentException.class,
                 () -> atlas.resolve(new NamespacedKey("teaneko", "crops/wheat_seedling/8"), true, NONE));
-        assertThrows(IllegalArgumentException.class, () -> new FoliaGridBatch(3, output, execution, logger));
+        assertThrows(IllegalArgumentException.class, () -> FoliaGridSize.parse("3"));
     }
 }

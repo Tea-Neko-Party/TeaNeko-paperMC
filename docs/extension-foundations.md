@@ -136,7 +136,9 @@ Optional<NamespacedKey> identified = items.keyOf(created);
 
 ## 为方块提供外观
 
-在所属 Region 内完成状态写入后，调用 `FoliaRenderService.show` 提交基础模型和可选部件。拆除时用 `remove` 传入原实例 UUID，区块恢复时重新发布当前外观。把效果参数留空即可避免补播动画。上方另有独立方块时，使用该方块自己的坐标和实例。
+[一次声明接入两端](examples/render/README.md)提供两个独立示例。新方块定义只需在具体类上声明单个默认朝向的静态基础 `@FoliaViewModel` 即可自动绑定。动态外观由定义或独立 Bean 实现 [IFoliaBlockViewProvider](../src/main/java/org/zexnocs/teaneko/mc/core/block/api/IFoliaBlockViewProvider.java)，显式提供器优先。所属 Region 提交实物状态后调用 `FoliaBlockService.refreshView(block, instance)`。平台自动处理登记、恢复和移除。
+
+对需要自行管理快照或触发摆动的扩展，继续在所属 Region 内完成状态写入后，调用 `FoliaRenderService.show` 提交基础模型和可选部件。拆除时用 `remove` 传入原实例 UUID，区块恢复时重新发布当前外观。把效果参数留空即可避免补播动画。上方另有独立方块时，使用该方块自己的坐标和实例。
 
 [方块展示接入指南](block-rendering.md#扩展接入)给出独立模型、拼接边框、分层堆叠和阶段部件的写法。业务模块持有实物身份，网格编号和展示编号由渲染模块管理。
 

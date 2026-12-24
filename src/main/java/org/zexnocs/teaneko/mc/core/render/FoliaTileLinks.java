@@ -7,6 +7,7 @@ import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.util.HashSet;
@@ -24,7 +25,7 @@ import java.util.concurrent.ConcurrentMap;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 final class FoliaTileLinks implements AutoCloseable {
     private final ConcurrentMap<FoliaViewChunk, Area> chunks = new ConcurrentHashMap<>();
@@ -177,8 +178,12 @@ final class FoliaTileLinks implements AutoCloseable {
         }
         try {
             if (grids == null) {
-                output.put(block, new FoliaDisplayKey(position, 1, false), selected.image());
+                output.put(block, new FoliaDisplayKey(position, FoliaGridSize.ONE, false), selected.image());
             } else {
+                var layers = output.layers();
+                if (layers != null) {
+                    layers.border(position, selected.model());
+                }
                 grids.border(block, position, selected);
             }
             cell.selected = selected;
@@ -216,7 +221,7 @@ final class FoliaTileLinks implements AutoCloseable {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     private static final class Area {
         private final ConcurrentMap<FoliaBlockPosition, Cell> cells = new ConcurrentHashMap<>();
@@ -237,7 +242,7 @@ final class FoliaTileLinks implements AutoCloseable {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     private static final class Cell {
         private final List<FoliaDisplayAtlas.Entry> variants;

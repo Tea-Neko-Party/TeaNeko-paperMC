@@ -16,7 +16,7 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提
 
 玩家可用 `/rtp` 在当前世界随机传送，也可用 `/tpa` 向在线玩家发出传送请求。用法与配置见[玩家传送](#玩家传送)。
 
-当前版本为 [`MC-1.4.0`](docs/changelog/MC-1.4.0.md)。[育种田](docs/images/render-field-mixed.png)连片后显示连续田垄，边沿带铜扣，单独一格保留青釉猫爪牌。空手潜行右键打开[观察手册](docs/crop-breeding.md#看苗和留种)，按实际方位查看邻株，点击种子袋查看遗传机会。已有田块、植株和种子可以继续使用。**升级前先停服并备份完整存档，随后同步更新插件、资源包地址和 SHA-1。** 旧程序无法读取新种子和新田块，降级须还原同批备份。
+当前版本为 [`MC-1.5.0`](docs/changelog/MC-1.5.0.md)。原版玩家仍可使用服务器下发的同版资源包，密集田地可选装 [TeaNeko Render](client-mod/README.md)。同服玩家可以独立切换显示方式。沿用 MC-1.4.0 的存档和选育规则。**升级前请正常停服、备份并核验，再同步更新插件、资源包地址和 SHA-1。**
 
 ## 项目标识
 
@@ -27,8 +27,9 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提
 | Gradle 项目名 | `TeaNeko-MC` |
 | 插件入口 | `org.zexnocs.teaneko.mc.TeaNekoMCPlugin` |
 | 数据目录 | `plugins/TeaNekoMC` |
-| 插件产物 | `TeaNeko-MC-1.4.0.jar` |
-| 客户端资源包 | `TeaNeko-MC-1.4.0.zip` 和对应的 `.zip.sha1` |
+| 插件产物 | `TeaNeko-MC-1.5.0.jar` |
+| 客户端资源包 | `TeaNeko-MC-1.5.0.zip` 和对应的 `.zip.sha1` |
+| 可选客户端 Mod | `TeaNeko-Render-26.3-1.0.0.jar`，仅用于 Fabric 26.3 |
 | 支持服务端 | Folia 26.3 稳定版 #31，Java 25 |
 
 本项目不提供 Paper 兼容层。代码中出现的 PaperMC Maven 仓库和 `xyz.jpenilla.run-paper` 是第三方官方名称，不属于插件平台兼容承诺。
@@ -44,10 +45,13 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提
 | `mc.core` | Folia 执行域、玩家引用、内容声明与平台运行服务。 | [MC 平台核心模块](src/main/java/org/zexnocs/teaneko/mc/core/README.md) |
 | `mc.feature` | 田间杂交、Home、随机传送、玩家传送请求、状态指令、菜单模板编辑器与物品浏览器。 | [MC 业务扩展模块](src/main/java/org/zexnocs/teaneko/mc/feature/README.md)、[作物 ESC 接入](docs/crop-esc.md) |
 | `resourcepack` | 从 PNG 生成平面图标，校验可选的立体模型与 `@FoliaItemModel` 引用并打包。 | [物品模型与资源包](resourcepack/README.md) |
+| `client-mod` | 独立构建的本地绘制扩展，与原版路径共用资源包及外观声明。 | [玩家安装与服主配置](client-mod/README.md)、[扩展示例](docs/examples/render/README.md) |
 
 开发入口见 [MC 模块总览](src/main/java/org/zexnocs/teaneko/mc/README.md)、[项目结构](docs/architecture.md) 和 [扩展基础 API](docs/extension-foundations.md)。已实现的玩法与后续设计见[策划目录](docs/schema/README.md#策划目录)。使用旧包名、任务或响应接口、平台指令适配器、数据库任务或原料匹配工厂的扩展请按[迁移表](docs/review/MC-1.0.0/completed.md#扩展迁移)调整调用并重新编译。部署验收见 [MC-1.0.0 模块审查](docs/review/MC-1.0.0/README.md)。
 
-[方块展示](docs/block-rendering.md)支持按高度分组、独立部件、邻接收边和局部动画。原版客户端使用同版资源包即可。可选的服务端引导用于虚拟展示，详见[实机对照](docs/block-rendering-validation.md)。
+[方块展示](docs/block-rendering.md)支持按高度分组、独立部件、邻接收边和局部动画。原版客户端使用同版资源包即可。可选的服务端引导用于虚拟展示，详见[实机对照](docs/block-rendering-validation.md)。默认固定 4×4，可按共边动态合并至 8×8，详见[选型与回退](docs/block-rendering-merge-validation.md#第五批-选型与回退)和[已完成的合并计划](docs/plan/old/block-rendering-merge.md)。
+
+[可选客户端渲染 Mod](client-mod/README.md)允许原版与 Fabric 玩家同服。启用虚拟展示并下发配套资源包后，安装 Mod 的玩家可以用 `/teanekorender` 查看状态，用 `/teanekorender off` 切回原版。未安装的玩家照常用资源包。详见[联机验收](docs/client-rendering-validation.md)、[性能对照](docs/client-rendering-performance.md)和[分批记录](docs/plan/old/client-rendering-mod.md)。
 
 ## 启动架构
 
@@ -262,16 +266,16 @@ runFolia -PacceptMinecraftEula=true -PspringProfile=dev
 产物位于：
 
 ```text
-build/libs/TeaNeko-MC-1.4.0.jar
-build/resourcepack/TeaNeko-MC-1.4.0.zip
-build/resourcepack/TeaNeko-MC-1.4.0.zip.sha1
+build/libs/TeaNeko-MC-1.5.0.jar
+build/resourcepack/TeaNeko-MC-1.5.0.zip
+build/resourcepack/TeaNeko-MC-1.5.0.zip.sha1
 ```
 
 单独构建客户端资源包可执行 `.\gradlew.bat resourcePack`。添加贴图和绑定注解的步骤见[资源包指南](resourcepack/README.md)。ZIP 和校验文件独立发布，只有插件 JAR 放入服务器的 `plugins/`。
 
-需要消除服务端世界中的常驻展示实体时，另按[虚拟展示启动说明](docs/block-rendering.md#独立引导)准备锁定构建的引导包。普通启动仍支持同版资源包，无需在客户端安装 Mod。
+需要消除服务端世界中的常驻展示实体时，另按[虚拟展示启动说明](docs/block-rendering.md#独立引导)准备锁定构建的引导包。普通启动仍支持同版资源包，无需在客户端安装 Mod。可选的 [Fabric 客户端独立构建](client-mod/README.md#独立构建)，仅由需要本地绘制的玩家安装到客户端 `mods/`。
 
-升级前正常停服，按[升级与回退](docs/changelog/MC-1.4.0.md#升级与回退)备份全部世界、玩家、容器、插件数据和数据库，校验成功后再将旧版 TeaNeko JAR 移出 `plugins/`。可执行以下命令复制新版插件。
+升级前正常停服，按[升级与回退](docs/changelog/MC-1.5.0.md#升级与回退)备份全部世界、玩家、容器、插件数据和数据库，校验成功后再将旧版 TeaNeko JAR 移出 `plugins/`。可执行以下命令复制新版插件。
 
 ```powershell
 .\gradlew.bat deployPlugin -PserverDirectory="<本地目录>"
@@ -284,6 +288,6 @@ build/resourcepack/TeaNeko-MC-1.4.0.zip.sha1
 ## JavaDoc 版本规则
 
 - `@since` 表示类型或 API 首次出现的版本，已有值不得因本次修改而覆盖。
-- `@version MC-1.4.0` 表示当前实现版本。
-- 在本版本首次引入的类型使用 `@since MC-1.4.0`。
+- `@version MC-1.5.0` 表示当前实现版本。
+- 在本版本首次引入的类型使用 `@since MC-1.5.0`。
 - 所有新增或修改的注释、JavaDoc、配置注释和日志使用中文。

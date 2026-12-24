@@ -1,6 +1,6 @@
 # 项目结构与扩展边界
 
-TeaNeko MC 当前交付一个 Folia 插件。代码按通用能力、应用装配、平台基础与具体扩展划分职责；内容模块通过声明接口接入同一套服务，不各自创建注册表、容器或调度器。
+TeaNeko MC 以 Folia 插件与资源包提供完整玩法。可选的 Fabric 客户端独立构建。代码按通用能力、应用装配、平台基础与具体扩展划分职责，内容模块通过声明接口接入同一套服务。
 
 ## 代码职责
 
@@ -19,7 +19,9 @@ TeaNeko MC 当前交付一个 Folia 插件。代码按通用能力、应用装�
 | `mc.feature.itembrowser` | [配方图鉴与管理员模型预览](menu.md#物品浏览器) | 合并物品分类、图标与配方检索项。通用菜单负责分页与窗口权限，领取动作单独复核权限 |
 | `mc.feature.breeding` | [田间杂交与双尾麦](crop-breeding.md) | `api` 定义物种、品系和[作物 ESC](crop-esc.md) 扩展契约，`genetics` 从配对快照计算潜力、三项补正、特性、留种和概率。`CropTutorial` 用已登记的物种与特性编排[三册手册](crop-breeding.md#杂交选育三册手册)。`CropField` 用区块字段和到期唤醒管理接粉、生长和减速。`BreedingField` 统一田块与架上的交互，`LegacyCropRacks` 迁移历史架，`CropVisuals` 按实物状态提供土面、作物和杂草快照 |
 | `mc.feature` | 具体扩展的定义、业务状态及行为 | 组合平台契约，平台不反向引用扩展 |
-| `mc.build` | 扫描生产类，生成插件描述与[物品模型资源包](../resourcepack/README.md) | 仅构建期运行，与物品注册共用模型标识规则，生成器和客户端资源均不进入插件 JAR |
+| `mc.build` | 扫描生产类，生成插件描述与[物品模型资源包](../resourcepack/README.md) | 仅构建期运行。服务端映射与客户端目录同源，插件包含映射、摘要和目录，生成器和美术资源独立于运行时 |
+| [src/renderProtocol](../src/renderProtocol/java/org/zexnocs/teaneko/view) | 外观目录、控制消息与分层快照的编解码 | 两端从同一源集编译。只依赖 JDK，不包含游戏类或业务数据 |
+| [client-mod](../client-mod/README.md) | Fabric 资源监听、连接协商、网格与 GPU 缓存 | 只接收当前世界的可见外观。异步合并只读顶点，游戏资源与 GPU 由客户端线程管理 |
 
 应用入口用 `TeaNekoAppApplication.ROOT_SCAN_PACKAGE` 统一 Bean、普通类、JPA 实体和仓库的扫描范围。构建期共用该根包，指令扫描顶层类，物品模型还检查嵌套定义。
 Spring 使用插件类加载器读取配置和自动配置清单。扫描组件时，如果插件资源中找不到所需的类文件，
@@ -56,7 +58,7 @@ flowchart TD
 | `mc.core.content.api`、`mc.core.item.api` | 声明内容与物品，向配方和方块提供 `IFoliaItemRegistry`。 |
 | `mc.core.block.api` | 方块定义、实例身份及交互和移除回调数据。 |
 | `mc.core.block.storage`、`mc.core.block.state` | 坐标存储只访问目标区块。实例状态写入时通过方块服务复核身份，与服务共用坐标存储。 |
-| [mc.core.render](block-rendering.md) | `api` 声明稳定外观与瞬时效果。场景按区块维护快照，原版实现按高度和水平位置分组。`bridge` 只对接可选引导的网络通知和展示传输。 |
+| [mc.core.render](block-rendering.md) | `api` 声明稳定外观与瞬时效果。场景按区块维护快照，原版实现按高度和水平位置建立基础网格，可按实际共边动态合并。在原版组合编码前分出单格外观，[按玩家连接选择输出](../client-mod/README.md#数据和绘制)。布局与临时展示均不写回实物。`bridge` 只对接可选引导的网络通知和展示传输。 |
 | [src/foliaBootstrap](../src/foliaBootstrap/) | 独立启动层在 Folia 加载连接类前注入区块观察器。Mixin、协议字段及服务端实现依赖留在该源集。 |
 | `mc.core.recipe.api` | `IFoliaRecipe` 统一工作站和机器声明。`IFoliaIngredientMatcher` 约定条件与样品，`IFoliaRecipeItem` 区分注册物品与普通材料。 |
 | `mc.core.command.api`、`mc.core.command.completion.api` | [指令接入](../src/main/java/org/zexnocs/teaneko/mc/core/command/README.md)和补全扩展分别使用自己的上下文。编译后的补全定义留在 `completion.model`。 |

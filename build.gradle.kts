@@ -66,6 +66,9 @@ dependencies {
 }
 
 sourceSets {
+    main {
+        java.srcDir("src/renderProtocol/java")
+    }
     test {
         // 只排除启动完整应用或访问真实数据库的旧集成测试及其夹具，保留同模块的单元测试。
         java.exclude(
@@ -135,7 +138,8 @@ val resourcePackZip = tasks.register<Zip>("resourcePackZip") {
     includeEmptyDirs = false
     duplicatesStrategy = DuplicatesStrategy.FAIL
     from(generateResourcePack) {
-        include("pack.mcmeta", "assets/*/items/**/*.json", "assets/*/models/item/**/*.json", "assets/*/textures/item/**/*.png")
+        include("pack.mcmeta", "assets/*/items/**/*.json", "assets/*/models/item/**/*.json",
+            "assets/*/textures/item/**/*.png", "assets/teaneko/render/catalog.json")
     }
 }
 
@@ -168,7 +172,7 @@ tasks.processResources {
     exclude("application-dev.properties")
     from(generatedPluginResourcesDirectory)
     from(generatedPackDirectory) {
-        include("teaneko-render.json")
+        include("teaneko-render.json", "assets/teaneko/render/catalog.json")
     }
     from(packChecksum) {
         rename { "teaneko-render.sha1" }

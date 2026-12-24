@@ -52,9 +52,9 @@ import static org.mockito.Mockito.*;
  * 用实际注册的监听器和 Bukkit 取消分派规则验证放置、破坏与交互的权限边界。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.5.0
  */
 class FoliaBlockListenerTest {
     private static final NamespacedKey TYPE = new NamespacedKey("test", "component");
@@ -98,7 +98,7 @@ class FoliaBlockListenerTest {
         when(server.getPluginManager()).thenReturn(manager);
         var execution = mock(FoliaExecutionService.class);
         when(execution.forEachLoadedChunk(any())).thenReturn(CompletableFuture.completedFuture(null));
-        service = new FoliaBlockService(FoliaContentTestFixture.catalog(definition), items, execution);
+        service = new FoliaBlockService(FoliaContentTestFixture.catalog(definition), items, execution, mock(FoliaBlockViews.class));
         service.initialize(plugin);
         var registered = ArgumentCaptor.forClass(Listener.class);
         verify(manager).registerEvents(registered.capture(), eq(plugin));

@@ -1,27 +1,44 @@
 package org.zexnocs.teaneko.mc.core.render;
 
+import org.bukkit.NamespacedKey;
+import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.plugin.messaging.Messenger;
+import org.bukkit.plugin.messaging.PluginMessageListener;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayConnection;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayTransport;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaViewObserver;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.view.IViewChange.ViewCell;
+import org.zexnocs.teaneko.view.IViewChange;
+import org.zexnocs.teaneko.view.IViewPacket;
+import org.zexnocs.teaneko.view.ViewCatalog;
+import org.zexnocs.teaneko.view.ViewPacketCodec;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -35,7 +52,7 @@ import static org.mockito.Mockito.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 class FoliaVirtualDisplaysTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
@@ -49,7 +66,8 @@ class FoliaVirtualDisplaysTest {
     private final UUID user = UUID.randomUUID();
     private final UUID pack = UUID.randomUUID();
     private final String digest = "b".repeat(40);
-    private final FoliaDisplayKey key = new FoliaDisplayKey(new FoliaBlockPosition(worldId, -4, 70, 16), 4, false);
+    private final FoliaDisplayKey key = new FoliaDisplayKey(
+            new FoliaBlockPosition(worldId, -4, 70, 16), FoliaGridSize.FOUR, false);
     private final List<IFoliaViewObserver> observers = new ArrayList<>();
     private final List<IFoliaDisplayConnection> links = new ArrayList<>();
     private final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
@@ -99,6 +117,92 @@ class FoliaVirtualDisplaysTest {
         return image;
     }
 
+    @Test
+    void onlyNegotiatedVisibleCellsArePublishedAndLateAcknowledgementsCatchUp() throws Exception {
+        var plugin = mock(JavaPlugin.class);
+        var server = mock(Server.class);
+        var messenger = mock(Messenger.class);
+        when(plugin.getServer()).thenReturn(server);
+        when(plugin.getConfig()).thenReturn(new YamlConfiguration());
+        when(server.getMessenger()).thenReturn(messenger);
+        var listener = ArgumentCaptor.forClass(PluginMessageListener.class);
+        var packets = new ArrayList<IViewPacket>();
+        doAnswer(call -> {
+            packets.add(ViewPacketCodec.decode(call.getArgument(2), false));
+            return null;
+        }).when(player).sendPluginMessage(eq(plugin), eq(IViewPacket.CHANNEL), any());
+        output.open(plugin);
+        verify(messenger).registerIncomingPluginChannel(eq(plugin), eq(IViewPacket.CHANNEL), listener.capture());
+        Consumer<IViewPacket> send = packet ->
+                listener.getValue().onPluginMessageReceived(IViewPacket.CHANNEL, player, ViewPacketCodec.encode(packet));
+        var layers = output.layers();
+        assertNotNull(layers);
+        String hash;
+        try (var input = getClass().getResourceAsStream("/" + ViewCatalog.FILE)) {
+            assertNotNull(input);
+            hash = ViewCatalog.digest(input.readAllBytes());
+        }
+        output.connect(player);
+        var observer = observers.getFirst();
+        observer.chunk(-1, 1, true);
+        var view = new FoliaBlockView(UUID.randomUUID(), new NamespacedKey("test", "soil"),
+                FoliaViewRotation.NONE, null);
+        var pose = image();
+        layers.show(new FoliaViewFrame(key.origin(), 1, view), 1, -1, null);
+        output.put(block, key, pose);
+        send.accept(new IViewPacket.Hello(1, "a".repeat(64)));
+        send.accept(new IViewPacket.Hello(2, hash));
+        assertTrue(tasks.isEmpty());
+        observer.ready(true);
+        tasks.remove().run();
+        var begin = assertInstanceOf(IViewPacket.Begin.class, packets.getFirst());
+        assertEquals(2, begin.request());
+        assertEquals(worldId, begin.world());
+        var full = assertInstanceOf(IViewPacket.Layer.class, packets.get(1));
+        assertEquals(0, full.previous());
+        var initial = assertInstanceOf(ViewCell.class, full.changes().get(12));
+        assertEquals(1, initial.base());
+        assertEquals(view.instance(), initial.instance());
+        assertEquals(new IViewPacket.Signal(begin.token(), IViewPacket.Action.FENCE), packets.getLast());
+        layers.border(key.origin(), 2);
+        output.put(block, key, pose);
+        tasks.remove().run();
+        assertEquals(3, packets.size());
+        verify(links.getFirst(), never()).remove(any(), any());
+        send.accept(new IViewPacket.Signal(begin.token(), IViewPacket.Action.READY));
+        tasks.remove().run();
+        var patch = assertInstanceOf(IViewPacket.Layer.class, packets.get(3));
+        assertEquals(full.sequence(), patch.previous());
+        assertEquals(2, assertInstanceOf(IViewChange.Update.class, patch.changes().get(12)).base());
+        assertEquals(new IViewPacket.Signal(begin.token(), IViewPacket.Action.FENCE), packets.getLast());
+        verify(links.getFirst(), never()).remove(any(), any());
+        send.accept(new IViewPacket.Signal(begin.token(), IViewPacket.Action.READY));
+        tasks.remove().run();
+        assertEquals(new IViewPacket.Signal(begin.token(), IViewPacket.Action.ACTIVATE), packets.getLast());
+        verify(links.getFirst()).remove(player, new int[]{41});
+        var another = new FoliaBlockView(UUID.randomUUID(), view.base(), view.rotation(), null);
+        layers.show(new FoliaViewFrame(key.origin(), 3, another), 2, -1, null);
+        output.put(block, key, pose);
+        tasks.remove().run();
+        var replacement = assertInstanceOf(IViewPacket.Layer.class, packets.getLast());
+        assertEquals(another.instance(), assertInstanceOf(ViewCell.class, replacement.changes().get(12)).instance());
+        int sent = packets.size();
+        send.accept(new IViewPacket.Repair(begin.token(), 34, 55));
+        send.accept(new IViewPacket.Repair(begin.token() + 1, -1, 1));
+        tasks.remove().run();
+        assertEquals(sent, packets.size());
+        send.accept(new IViewPacket.Repair(begin.token(), -1, 1));
+        tasks.remove().run();
+        assertInstanceOf(IViewPacket.Forget.class, packets.get(sent));
+        assertEquals(0, assertInstanceOf(IViewPacket.Layer.class, packets.getLast()).previous());
+        observer.chunk(-1, 1, false);
+        tasks.remove().run();
+        assertInstanceOf(IViewPacket.Forget.class, packets.getLast());
+        output.close();
+        verify(messenger).unregisterIncomingPluginChannel(plugin, IViewPacket.CHANNEL, listener.getValue());
+        verify(messenger).unregisterOutgoingPluginChannel(plugin, IViewPacket.CHANNEL);
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void bothConditionsAndOnlyTheLatestFrameAreRequired(boolean packFirst) {
@@ -141,6 +245,40 @@ class FoliaVirtualDisplaysTest {
     }
 
     @Test
+    void mergingPublishesOnlyTheCommittedLayoutAndIdenticalEditsDoNotWakeThePlayer() {
+        var chunk = FoliaViewChunk.of(key.origin());
+        var west = new FoliaDisplayKey(new FoliaBlockPosition(worldId, -8, 70, 16), FoliaGridSize.FOUR, false);
+        var combined = new FoliaDisplayKey(west.origin(), FoliaGridSize.WIDE, false);
+        var before = Map.of(west, image(), key, image());
+        var after = Map.of(combined, image());
+        output.connect(player);
+        var observer = observers.getFirst();
+        observer.ready(true);
+        observer.chunk(-1, 1, true);
+        output.commit(block, chunk, Set.of(), before);
+        tasks.remove().run();
+        var link = links.getFirst();
+        verify(link, times(2)).spawn(eq(player), anyDouble(), anyDouble(), anyDouble(), anyFloat(), anyFloat(),
+                any(), any());
+        output.commit(block, chunk, before.keySet(), after);
+        assertEquals(1, tasks.size());
+        clearInvocations(link);
+        tasks.remove().run();
+        var order = inOrder(link);
+        order.verify(link).remove(eq(player), argThat(ids -> ids.length == 2 && ids[0] + ids[1] == 83));
+        order.verify(link).spawn(eq(player), eq(combined.x()), eq(combined.y()), eq(combined.z()),
+                eq(8.5f), eq(combined.range()), any(), any());
+        verifyNoMoreInteractions(link);
+        output.commit(block, chunk, Set.of(), after);
+        assertTrue(tasks.isEmpty());
+        output.commit(block, chunk, after.keySet(), before);
+        output.unload(chunk);
+        tasks.remove().run();
+        verify(link).remove(player, new int[]{43});
+        verifyNoMoreInteractions(link);
+    }
+
+    @Test
     void unloadingBeforeDispatchAndLeavingDuringAnUpdateCannotLeakDisplays() {
         output.connect(player);
         var observer = observers.getFirst();
@@ -169,7 +307,7 @@ class FoliaVirtualDisplaysTest {
         var link = links.getFirst();
         var failure = new IllegalStateException("模拟发送失败");
         var item = image();
-        var other = new FoliaDisplayKey(new FoliaBlockPosition(worldId, 0, 70, 16), 4, false);
+        var other = new FoliaDisplayKey(new FoliaBlockPosition(worldId, 0, 70, 16), FoliaGridSize.FOUR, false);
         when(link.spawn(eq(player), eq(key.x()), anyDouble(), anyDouble(), anyFloat(), anyFloat(), any(), any()))
                 .thenThrow(failure).thenReturn(45);
         observer.chunk(-1, 1, true);

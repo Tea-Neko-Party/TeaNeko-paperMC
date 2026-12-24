@@ -2,6 +2,7 @@ package org.zexnocs.teaneko.mc.core.render;
 
 import org.bukkit.Server;
 import org.bukkit.block.Block;
+import org.bukkit.event.Listener;
 import org.bukkit.packs.ResourcePack;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
@@ -14,7 +15,7 @@ import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewSwing;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayTransport;
-import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
 
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
@@ -26,7 +27,7 @@ import java.util.UUID;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 @TeaNekoInitializer(priority = 700, dependsOn = FoliaExecutionService.class)
 public final class FoliaRenderService implements ITeaNekoInitializer {
@@ -67,16 +68,18 @@ public final class FoliaRenderService implements ITeaNekoInitializer {
             case "auto", "virtual" -> selectOutput(server, pack, atlas.digest(), mode.equals("virtual"));
             default -> throw new IllegalArgumentException("未知方块渲染模式：" + mode);
         };
-        String size = System.getProperty("teaneko.render.width", "4");
-        int width = mode.equals("single") ? 0 : FoliaGridModel.WIDTHS.stream()
-                .filter(value -> value.toString().equals(size)).findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("不支持的展示网格边长：" + size));
+        var size = mode.equals("single") ? null : FoliaGridSize.parse(System.getProperty("teaneko.render.width", "4"));
+        var merge = size == null ? FoliaGridMerge.FIXED
+                : FoliaGridMerge.parse(System.getProperty("teaneko.render.merge", "fixed"), size);
         scenes.register(() -> new FoliaRenderScene(new FoliaVanillaRenderer(
-                atlas, width, output, execution, logger)), scene -> {
+                atlas, size, merge, output, execution, logger)), scene -> {
             var manager = server.getPluginManager();
             manager.registerEvents(scene, plugin);
+            if (output instanceof Listener listener) {
+                manager.registerEvents(listener, plugin);
+            }
             if (output instanceof FoliaVirtualDisplays virtual) {
-                manager.registerEvents(virtual, plugin);
+                virtual.open(plugin);
                 for (var name : players.onlinePlayerNames()) {
                     players.findOnline(name).ifPresent(reference ->
                             execution.runForPlayer(reference, virtual::connect).whenComplete((ignored, failure) -> {
@@ -87,8 +90,13 @@ public final class FoliaRenderService implements ITeaNekoInitializer {
                 }
             }
         });
-        String label = output instanceof FoliaVirtualDisplays ? "虚拟组合" : width == 0 ? "单格实体" : "实体组合";
-        logger.info("方块渲染", "已启用" + label + (width == 0 ? "" : "，边长 " + width) + "。");
+        String label = output instanceof FoliaVirtualDisplays ? "虚拟组合" : size == null ? "单格实体" : "实体组合";
+        String layout = size == null ? "" : "，基础网格 " + size.width() + "×" + size.depth() + switch (merge) {
+            case FIXED -> "，固定分组";
+            case RECTANGLE -> "，相邻合并至 8×4 或 4×8";
+            case SQUARE -> "，相邻合并至多 8×8";
+        };
+        logger.info("方块渲染", "已启用" + label + layout + "。");
     }
 
     /** 两种组合方式共用同一份选择表。自动模式只在资源包匹配、缺少引导时回退到实体组合。 */

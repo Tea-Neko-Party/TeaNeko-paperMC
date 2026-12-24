@@ -8,11 +8,14 @@ import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayTransport;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -27,7 +30,7 @@ import java.util.concurrent.ConcurrentMap;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
     private final ConcurrentMap<FoliaViewChunk, Map<FoliaDisplayKey, FoliaDisplayImage>> images =
@@ -41,6 +44,8 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
     private final String digest;
     private final ILogger logger;
     private volatile boolean closed;
+    private volatile @Nullable FoliaClientChannel channel;
+    private @Nullable FoliaClientNotice notice;
 
     FoliaVirtualDisplays(FoliaExecutionService execution, FoliaPlayerDirectory players,
                          IFoliaDisplayTransport transport, UUID pack, String digest, ILogger logger) {
@@ -50,6 +55,45 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
         this.pack = pack;
         this.digest = digest;
         this.logger = logger;
+    }
+
+    /** 可选通道注册失败不影响现有的虚拟输出。 */
+    void open(JavaPlugin plugin) {
+        if (Boolean.parseBoolean(System.getProperty("teaneko.render.client", "true"))) {
+            try {
+                channel = new FoliaClientChannel(plugin, players, (reference, request) -> {
+                    var viewer = sessions.get(reference.uuid());
+                    if (viewer != null) {
+                        viewer.receive(reference, request);
+                    }
+                });
+            } catch (RuntimeException failure) {
+                logger.warn("方块渲染", "无法启用可选客户端通道，保留原版虚拟展示。", failure);
+                return;
+            }
+            var config = plugin.getConfig();
+            String installUrl = config.getString("render.install-url");
+            if (installUrl == null || installUrl.isBlank()) {
+                return;
+            }
+            try {
+                notice = new FoliaClientNotice(plugin.getDataFolder().toPath(), installUrl,
+                        config.getString("render.download-url"), execution, players, logger);
+                plugin.getServer().getPluginManager().registerEvents(notice, plugin);
+            } catch (RuntimeException failure) {
+                if (notice != null) {
+                    notice.close();
+                    notice = null;
+                }
+                logger.warn("方块渲染", "无法启用客户端安装提示，保留原版和本地绘制。", failure);
+            }
+        }
+    }
+
+    @Override
+    public @Nullable FoliaViewLayers layers() {
+        var current = channel;
+        return current == null ? null : current.layers();
     }
 
     /** 玩家目录已在普通事件优先级绑定了本次登录。 */
@@ -86,7 +130,7 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
             return;
         }
         var viewer = new FoliaViewSession(reference, world, execution, logger,
-                sessions, watchers, images, this::connect);
+                sessions, watchers, images, channel, this::connect);
         var previous = sessions.put(reference.uuid(), viewer);
         if (previous != null) {
             previous.disconnected();
@@ -103,34 +147,50 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
         }
     }
 
-    /** 重复发布相同内容时，仅唤醒上次没有同步成功的连接。 */
     @Override
     public void put(Block block, FoliaDisplayKey key, FoliaDisplayImage image) {
-        if (closed) {
-            return;
-        }
-        var chunk = FoliaViewChunk.of(key.origin());
-        var group = images.computeIfAbsent(chunk, ignored -> new ConcurrentHashMap<>());
-        boolean changed = !image.equals(group.put(key, image));
-        notifyViewers(chunk, changed);
+        commit(block, FoliaViewChunk.of(key.origin()), Set.of(), Map.of(key, image));
     }
 
     @Override
     public void remove(Block block, FoliaDisplayKey key) {
-        var chunk = FoliaViewChunk.of(key.origin());
-        var group = images.get(chunk);
-        if (group != null && group.remove(key) != null) {
-            if (group.isEmpty()) {
-                images.remove(chunk, group);
-            }
-            notifyViewers(chunk, true);
+        commit(block, FoliaViewChunk.of(key.origin()), Set.of(key), Map.of());
+    }
+
+    /**
+     * 同一区块只有所属 Region 写。玩家实体域只会读到完整的旧布局或新布局。
+     * 内容不变时仍唤醒此前同步失败的连接，成功连接不重发。
+     */
+    @Override
+    public void commit(Block block, FoliaViewChunk chunk, Set<FoliaDisplayKey> retired,
+                       Map<FoliaDisplayKey, FoliaDisplayImage> updates) {
+        if (closed) {
+            return;
         }
+        var layers = layers();
+        boolean changed = layers != null && layers.commit(chunk);
+        var previous = images.getOrDefault(chunk, Map.of());
+        if (retired.isEmpty() && previous.entrySet().containsAll(updates.entrySet())) {
+            notifyViewers(chunk, changed);
+            return;
+        }
+        var next = new HashMap<>(previous);
+        retired.forEach(next::remove);
+        next.putAll(updates);
+        if (next.isEmpty()) {
+            images.remove(chunk);
+        } else {
+            images.put(chunk, Map.copyOf(next));
+        }
+        notifyViewers(chunk, true);
     }
 
     /** 即使客户端尚未收到区块移除包，世界卸载也要清理已经送达的对象。 */
     @Override
     public void unload(FoliaViewChunk chunk) {
-        if (images.remove(chunk) != null) {
+        var layers = layers();
+        boolean changed = layers != null && layers.unload(chunk);
+        if (images.remove(chunk) != null || changed) {
             notifyViewers(chunk, true);
         }
     }
@@ -148,10 +208,19 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
         if (!closed) {
             closed = true;
             HandlerList.unregisterAll(this);
+            if (notice != null) {
+                notice.close();
+                notice = null;
+            }
             sessions.values().forEach(FoliaViewSession::disconnected);
             sessions.clear();
             watchers.clear();
             images.clear();
+            var current = channel;
+            channel = null;
+            if (current != null) {
+                current.close();
+            }
         }
     }
 }

@@ -1,12 +1,12 @@
 # 方块展示与服务端引导
 
-实物决定能否交互和产出，展示只呈现当前外观。原版 26.3 客户端使用同版资源包，无需安装 Mod。这里说明如何接入与切换。现场截图、采样条件和限制见[实机记录](block-rendering-validation.md)。
+实物决定能否交互和产出，展示只呈现当前外观。原版 26.3 客户端使用同版资源包，无需安装 Mod。这里说明如何接入与切换。现场截图、采样条件和限制见[固定分组实测](block-rendering-validation.md)和[动态合并实测](block-rendering-merge-validation.md)。
 
 ![原版客户端中的连片育种田与混种植株](images/render-field-mixed.png)
 
 ## 运行模式
 
-在 Java 的 `-jar` 之前传入 `-Dteaneko.render=模式`。组合默认边长为 4，可用 `-Dteaneko.render.width=1`、`2` 或 `4` 指定。更改模式需要完整停服重启。
+在 Java 的 `-jar` 之前传入 `-Dteaneko.render=模式`。组合默认固定为 4×4，按需选择[相邻合并](#相邻合并)。更改模式需要完整停服重启。
 
 | 模式 | 启用条件与用途 |
 |---|---|
@@ -20,13 +20,40 @@
 
 真实实体由原版追踪，无法按玩家过滤。未加载匹配资源包的客户端可能看到缺失模型。虚拟模式会在玩家拒绝、加载失败、移除资源包时撤下展示。仅在本地勾选 ZIP 不会提供对应的服务端回执，手动验证请选择 `grid`。两种路径都保留原版交互和观察手册的替代图标。
 
+## 可选客户端绘制
+
+使用虚拟组合与匹配的服务端资源包时，每条连接独立协商。未装 Mod 的玩家保留原版组合。安装 [TeaNeko Render](../client-mod/README.md) 的玩家在本地网格准备完成后切换，服务端只撤下该玩家的虚拟展示。客户端 `/teanekorender off` 可随时恢复原版。服务端需要全体使用原版时，给 JVM 增加 `-Dteaneko.render.client=false` 并正常重启。
+
+首次世界加载成功后，[安装建议](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaClientNotice.java)通过当前连接登记的通道辨认客户端，仅向未登记者私发一次[独立安装页](../deploy/folia/README.md#选装下载页)。此时无需等待资源包和本地网格就绪。换世界不重复提示，退出或关闭后同一账号的新连接不继承旧任务。
+
+下节的分组参数只改变原版布局。Mod 使用本地 8×8 网格，按单格照明。两条路径从同一份实物快照得到方向、阶段、边框和动画。见[混合联机与回退](client-rendering-validation.md)及[性能实测](client-rendering-performance.md)。
+
+## 相邻合并
+
+输出方式和布局分开选择。以下参数仅作用于实体组合和虚拟组合，放在 `-jar` 之前。从 MC-1.5.0 起提供矩形和 8×8 组合，请使用同一次构建的插件与资源包。
+
+| 启动参数 | 同一世界、区块和高度内的布局 |
+|---|---|
+| `-Dteaneko.render.merge=fixed` | 默认保持固定网格。原有 `-Dteaneko.render.width=1`、`2`、`4` 继续有效。指定 `8x4`、`4x8` 或 `8` 会强制平铺相应模型，适合对照复测。 |
+| `-Dteaneko.render.merge=rectangle` | 从 4×4 开始，沿 X 合并至 8×4，沿 Z 合并至 4×8。 |
+| `-Dteaneko.render.merge=square` | 在矩形规则上允许四个连通的基础网格合并至 8×8。不满足条件时可以保留矩形或 4×4。 |
+
+动态模式请保留 `-Dteaneko.render.width=4` 或省略尺寸参数。其他基础尺寸与动态合并混用会导致本次展示初始化失败。启动后检查「方块渲染」日志里的输出、基础网格和合并上限。
+
+沿任意一对基础网格的公共边，有两个实际占用格相接才尝试合并。例如同高同 Z 的 X = 2 与 4 起初各自显示，补上 3 后合并，拿掉 3 后拆回。仅对角相接不会合并。已有的有效组优先保留，可整体升为更大组。多个候选先按减少的展示数，再按 Z、X 升序选择，同位置优先沿 X。网格不跨区块，边框仍按真实邻接跨区块收边。
+
+同组共用一个取光点和剔除范围。组内一格变化就要同步整组的槽位，集中变化在同一轮合并提交。普通生长与局部摆动不会改变占用关系。展示布局只存在于内存，切换时无需修改方块数据。
+
+实体和虚拟模式都建议从固定 4×4 开始。集中生长、同时进场的同步开销较高时，可在密集且布局稳定的场景试用 `square`。只需连接两排或两列基础网格时可用 `rectangle`。经常改造边界、植株阶段分散或火把明暗差异明显时，优先保留小组。大组会扩大视野边缘的绘制范围，详见[实机选型](block-rendering-merge-validation.md#第五批-选型与回退)。
+
 ## 部署和回退
 
 1. 按[构建与部署](../README.md#构建与部署)从同一次构建取得 Shadow JAR、资源包 ZIP 和 `.zip.sha1`。正常停服并备份世界、插件数据、旧包地址及摘要、启动命令和旧版产物。
-2. 在 `plugins/` 中只安装一个 `TeaNeko-MC-1.4.0.jar`。将 `TeaNeko-MC-1.4.0.zip` 放到客户端可下载的位置，设置 `server.properties` 的 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。见[同机分发资源包](../deploy/folia/README.md#同机分发资源包)。
+2. 在 `plugins/` 中只安装一个 `TeaNeko-MC-1.5.0.jar`。将 `TeaNeko-MC-1.5.0.zip` 放到客户端可下载的位置，设置 `server.properties` 的 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。见[同机分发资源包](../deploy/folia/README.md#同机分发资源包)。
 3. 普通服沿用原来的 Folia 启动命令。要使用虚拟组合，按下节替换启动入口。两种启动方式共用世界和插件数据。
 4. 进入服务器并接受资源包。检查一块孤立田、相邻田、原版耕地、栅栏门与不同朝向的架子。确认收获后仍有土面，离开视距或重新连接后显示最新状态。
-5. 引导失败时先停服，恢复原 Folia 启动命令，去掉强制 `virtual` 的参数。`auto` 会在包匹配时回到实体组合。仅切换展示方式无需迁移存档。若需降级到旧版插件，按[升级与回退](changelog/MC-1.4.0.md#升级与回退)成套还原升级前的世界、玩家、容器、插件数据、数据库和旧版产物及配置。真实展示随区块和世界关闭释放。
+5. 只回退合并策略时，正常停服，去掉 `teaneko.render.merge` 和 `teaneko.render.width` 两个参数，或显式使用 `-Dteaneko.render.merge=fixed -Dteaneko.render.width=4`。保留同一套插件、ZIP、摘要及引导方式，重启并核实日志为固定 4×4。
+6. 引导失败时先停服，恢复原 Folia 启动命令，去掉强制 `virtual` 的参数。`auto` 会在包匹配时回到实体组合。仅切换展示方式无需迁移存档。若需降级到旧版插件，按[升级与回退](changelog/MC-1.5.0.md#升级与回退)成套还原升级前的世界、玩家、容器、插件数据、数据库和旧版产物及配置。真实展示随区块和世界关闭释放。
 
 ## 独立引导
 
@@ -58,7 +85,7 @@ java -Dteaneko.render=virtual -Dteaneko.render.width=4 -jar bootstrap/TeaNeko-Fo
 
 ## 扩展接入
 
-[展示服务](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaRenderService.java)由 Spring 提供。扩展在所属 Region 提交业务状态后发布可见快照，恢复时根据实物重建。平台不保存业务状态，不根据展示是否存在决定掉落、交互或计时。
+新方块优先用[静态注解或动态提供器](examples/render/README.md)自动登记外观，两种输出共用同一声明。需要自行管理外观时，[展示服务](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaRenderService.java)由 Spring 提供。扩展在所属 Region 提交业务状态后发布可见快照，恢复时根据实物重建。平台不保存业务状态，不根据展示是否存在决定掉落、交互或计时。
 
 ### 独立模型与垂直堆叠
 
@@ -103,12 +130,14 @@ renderer.show(block, view, null);
 |---|---|
 | [场景](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaRenderScene.java) | 区块内在所属 Region 按坐标、实例与修订发布。只保存不可变外观，卸载丢弃。 |
 | [邻接](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaTileLinks.java) | 同世界同高度最多检查八邻格。跨区块且当前 Region 已持有目标时直接刷新，其他区域合并受影响的位置，通过执行服务返回目标 Region。 |
-| [组合](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaGridBatch.java) | 网格不越区块，负坐标向下对齐。按 Y 与网格分组，同一区块的改动共用一次延时提交，最后一个格子移除时回收该组。局部摆动按区块、起始刻和时长共用回调。 |
-| [虚拟输出](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaVirtualDisplays.java) | 按玩家连接、世界和已发送区块订阅。只把有变化的组发给当前观看者，在玩家 Entity 域创建物品参数、分配编号和提交发包。离开、解绑和关服释放订阅与临时编号。 |
-| [真实输出](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaWorldDisplays.java) | 保存本轮非持久展示的 UUID 和最后图像，校验归属后原位更新。不搜索附近实体。 |
+| [尺寸与槽位](../src/main/java/org/zexnocs/teaneko/mc/core/render/model/FoliaGridSize.java) | 资源生成与输出共用宽、深和物品键。每层沿 X 逐行编号，上层偏移为宽乘深。中心按两轴独立计算，取光偏移由变换抵消并计入剔除范围。 |
+| [布局](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaGridLayout.java) | 每层最多 16 个基础网格，各自维护占用位和输出组。边界或空实变化只检查受影响的邻组。独立高度分别拆合，不查询玩法或扫描附近实体。 |
+| [组合](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaGridBatch.java) | 负坐标向下对齐。同一区块的改动共用一次延时提交。先撤销旧展示，再按最终布局输出两层。局部摆动按区块、起始刻和时长共用回调，结束时按实例与修订回到当前组。 |
+| [虚拟输出](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaVirtualDisplays.java) | Region 以完整区块快照发布变化。按玩家连接、世界和已发送区块订阅，只把有变化的组发给当前观看者，在玩家 Entity 域创建物品参数、分配编号和提交发包。离开、解绑和关服释放订阅与临时编号。 |
+| [真实输出](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaWorldDisplays.java) | 保存本轮非持久展示的 UUID 和最后图像，校验归属后原位更新。快速重载时只检查实体加载事件送回的对象，回收同一次运行内已失去句柄的展示。不搜索附近实体。 |
 
 [独立引导](../src/foliaBootstrap/java/org/zexnocs/folia/FoliaBootstrap.java)在 `org.bukkit.craftbukkit.Main` 之前加载 Mixin。唯一注入点为 [Connection.channelActive(Lio/netty/channel/ChannelHandlerContext;)V](../src/foliaBootstrap/java/org/zexnocs/folia/mixin/FoliaConnectionMixin.java) 的 `RETURN`，要求恰好命中一次。[连接观察器](../src/foliaBootstrap/java/org/zexnocs/folia/FoliaRenderChannel.java)在 Netty 的 `packet_handler` 前观察区块发送、移除、登录、重生和资源包推送或卸载。出站包写成功才发布变更，入站回执须对应本连接的包 ID 和已推送摘要。拒绝或失败会结束该次请求，必须重新推送才能确认。重生通知重绑当前世界，断线清除索引。网络回调不读 Bukkit 世界或存档。
 
 插件通过 [ServiceLoader 接口](../src/main/java/org/zexnocs/teaneko/mc/core/render/bridge/IFoliaDisplayTransport.java)取得能力。[传输实现](../src/foliaBootstrap/java/org/zexnocs/folia/FoliaDisplayTransport.java)向服务器统一分配器申请实体编号，使用原版展示元数据包。启动组件不持有业务 Bean 或玩家目录，连接绑定在插件关闭前解除。展示编号、短码、网格位置和待播效果都不写入实物。
 
-后续如需客户端 Mod，可沿用[场景输出边界](../src/main/java/org/zexnocs/teaneko/mc/core/render/IFoliaViewRenderer.java)中的位置、修订和稳定外观键，另行协商客户端能力。现有组合选择表只服务原版路径。本次没有引入客户端工程，也没有注册机器玩法。
+[可选客户端通道](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaClientChannel.java)通过插件消息协商，无需增加 Mixin 注入点。Region 在原版组合编码前提交分层快照，[连接会话](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaViewSession.java)在玩家 Entity 域按可见集合发送。不同世界、区块、高度的快照独立，物品短码、布局和展示实体编号只用于原版。客户端只发送控制请求，不能提交实物状态。

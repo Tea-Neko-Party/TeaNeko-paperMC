@@ -3,16 +3,22 @@ package org.zexnocs.teaneko.mc.core.content;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Server;
+import org.bukkit.block.Block;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.zexnocs.teaneko.SpringBeanGraph;
+import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.scanner.BeanScanner;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
+import org.zexnocs.teaneko.mc.core.block.FoliaBlockViews;
+import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
 import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
+import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockViewProvider;
 import org.zexnocs.teaneko.mc.core.block.interfaces.IFoliaBlockDeclarations;
 import org.zexnocs.teaneko.mc.core.content.api.IFoliaContentModule;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
@@ -27,6 +33,8 @@ import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaProcessingRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeProvider;
 import org.zexnocs.teaneko.mc.core.recipe.interfaces.IFoliaRecipeDeclarations;
+import org.zexnocs.teaneko.mc.core.render.FoliaRenderService;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -41,9 +49,9 @@ import static org.mockito.Mockito.*;
  * 验证模块与独立定义的完整收集、配方延迟创建和真实 Spring 构造依赖。
  *
  * @author zExNocs
- * @date 2026/12/22
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.5.0
  */
 class FoliaContentCatalogTest {
     private static final NamespacedKey MODULE = new NamespacedKey("test", "module");
@@ -196,6 +204,11 @@ class FoliaContentCatalogTest {
             when(execution.publication()).thenCallRealMethod();
             context.registerBean(FoliaPlayerDirectory.class, () -> directory);
             context.registerBean(FoliaExecutionService.class, () -> execution);
+            var render = mock(FoliaRenderService.class);
+            when(render.publication()).thenCallRealMethod();
+            context.registerBean(FoliaRenderService.class, () -> render);
+            context.registerBean(ILogger.class, () -> mock(ILogger.class));
+            context.register(FoliaBlockViews.class);
             context.registerBean(IFoliaItemDefinition.class, () -> invalid);
             context.registerBean(IFoliaRecipeProvider.class, () -> provider);
             context.register(BeanScanner.class, TeaNekoInitializerScanner.class, FoliaContentLoader.class,
@@ -230,18 +243,21 @@ class FoliaContentCatalogTest {
             var execution = mock(FoliaExecutionService.class);
             when(execution.forEachLoadedChunk(any())).thenReturn(CompletableFuture.completedFuture(null));
             context.registerBean(FoliaExecutionService.class, () -> execution);
-            context.register(FoliaContentLoader.class, FoliaContentCatalog.class, FoliaItemService.class,
-                    FoliaRecipeService.class, FoliaBlockService.class, ServiceAwareItem.class,
+            context.registerBean(ILogger.class, () -> mock(ILogger.class));
+            context.registerBean(FoliaRenderService.class, () -> mock(FoliaRenderService.class));
+            context.register(FoliaBlockViews.class, FoliaContentLoader.class, FoliaContentCatalog.class,
+                    FoliaItemService.class, FoliaRecipeService.class, FoliaBlockService.class, ServiceAwareItem.class,
                     ServiceAwareRecipes.class, ServiceAwareBlock.class, ServiceAwareModule.class);
             var beans = context.getDefaultListableBeanFactory();
             SpringBeanGraph.requireDirectInjection(beans);
             context.refresh();
             SpringBeanGraph.assertAcyclic(beans, FoliaContentLoader.class, FoliaContentCatalog.class,
-                    ServiceAwareItem.class, ServiceAwareBlock.class,
+                    FoliaBlockViews.class, FoliaBlockService.class, ServiceAwareItem.class, ServiceAwareBlock.class,
                     ServiceAwareRecipes.class, ServiceAwareModule.class);
             var loader = context.getBean(FoliaContentLoader.class);
             var catalog = context.getBean(FoliaContentCatalog.class);
             assertSame(catalog, loader.publication());
+            var views = context.getBean(FoliaBlockViews.class);
             var items = context.getBean(FoliaItemService.class);
             var recipes = context.getBean(FoliaRecipeService.class);
             var blocks = context.getBean(FoliaBlockService.class);
@@ -272,6 +288,7 @@ class FoliaContentCatalogTest {
                 assertThrows(IllegalStateException.class, items::keys);
                 items.initialize(plugin);
                 recipes.initialize(plugin);
+                views.initialize(plugin);
                 blocks.initialize(plugin);
                 assertEquals(Set.of(ITEM), module.visibleItems);
                 assertEquals(Set.of(ITEM), blocks.keys());
@@ -281,6 +298,7 @@ class FoliaContentCatalogTest {
                 verify(pluginManager).registerEvents(any(), same(plugin));
             } finally {
                 blocks.close();
+                views.close();
                 recipes.close();
                 items.close();
                 loader.close();
@@ -348,14 +366,14 @@ class FoliaContentCatalogTest {
     }
 
     /**
-     * 构造注入自身运行服务及同键物品定义，验证方块声明不再与服务形成创建循环。
+     * 同一方块同时提供外观并注入运行服务，初始化时才应展开外观提供器。
      *
      * @author zExNocs
-     * @date 2026/12/03
+     * @date 2026/12/24
      * @since MC-1.0.0
-     * @version MC-1.0.0
+     * @version MC-1.5.0
      */
-    static final class ServiceAwareBlock implements IFoliaBlockDefinition {
+    static final class ServiceAwareBlock implements IFoliaBlockDefinition, IFoliaBlockViewProvider {
         private final FoliaBlockService blocks;
         private final ServiceAwareItem item;
 
@@ -372,6 +390,11 @@ class FoliaContentCatalogTest {
         @Override
         public Material carrier() {
             return item.material;
+        }
+
+        @Override
+        public @Nullable FoliaBlockView view(Block block, FoliaBlockInstance instance) {
+            return null;
         }
     }
 

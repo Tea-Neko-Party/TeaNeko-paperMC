@@ -1,10 +1,7 @@
 package org.zexnocs.teaneko.mc.core.render.model;
 
 import org.bukkit.Material;
-import org.bukkit.NamespacedKey;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
-
-import java.util.List;
 
 /**
  * 原版组合入口及其选择表的共同格式。短码只在同一构建的资源包和插件间有效。
@@ -20,7 +17,7 @@ import java.util.List;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 public record FoliaGridModel(String code, String model, boolean detail, FoliaViewRotation rotation,
                              float lift, Material carrier, String source, int links) {
@@ -32,24 +29,4 @@ public record FoliaGridModel(String code, String model, boolean detail, FoliaVie
 
     public static final String FILE = "teaneko-render.json";
     public static final String EMPTY = "_";
-    public static final List<Integer> WIDTHS = List.of(1, 2, 4);
-
-    /**
-     * @param width 组合边长
-     * @return 此尺寸共用的物品入口
-     */
-    public static NamespacedKey item(int width) {
-        return new NamespacedKey("teaneko", "render/grid_" + width);
-    }
-
-    /**
-     * @param width 组合边长
-     * @param x 组内横向下标
-     * @param z 组内纵向下标
-     * @param detail 是否为上层
-     * @return 先基础层后上层，各层按行排列的组件下标
-     */
-    public static int slot(int width, int x, int z, boolean detail) {
-        return (detail ? width * width : 0) + z * width + x;
-    }
 }

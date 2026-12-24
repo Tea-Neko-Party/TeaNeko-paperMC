@@ -7,11 +7,13 @@ import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewSwing;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -25,7 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 final class FoliaSwingBatch implements AutoCloseable {
     private final ConcurrentMap<FoliaViewChunk, Map<Timing, Group>> chunks = new ConcurrentHashMap<>();
@@ -112,7 +114,10 @@ final class FoliaSwingBatch implements AutoCloseable {
         }
     }
 
-    /** 旧组回调即使已出队，也不能覆盖同一位置新种植或新放置的部件。 */
+    /**
+     * 同一段插值按区块一次发布，避免每株分别复制区块快照并通知观看者。
+     * 已出队的旧组回调仍逐个核对当前部件，归位只写回仍然匹配的修订。
+     */
     private void play(Block block, FoliaViewChunk chunk, Group group, int step, boolean last) {
         if (closed) {
             return;
@@ -120,6 +125,7 @@ final class FoliaSwingBatch implements AutoCloseable {
         if (last) {
             removeGroup(chunk, group);
         }
+        var updates = new HashMap<FoliaDisplayKey, FoliaDisplayImage>();
         for (var motion : List.copyOf(group.members.values())) {
             var frame = motion.frame();
             var position = frame.position();
@@ -140,11 +146,15 @@ final class FoliaSwingBatch implements AutoCloseable {
                     default -> 0;
                 };
                 var image = motion.detail().image();
-                output.put(block, new FoliaDisplayKey(position, 1, true), new FoliaDisplayImage(image.model(),
-                        image.material(), image.lift(), image.rotation(), angle, group.timing.ticks(), List.of()));
+                var key = new FoliaDisplayKey(position, FoliaGridSize.ONE, true);
+                updates.put(key, new FoliaDisplayImage(image.model(), image.material(), image.lift(),
+                        image.rotation(), angle, group.timing.ticks(), List.of()));
             } catch (RuntimeException failure) {
                 logger.warn("方块渲染", "更新部件摆动失败：" + position, failure);
             }
+        }
+        if (!updates.isEmpty()) {
+            output.commit(block, chunk, Set.of(), updates);
         }
     }
 
@@ -182,7 +192,7 @@ final class FoliaSwingBatch implements AutoCloseable {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     private record Timing(int start, int ticks) {
     }
@@ -193,7 +203,7 @@ final class FoliaSwingBatch implements AutoCloseable {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     private record Motion(FoliaViewFrame frame, FoliaDisplayAtlas.Entry detail, float angle) {
     }
@@ -204,7 +214,7 @@ final class FoliaSwingBatch implements AutoCloseable {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.5.0
      */
     private static final class Group {
         private final Timing timing;

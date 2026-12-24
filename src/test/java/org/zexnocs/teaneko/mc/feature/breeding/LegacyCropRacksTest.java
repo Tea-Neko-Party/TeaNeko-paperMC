@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
+import org.zexnocs.teaneko.mc.core.block.FoliaBlockViews;
 import org.zexnocs.teaneko.mc.core.block.FoliaChunkDataFixture;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
@@ -51,7 +52,7 @@ import static org.mockito.Mockito.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.2.0
- * @version MC-1.4.0
+ * @version MC-1.5.0
  */
 class LegacyCropRacksTest {
     private static final String EMPTY =
@@ -73,7 +74,7 @@ class LegacyCropRacksTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
     private final IFoliaBlockDeclarations definitions = mock(IFoliaBlockDeclarations.class);
     private final IFoliaItemRegistry items = mock(IFoliaItemRegistry.class);
-    private final FoliaBlockService blocks = new FoliaBlockService(definitions, items, execution);
+    private final FoliaBlockService blocks = new FoliaBlockService(definitions, items, execution, mock(FoliaBlockViews.class));
     private final JavaPlugin plugin = mock(JavaPlugin.class);
     private final ILogger logger = mock(ILogger.class);
     private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops()));

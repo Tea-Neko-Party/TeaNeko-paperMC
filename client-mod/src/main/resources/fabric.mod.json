@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "teaneko_render",
+  "version": "${version}",
+  "name": "TeaNeko Render",
+  "description": "使用服务器资源包在本地绘制方块与植株，可随时回退至原版展示。",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["org.zexnocs.teaneko.client.TeaNekoRenderClient"],
+    "teaneko:geometry": ["org.zexnocs.teaneko.client.ItemModelSource"]
+  },
+  "depends": {
+    "fabricloader": ">=${loader}",
+    "minecraft": "${game}",
+    "java": ">=25",
+    "fabric-api": ">=${api}"
+  }
+}
