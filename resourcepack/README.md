@@ -26,7 +26,7 @@
 ![育种田连片时的连续土面、水池与外沿，原版 26.3 客户端实拍](../docs/images/render-field-soil.png)
 
 - 硝磷基肥使用 [`teaneko:crops/nitrophosphate`](assets/teaneko/textures/item/crops/nitrophosphate.png)。[单格土面](assets/teaneko/models/item/crops/breeding_field.json)与连片土面都不放猫爪牌。[连片土面](assets/teaneko/models/item/crops/breeding_rows.json)使用一张[16×16 碎土贴图](assets/teaneko/textures/item/crops/breeding_rows.png)，外沿木条和铜扣复用[单格图集](assets/teaneko/textures/item/crops/breeding_field.png)。相邻格隐藏共享边，斜角相接保留四边。普通耕地沿用原版贴图。
-- [观察面板图标](assets/teaneko/textures/item/crops/journal) 使用 `teaneko:crops/journal/<小写图标名>`。[CropJournal](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropJournal.java) 同时指定原版替代材料。特性图标沿用 `trait_<标识>.png`。新增 28 张直接取自[绘画师交付的原图](../docs/schema/sketches/crops/journal)，图鉴和面板只显示当前物种开放的特性。构建时按 PNG 路径生成物品与模型 JSON。这些按钮不注册为可领取的物品，邻株复用未熟或成熟的阶段原图，接粉预测复用已有种子袋。查看[面板布局和点击说明](../docs/crop-breeding.md#看苗和留种)。
+- [观察面板图标](assets/teaneko/textures/item/crops/journal) 使用 `teaneko:crops/journal/<小写图标名>`。[CropJournal](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropJournal.java) 同时指定原版替代材料。特性图标沿用 `trait_<标识>.png`。新增 28 张均使用绘画师交付的原图，图鉴和面板只显示当前物种开放的特性。构建时按 PNG 路径生成物品与模型 JSON。这些按钮不注册为可领取的物品，邻株复用未熟或成熟的阶段原图，接粉预测复用已有种子袋。查看[面板布局和点击说明](../docs/crop-breeding.md#看苗和留种)。
 - 作物架的背包图标仍为 `teaneko:crops/rack`。搭在空育种田上时使用[青釉矮架](assets/teaneko/models/item/crops/rack_single.json) `teaneko:crops/rack_single`。旧版[青耳双层架](assets/teaneko/models/item/crops/rack_double.json) `teaneko:crops/rack_double` 保留在包内，当前不再叠架。可查看[育种田与作物架实拍](../docs/images/field-panel-irregular.png)。
 
 物品栏显示袋装种子，田里按实际品系使用阶段模型。小麦有四排双面麦苗，蒲公英和双尾麦有两片交叉的双面枝叶。全部植株以土面为起点，外观从 0 到 7 变化，不随玩家视角转动。

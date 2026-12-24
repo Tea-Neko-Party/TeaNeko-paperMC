@@ -21,7 +21,7 @@
 ## 构建和离线验证
 
 - Java 25，离线使用 Folia 26.3 稳定构建 31 的本机依赖。强制重新执行 `compileJava test processResources resourcePack shadowJar foliaBootstrap --rerun-tasks`。主测试 770 项，其中育种 180 项。独立服务端引导另有 3 项，均无失败、错误或跳过。前表为各批完成时的累计定向测试数。
-- Shadow JAR 内的入口、`plugin.yml`、版本、Folia 标记和 3 份育种语言文件及样式已核对。育种类与编译输出逐字节一致，不含旧 `CropSpecies$Trait`、开发配置或实验夹具。ZIP 内 135 张 PNG 全部为 16×16。40 个特性图标均能从物品声明追到模型和贴图，28 张新图与[绘画师原图](../../schema/sketches/crops/journal)逐字节一致。
+- Shadow JAR 内的入口、`plugin.yml`、版本、Folia 标记和 3 份育种语言文件及样式已核对。育种类与编译输出逐字节一致，不含旧 `CropSpecies$Trait`、开发配置或实验夹具。ZIP 内 135 张 PNG 全部为 16×16。40 个特性图标均能从物品声明追到模型和贴图，[28 张新增图标](../../../resourcepack/assets/teaneko/textures/item/crops/journal)与绘画师交付的原图逐字节一致。
 - 使用本轮 JAR 与隔离扩展作物族，按[策划统计范围](../../schema/old/traits/crop-inheritance-rates.md#统计范围)枚举 294,058 组同种、满两槽、四项互不相同的亲本。其中含传承的 58,164 组。每组再交换双亲，核对总概率、互斥和槽位数。40 项的实际均值与无传承组的适用上下界均符合表中精度。此处使用 19 个物种样本，实际只注册首批 3 种。
 - 离线等级复算采用[两株分蘖小麦的首破算例](../../schema/old/traits/crop-trait-levels.md#计入突破后每株的实际概率)。潜力 0 级、三维 4 / 5 / 2 的突破机会 24.4%。每种同名组合分别枚举 100 个等级区间和 100 个变化区间，六组结果全部符合表格。1 × 1 到 2 级为 27.44%，到 3 级为 0%。2 × 2 到 3 级为 10.9768%。旧规则整项脱落均为 1.22%，该值已由[分级受损](../../schema/old/traits/crop-trait-loss.md)替代。这些是概率计算，未把图形客户端访问次数计入样本。
 
