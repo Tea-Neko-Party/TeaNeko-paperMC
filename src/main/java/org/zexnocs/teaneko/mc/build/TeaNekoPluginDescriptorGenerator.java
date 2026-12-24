@@ -17,9 +17,9 @@ import java.util.*;
  * 在构建期扫描已编译的 Minecraft 指令类并生成 Folia plugin.yml。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since paperMC-1.0.0alpha
- * @version MC-1.1.0
+ * @version MC-1.7.0
  * @see TeaNekoMCCommand
  */
 public final class TeaNekoPluginDescriptorGenerator {
@@ -174,6 +174,7 @@ public final class TeaNekoPluginDescriptorGenerator {
                 .append('\n');
         yaml.append("api-version: ").append(quote(foliaVersion)).append('\n');
         yaml.append("folia-supported: true\n");
+        yaml.append("softdepend: [ViaVersion]\n");
         yaml.append("author: ").append(quote("zExNocs")).append('\n');
 
         if (!commands.isEmpty()) {

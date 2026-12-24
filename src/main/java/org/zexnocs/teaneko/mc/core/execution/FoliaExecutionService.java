@@ -1,8 +1,10 @@
 package org.zexnocs.teaneko.mc.core.execution;
 
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import net.kyori.adventure.bossbar.BossBar;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
+import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.command.BlockCommandSender;
@@ -39,9 +41,9 @@ import java.util.logging.Level;
  * 统一管理 Folia 全局、异步、区域和实体执行域，并跟踪插件拥有的任务。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.7.0
  */
 @TeaNekoInitializer(required = true, priority = 900, dependsOn = FoliaPlayerDirectory.class)
 public final class FoliaExecutionService implements ITeaNekoInitializer {
@@ -68,6 +70,31 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
             throw new IllegalStateException("Folia 执行域服务已经初始化。");
         }
         runtime = new RuntimeState(plugin);
+    }
+
+    /**
+     * 在全局区域按固定周期执行，首轮也等待一个周期。关闭服务时统一撤销未释放的任务。
+     *
+     * @param ticks 间隔刻数，必须为正
+     * @param action 仅在回调内借用服务端
+     * @return 调用方负责关闭的调度句柄
+     * @throws IllegalArgumentException 间隔刻数不为正
+     * @throws IllegalStateException 服务尚未启动或正在关闭
+     */
+    public AutoCloseable repeatGlobal(long ticks, Consumer<Server> action) {
+        var current = requireRunning();
+        var callback = TaskScope.capture(() -> action.accept(current.plugin.getServer()));
+        var task = current.plugin.getServer().getGlobalRegionScheduler().runAtFixedRate(current.plugin, scheduled -> {
+            if (current.accepting.get() && current.scheduledTasks.contains(scheduled)) {
+                callback.run();
+            }
+        }, ticks, ticks);
+        current.scheduledTasks.add(task);
+        if (!current.accepting.get()) {
+            cancel(current, task);
+            throw new IllegalStateException("周期任务所属的执行域已经关闭。");
+        }
+        return () -> cancel(current, task);
     }
 
     /**
@@ -286,6 +313,61 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
             action.accept(player);
             return null;
         });
+    }
+
+    /**
+     * 在原连接的实体域撤下状态条。整服关闭时连接会自行释放界面，不再提交任务。
+     * 单独停用插件时，Folia 在进入 onDisable 前已禁止插件调度，只有这次撤回交由实体自身收尾。
+     *
+     * @param ref 显示状态条时的连接快照
+     * @param currentBar 在实体域取得最后显示的实例，兼顾关闭时仍在投递的首帧
+     * @return 撤回完成或原实体退休时结束的阶段
+     * @throws IllegalStateException 执行域服务尚未启动或已关闭
+     */
+    public CompletionStage<Void> retireBossBar(FoliaOnlinePlayerRef ref, Supplier<@Nullable BossBar> currentBar) {
+        var plugin = requireRunning().plugin;
+        var server = plugin.getServer();
+        if (server.isStopping()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        Consumer<Player> hide = player -> {
+            var bar = currentBar.get();
+            if (bar != null) {
+                player.hideBossBar(bar);
+            }
+        };
+        if (plugin.isEnabled()) {
+            return runForPlayer(ref, hide);
+        }
+        var handle = playerDirectory.onlineHandle(ref.uuid()).orElse(null);
+        if (handle == null || !ref.equals(handle.reference())) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var player = handle.player();
+        var result = new CompletableFuture<Void>();
+        Consumer<Object> remove = ignored -> {
+            try {
+                if (!server.isOwnedByCurrentRegion(player)) {
+                    throw new IllegalStateException("状态条撤回未运行在玩家所属的 Folia 实体执行域。");
+                }
+                hide.accept(player);
+                result.complete(null);
+            } catch (Throwable failure) {
+                result.completeExceptionally(failure);
+            }
+        };
+        Consumer<Object> retired = ignored -> result.complete(null);
+        try {
+            // Folia 26.3 的原生实体调度器只在服务端实现中公开，常规运行路径只使用插件 API。
+            var field = player.getClass().getField("taskScheduler");
+            var schedule = field.getType().getMethod("schedule", Consumer.class, Consumer.class, long.class);
+            if (Boolean.FALSE.equals(schedule.invoke(field.get(player), remove, retired, 1L))) {
+                result.complete(null);
+            }
+        } catch (ReflectiveOperationException | RuntimeException failure) {
+            result.completeExceptionally(new IllegalStateException("无法向 Folia 移交状态条撤回操作。", failure));
+        }
+        return result;
     }
 
     /**

@@ -34,9 +34,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropExtensionFixture.LOCUS
  * 以独立作物族检查扩展系统对预测、真实出苗、亲本历史和旧版存档的影响。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 class CropSystemsTest {
     private final NekoCrops crops = new NekoCrops(CropTestData.LABELS);
@@ -47,16 +47,18 @@ class CropSystemsTest {
 
     @Test
     void bothParentEffectsReachTheForecastAndActualDrawInDeclarationOrder() {
-        var left = new CropParent(0, wheat.with(LEVEL, 20).with(LOCUS, CropGenes.Pair.DOMINANT), 0);
+        var left = new CropParent(0, wheat.with(LEVEL, 3).with(LOCUS, CropGenes.Pair.DOMINANT), 0);
         var right = new CropParent(8, flower.with(LEVEL, 5).with(LOCUS, CropGenes.Pair.RECESSIVE), 0);
         var parents = List.of(right, left);
         var odds = rules.forecast(parents);
         assertEquals(odds, rules.forecast(List.of(left, right)));
-        assertEquals(0.45, odds.get(NekoCrops.CAT_TAIL).chance(), 1e-12);
-        assertEquals(0.275, odds.get(wheat.species()).chance(), 1e-12);
-        assertEquals(0.275, odds.get(flower.species()).chance(), 1e-12);
+        assertEquals(0.28, odds.get(NekoCrops.CAT_TAIL).chance(), 1e-12);
+        var capped = new CropParent(0, wheat.with(LEVEL, 20), 0);
+        assertEquals(0.30, rules.forecast(List.of(capped, right)).get(NekoCrops.CAT_TAIL).chance(), 1e-12);
+        assertEquals(0.36, odds.get(wheat.species()).chance(), 1e-12);
+        assertEquals(0.36, odds.get(flower.species()).chance(), 1e-12);
         var random = mock(RandomGenerator.class);
-        when(random.nextDouble()).thenReturn(0.1, 0.449, 0.5);
+        when(random.nextDouble()).thenReturn(0.1, 0.279, 0.5);
         var child = rules.detect(parents, 1, random);
         assertEquals(NekoCrops.CAT_TAIL, child.strain().species());
         assertEquals(CropGenes.Pair.CARRIER, child.strain().components().require(LOCUS));
@@ -69,7 +71,7 @@ class CropSystemsTest {
         var field = CropFieldState.empty(0).planted(plant);
         assertEquals(field, CropData.field(CropData.field(field), rules, 0));
 
-        when(random.nextDouble()).thenReturn(0.1, 0.45, 0.5);
+        when(random.nextDouble()).thenReturn(0.1, 0.281, 0.5);
         when(random.nextBoolean()).thenReturn(true);
         assertEquals(wheat.species(), rules.detect(parents, 1, random).strain().species());
         var invalid = List.of(new CropParent(0, wheat.with(LEVEL, 101), 0), right);
@@ -128,9 +130,10 @@ class CropSystemsTest {
                 Set.of(LEVEL), (entity, event, current) -> current + entity.components().require(LEVEL))));
         var type = new CropSpecies(wheat.with(LEVEL, 5), base.name(), base.seedName(), 0, 1, base.starter(),
                 base.product(),
-                base.form(), base.exclusive(), pollen, harvest, base.hints());
+                base.form(), null, pollen, harvest, base.hints());
         var family = mock(ICropFamily.class);
         doReturn(List.of(type)).when(family).species();
+        doReturn(crops.traits()).when(family).traits();
         assertThrows(IllegalArgumentException.class, () -> new CropBreeding(List.of(family)));
         doReturn(List.of(LEVEL)).when(family).attributes();
         assertThrows(IllegalArgumentException.class, () -> new CropBreeding(List.of(family)));
@@ -177,7 +180,7 @@ class CropSystemsTest {
         var plant = CropPlant.start(rules.species(child.strain().species()), child.strain(), 1, child.pedigree());
         var state = CropFieldState.empty(0).planted(plant);
         var encoded = CropData.field(state);
-        assertEquals(4, encoded[0]);
+        assertEquals(5, encoded[0]);
         var restored = CropData.field(encoded, rules, 0);
         assertEquals(state, restored);
         assertEquals(0, restored.plant().pedigree().first().strain().components().require(LEVEL));

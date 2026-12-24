@@ -17,18 +17,20 @@ import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.stream.Collectors;
 
 /**
  * 维护在线与历史玩家的线程安全身份快照，并在内部保留实体调度所需句柄。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.7.0
  */
 @TeaNekoInitializer(required = true, priority = 1000)
 public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
@@ -52,6 +54,14 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
             }
             return current;
         }, current -> plugin.getServer().getPluginManager().registerEvents(current, plugin));
+    }
+
+    /** @return 当前在线连接的不可变快照，重新登录会产生新的连接标识 */
+    public Set<FoliaOnlinePlayerRef> onlinePlayers() {
+        var current = directory.current();
+        return current == null ? Set.of() : current.onlinePlayers.values().stream()
+                .map(PlayerHandle::reference)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     /**

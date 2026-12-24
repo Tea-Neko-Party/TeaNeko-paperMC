@@ -9,6 +9,9 @@
 | [handler](handler/) | 连接插件与 Spring，管理上下文创建和关闭。 | `TeaNekoCoreHandler`、`TeaNekoCoreInjection`；`interfaces` 放装配协作接口。 |
 | [initializer](initializer/) | 扫描初始化声明，管理依赖启动和逆序关闭。 | 扫描器、生命周期实现位于根包；`api` 放初始化器、依赖标记和注解。 |
 | [execution](execution/) | 切换 Folia 执行域，维护玩家目录及安全玩家引用。 | `FoliaExecutionService`、`FoliaPlayerDirectory`、在线与已知玩家引用共同维护执行边界。 |
+| [performance](performance/) | 记录并发布全局区域的 MSPT 与 TPS。 | [FoliaPerformanceService](performance/FoliaPerformanceService.java) 提供最新快照和采样订阅。 |
+| [bossbar](bossbar/) | 为全服玩家展示和更新状态条。 | [FoliaBossBar](bossbar/FoliaBossBar.java) 按登录连接管理状态条，可独立刷新玩家可见性。 |
+| [spatial](spatial/) | 按世界维护已加载区块的三维空间索引。 | [FoliaSpatialIndex](spatial/FoliaSpatialIndex.java) 提供类型化声明和快照，[FoliaSpatialService](spatial/FoliaSpatialService.java) 负责启动恢复和区块事件。 |
 | [world](world/) | 提供可以跨执行域传递的世界位置值。 | `FoliaLocationSnapshot`、`FoliaBlockPosition`。 |
 | [command](command/README.md) | 适配 Core 指令、发送者、权限、参数与补全。 | 适配服务位于根包，发送者与上下文在 [api](command/api/)，补全扩展在 [completion/api](command/completion/api/)。 |
 | [content](content/) | 汇总业务模块与独立声明，发布内容目录。 | [FoliaContentLoader](content/FoliaContentLoader.java) 装载声明，[FoliaContentCatalog](content/FoliaContentCatalog.java) 实现三个只读接口，`api` 放 `IFoliaContentModule`。 |

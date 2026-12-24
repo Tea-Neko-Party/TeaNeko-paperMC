@@ -11,9 +11,9 @@ import java.util.random.RandomGenerator;
  * 选定一对亲本和目标物种后才确定遗传条件。同一架上其余植株不会参与平均。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.7.0
  */
 final class CropSelection {
     private final CropSpecies target;
@@ -115,7 +115,8 @@ final class CropSelection {
         if (mutation || level != high) {
             return 0;
         }
-        int bonus = Math.max(first.level("limit"), second.level("limit"));
+        int bonus = Math.max(first.level("limit"), second.level("limit"))
+                + 2 * Math.max(first.level("bold"), second.level("bold"));
         return CropPotential.breakthrough(level, target.difficulty(), bonus);
     }
 }

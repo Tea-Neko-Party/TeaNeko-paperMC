@@ -66,9 +66,9 @@ import static org.mockito.Mockito.*;
  * 通过 Spring 发现实际功能入口，验证玩家和管理员目录隔离、权限过滤、书页跳转与子菜单操作。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 class FoliaMainMenuTest {
     private final Player player = mock(Player.class);
@@ -108,7 +108,10 @@ class FoliaMainMenuTest {
         beans.registerSingleton("homes", homes);
         var discovery = new ClassPathBeanDefinitionScanner(context, false);
         discovery.addIncludeFilter(new AnnotationTypeFilter(FoliaMainMenuEntry.class));
-        discovery.addIncludeFilter(new AssignableTypeFilter(ICropFamily.class));
+        var families = new AssignableTypeFilter(ICropFamily.class);
+        var components = new AnnotationTypeFilter(org.springframework.stereotype.Component.class);
+        discovery.addIncludeFilter((metadata, factory) -> families.match(metadata, factory)
+                && components.match(metadata, factory));
         context.register(CropBreeding.class, CropLabels.class);
         discovery.scan("org.zexnocs.teaneko.mc.feature");
         context.refresh();
@@ -312,23 +315,24 @@ class FoliaMainMenuTest {
         var attributes = books.getAllValues().getFirst();
         assertEquals(Component.text("属性图鉴"), attributes.title());
         var pages = attributes.pages();
-        assertEquals(18, pages.size());
+        assertEquals(30, pages.size());
         assertTrue(pages.getFirst().children().stream()
                 .anyMatch(link -> ClickEvent.changePage(2).equals(link.clickEvent())));
         assertTrue(pages.get(1).children().stream()
                 .anyMatch(link -> ClickEvent.changePage(1).equals(link.clickEvent())));
-        for (int i = 2; i < pages.size(); i++) {
-            int index = (i - 2) / 8 + 1;
+        for (int i = 4; i < pages.size(); i++) {
+            int index = (i - 4) / 8 + 1;
             int chapter = i + 1;
             assertTrue(pages.get(index - 1).children().stream()
                     .anyMatch(link -> ClickEvent.changePage(chapter).equals(link.clickEvent())));
             assertTrue(pages.get(i).children().stream()
                     .anyMatch(link -> ClickEvent.changePage(index).equals(link.clickEvent())));
         }
-        String traits = pages.subList(2, pages.size()).stream().map(FoliaMainMenuTest::text)
+        String traits = pages.subList(4, pages.size()).stream().map(FoliaMainMenuTest::text)
                 .collect(Collectors.joining());
         for (var name : List.of("阶位", "潜力", "生长", "产量", "抗性", "易变", "破限", "灵性", "结实", "保种",
-                "传承", "锁变", "净苗", "瘪籽", "分蘖", "绒长", "回弹")) {
+                "传承", "锁变", "净苗", "瘪籽", "分蘖", "绒长", "回弹", "早熟", "饱满", "耐阴", "晚熟", "歉收",
+                "少粉", "徒长", "多籽", "繁花", "冒进", "与晚熟互斥", "与结实互斥")) {
             assertTrue(traits.contains(name), name);
         }
         assertTrue(traits.contains("结籽减少 10 个百分点"));
@@ -336,6 +340,11 @@ class FoliaMainMenuTest {
         assertTrue(traits.contains("3 级  有种时 60% 加一粒"));
         assertTrue(traits.contains("邻架等待减 3 秒"));
         assertTrue(traits.contains("卷尾外观"));
+        for (int chance : List.of(30, 35, 40, 45, 50, 65)) {
+            assertTrue(traits.contains("单方入选 " + chance + "%"));
+        }
+        assertFalse(traits.contains("纺线花"));
+        assertFalse(traits.contains("血统"));
         var atlas = books.getValue();
         assertEquals(Component.text("植物图鉴"), atlas.title());
         assertEquals(4, atlas.pages().size());
@@ -346,7 +355,7 @@ class FoliaMainMenuTest {
                     .filter(body -> body.startsWith(species.name())).findFirst().orElseThrow();
             assertTrue(page.contains(species.seedName()));
             assertTrue(page.contains(species.product().name()));
-            assertTrue(page.contains(context.getBean(CropLabels.class).traitName(species.exclusive().id())));
+            assertTrue(page.contains(context.getBean(CropLabels.class).traitName(species.traits().plants().getFirst().id())));
             assertTrue(page.contains(species.form().curled()));
         }
         assertTrue(text(atlas.pages().getLast()).contains("小麦和蒲公英"));

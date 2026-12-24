@@ -5,6 +5,7 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.components.CustomModelDataComponent;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.jspecify.annotations.Nullable;
@@ -27,9 +28,9 @@ import static org.mockito.Mockito.*;
  * 在无服务端的测试中模拟物品副本、相似性和持久字段，使物品服务与原生配方共用真实身份判定。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 public final class FoliaItemStackFixture {
     private final Map<ItemStack, Map<NamespacedKey, Object>> itemData = new IdentityHashMap<>();
@@ -82,6 +83,26 @@ public final class FoliaItemStackFixture {
         var custom = new AtomicReference<Component>(original == null ? null : original.displayName());
         var lore = new AtomicReference<List<Component>>(original == null ? null : original.lore());
         var model = new AtomicReference<NamespacedKey>(original == null ? null : original.getItemModel());
+        var numbers = new AtomicReference<>(original != null && original.hasCustomModelDataComponent()
+                ? original.getCustomModelDataComponent().getFloats() : List.<Float>of());
+        when(meta.hasCustomModelDataComponent()).thenAnswer(call -> !numbers.get().isEmpty());
+        when(meta.getCustomModelDataComponent()).thenAnswer(call -> {
+            // 取得的是快照，未交还给元数据之前不能改变已保存的物品和其他菜单的副本。
+            var snapshot = mock(CustomModelDataComponent.class);
+            var floats = new AtomicReference<>(numbers.get());
+            when(snapshot.getFloats()).thenAnswer(read -> floats.get());
+            doAnswer(write -> {
+                List<Float> valuesToSet = write.getArgument(0);
+                floats.set(List.copyOf(valuesToSet));
+                return null;
+            }).when(snapshot).setFloats(anyList());
+            return snapshot;
+        });
+        doAnswer(call -> {
+            var snapshot = call.getArgument(0, CustomModelDataComponent.class);
+            numbers.set(snapshot == null ? List.of() : List.copyOf(snapshot.getFloats()));
+            return null;
+        }).when(meta).setCustomModelDataComponent(nullable(CustomModelDataComponent.class));
         var hidden = new AtomicBoolean(original != null && original.isHideTooltip());
         when(meta.isHideTooltip()).thenAnswer(call -> hidden.get());
         doAnswer(call -> hidden.getAndSet(call.getArgument(0))).when(meta).setHideTooltip(anyBoolean());
@@ -113,6 +134,9 @@ public final class FoliaItemStackFixture {
                     && Objects.equals(meta.displayName(), other.getItemMeta().displayName())
                     && Objects.equals(meta.lore(), other.getItemMeta().lore())
                     && Objects.equals(meta.getItemModel(), other.getItemMeta().getItemModel())
+                    && meta.hasCustomModelDataComponent() == other.getItemMeta().hasCustomModelDataComponent()
+                    && (!meta.hasCustomModelDataComponent()
+                            || numbers.get().equals(other.getItemMeta().getCustomModelDataComponent().getFloats()))
                     && values.entrySet().stream().allMatch(entry ->
                     Objects.deepEquals(entry.getValue(), otherValues.get(entry.getKey())));
         });

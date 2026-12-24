@@ -25,9 +25,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropText.percent;
  * 一次接粉检测的面板快照。候选共用真实配对权重，排序与精度只影响显示。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.1
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 final class CropPrediction {
     private final CropJournal journal;
@@ -122,8 +122,10 @@ final class CropPrediction {
         } else {
             lines.add(journal.line(entry.high() == Cultivation.MAX ? "candidate.cap" : "candidate.within"));
         }
-        lines.add(journal.line("candidate.form", of("species", type.name(), "form", type.form().curled(),
-                "odds", labels.odds(odds.special()))));
+        if (!type.traits().plants().isEmpty()) {
+            lines.add(journal.line("candidate.form", of("species", type.name(), "form", type.form().curled(),
+                    "odds", labels.odds(odds.special()))));
+        }
         return lines;
     }
 
@@ -241,7 +243,7 @@ final class CropPrediction {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.6.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     private record Candidate(CropSpecies species, CropForecast odds, List<Integer> common, int low, int high) {
         Candidate(CropSpecies species, CropForecast odds) {
@@ -271,7 +273,7 @@ final class CropPrediction {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.6.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     private record Group(CropForecast.Baseline baseline, double up, double down) {
     }

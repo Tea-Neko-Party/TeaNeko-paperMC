@@ -15,12 +15,13 @@ import java.util.TreeMap;
  * 按声明生成菜单平面模型。图层只引用已校验的纹理，避免重复打包 PNG 或在运行时合图。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.6.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 final class MenuIconResources {
     private final Map<String, Object> generated = new TreeMap<>();
+    private final Set<NamespacedKey> numbered = new LinkedHashSet<>();
 
     /** 先展开明确的阶段或静态来源，再核对所有引用是否对应原图。 */
     void bind(Class<?> type, FoliaMenuIcons icons, Set<NamespacedKey> bases, int count,
@@ -37,7 +38,15 @@ final class MenuIconResources {
                 sources.add(FoliaItemModelUtils.stage(base, stage));
             }
         }
-        if (sources.isEmpty()) {
+        var numbers = icons.numbered();
+        for (String id : numbers) {
+            var source = FoliaItemModelUtils.parse(id, type.getName());
+            if (!textures.contains(source)) {
+                throw new IllegalArgumentException(type.getName() + " 缺少数字图标贴图：" + source);
+            }
+            numbered.add(source);
+        }
+        if (sources.isEmpty() && numbers.length == 0) {
             for (var view : views) {
                 if (!view.value().isEmpty()) {
                     sources.add(FoliaItemModelUtils.parse(view.value(), type.getName()));
@@ -45,7 +54,10 @@ final class MenuIconResources {
             }
         }
         if (sources.isEmpty()) {
-            throw new IllegalArgumentException(type.getName() + " 未提供菜单图标来源。");
+            if (numbers.length == 0 || !icons.focus().isEmpty()) {
+                throw new IllegalArgumentException(type.getName() + " 未提供普通或焦点菜单图标来源。");
+            }
+            return;
         }
         var focus = icons.focus().isEmpty() ? null : FoliaItemModelUtils.parse(icons.focus(), type.getName());
         if (focus != null && !textures.contains(focus)) {
@@ -77,6 +89,9 @@ final class MenuIconResources {
     }
 
     void addModels(Map<String, Object> documents) {
+        if (!numbered.isEmpty()) {
+            MenuNumberResources.generate(numbered, generated);
+        }
         generated.forEach((file, content) -> {
             if (documents.putIfAbsent(file, content) != null) {
                 throw new IllegalArgumentException("菜单图标与已有模型冲突：" + file);

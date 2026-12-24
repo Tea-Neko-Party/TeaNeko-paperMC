@@ -15,12 +15,15 @@ import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.packs.ResourcePack;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.core.framework.pair.IndependentPair;
 import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
@@ -29,6 +32,7 @@ import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
+import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
@@ -61,9 +65,9 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * 通过菜单打开、库存事件与受控 Entity 回调验证会话隔离和异步操作生命周期。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 class FoliaMenuServiceTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
@@ -193,6 +197,67 @@ class FoliaMenuServiceTest {
                 .toCompletableFuture().isCompletedExceptionally());
         menus.initialize(plugin);
         verify(manager, times(2)).registerEvents(menus, plugin);
+    }
+
+    @Test
+    void loadedPackIsCheckedForTheCurrentConnectionAndAnOldServerPackFallsBack() {
+        var other = mock(Player.class);
+        when(player.hasResourcePack()).thenReturn(true);
+        assertTrue(menus.hasMenuResources(player));
+        assertFalse(menus.hasMenuResources(other));
+
+        var pack = mock(ResourcePack.class);
+        bukkit.when(Bukkit::getServerResourcePack).thenReturn(pack);
+        when(pack.getHash()).thenReturn("0".repeat(40), FoliaItemModelUtils.readPackDigest().toUpperCase(Locale.ROOT));
+        menus.close();
+        assertFalse(menus.hasMenuResources(player));
+        menus.initialize(plugin);
+        assertFalse(menus.hasMenuResources(player));
+
+        menus.close();
+        menus.initialize(plugin);
+        assertTrue(menus.hasMenuResources(player));
+        when(player.hasResourcePack()).thenReturn(false);
+        assertFalse(menus.hasMenuResources(player));
+        verify(pack, times(2)).getHash();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "0,0,-1,-1", "1,1,-1,-1", "10,0,1,-1", "64,4,6,-1", "65,5,6,-1", "99,9,9,-1",
+            "100,0,0,1", "101,1,0,1", "127,7,2,1", "200,0,0,2", "999,9,9,9"
+    })
+    void numberedIconsExposeOnlySignificantDigits(int value, float units, float tens, float hundreds) {
+        preserveMenuIcons();
+        var key = new NamespacedKey("icons", "shared/test");
+        var button = FoliaMenuButton.numbered(key, Material.DIAMOND, true, value, Component.text(value), List.of());
+        var icon = button.createIcon();
+        assertEquals(Material.PAPER, icon.getType());
+        assertEquals(1, icon.getAmount());
+        assertEquals(new NamespacedKey("icons", "menu/shared/test/number"), icon.getItemMeta().getItemModel());
+        assertEquals(List.of(units, tens, hundreds), icon.getItemMeta().getCustomModelDataComponent().getFloats());
+    }
+
+    @Test
+    void numberedButtonsKeepActionsAndSnapshotsWhenUpdatedToFewerDigits() throws Exception {
+        preserveMenuIcons();
+        var key = new NamespacedKey("icons", "counter");
+        var original = FoliaMenuButton.numbered(key, Material.CLOCK, true, 200, Component.text(200), List.of());
+        var shortValue = FoliaMenuButton.numbered(key, Material.CLOCK, true, 1, Component.text(1), List.of());
+        var pressed = new ArrayList<Integer>();
+        var action = original.withPlayerAction((click, viewer) -> pressed.add(click.slot()));
+        var changed = action.withIcon(ignored -> shortValue.createIcon());
+        var shown = changed.createIcon();
+        assertEquals(List.of(1f, -1f, -1f), shown.getItemMeta().getCustomModelDataComponent().getFloats());
+        assertEquals(List.of(0f, 0f, 2f), original.createIcon().getItemMeta().getCustomModelDataComponent().getFloats());
+        new FoliaMenuActionFixture(player, reference, UUID.randomUUID()).click(Map.of(4, changed), 4, ClickType.LEFT);
+        assertEquals(List.of(4), pressed);
+        for (var value : List.of(-1, 1000)) {
+            for (boolean loaded : List.of(true, false)) {
+                assertThrows(IllegalArgumentException.class, () -> FoliaMenuButton.numbered(
+                        key, Material.CLOCK, loaded, value, Component.text(value), List.of()));
+            }
+        }
     }
 
     @Test

@@ -20,9 +20,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropText.percent;
  * 已占用田格的只读说明。只用观察时可见的进度和概率，不提前展示变草、收获或退化抽取结果。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.6.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 record CropDetails(CropJournal journal, CropLabels labels, IFoliaItemRegistry items, CropBreeding breeding,
                    Map<Integer, CropPlant> neighbors, long now) {
@@ -38,7 +38,7 @@ record CropDetails(CropJournal journal, CropLabels labels, IFoliaItemRegistry it
         boolean risk = strain.weedChance() > 0 && progress < 50;
         long seconds = plant.secondsLeft(now);
         var center = summary(plant, progress, seconds, risk, ripe);
-        harvest(buttons, center, type, strain, risk);
+        harvest(buttons, center, type, plant.active(), risk);
         for (var extra : strain.attributes()) {
             center.add(text(extra.describe(strain.components()), labels.story));
         }
@@ -50,8 +50,11 @@ record CropDetails(CropJournal journal, CropLabels labels, IFoliaItemRegistry it
         }
         int slot = 22;
         for (var id : labels.traits(strain)) {
-            buttons.put(slot++, journal.button(Icon.trait(id), labels.trait(type, id, strain.level(id)),
-                    journal.line("trait." + id)));
+            var trait = type.traits().get(id);
+            String targets = trait == null ? "" : labels.traitTargets(breeding, trait);
+            var hint = targets.isEmpty() ? journal.line(trait == null ? "trait.inactive" : "trait." + id)
+                    : journal.line("trait.directed", of("targets", targets));
+            buttons.put(slot++, journal.button(Icon.trait(id), labels.trait(type, id, strain.level(id)), hint));
         }
         var birth = plant.pedigree();
         if (birth != null) {
@@ -80,11 +83,20 @@ record CropDetails(CropJournal journal, CropLabels labels, IFoliaItemRegistry it
         var product = type.product();
         int minSeeds = strain.seedChance() == 1 ? 2 : Math.min(1, strain.level("reserve"));
         int maxSeeds = strain.seedChance() > 0 ? 2 : minSeeds;
-        int bonus = type.bonusSeedPercent().applyAsInt(strain);
+        int bonus = CropHarvest.bonus(type, strain);
         minSeeds += bonus >= 100 && minSeeds > 0 ? 1 : 0;
         maxSeeds += bonus > 0 && maxSeeds > 0 ? 1 : 0;
         int minProducts = strain.extraYield() >= 1 ? 2 : 1;
         int maxProducts = strain.extraYield() > 0 ? 2 : 1;
+        if (strain.level("juicy") > 0) {
+            maxProducts++;
+        }
+        if (strain.level("eyes") > 0 && maxProducts >= 2) {
+            maxSeeds++;
+        }
+        if (strain.level("cutting") > 0) {
+            maxSeeds++;
+        }
 
         center.add(journal.line("center.harvest", of("product", product.name(), "unit", product.unit(),
                 "productMin", minProducts, "productMax", maxProducts, "seedMin", minSeeds, "seedMax", maxSeeds)));
@@ -136,20 +148,16 @@ record CropDetails(CropJournal journal, CropLabels labels, IFoliaItemRegistry it
     /** 三维显示每次独立判定的概率，保种与额外结籽只改变预计收成。 */
     private void stats(Map<Integer, FoliaMenuButton> buttons, CropSpecies type, CropPlant plant, boolean risk,
                        boolean ripe, long seconds) {
-        var strain = plant.strain();
+        var strain = plant.active();
         var progress = ripe ? journal.line("growth.done")
                 : journal.line(risk || plant.pressure() > 0 ? "growth.left" : "growth.safe", of("seconds", seconds));
-        buttons.put(13, journal.button(Icon.HOURGLASS, stat("growth", strain.growth()),
+        buttons.put(13, journal.stat(Icon.HOURGLASS, "growth", strain.growth(),
                 journal.line("growth.base", of("seconds", strain.baseSeconds())),
                 journal.line("growth.normal", of("seconds", Math.ceilDiv(plant.duration(), 1000L))), progress));
-        buttons.put(14, journal.button(Icon.BASKET, stat("yield", strain.yield()),
+        buttons.put(14, journal.stat(Icon.BASKET, "yield", strain.yield(),
                 journal.line("yield.chance", of("unit", type.product().unit(), "chance", percent(strain.extraYield())))));
-        buttons.put(15, journal.button(Icon.SHIELD, stat("resistance", strain.resistance()),
+        buttons.put(15, journal.stat(Icon.SHIELD, "resistance", strain.resistance(),
                 journal.line("resistance.chance", of("chance", percent(strain.seedChance())))));
-    }
-
-    private Component stat(String key, int points) {
-        return text(labels.field("stat.name", of("stat", labels.field("stat." + key), "points", points)), labels.name);
     }
 
     /** 只列同高八格中正在生效的最强减速，同格可同时出现风险与减速。 */
@@ -162,7 +170,7 @@ record CropDetails(CropJournal journal, CropLabels labels, IFoliaItemRegistry it
         }
         if (plant.pressure() > 0) {
             var pressure = plant.pressure();
-            lines.add(text(labels.field("slow", of("speed", (4 - pressure) * 25)), labels.warning));
+            lines.add(text(labels.field("slow", of("speed", plant.speed() * 5)), labels.warning));
             for (var entry : neighbors.entrySet()) {
                 if (entry.getValue().weed(now) == pressure) {
                     lines.add(journal.line("slow.source", of("direction", labels.direction(entry.getKey()),
@@ -188,12 +196,15 @@ record CropDetails(CropJournal journal, CropLabels labels, IFoliaItemRegistry it
         buttons.put(13, journal.button(Icon.WEED_WARNING,
                 text(labels.field("weed.danger", of("weed", weed)), labels.warning),
                 impact, journal.line("weed.area"), journal.line("weed.strongest")));
+        String portion = labels.field("weed.portion", of("divisor", grade + 1));
+        var kept = plant.active().level("rooted") > 0
+                ? journal.line("weed.rooted", of("potential", plant.retainedPotential(), "portion", portion))
+                : journal.line("weed.kept", of("portion", portion));
         buttons.put(14, journal.seed(type, type.form().normalModel(),
                 text(labels.field("weed.return", of("species", type.name())), labels.name),
-                List.of(journal.line("weed.kept", of("portion", labels.field("weed.portion", of("divisor", grade + 1)))),
-                        journal.line("weed.limit"))));
+                List.of(kept, journal.line("weed.limit"))));
         buttons.put(15, journal.button(Icon.GENES, text(labels.field("weed.loss"), labels.danger),
-                journal.line("weed.chance", of("chance", grade * 25))));
+                journal.line("weed.chance", of("chance", plant.lossPercent()))));
         buttons.put(22, journal.button(Icon.TRAIT_CLEAN, text(labels.field("weed.future"), labels.story),
                 journal.line("weed.dose", of("weed", weed, "amount", grade))));
         return title;

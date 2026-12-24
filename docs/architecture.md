@@ -10,6 +10,9 @@ TeaNeko MC 以 Folia 插件与资源包提供完整玩法。可选的 Fabric 客
 | `org.zexnocs.teaneko.app` | Spring 应用装配、平台收件、消息发送与响应解码 | 通过 Core 接口使用通用能力 |
 | `mc.core.handler` | 将插件启停接到 Spring 与初始化器生命周期 | 只负责装配与资源所有权，不承载玩法 |
 | `mc.core.execution` | 执行域切换、玩家目录与安全玩家引用 | 在受控入口访问 Bukkit 活对象。跨执行域任务沿用提交时的插件生命周期，关闭时结束等待，已交给服务端的传送由服务端负责 |
+| `mc.core.performance` | 采集 Folia 全局区域的 MSPT 和 TPS | 一次采样发布一份不可变快照，供各模块读取或订阅 |
+| `mc.core.bossbar` | [全服 BossBar](extension-foundations.md#全局性能与-bossbar) 的显示、更新与隐藏 | 全局区域发布内容，按登录连接隔离，在玩家实体域更新可变状态条 |
+| `mc.core.spatial` | [按世界查询空间索引](extension-foundations.md#按世界查询空间索引)，维护区块条目和并发快照 | 扩展拥有原始存档，Region 提交本区块变更，Core 负责树结构，Async 维护较大子树 |
 | `mc.core.world` | 世界位置快照与方块坐标 | 用位置值连接执行域与业务状态，不持有世界活对象 |
 | `mc.core.command` | 指令发送者、平台适配、参数及补全 | 组合 Core 指令契约和 Folia 执行域 |
 | `mc.core.content` | `FoliaContentLoader` 收集声明，`FoliaContentCatalog` 发布三个只读视图 | 运行服务只注入所需的声明接口，运行期不查询容器 |
@@ -54,6 +57,7 @@ flowchart TD
 | `core.command.api`、`core.command.metadata` | [指令](../src/main/java/org/zexnocs/teaneko/core/command/README.md)分别保存客户端输入契约和注册期编译的参数声明。分发事件只接收后续操作。 |
 | `core.database.easydata.api`、`core.database.itemdata.interfaces` | [数据库](../src/main/java/org/zexnocs/teaneko/core/database/README.md)向调用方提供数据视图和写任务，持久化及提交后的缓存更新由实现负责。 |
 | [core.esc](../src/main/java/org/zexnocs/teaneko/core/esc/README.md) | 提供有类型的组件快照和按事件执行的系统。业务模块负责实体身份、事件时机和存档。 |
+| [core.framework.spatial](../src/main/java/org/zexnocs/teaneko/core/framework/README.md#7-spatial) | 动态 KD 树提供最近邻、范围查询和并发快照。调用方负责空间隔离、实例存档和恢复时机。 |
 | `core.scanner`、`core.reload` | 在通用 Core 中分别负责发现类型与 Bean、管理索引的初始化和重载。 |
 | `mc.core.content.api`、`mc.core.item.api` | 声明内容与物品，向配方和方块提供 `IFoliaItemRegistry`。 |
 | `mc.core.block.api` | 方块定义、实例身份及交互和移除回调数据。 |
@@ -81,6 +85,7 @@ flowchart TD
 | [tpa](../src/main/java/org/zexnocs/teaneko/mc/feature/tpa/TpaService.java) | 双向传送请求、按请求标识单次确认、过期与拒绝 | 在线玩家参数、连接快照、聊天指令按钮、实体读写与传送 |
 | [menueditor](../src/main/java/org/zexnocs/teaneko/mc/feature/menueditor/README.md) | 管理员权限、编辑窗口、单人草稿、保存及补全 | 菜单渲染、模板文件与执行域 |
 | [status](../src/main/java/org/zexnocs/teaneko/mc/feature/status/command/TeaNekoStatusCommand.java) | 插件状态查询 | 通用指令分发及发送者反馈 |
+| [performance](../src/main/java/org/zexnocs/teaneko/mc/feature/performance/FoliaPerformanceBar.java) | 显示全局区域性能，[`/tpsbar`](../src/main/java/org/zexnocs/teaneko/mc/feature/performance/command/FoliaTpsBarCommand.java) 切换个人显示设置 | 共用性能快照，在玩家实体域读写个人存档并刷新 BossBar |
 
 源码阅读入口见 [MC 模块总览](../src/main/java/org/zexnocs/teaneko/mc/README.md)、[平台核心模块](../src/main/java/org/zexnocs/teaneko/mc/core/README.md) 和 [业务扩展模块](../src/main/java/org/zexnocs/teaneko/mc/feature/README.md)。接口签名与接入方式见 [扩展基础 API](extension-foundations.md)。
 

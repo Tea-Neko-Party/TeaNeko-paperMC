@@ -10,7 +10,10 @@ import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropTrait;
+import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
@@ -31,9 +34,9 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  * 一次启动共用的育种文案与样式。物品工厂、背包更新和田间面板只读同一份快照。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.6.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 @Service
 public final class CropLabels {
@@ -53,13 +56,21 @@ public final class CropLabels {
         messages = FoliaMessages.load(directory, "breeding", "breeding-panel", "breeding-guide");
         String file = "styles/breeding.json";
         var external = directory.resolve(file);
-        try (var input = Files.exists(external) ? Files.newInputStream(external)
-                : CropLabels.class.getResourceAsStream("/" + file)) {
+        var mapper = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+        try (var input = CropLabels.class.getResourceAsStream("/" + file)) {
             if (input == null) {
                 throw new IllegalStateException("插件缺少育种样式文件：" + file);
             }
-            var root = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
-                    .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build().readTree(input);
+            var defaults = mapper.readTree(input);
+            var root = defaults;
+            var traits = readStyles(defaults);
+            if (Files.exists(external)) {
+                try (var override = Files.newInputStream(external)) {
+                    root = mapper.readTree(override);
+                }
+                traits.putAll(readStyles(root));
+            }
             var colors = root.required("colors");
             name = color(colors.required("name").asString());
             story = color(colors.required("story").asString());
@@ -68,24 +79,28 @@ public final class CropLabels {
             action = color(panel.required("action").asString());
             warning = color(panel.required("warning").asString());
             danger = color(panel.required("danger").asString());
-            var traits = new HashMap<String, TraitStyle>();
-            int index = 0;
-            for (var group : root.required("traitGroups")) {
-                String line = group.required("line").asString();
-                messages.format(line, Map.of("trait", ""));
-                for (var entry : group.required("colors").properties()) {
-                    var style = new TraitStyle(index, line, color(entry.getValue().asString()));
-                    if (traits.putIfAbsent(entry.getKey(), style) != null) {
-                        throw new IllegalArgumentException("重复的育种特性样式：" + entry.getKey());
-                    }
-                }
-                index++;
-            }
             styles = Map.copyOf(traits);
         } catch (IOException failure) {
             throw new UncheckedIOException("读取育种样式失败：" + file, failure);
         }
-        CropSpecies.COMMON.forEach(trait -> style(trait.id()));
+    }
+
+    /** 服主旧样式未列出的新特性使用内置分组和颜色，不改写外部文件。 */
+    private Map<String, TraitStyle> readStyles(JsonNode root) {
+        var traits = new HashMap<String, TraitStyle>();
+        int index = 0;
+        for (var group : root.required("traitGroups")) {
+            String line = group.required("line").asString();
+            messages.format(line, Map.of("trait", ""));
+            for (var entry : group.required("colors").properties()) {
+                var style = new TraitStyle(index, line, color(entry.getValue().asString()));
+                if (traits.putIfAbsent(entry.getKey(), style) != null) {
+                    throw new IllegalArgumentException("重复的育种特性样式：" + entry.getKey());
+                }
+            }
+            index++;
+        }
+        return traits;
     }
 
     String field(String key) {
@@ -176,11 +191,25 @@ public final class CropLabels {
         return messages.text("trait.teaneko." + id);
     }
 
+    /** 面板和图鉴只列已登记的目标，分批接入时不能提前显示后续物种。 */
+    String traitTargets(CropBreeding breeding, CropTrait trait) {
+        if (trait.bonus() == 0) {
+            return "";
+        }
+        var names = breeding.seedKeys().stream().map(breeding::species)
+                .filter(type -> type.traits().boosts().containsKey(trait.id()))
+                .map(CropSpecies::name).sorted().toList();
+        return String.join(messages.text("guide.teaneko.trait.separator"), names);
+    }
+
     Component trait(CropSpecies species, String id, int level) {
-        var trait = Objects.requireNonNull(species.trait(id), "无法显示未声明的特性：" + id);
+        var trait = Objects.requireNonNull(species.traits().saved(id), "无法显示未声明的特性：" + id);
         String value = traitName(id);
         if (trait.max() > 1) {
             value = messages.format("seed.teaneko.trait.level", Map.of("name", value, "level", level));
+        }
+        if (species.traits().get(id) == null) {
+            return text(messages.format("seed.teaneko.trait.inactive", Map.of("trait", value)), story);
         }
         var style = style(id);
         return text(messages.format(style.line(), Map.of("trait", value)), style.color());
@@ -200,7 +229,7 @@ public final class CropLabels {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.6.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     private record TraitStyle(int group, String line, TextColor color) {
     }

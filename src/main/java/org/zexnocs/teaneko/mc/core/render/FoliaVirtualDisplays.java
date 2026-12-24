@@ -30,7 +30,7 @@ import java.util.concurrent.ConcurrentMap;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.5.0
+ * @version MC-1.7.0
  */
 final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
     private final ConcurrentMap<FoliaViewChunk, Map<FoliaDisplayKey, FoliaDisplayImage>> images =
@@ -71,15 +71,15 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
                 logger.warn("方块渲染", "无法启用可选客户端通道，保留原版虚拟展示。", failure);
                 return;
             }
-            var config = plugin.getConfig();
-            String installUrl = config.getString("render.install-url");
-            if (installUrl == null || installUrl.isBlank()) {
-                return;
-            }
             try {
-                notice = new FoliaClientNotice(plugin.getDataFolder().toPath(), installUrl,
-                        config.getString("render.download-url"), execution, players, logger);
-                plugin.getServer().getPluginManager().registerEvents(notice, plugin);
+                var releases = FoliaClientRelease.load(plugin.getConfig(), logger);
+                if (releases.isEmpty()) {
+                    return;
+                }
+                var manager = plugin.getServer().getPluginManager();
+                notice = new FoliaClientNotice(plugin.getDataFolder().toPath(), releases,
+                        manager.isPluginEnabled("ViaVersion"), execution, players, logger);
+                manager.registerEvents(notice, plugin);
             } catch (RuntimeException failure) {
                 if (notice != null) {
                     notice.close();

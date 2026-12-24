@@ -24,7 +24,7 @@
 
 使用虚拟组合与匹配的服务端资源包时，每条连接独立协商。未装 Mod 的玩家保留原版组合。安装 [TeaNeko Render](../client-mod/README.md) 的玩家在本地网格准备完成后切换，服务端只撤下该玩家的虚拟展示。客户端 `/teanekorender off` 可随时恢复原版。服务端需要全体使用原版时，给 JVM 增加 `-Dteaneko.render.client=false` 并正常重启。
 
-首次世界加载成功后，[安装建议](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaClientNotice.java)通过当前连接登记的通道辨认客户端，仅向未登记者私发一次[独立安装页](../deploy/folia/README.md#选装下载页)。此时无需等待资源包和本地网格就绪。换世界不重复提示，退出或关闭后同一账号的新连接不继承旧任务。
+首次世界加载成功后，[安装建议](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaClientNotice.java)通过当前连接登记的通道辨认客户端，仅向未登记者私发一次与客户端版本匹配的[安装指南和下载链接](../deploy/folia/README.md#选装下载页)。服务端装有 ViaVersion 时读取转换前的连接协议，否则读取 Folia 原生协议。没有匹配的发布记录就跳过推荐。此时无需等待资源包和本地网格就绪。换世界不重复提示，退出或关闭后同一账号的新连接不继承旧任务。
 
 下节的分组参数只改变原版布局。Mod 使用本地 8×8 网格，按单格照明。两条路径从同一份实物快照得到方向、阶段、边框和动画。见[混合联机与回退](client-rendering-validation.md)及[性能实测](client-rendering-performance.md)。
 
@@ -49,11 +49,11 @@
 ## 部署和回退
 
 1. 按[构建与部署](../README.md#构建与部署)从同一次构建取得 Shadow JAR、资源包 ZIP 和 `.zip.sha1`。正常停服并备份世界、插件数据、旧包地址及摘要、启动命令和旧版产物。
-2. 在 `plugins/` 中只安装一个 `TeaNeko-MC-1.6.0.jar`。将 `TeaNeko-MC-1.6.0.zip` 放到客户端可下载的位置，设置 `server.properties` 的 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。见[同机分发资源包](../deploy/folia/README.md#同机分发资源包)。
+2. 在 `plugins/` 中只安装一个 `TeaNeko-MC-1.7.0.jar`。将 `TeaNeko-MC-1.7.0.zip` 放到客户端可下载的位置，设置 `server.properties` 的 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。见[同机分发资源包](../deploy/folia/README.md#同机分发资源包)。
 3. 普通服沿用原来的 Folia 启动命令。要使用虚拟组合，按下节替换启动入口。两种启动方式共用世界和插件数据。
 4. 进入服务器并接受资源包。检查一块孤立田、相邻田、原版耕地、栅栏门与不同朝向的架子。确认收获后仍有土面，离开视距或重新连接后显示最新状态。
 5. 只回退合并策略时，正常停服，去掉 `teaneko.render.merge` 和 `teaneko.render.width` 两个参数，或显式使用 `-Dteaneko.render.merge=fixed -Dteaneko.render.width=4`。保留同一套插件、ZIP、摘要及引导方式，重启并核实日志为固定 4×4。
-6. 引导失败时先停服，恢复原 Folia 启动命令，去掉强制 `virtual` 的参数。`auto` 会在包匹配时回到实体组合。仅切换展示方式无需迁移存档。若需降级到旧版插件，按[升级与回退](changelog/MC-1.6.0.md#升级与回退)成套还原升级前的世界、玩家、容器、插件数据、数据库和旧版产物及配置。真实展示随区块和世界关闭释放。
+6. 引导失败时先停服，恢复原 Folia 启动命令，去掉强制 `virtual` 的参数。`auto` 会在包匹配时回到实体组合。仅切换展示方式无需迁移存档。若需降级到旧版插件，按[升级与回退](changelog/MC-1.7.0.md#升级与回退)成套还原升级前的世界、玩家、容器、插件数据、数据库和旧版产物及配置。真实展示随区块和世界关闭释放。
 
 ## 独立引导
 

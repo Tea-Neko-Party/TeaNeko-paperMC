@@ -24,15 +24,16 @@ import java.util.function.BiFunction;
  * 原种苗与原田中亲本按各自的旧格式读取，避免新旧品系共同供粉时丢失旧记录。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.7.0
  */
 final class CropData {
     private static final int LEGACY_SEED = 1;
     private static final int EXTENDED_SEED = 2;
     private static final int SEED = 3;
-    static final int FIELD = 4;
+    private static final int QUARTER_FIELD = 4;
+    static final int FIELD = 5;
 
     private CropData() {
     }
@@ -98,9 +99,9 @@ final class CropData {
             boolean rack = input.readBoolean();
             long empty = input.readLong();
             long since = input.readLong();
-            long due = version == FIELD ? input.readLong() : -1;
+            long due = version >= QUARTER_FIELD ? input.readLong() : -1;
             var plant = input.readBoolean() ? readPlant(input, breeding, input.readBoolean(), version) : null;
-            if (version == FIELD) {
+            if (version >= QUARTER_FIELD) {
                 return new CropFieldState(rack, empty, since, due, plant);
             }
             if (since != -1 && (rack || plant != null || since < empty) || rack && plant != null || empty < 0) {
@@ -139,19 +140,26 @@ final class CropData {
     private static CropPlant readPlant(ByteArrayDataInput input, CropBreeding breeding, boolean natural, int version) {
         var id = new UUID(input.readLong(), input.readLong());
         long time = input.readLong();
-        boolean current = version == FIELD;
+        boolean current = version >= QUARTER_FIELD;
         long duration = current ? input.readLong() : 0;
         int weed = current ? input.readUnsignedByte() : 0;
         long since = current ? input.readLong() : time;
         long units = current ? input.readLong() : 0;
         int pressure = current ? input.readUnsignedByte() : 0;
+        if (version == QUARTER_FIELD) {
+            // 旧田按四分之一毫秒累计，放大五倍后精确保留原有半程、阶段和完成时间。
+            if (units < 0 || units > Long.MAX_VALUE / 5) {
+                throw new IllegalArgumentException("旧田的累计生长量越界。");
+            }
+            units *= 5;
+        }
         int format = version == 3 ? EXTENDED_SEED : LEGACY_SEED;
         var strain = readStrain(input, breeding, current ? input.readUnsignedByte() : format, current);
         var original = strain.components().find(CropStrain.HISTORY);
         long previous = original.map(raw -> (150 - 6 * raw.growth()) * 1000L).orElse(-1L);
         if (!current) {
             duration = previous;
-        } else if (duration != strain.growthMillis() && duration != previous) {
+        } else if (duration != previous && !strain.acceptsDuration(duration)) {
             throw new IllegalArgumentException("生长时长不符合存档品系。");
         }
         CropPedigree birth = null;
@@ -171,7 +179,8 @@ final class CropData {
                 throw new IllegalArgumentException("出生记录与植株物种或旧基因不一致。");
             }
         }
-        return new CropPlant(id, strain, time, birth, duration, weed, since, units, pressure);
+        var active = breeding.species(strain.species()).traits().effective(strain);
+        return new CropPlant(id, strain, time, birth, duration, weed, since, units, pressure, active);
     }
 
     /** 截断、尾部多余字段和未知版本均明确拒绝。 */
@@ -285,8 +294,8 @@ final class CropData {
     /** 存量正点数原值保留，零点抬到一，给足容纳三项的最低潜力。旧特殊外观映射为本族专属一级。 */
     private static CropStrain legacy(ByteArrayDataInput input, CropSpecies type, int growth, int yield, int resistance) {
         var genes = CropGenes.parse(input.readUTF());
-        String trait = type.exclusive().id();
-        if (input.readInt() != 1 || !trait.equals(input.readUTF())) {
+        String trait = type.legacyTrait();
+        if (trait == null || input.readInt() != 1 || !trait.equals(input.readUTF())) {
             throw new IllegalArgumentException("旧性状与物种不符：" + type.name());
         }
         var old = new CropStrain.Legacy(growth, yield, resistance, genes, trait, input.readUnsignedByte());

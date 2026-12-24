@@ -19,9 +19,9 @@ import java.util.TreeMap;
  * @param species 种子物品标识
  * @param components 三维、潜力与基础时长、已有特性及可选扩展
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.7.0
  */
 public record CropStrain(NamespacedKey species, EscComponents components) implements IEscEntity<NamespacedKey> {
     public static final EscComponent<Stats> STATS = new EscComponent<>("teaneko:crop/stats", Stats.class);
@@ -125,20 +125,73 @@ public record CropStrain(NamespacedKey species, EscComponents components) implem
         return List.copyOf(result);
     }
 
-    /** 以本粒基础时间计算一次，避免复种或载入时再次缩时。 */
+    /** 先按生长点数缩时，再按各项用时倍率连乘，最后只舍入一次。 */
     public long growthMillis() {
-        return Math.round(baseSeconds() * 1000.0 * (1 - benefit(growth(), 0.30, 0.25)));
+        return growthMillis(traits());
     }
 
-    /** 正常成熟后多产一份的概率。 */
+    private long growthMillis(Map<String, Integer> applied) {
+        double duration = baseSeconds() * 1000.0 * (1 - benefit(growth(), 0.30, 0.25));
+        duration *= 1 - 0.02 * applied.getOrDefault("early", 0);
+        if (applied.containsKey("late")) {
+            duration *= 1.10;
+        }
+        if (applied.containsKey("leggy")) {
+            duration *= 0.90;
+        }
+        if (applied.containsKey("seedy")) {
+            duration *= 1.10;
+        }
+        return Math.round(duration);
+    }
+
+    /**
+     * 在田时长在播种时确定。换版可能停用或恢复任意一槽，原时长必须能由本粒种子的某个有效组合得出。
+     *
+     * @param duration 保存的无干扰用时
+     * @return 是否符合播种时可能启用的特性
+     */
+    public boolean acceptsDuration(long duration) {
+        if (duration == growthMillis()) {
+            return true;
+        }
+        if (traits().isEmpty()) {
+            return false;
+        }
+        if (duration == growthMillis(Map.of())) {
+            return true;
+        }
+        return traits().size() == 2 && traits().entrySet().stream()
+                .anyMatch(entry -> growthMillis(Map.of(entry.getKey(), entry.getValue())) == duration);
+    }
+
+    /** @return 只判一次的产量加成，尚未判定饱满 */
+    public double yieldChance() {
+        double chance = benefit(this.yield(), 0.50, 0.50);
+        if (level("sparse") != 0) {
+            chance *= 0.70;
+        }
+        if (level("leggy") != 0) {
+            chance *= 0.60;
+        }
+        return chance;
+    }
+
+    /** @return 首次多收失败后饱满的独立补收率 */
+    public double supplementChance() {
+        return 0.04 * level("plump");
+    }
+
+    /** @return 面板使用的合计多收率，正常成熟至少有一份 */
     public double extraYield() {
-        return benefit(this.yield(), 0.50, 0.50);
+        double chance = yieldChance();
+        return chance + (1 - chance) * supplementChance();
     }
 
-    /** 结实与瘪籽先修正每次独立结籽，保种与分蘖在结籽之后处理。 */
+    /** 所有结籽修正相加后只截断一次，保种与额外种子在两次独立判定后处理。 */
     public double seedChance() {
         return Math.clamp(1 - benefit(resistance(), 0.20, 0.50)
-                + 0.05 * level("fertile") - 0.10 * level("shriveled"), 0, 1);
+                + 0.05 * level("fertile") + 0.12 * level("seedy") - 0.10 * level("shriveled"), 0, 1);
     }
 
     /** 只按最终生长与产量判草。抗性单独越线不会增加风险。 */

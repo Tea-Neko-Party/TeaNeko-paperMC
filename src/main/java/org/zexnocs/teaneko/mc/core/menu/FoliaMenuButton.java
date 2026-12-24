@@ -2,10 +2,13 @@ package org.zexnocs.teaneko.mc.core.menu;
 
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
 import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
+import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,9 +24,9 @@ import java.util.function.UnaryOperator;
  * 保存按钮图标的独立序列化快照与扩展动作。动作闭包只应持有服务和不可变业务数据。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.7.0
  */
 public final class FoliaMenuButton {
     private final byte[] icon;
@@ -86,6 +89,43 @@ public final class FoliaMenuButton {
             }
         })) {
             throw new IllegalStateException("无法写入菜单图标信息：" + material);
+        }
+        return new FoliaMenuButton(icon);
+    }
+
+    /**
+     * 在玩家实体域创建数字图标。物品始终只有一件，图标名称和说明应包含无资源包时也能读懂的数值。
+     *
+     * @param texture 通过 {@code @FoliaMenuIcons(numbered = ...)} 声明的原始贴图
+     * @param fallback 未加载资源包时显示的原版材料
+     * @param textured 当前连接是否可使用本次构建的资源包
+     * @param value 要显示的整数，范围为 0 至 999
+     * @param name 两种显示方式共用的名称
+     * @param lore 两种显示方式共用的说明
+     * @return 可继续绑定动作的独立按钮
+     * @throws IllegalArgumentException 数值超过三个十进制位或为负数
+     * @throws IllegalStateException 无法写入图标信息
+     */
+    public static FoliaMenuButton numbered(NamespacedKey texture, Material fallback, boolean textured, int value,
+                                            Component name, List<? extends Component> lore) {
+        if (value < 0 || value > 999) {
+            throw new IllegalArgumentException("菜单图标数字必须在 0 到 999 之间：" + value);
+        }
+        var icon = ItemStack.of(textured ? Material.PAPER : fallback);
+        if (!icon.editMeta(meta -> {
+            if (textured) {
+                meta.setItemModel(FoliaItemModelUtils.menuNumber(texture));
+                var data = meta.getCustomModelDataComponent();
+                // 从右到左排列。负数只隐藏空高位，个位与中间的零仍是正常字形。
+                data.setFloats(List.of((float) (value % 10), value < 10 ? -1f : value / 10 % 10,
+                        value < 100 ? -1f : value / 100));
+                meta.setCustomModelDataComponent(data);
+            }
+            meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+            meta.itemName(name);
+            meta.lore(lore);
+        })) {
+            throw new IllegalStateException("无法写入菜单数字图标：" + texture);
         }
         return new FoliaMenuButton(icon);
     }

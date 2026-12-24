@@ -35,9 +35,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * 在临时源目录中执行构建入口，检查生产类发现、资源路径、生成文档和重复构建结果。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 class TeaNekoResourcePackGeneratorTest {
     private static final JsonMapper JSON = new JsonMapper();
@@ -76,6 +76,82 @@ class TeaNekoResourcePackGeneratorTest {
         }
         assertTrue(Files.isRegularFile(root.resolve("output/assets/other/items/plain.json")));
         assertFalse(Files.exists(root.resolve("assets/icons/items")));
+    }
+
+    @Test
+    void numberedIconsShareVanillaDigitsAndKeepNormalAndFocusedModelsIndependent() throws Exception {
+        includeDefinition(NumberedIcons.class);
+        includeDefinition(FocusedCounter.class);
+        writeTexture("icons/textures/item/shared/test.png");
+        writeTexture("icons/textures/item/focus.png");
+        writeTexture("other/textures/item/counter.png");
+        generate();
+
+        Path assets = root.resolve("output/assets");
+        var source = JSON.readTree(assets.resolve("minecraft/atlases/items.json").toFile()).at("/sources/0");
+        assertEquals("minecraft:single", source.get("type").asString());
+        assertEquals("minecraft:font/ascii", source.get("resource").asString());
+        var counter = JSON.readTree(assets.resolve("icons/items/menu/shared/test/number.json").toFile()).get("model");
+        var other = JSON.readTree(assets.resolve("other/items/menu/counter/number.json").toFile()).get("model");
+        assertEquals("minecraft:composite", counter.get("type").asString());
+        assertEquals(4, counter.get("models").size());
+        assertEquals("icons:item/menu/shared/test/number", counter.at("/models/0/model").asString());
+        assertEquals("other:item/menu/counter/number", other.at("/models/0/model").asString());
+        var folder = assets.resolve("icons/models/item/menu/shared/test");
+        for (var variant : List.of("number", "flat", "focus")) {
+            var model = JSON.readTree(folder.resolve(variant + ".json").toFile());
+            assertEquals("icons:item/shared/test", model.at("/textures/layer0").asString());
+            assertEquals(variant.equals("focus"), model.get("textures").has("layer1"));
+        }
+        assertEquals("icons:item/shared/test", JSON.readTree(assets.resolve("icons/items/shared/test.json")
+                .toFile()).at("/model/model").asString());
+        assertFalse(Files.exists(assets.resolve("other/items/menu/counter/flat.json")));
+
+        for (int index = 0; index < 3; index++) {
+            var part = counter.get("models").get(index + 1);
+            assertEquals(other.get("models").get(index + 1), part);
+            assertEquals("minecraft:range_dispatch", part.get("type").asString());
+            assertEquals("minecraft:custom_model_data", part.get("property").asString());
+            assertEquals("minecraft:empty", part.at("/fallback/type").asString());
+            assertEquals(index, part.get("index").asInt());
+            var entries = part.get("entries");
+            assertEquals(10, entries.size());
+            for (int digit = 0; digit < 10; digit++) {
+                var entry = entries.get(digit);
+                assertEquals(digit, entry.get("threshold").asInt());
+                var key = NamespacedKey.fromString(entry.at("/model/model").asString());
+                assertNotNull(key);
+                var file = assets.resolve(key.namespace() + "/models/" + key.value() + ".json");
+                var glyph = JSON.readTree(file.toFile());
+                assertEquals(source.get("sprite"), glyph.at("/textures/layer0"));
+                assertEquals(digit, glyph.at("/elements/1/faces/south/uv/0").asInt());
+                assertEquals(11 - index * 5, glyph.at("/elements/1/from/0").asDouble());
+            }
+        }
+    }
+
+    @Test
+    void missingNumberTextureAndModelConflictsFailBeforeReplacingThePack() throws Exception {
+        includeDefinition(NumberedIcons.class);
+        writeTexture("icons/textures/item/shared/test.png");
+        var failure = assertThrows(IllegalArgumentException.class, this::generate);
+        assertTrue(failure.getMessage().contains("other:counter"));
+        assertTrue(failure.getMessage().contains(NumberedIcons.class.getName()));
+        writeTexture("other/textures/item/counter.png");
+        generate();
+        var entry = root.resolve("output/assets/other/items/menu/counter/number.json");
+        var previous = Files.readString(entry);
+        var conflict = writeTexture("other/textures/item/menu/counter/number.png");
+        var collision = assertThrows(IllegalArgumentException.class, this::generate);
+        assertTrue(collision.getMessage().contains("menu/counter/number.json"));
+        assertEquals(previous, Files.readString(entry));
+        Files.delete(conflict);
+        Files.delete(root.resolve("classes/" + NumberedIcons.class.getName().replace('.', '/') + ".class"));
+        generate();
+        assertFalse(Files.exists(entry));
+        assertFalse(Files.exists(root.resolve("output/assets/minecraft/atlases/items.json")));
+        assertFalse(Files.exists(root.resolve("output/assets/teaneko/models/item/menu/digits/0/0.json")));
+        assertTrue(Files.isRegularFile(root.resolve("output/assets/other/items/counter.json")));
     }
 
     @Test
@@ -413,7 +489,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaViewModels({
             @FoliaViewModel(value = "icons:body", rotations = {FoliaViewRotation.NONE, FoliaViewRotation.LEFT,
@@ -509,7 +585,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaViewModel(value = "icons:panel", connected = "icons:rack")
     private static final class ConnectedView {
@@ -521,7 +597,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.6.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaViewModel(value = "teaneko:crops/rack_single", connected = "teaneko:crops/rack_single", lift = -1f / 16)
     private static final class FrameView {
@@ -615,7 +691,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemModel("icons:base")
     @FoliaViewModel(value = "icons:base", rotations = {FoliaViewRotation.NONE, FoliaViewRotation.LEFT})
@@ -632,7 +708,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemModel("icons:base")
     @FoliaViewModel("icons:base")
@@ -675,7 +751,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemModel(value = "icons:normal", variants = "icons:curled")
     private record ChangingDefinition(NamespacedKey key) implements IFoliaItemDefinition {
@@ -691,7 +767,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.1
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemModel(value = "icons:form0", variants = "icons:form1", iconTemplate = "icons:packet")
     private record PrintedDefinition(NamespacedKey key) implements IFoliaItemDefinition {
@@ -707,7 +783,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.1
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemModel(value = "icons:a", variants = "icons:b", stages = 2, stageTemplate = "icons:rows")
     @FoliaViewModel(lift = 15f / 16)
@@ -720,12 +796,36 @@ class TeaNekoResourcePackGeneratorTest {
     }
 
     /**
+     * 使用两个命名空间的菜单图标，无须声明可领取的物品或普通平面模型。
+     *
+     * @author zExNocs
+     * @date 2026/12/25
+     * @since MC-1.6.0
+     * @version MC-1.7.0
+     */
+    @FoliaMenuIcons(numbered = {"icons:shared/test", "other:counter"})
+    private static final class NumberedIcons {
+    }
+
+    /**
+     * 同一张贴图既是焦点图标，又有另一菜单共用的数字入口。
+     *
+     * @author zExNocs
+     * @date 2026/12/25
+     * @since MC-1.6.0
+     * @version MC-1.7.0
+     */
+    @FoliaMenuIcons(value = "icons:shared/test", focus = "icons:focus", numbered = "icons:shared/test")
+    private static final class FocusedCounter {
+    }
+
+    /**
      * 模拟内容模块中的嵌套物品定义，构建时无需创建实例。
      *
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.0.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemModel("icons:shared/test")
     private record NestedDefinition(NamespacedKey key) implements IFoliaItemDefinition {
@@ -741,7 +841,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.0.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemModel("icons:shared/test")
     private static final class WrongTarget {
@@ -753,7 +853,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.0.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemCategory(value = "materials", name = "材料", icon = Material.IRON_INGOT)
     private static final class VanillaCategory {
@@ -765,7 +865,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.0.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemCategory(value = "machines", name = "机器", icon = Material.PAPER, model = "icons:category")
     private static final class ModelCategory {

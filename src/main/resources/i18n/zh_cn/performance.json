@@ -1,0 +1,8 @@
+{
+  "performance.global": "全局区域  |  MSPT (5秒) {mspt}  |  TPS (1分钟) {tps}",
+  "performance.enabled": "已开启 MSPT 和 TPS 显示。",
+  "performance.disabled": "已关闭 MSPT 和 TPS 显示。",
+  "performance.denied": "你没有切换性能条的权限。",
+  "performance.player_only": "只有游戏内的玩家可以切换性能条。",
+  "performance.usage": "输入 /tpsbar 切换 MSPT 和 TPS 显示。"
+}

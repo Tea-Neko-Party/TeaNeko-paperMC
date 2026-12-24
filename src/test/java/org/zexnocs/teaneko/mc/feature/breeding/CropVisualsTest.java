@@ -54,9 +54,9 @@ import static org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils.parse;
  * 通过区域内的实体集合观察土面和植株的创建、复用、变换与回收。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.2.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 class CropVisualsTest {
     private final World world = mock(World.class);
@@ -186,7 +186,7 @@ class CropVisualsTest {
         return new NekoCrops(CropTestData.LABELS).species().stream().flatMap(type -> {
             var initial = type.initial();
             var other = new CropStrain(initial.species(), 0, initial.baseSeconds(), 5, 5, 5,
-                    Map.of(type.exclusive().id(), 1));
+                    Map.of(type.legacyTrait(), 1));
             return Stream.of(initial, other);
         });
     }
@@ -230,7 +230,7 @@ class CropVisualsTest {
     void weedsReplaceOnlyThePlantAtActualHalfGrowthAndKeepTheirModelOnReload(int level, String model) {
         var initial = breeding.starter(Material.WHEAT_SEEDS).orElseThrow();
         var strain = new CropStrain(initial.species(), 21, 120, 200, 200, 200, Map.of());
-        var plant = new CropPlant(UUID.randomUUID(), strain, 0, null, strain.growthMillis(), level, 0, 0, 0)
+        var plant = new CropPlant(UUID.randomUUID(), strain, 0, null, strain.growthMillis(), level, 0, 0, 0, strain)
                 .affected(2, 10_000);
         long at = plant.weedAt();
         var field = CropFieldState.empty(0).planted(plant);

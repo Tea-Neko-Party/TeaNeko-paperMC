@@ -19,9 +19,9 @@ import static org.mockito.Mockito.*;
  * 验证安全线、风险曲线、同株结果固定、逐粒留种与退化种的损失顺序。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 class CropGrowthTest {
     private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops(CropTestData.LABELS), new CropExtensionFixture()));
@@ -64,7 +64,7 @@ class CropGrowthTest {
             int weed, int level, int growth, int yield, int resistance) {
         var strain = new CropStrain(NekoCrops.CAT_TAIL, 17, 189, 160, 144, 120,
                 Map.of("spring", 2, "reserve", 1)).with(CropExtensionFixture.LEVEL, 9);
-        var plant = new CropPlant(new UUID(0, 2), strain, 0, null, strain.growthMillis(), weed, 0, 0, 0);
+        var plant = new CropPlant(new UUID(0, 2), strain, 0, null, strain.growthMillis(), weed, 0, 0, 0, strain);
         var original = CropFieldState.empty(0).planted(plant);
         var restored = CropData.field(CropData.field(original), breeding, 100_000);
         assertEquals(original, restored);
@@ -85,6 +85,7 @@ class CropGrowthTest {
         var random = mock(RandomGenerator.class);
         when(random.nextDouble()).thenReturn(0.029, 0.0301, 0.01);
         when(random.nextInt(100)).thenReturn(60, 13);
+        when(random.nextLong(60)).thenReturn(13L);
         var results = breeding.systems().seeds(plant, 3, random);
         assertEquals(2, results.get(source));
         var child = results.keySet().stream().filter(seed -> !seed.equals(source)).findFirst().orElseThrow();

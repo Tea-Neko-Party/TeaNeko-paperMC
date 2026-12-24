@@ -1,12 +1,16 @@
 # TeaNeko MC
 
+**给玩家看** · [从三格小田到自家工坊](docs/player-gameplay.md) 用实拍介绍现在能玩的杂交选育，也邀请你聊聊想用第一支猫尾穗做什么。
+
 TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提供异步任务、持久化与指令能力，MC 层负责按 Folia 的区域线程模型访问游戏状态。
 
 进服后输入 `/menu` 打开[主菜单](docs/menu.md#主菜单与教程)。左键选择功能，右键阅读对应教程。输入 `/guide` 可直接进入只读教程目录。输入 `/guide breeding` 或点「杂交选育」可选[基础教程手册、属性图鉴、植物图鉴](docs/crop-breeding.md#杂交选育三册手册)。
 
+屏幕顶部的 [BossBar](docs/extension-foundations.md#全局性能与-bossbar) 默认显示 Folia 全局区域的 MSPT 和 TPS，每 20 个全局刻采样一次，显示内容有变化时才刷新。输入 `/tpsbar` 可关闭，再次输入即可开启。选择随个人存档保存，重连或正常重启后继续生效。玩家所在区域的实际负载可能不同。
+
 用火药和骨粉各两份，分两次无序合成六份硝磷基肥。用三份开三格同高的育种田，另取一份与任意原版栅栏门合成作物架。两边种小麦和蒲公英，中间搭架。右键看田，左键收获。详见[接粉、双尾麦与留种](docs/crop-breeding.md)。升级前请[备份旧田与玩家物品](docs/crop-breeding.md#旧田迁移)。
 
-开发农业、机器和自动化扩展时，可用一个内容模块批量声明物品、单格方块及多原料加工规则，使用菜单和按实例唤醒组合交互。状态可按坐标或放置实例持久化，工作量可按经过时间和剩余库存空间结算。职责划分见 [项目结构](docs/architecture.md)，接入方式与限制见 [扩展基础 API](docs/extension-foundations.md)。
+开发农业、机器和自动化扩展时，可用一个内容模块批量声明物品、单格方块及多原料加工规则，使用菜单和按实例唤醒组合交互。状态可按坐标或放置实例持久化，工作量可按经过时间和剩余库存空间结算。[空间索引](docs/extension-foundations.md#按世界查询空间索引)支持在同一世界的已加载区块中查询最近位置和范围内的记录。职责划分见 [项目结构](docs/architecture.md)，接入方式与限制见 [扩展基础 API](docs/extension-foundations.md)。
 
 菜单支持一至六行箱子、漏斗等容器布局、铁砧输入和书本确认。管理员可用 `/menutemplate create <ID>` 创建默认六行模板，在游戏内复制图标并编辑名称与描述，保存到 `plugins/TeaNekoMC/menus/<ID>.json`。模板支持热更新，代码通过注解绑定动作；命令、交互与开发示例见 [菜单与前端模板](docs/menu.md)。
 
@@ -16,7 +20,7 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提
 
 玩家可用 `/rtp` 在当前世界随机传送，也可用 `/tpa` 向在线玩家发出传送请求。用法与配置见[玩家传送](#玩家传送)。
 
-当前版本为 [`MC-1.6.0`](docs/changelog/MC-1.6.0.md)。原版玩家仍可使用服务器下发的同版资源包，密集田地可选装 [TeaNeko Render](client-mod/README.md)。同服玩家可以独立切换显示方式。沿用原选育规则。旧作物架会在区块加载时自动转换为可穿行的架子。**升级前请正常停服、备份并核验，再同步更新插件、资源包地址和 SHA-1。**
+当前版本为 [`MC-1.7.0`](docs/changelog/MC-1.7.0.md)。原版玩家仍可使用服务器下发的同版资源包，密集田地可选装 [TeaNeko Render](client-mod/README.md)。同服玩家可以独立切换显示方式。育种面板可直接在[图标上显示三维点数](docs/menu.md#数字图标)，未加载资源包时沿用原显示。[潜力突破](docs/crop-breeding.md#怎样提高上限)后，增点与回落幅度按新潜力等级抽取。已有植株和种子保留原数值。**升级前请正常停服、备份并核验，再同步更新插件、资源包地址和 SHA-1。**
 
 ## 项目标识
 
@@ -27,9 +31,9 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提
 | Gradle 项目名 | `TeaNeko-MC` |
 | 插件入口 | `org.zexnocs.teaneko.mc.TeaNekoMCPlugin` |
 | 数据目录 | `plugins/TeaNekoMC` |
-| 插件产物 | `TeaNeko-MC-1.6.0.jar` |
-| 客户端资源包 | `TeaNeko-MC-1.6.0.zip` 和对应的 `.zip.sha1` |
-| 可选客户端 Mod | `TeaNeko-Render-26.3-1.0.0.jar`，仅用于 Fabric 26.3 |
+| 插件产物 | `TeaNeko-MC-1.7.0.jar` |
+| 客户端资源包 | `TeaNeko-MC-1.7.0.zip` 和对应的 `.zip.sha1` |
+| 可选客户端 Mod | [Fabric 26.3 稳定版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.0.0) 或 [Fabric 26.2 测试版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.1.0-beta.1)，见[安装说明](client-mod/README.md#给玩家) |
 | 支持服务端 | Folia 26.3 稳定版 #31，Java 25 |
 
 本项目不提供 Paper 兼容层。代码中出现的 PaperMC Maven 仓库和 `xyz.jpenilla.run-paper` 是第三方官方名称，不属于插件平台兼容承诺。
@@ -266,16 +270,16 @@ runFolia -PacceptMinecraftEula=true -PspringProfile=dev
 产物位于：
 
 ```text
-build/libs/TeaNeko-MC-1.6.0.jar
-build/resourcepack/TeaNeko-MC-1.6.0.zip
-build/resourcepack/TeaNeko-MC-1.6.0.zip.sha1
+build/libs/TeaNeko-MC-1.7.0.jar
+build/resourcepack/TeaNeko-MC-1.7.0.zip
+build/resourcepack/TeaNeko-MC-1.7.0.zip.sha1
 ```
 
 单独构建客户端资源包可执行 `.\gradlew.bat resourcePack`。添加贴图和绑定注解的步骤见[资源包指南](resourcepack/README.md)。ZIP 和校验文件独立发布，只有插件 JAR 放入服务器的 `plugins/`。
 
 需要消除服务端世界中的常驻展示实体时，另按[虚拟展示启动说明](docs/block-rendering.md#独立引导)准备锁定构建的引导包。普通启动仍支持同版资源包，无需在客户端安装 Mod。可选的 [Fabric 客户端独立构建](client-mod/README.md#独立构建)，仅由需要本地绘制的玩家安装到客户端 `mods/`。
 
-升级前正常停服，按[升级与回退](docs/changelog/MC-1.6.0.md#升级与回退)备份全部世界、玩家、容器、插件数据和数据库，校验成功后再将旧版 TeaNeko JAR 移出 `plugins/`。可执行以下命令复制新版插件。
+升级前正常停服，按[升级与回退](docs/changelog/MC-1.7.0.md#升级与回退)备份全部世界、玩家、容器、插件数据和数据库，校验成功后再将旧版 TeaNeko JAR 移出 `plugins/`。可执行以下命令复制新版插件。
 
 ```powershell
 .\gradlew.bat deployPlugin -PserverDirectory="<本地目录>"
@@ -283,11 +287,11 @@ build/resourcepack/TeaNeko-MC-1.6.0.zip.sha1
 
 也可以手动将 JAR 复制到目标服务器的 `plugins/`，首次启动后在 `plugins/TeaNekoMC/application-prod.properties` 配置数据库并重启。启动后执行 `/teaneko` 核对版本。不要使用热重载插件替代完整重启。
 
-[版本配置](version.properties)统一指定 Folia 的游戏版本和稳定构建号，供编译、测试、`plugin.yml` 生成和本地 `runFolia` 使用。Linux 服务器的启动、稳定版更新、离线启动和回退步骤见 [Folia 部署说明](deploy/folia/README.md)。需要让 26.4 客户端加入 26.3 服务器时，可配套安装 ViaVersion 和 ViaBackwards 5.13.2。世界生成与服务端玩法仍以实际运行的 Folia 版本为准。
+[版本配置](version.properties)统一指定 Folia 的游戏版本和稳定构建号，供编译、测试、`plugin.yml` 生成和本地 `runFolia` 使用。Linux 服务器的启动、稳定版更新、离线启动和回退步骤见 [Folia 部署说明](deploy/folia/README.md)。需要让 26.2 或 26.4 客户端加入 26.3 服务器时，可配套安装 ViaVersion 和 ViaBackwards 5.13.2。世界生成与服务端玩法仍以实际运行的 Folia 版本为准。
 
 ## JavaDoc 版本规则
 
 - `@since` 表示类型或 API 首次出现的版本，已有值不得因本次修改而覆盖。
-- `@version MC-1.6.0` 表示当前实现版本。
-- 在本版本首次引入的类型使用 `@since MC-1.6.0`。
+- `@version MC-1.7.0` 表示当前实现版本。
+- 在本版本首次引入的类型使用 `@since MC-1.7.0`。
 - 所有新增或修改的注释、JavaDoc、配置注释和日志使用中文。

@@ -172,6 +172,31 @@ return menus.open(playerRef, menu);
 
 `session.closed()` 可用于解除业务订阅。`session.close()` 只关闭自身，`menus.close(playerRef)` 关闭本服务拥有的该玩家窗口。运行期间停用组件须先组合 `closeAll()` 等待 Entity 清理，再调用同步 `close()`；完整停服期间只能尽力安排窗口关闭。关闭失败时窗口继续保有物品移动保护，允许恢复条件后显式再关闭。
 
+## 数字图标
+
+在菜单类上用 [`@FoliaMenuIcons`](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaMenuIcons.java) 的 `numbered` 指定一张或多张已有贴图。构建会生成独立的[数字模型](../resourcepack/README.md#菜单数字图标)。同一张图可重复声明，也可以继续给普通按钮使用。下面用育种面板的沙漏演示，`title`、`name` 和 `lore` 由所属功能从语言文件取得，名称或说明里保留实际点数。
+
+```java
+@FoliaMenuIcons(numbered = CounterMenu.ICON)
+final class CounterMenu {
+    static final String ICON = "teaneko:crops/journal/hourglass";
+    private static final NamespacedKey TEXTURE = FoliaItemModelUtils.parse(ICON, CounterMenu.class.getName());
+
+    CompletionStage<Void> open(FoliaMenuService menus, FoliaOnlinePlayerRef player, String permission,
+                               int points, Component title, Component name, List<Component> lore) {
+        return menus.openForViewer(player, permission, viewer -> {
+            var button = FoliaMenuButton.numbered(TEXTURE, Material.CLOCK,
+                    menus.hasMenuResources(viewer), points, name, lore);
+            return new FoliaMenu(title, 1, Map.of(4, button));
+        });
+    }
+}
+```
+
+- [`FoliaMenuButton.numbered`](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaMenuButton.java) 接收 0 至 999 的整数，越界抛出 `IllegalArgumentException`。物品数量始终为 1。返回的按钮可以继续绑定动作，数值改变时用新按钮更新会话。
+- 在玩家实体域的布局工厂里调用 `menus.hasMenuResources(viewer)`。每次打开按当前连接选择外观，不跨玩家缓存按钮。未加载、拒绝、加载失败或服务端公布的 SHA-1 与本次构建不一致时使用传入的原版材料，不写入模型和数字数据。未公布摘要时只能依据连接的加载结果判断。
+- 已打开的窗口保留本次快照。资源包加载完成后重新打开即可。示例见[育种面板](crop-breeding.md#看苗和留种)。
+
 ## 通用翻页菜单
 
 [FoliaPagedMenu](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaPagedMenu.java) 适合有序的只读条目列表。构造时冻结顺序，页面从 1 开始。支持 2 至 6 行，末行为导航。条目可以是物品标识或其他不可变业务数据。每次只为当前页调用渲染器，按钮可各自绑定异步动作。
@@ -261,4 +286,4 @@ return books.open(playerRef, book).thenCompose(submitted ->
 
 自动化验证覆盖受控实体调度下的复制、权限、分页、分类返回、保存冲突和窗口关闭。真实 Folia 多区域、客户端库存交互及其他插件的事件配合仍需独立实机验收。
 
-实施记录见[菜单底层](plan/old/menu-foundations.md)和[翻页与物品浏览](plan/old/item-browser.md)。
+实施记录见[菜单底层](plan/old/menu-foundations.md)、[翻页与物品浏览](plan/old/item-browser.md)和[数字图标联机对照](plan/old/menu-number-overlay.md)。

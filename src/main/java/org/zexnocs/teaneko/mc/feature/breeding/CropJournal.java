@@ -25,19 +25,21 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  * @param textured 当前连接是否已加载服务器资源包
  * @param labels 本次启动的育种文案和颜色
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.1
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
-@FoliaMenuIcons(value = "teaneko:crops/journal/bed", focus = NekoCrops.FOCUS)
+@FoliaMenuIcons(value = "teaneko:crops/journal/bed", focus = NekoCrops.FOCUS, numbered = {
+        "teaneko:crops/journal/hourglass", "teaneko:crops/journal/basket", "teaneko:crops/journal/shield"
+})
 record CropJournal(boolean textured, CropLabels labels) {
     /**
      * 专用菜单图标及无包替代物。扩展特性没有专属图标时仍可用通用基因图。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/25
      * @since MC-1.3.1
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     enum Icon {
         HOURGLASS(Material.CLOCK),
@@ -71,7 +73,35 @@ record CropJournal(boolean textured, CropLabels labels) {
         TRAIT_SHRIVELED(Material.DEAD_BUSH),
         TRAIT_TILLERS(Material.WHEAT),
         TRAIT_FLUFF(Material.FEATHER),
-        TRAIT_SPRING(Material.SLIME_BALL);
+        TRAIT_SPRING(Material.SLIME_BALL),
+        TRAIT_EARLY(Material.CLOCK),
+        TRAIT_PLUMP(Material.GOLDEN_CARROT),
+        TRAIT_SHADE(Material.OAK_LEAVES),
+        TRAIT_LATE(Material.COBWEB),
+        TRAIT_SPARSE(Material.DRIED_KELP),
+        TRAIT_POLLEN_POOR(Material.GRAY_DYE),
+        TRAIT_LEGGY(Material.VINE),
+        TRAIT_SEEDY(Material.MELON_SEEDS),
+        TRAIT_BLOOM(Material.PINK_PETALS),
+        TRAIT_BOLD(Material.FIRE_CHARGE),
+        TRAIT_AFFINITY(Material.HONEYCOMB),
+        TRAIT_ROOTED(Material.HANGING_ROOTS),
+        TRAIT_SUGAR(Material.SUGAR),
+        TRAIT_RIND(Material.PUMPKIN),
+        TRAIT_JUICY(Material.MELON_SLICE),
+        TRAIT_FORK(Material.CARROT),
+        TRAIT_EYES(Material.POTATO),
+        TRAIT_DEW(Material.GHAST_TEAR),
+        TRAIT_SUNNY(Material.SUNFLOWER),
+        TRAIT_COMPANION(Material.OXEYE_DAISY),
+        TRAIT_STICKY(Material.SLIME_BLOCK),
+        TRAIT_TWIST(Material.STRING),
+        TRAIT_WOODY(Material.OAK_LOG),
+        TRAIT_JOINTING(Material.BAMBOO),
+        TRAIT_ORCHARD(Material.APPLE),
+        TRAIT_BARK(Material.PAPER),
+        TRAIT_PETALS(Material.CHERRY_SAPLING),
+        TRAIT_CUTTING(Material.STICK);
 
         private static final Map<String, Icon> TRAITS;
         private final Material fallback;
@@ -143,6 +173,13 @@ record CropJournal(boolean textured, CropLabels labels) {
                 name, List.of(lines));
     }
 
+    /** 同一个有效点数同时用于图标和名称，预测与等待供粉继续使用普通图标。 */
+    FoliaMenuButton stat(Icon icon, String key, int points, Component... lines) {
+        var name = text(labels.field("stat.name", Map.of("stat", labels.field("stat." + key), "points", points)),
+                labels.name);
+        return FoliaMenuButton.numbered(icon.model, icon.fallback, textured, points, name, lore(List.of(lines)));
+    }
+
     /** 植株图标只取原始阶段贴图，不使用种子袋，也不附加种子数据。 */
     FoliaMenuButton plant(CropSpecies type, CropPlant plant, long now, boolean center, Component name,
                           List<Component> lore) {
@@ -180,10 +217,14 @@ record CropJournal(boolean textured, CropLabels labels) {
             }
             meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
             meta.itemName(name);
-            meta.lore(lines.stream().map(line -> line.decoration(ITALIC, false)).toList());
+            meta.lore(lore(lines));
         })) {
             throw new IllegalStateException("无法绘制育种面板图标：" + item.getType());
         }
         return new FoliaMenuButton(item);
+    }
+
+    private static List<Component> lore(List<Component> lines) {
+        return lines.stream().map(line -> line.decoration(ITALIC, false)).toList();
     }
 }

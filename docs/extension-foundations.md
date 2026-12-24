@@ -9,6 +9,8 @@
 | 用途 | 包位置 | 主要入口 |
 |---|---|---|
 | 执行域与玩家引用 | `core.execution` | [FoliaExecutionService](../src/main/java/org/zexnocs/teaneko/mc/core/execution/FoliaExecutionService.java)、`FoliaPlayerDirectory`、在线与已知玩家引用。 |
+| [按世界查询空间索引](#按世界查询空间索引) | `core.spatial` | `FoliaSpatialIndex`、`FoliaSpatialEntry`、`FoliaSpatialSnapshot`、`FoliaSpatialService`。 |
+| 全局性能与状态条 | `core.performance`、`core.bossbar` | [FoliaPerformanceService](../src/main/java/org/zexnocs/teaneko/mc/core/performance/FoliaPerformanceService.java)、[FoliaBossBar](../src/main/java/org/zexnocs/teaneko/mc/core/bossbar/FoliaBossBar.java)。 |
 | 位置快照与方块坐标 | `core.world` | [FoliaLocationSnapshot](../src/main/java/org/zexnocs/teaneko/mc/core/world/FoliaLocationSnapshot.java)、`FoliaBlockPosition`。 |
 | 内容模块声明 | `core.content.api` | [IFoliaContentModule](../src/main/java/org/zexnocs/teaneko/mc/core/content/api/IFoliaContentModule.java)。 |
 | 物品声明 | `core.item.api` | [IFoliaItemDefinition](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/IFoliaItemDefinition.java)、[IFoliaItemRegistry](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/IFoliaItemRegistry.java)、[FoliaItemModel](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaItemModel.java)。 |
@@ -52,6 +54,8 @@
 | `FoliaItemBrowser` | 450 | 依赖物品注册表、配方服务和菜单会话，构建玩家图鉴和管理员预览目录 |
 | `RtpService`、`TpaService` | 150 | 依赖执行域和玩家目录，分别维护随机传送冷却与玩家传送请求 |
 | `CropEvents` | 0 | 依赖方块服务、物品注册表和工作站服务，处理施肥、育种田保护、旧种子说明更新与首次拾种的配方解锁提示 |
+| `FoliaSpatialService` | 0 | 依赖执行域服务，登记空间索引并恢复已加载区块 |
+| `FoliaPerformanceService`、`FoliaPerformanceBar` | 0 | 采样服务依赖执行域服务，性能条依赖采样服务 |
 
 新增初始化器使用 `@TeaNekoInitializer(dependsOn = ...)`。例如，读取已注册物品的组件可声明 `@TeaNekoInitializer(dependsOn = IFoliaItemRegistry.class)` 并通过构造器注入该接口。
 
@@ -64,6 +68,22 @@
 `FoliaExecutionService` 在 Global、Entity、Region 和 Async 操作中恢复提交时的 `TaskScope` 标记。传送、菜单确认和方块唤醒被替换时的后续阶段也按分支交接。外部阶段在注册回调前用 `ScopedStage.from(stage)` 接入，只能交付回调或执行器时使用 `TaskContext.capture()`。详见[跨线程交接](../src/main/java/org/zexnocs/teaneko/core/actuator/README.md#跨线程交接)。标记只用于识别调用关系，访问玩家或方块仍须进入相应执行域。
 
 实体调度保持一个游戏刻的延迟，排队期间保留可取消的 Folia 句柄。玩家退休、取消和关闭都结束对应请求。传送交给服务端后只撤回本插件的回执观察。菜单动作默认借用，点击独占的操作可用 `withOwnedAction` 或模板的 `ownedAction` 绑定，见[菜单](menu.md)。需要同时撤回外部工作的扩展应明确交付取消权，见[取消与期限](../src/main/java/org/zexnocs/teaneko/core/actuator/README.md#取消与期限)。
+
+## 全局性能与 BossBar
+
+`FoliaPerformanceService` 每 20 个全局刻采样一次。Folia 26.3 #31 按调用所在区域提供指标，全服共用 **Global Region** 的读数。MSPT 取近 5 秒的平均每刻耗时，单位为毫秒。TPS 取近 1 分钟的平均每秒刻数。各玩家所在区域独立运行，读数不代表所有区域的平均值或最慢区域的负载。
+
+需要性能数据的初始化器声明 `@TeaNekoInitializer(dependsOn = FoliaPerformanceService.class)` 并注入该服务。任意执行域可用 `latest()` 读取最近一次快照，首轮采样前和关闭后返回空。服务只在内存中保留最新一轮。需要跟随刷新时，在全局区域调用 `onSample(listener)`，每轮回调收到同一份快照。回调在全局区域执行，使用方关闭时释放返回的订阅句柄。
+
+展示其他内容时，业务模块持有自己的 `new FoliaBossBar(execution, players, logger)`，在全局区域周期调用 `update(title, progress, color)`。标题为 Adventure `Component`，进度为 0 到 1，颜色使用 `BossBar.Color`。新连接在下次刷新时加入。内容相同时跳过已显示的连接，慢区域只保留最新内容。结束时先停止数据来源，再在全局区域调用 `close()`。
+
+正常关闭展示时，执行域服务向仍在线的原连接提交隐藏操作。单独停用插件时，Folia 已拒绝插件任务，`FoliaExecutionService` 将一次撤回操作移交原连接的实体调度器。实体退休后结束清理，重新登录的连接不受影响。整服停止时由连接关闭清除界面，不再登记任务。升级 Folia 时需复核 26.3 服务端公开的 `taskScheduler.schedule` 入口，并用在线玩家分别验证停用插件和停服。
+
+需要按玩家控制显示时，构造器的第四个参数可传入 `Predicate<Player>`。首次投递时在玩家实体域读取一次。设置变化后在同一实体域调用 `refreshVisibility(player)`，立即隐藏或恢复最新内容。已隐藏的连接不再接收周期更新，其他状态条不受影响。
+
+[性能条](../src/main/java/org/zexnocs/teaneko/mc/feature/performance/FoliaPerformanceBar.java)默认开启。玩家输入 [`/tpsbar`](../src/main/java/org/zexnocs/teaneko/mc/feature/performance/command/FoliaTpsBarCommand.java) 切换自己的显示状态，无需参数。权限 `teaneko.tpsbar.use` 默认开放。选择保存在玩家 PDC 的布尔字段 `teaneko:performance/tpsbar_visible`，随玩家数据正常保存和恢复，未设置时按开启处理。
+
+性能条标题中的 MSPT 和 TPS 保留两位小数。进度按标题中的 TPS 计算，20 TPS 为满条。原始 MSPT 超过 50 毫秒时转红，其余时间为绿色。标题、进度和颜色均未变化时跳过重复投递，采样服务仍向其他订阅者提供原始精度。服主可在 `plugins/TeaNekoMC/i18n/zh_cn/performance.json` 覆盖[内置标题与指令提示](../src/main/resources/i18n/zh_cn/performance.json)。修改标题时保留 `performance.global` 键和 `{mspt}`、`{tps}` 两个参数，下次启动生效。
 
 ## 注册和创建自定义物品
 
@@ -151,6 +171,53 @@ Optional<NamespacedKey> identified = items.keyOf(created);
 - `read` 返回当前位置的可选值。`write` 写入或替换该位置的字段，`remove` 只删除该字段。同一坐标可分别保存类型标识、时间等独立数据。
 - 已知坐标时直接按键读写。`positions(chunk)` 用于在区块加载等低频入口找回该字段的位置，返回不可变快照。它遍历当前区块的 PDC 键，无需遍历区块内的方块。
 - 字段随坐标保存。方块被拆除、替换或移动时，由拥有该字段的扩展删除或迁移记录；下次使用前应核对当前位置的实际方块。字段名和持久类型属于扩展的存档约定。扩展在同一命名空间下直接操作区块 PDC 时，应为这些字段保留 `block/<十位十六进制坐标>/<字段路径>` 格式的键。
+
+## 按世界查询空间索引
+
+[FoliaSpatialIndex](../src/main/java/org/zexnocs/teaneko/mc/core/spatial/FoliaSpatialIndex.java) 为每个世界 UUID 维护一棵三维[动态 KD 树](../src/main/java/org/zexnocs/teaneko/core/framework/README.md#7-spatial)。索引仅包含已加载区块中的记录。世界名、客户端展示和区块加载票都不参与索引维护。
+
+### 声明和恢复
+
+在 Spring 扫描范围内的配置类中声明一个索引 Bean。以下示例直接读取已有的字符串字段。持久键由扩展维护，索引标识必须唯一。相同类型有多个 Bean 时，用 Spring `@Qualifier` 区分注入点。
+
+```java
+private static final NamespacedKey KEY = new NamespacedKey("example", "site");
+private static final FoliaBlockField<String> SITE = new FoliaBlockField<>(KEY, PersistentDataType.STRING);
+
+@Bean
+public FoliaSpatialIndex<String> sites() {
+    return new FoliaSpatialIndex<>(KEY, SITE);
+}
+```
+
+也可以传入 `chunk -> Collection<FoliaSpatialEntry<T>>` 形式的读取器，由扩展从现有存档提取该区块的全部记录。读取器在所属 Region 同步执行，禁止阻塞、跨区访问、保留区块或反过来修改索引。条目由 `FoliaBlockPosition` 和不可变值组成，可以保存实例 UUID 或只读摘要。同一坐标的不同值分别登记，位置和值均相等的条目只保留一次。
+
+需要在初始化器中使用索引时，声明 `@TeaNekoInitializer(dependsOn = FoliaSpatialService.class)` 并直接注入对应的索引。所有声明共用一次已加载区块枚举和一组事件监听器。没有声明时不扫描也不监听。启动扫描期间快照只包含已恢复的区块。需要等待这次枚举的调用方可组合 `FoliaSpatialService.recovery()`，禁止阻塞等待。该阶段不等待今后才加载的区块。损坏记录会使本次枚举阶段异常结束，其他区块和索引仍会继续恢复。修复数据后在所属 Region 显式调用 `index.refresh(chunk)`。
+
+### 存档变更与查询
+
+在所属 Region 提交存档后，同一回调中同步该区块的差量。下面的 `index` 是注入的 `sites`，`position` 属于当前 `chunk`。
+
+```java
+var old = SITE.read(chunk, position)
+        .map(value -> new FoliaSpatialEntry<>(position, value));
+SITE.write(chunk, position, newValue);
+index.update(chunk, old.stream().toList(), List.of(new FoliaSpatialEntry<>(position, newValue)));
+```
+
+删除时先移除持久字段，再将原条目放入删除集合，新增集合传 `List.of()`。批量修改后也可以用 `index.refresh(chunk)` 整块重读。区块内先删后加，一次性发布。错误的世界、区块或高度会拒绝整批变更。首次写入早于启动扫描时会先核对该区块存档。不同区块独立提交，跨区移动不提供跨区原子性。
+
+```java
+var view = index.snapshot(position.worldId());
+var nearest = view.nearest(position);
+var covered = view.anyWithin(position, 8);
+var nearby = view.within(position, 8);
+var inside = view.range(minPosition, maxPosition);
+```
+
+- 快照可在任意执行域取得，查询全程只读内存。球形查询使用方块三维直线距离，包含圆心和边界。长方体的上下界也包含在内。等距最近邻任选一个，结果没有业务排序。大范围遍历和后续计算放入 Async。
+- 一份快照始终对应同一版本，卸载后仍可读到旧记录。长期保存快照会延迟旧节点的回收。操作实物前通过 `FoliaExecutionService.runAtBlock` 等入口在目标 Region 复核加载状态与实例身份。查询和维护均不强制加载区块。
+- 区块卸载只从运行期索引移除该区块的成员，世界卸载和插件关闭会撤销相关任务。重新加载或服务器重启时从业务存档恢复，树形和删除标记无需持久化。较大失衡子树的常规重建由 Async 合并执行，旧版本无法覆盖新写入。Core 的深度保护仍可能同步重建过深的路径。
 
 ## 绑定一次放置的状态
 

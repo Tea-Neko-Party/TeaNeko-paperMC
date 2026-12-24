@@ -31,9 +31,9 @@ import static org.mockito.Mockito.*;
  * 使用注册给服务端的玩家监听器，验证目录索引与预加载只接受当前轮次的事件。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.7.0
  */
 class FoliaPlayerLifecycleTest {
     @Test
@@ -187,7 +187,7 @@ class FoliaPlayerLifecycleTest {
     }
 
     /** 从实际注册对象的事件注解发现回调，内部监听器无需公开供测试访问。 */
-    private static void deliver(List<Listener> listeners, Event event) throws Exception {
+    static void deliver(List<Listener> listeners, Event event) throws Exception {
         for (var listener : listeners) {
             for (var method : listener.getClass().getMethods()) {
                 if (method.isAnnotationPresent(EventHandler.class) && method.getParameterCount() == 1

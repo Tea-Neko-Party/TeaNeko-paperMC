@@ -3,6 +3,7 @@ package org.zexnocs.teaneko.mc.feature.breeding;
 import org.bukkit.Material;
 import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropTrait;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaGuidePage;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMainMenuEntry;
@@ -10,7 +11,9 @@ import org.zexnocs.teaneko.mc.feature.mainmenu.api.IFoliaGuideCollection;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static java.util.Map.of;
@@ -19,9 +22,9 @@ import static java.util.Map.of;
  * 杂交选育的三册手册。图鉴从选育使用的物种和特性声明编排，新增作物会同时出现在两本图鉴中。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 @FoliaMainMenuEntry(id = "breeding", slot = 21, icon = Material.WHEAT,
         title = "i18n:breeding-guide:guide.teaneko.entry",
@@ -68,25 +71,46 @@ public final class CropTutorial implements IFoliaGuideCollection {
         for (var id : List.of("potential", "growth", "resistance", "special")) {
             pages.add(chapter(id));
         }
-        for (var trait : CropSpecies.COMMON) {
-            pages.add(traitPage(trait, labels.traitName(trait.id()), messages.text("guide.teaneko.trait.common")));
+        var common = new HashSet<String>();
+        var tiers = new HashSet<String>();
+        for (var species : plants) {
+            for (var trait : species.traits().enabled()) {
+                if (trait.pool() == CropTrait.Pool.COMMON && common.add(trait.id())) {
+                    pages.add(traitPage(trait, labels.traitName(trait.id()),
+                            messages.text("guide.teaneko.trait.common"), species));
+                }
+            }
         }
         for (var species : plants) {
-            var trait = species.exclusive();
-            String title = messages.format("guide.teaneko.trait.title",
-                    of("species", species.name(), "trait", labels.traitName(trait.id())));
-            String scope = messages.format("guide.teaneko.trait.exclusive", of("species", species.name(),
-                    "normal", species.form().normal(), "curled", species.form().curled()));
-            pages.add(traitPage(trait, title, scope));
+            for (var trait : species.traits().enabled()) {
+                if (trait.pool() == CropTrait.Pool.TIER && tiers.add(species.tier() + "/" + trait.id())) {
+                    pages.add(traitPage(trait, labels.traitName(trait.id()),
+                            messages.format("guide.teaneko.trait.tier", of("tier", species.tier())), species));
+                }
+            }
+            for (var trait : species.traits().plants()) {
+                String title = messages.format("guide.teaneko.trait.title",
+                        of("species", species.name(), "trait", labels.traitName(trait.id())));
+                String scope = messages.format("guide.teaneko.trait.exclusive", of("species", species.name(),
+                        "normal", species.form().normal(), "curled", species.form().curled()));
+                pages.add(traitPage(trait, title, scope, species));
+            }
         }
         return pages;
     }
 
-    /** 同级效果只显示一次。每级数值从注册的特性读取，正文和单位由语言文件维护。 */
-    private FoliaGuidePage traitPage(CropSpecies.Trait trait, String title, String scope) {
-        String prefix = "guide.teaneko.trait." + trait.id();
+    /** 冲突双方均可用时才提示。没有配对目标的回弹只说明卷尾和遗传。 */
+    private FoliaGuidePage traitPage(CropTrait trait, String title, String scope, CropSpecies species) {
+        var opposite = species.traits().opposite(trait.id());
+        if (opposite != null) {
+            String exclusion = messages.format("guide.teaneko.trait.excludes", of("trait", labels.traitName(opposite)));
+            scope = messages.format("guide.teaneko.trait.conflict", of("scope", scope, "exclusion", exclusion));
+        }
+        String targets = labels.traitTargets(breeding, trait);
+        String prefix = "guide.teaneko.trait." + (targets.isEmpty() ? trait.id() : "directed");
         var levels = IntStream.rangeClosed(1, trait.max()).mapToObj(level ->
-                messages.format(prefix + ".effect", trait.parameters().apply(level))).toList();
+                messages.format(prefix + ".effect", trait.bonus() > 0 && targets.isEmpty()
+                        ? of("form", species.form().curled()) : trait.parameters().apply(level))).toList();
         String effects = levels.getFirst();
         if (!levels.stream().allMatch(levels.getFirst()::equals)) {
             var rows = new ArrayList<String>();
@@ -95,8 +119,11 @@ public final class CropTutorial implements IFoliaGuideCollection {
             }
             effects = String.join("\n", rows);
         }
+        String single = messages.format("guide.teaneko.trait.single", of("chance", trait.inheritance()));
+        String advice = messages.format(prefix + ".advice", of("targets", targets));
+        String description = messages.format("guide.teaneko.trait.details", of("single", single, "advice", advice));
         return new FoliaGuidePage(title, messages.format("guide.teaneko.trait.page", of("scope", scope,
-                "max", trait.max(), "advice", messages.text(prefix + ".advice"), "effects", effects)));
+                "max", trait.max(), "advice", description, "effects", effects)));
     }
 
     /** 杂交新品种的三项由亲本决定，不能把展示样品的点数当成固定初值。 */
@@ -106,10 +133,20 @@ public final class CropTutorial implements IFoliaGuideCollection {
         String stats = messages.format(key, of("seconds", initial.baseSeconds(), "growth", initial.growth(),
                 "yield", initial.yield(), "resistance", initial.resistance()));
         String title = messages.format("guide.teaneko.plant.title", of("species", type.name(), "tier", type.tier()));
-        String page = messages.format("guide.teaneko.plant.page", of("hints", String.join("\n", type.hints()),
+        var plantTraits = type.traits().plants();
+        String names = plantTraits.stream().map(trait -> labels.traitName(trait.id()))
+                .collect(Collectors.joining(messages.text("guide.teaneko.trait.separator")));
+        String template = plantTraits.isEmpty() ? "guide.teaneko.plant.ordinary" : "guide.teaneko.plant.page";
+        String page = messages.format(template, of("hints", String.join("\n", type.hints()),
                 "stats", stats, "seed", type.seedName(), "product", type.product().name(),
                 "normal", type.form().normal(), "curled", type.form().curled(),
-                "trait", labels.traitName(type.exclusive().id())));
+                "trait", names));
+        String tierTraits = type.traits().enabled().stream().filter(trait -> trait.pool() == CropTrait.Pool.TIER)
+                .map(trait -> labels.traitName(trait.id()))
+                .collect(Collectors.joining(messages.text("guide.teaneko.trait.separator")));
+        if (!tierTraits.isEmpty()) {
+            page = messages.format("guide.teaneko.plant.tier", of("page", page, "traits", tierTraits));
+        }
         return new FoliaGuidePage(title, page);
     }
 }

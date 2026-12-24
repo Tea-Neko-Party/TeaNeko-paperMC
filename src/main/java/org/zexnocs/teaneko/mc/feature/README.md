@@ -12,6 +12,7 @@
 | `itembrowser` | 共用分类和分页，玩家只读查询合成方式与用途，管理员可在模型预览中领取物品。 | [物品浏览器](itembrowser/FoliaItemBrowser.java)、[图鉴指令](itembrowser/command/FoliaRecipeBrowserCommand.java)、[预览指令](itembrowser/command/FoliaItemBrowserCommand.java) |
 | `modeltest` | 用猫猫抹茶检查资源包、分类和物品展示。 | [样品定义](modeltest/MatchaKittenItem.java)、[验证步骤](../../../../../../../../resourcepack/README.md#猫猫抹茶) |
 | `status` | 查询插件运行状态。 | [状态指令](status/command/TeaNekoStatusCommand.java) |
+| `performance` | 展示全局区域的 MSPT 和 TPS，随玩家存档保存显示选择。 | [性能条](performance/FoliaPerformanceBar.java)、[`/tpsbar`](performance/command/FoliaTpsBarCommand.java)、[统计口径与接入](../../../../../../../../docs/extension-foundations.md#全局性能与-bossbar) |
 | `home` | 维护已有 Home 位置、数量上限、指令与名称补全。 | [Home 模块](home/README.md) |
 | `rtp` | 读取随机传送半径和冷却，检查当前世界的落点。 | [随机传送服务](rtp/RtpService.java)、[指令](rtp/command/RtpCommand.java) |
 | `tpa` | 管理在线玩家之间的传送请求，点击聊天按钮接受或拒绝指定请求。 | [传送请求服务](tpa/TpaService.java)、[指令](tpa/command/TpaCommand.java) |

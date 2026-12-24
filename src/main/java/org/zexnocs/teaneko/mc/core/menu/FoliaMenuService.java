@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.core.menu;
 
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -18,6 +19,7 @@ import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
+import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 
 import java.util.*;
 import java.util.concurrent.*;
@@ -32,9 +34,9 @@ import java.util.logging.Level;
  * 会话仅保存身份、定义和完成阶段。依赖优先级为 900 的执行域服务。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.7.0
  */
 @TeaNekoInitializer(priority = 500, dependsOn = FoliaExecutionService.class)
 public final class FoliaMenuService extends FoliaMenuListener {
@@ -42,10 +44,32 @@ public final class FoliaMenuService extends FoliaMenuListener {
     private final UUID serviceId = UUID.randomUUID();
     private final ConcurrentMap<UUID, Session> sessions = new ConcurrentHashMap<>();
     private final Set<Session> ownedSessions = ConcurrentHashMap.newKeySet();
+    private boolean compatiblePack;
 
     /** @param execution 玩家实体域调度服务 */
     public FoliaMenuService(FoliaExecutionService execution) {
         this.execution = Objects.requireNonNull(execution, "菜单执行域服务不能为空。");
+    }
+
+    /** 在全局初始化时核对服务端公布的摘要，与会话一起发布。未公布摘要时沿用连接的加载结果。 */
+    @Override
+    protected void prepareSessions() {
+        var pack = Bukkit.getServerResourcePack();
+        String hash = pack == null ? null : pack.getHash();
+        compatiblePack = hash == null || hash.isBlank() || FoliaItemModelUtils.readPackDigest().equalsIgnoreCase(hash);
+        if (!compatiblePack) {
+            logger().warning("服务端资源包与当前插件不匹配，菜单将使用原版图标。请核对资源包和 SHA-1。");
+        }
+    }
+
+    /**
+     * 在每次打开窗口的玩家实体域读取当前连接的加载结果，不把玩家或上次连接的状态保存在菜单中。
+     *
+     * @param viewer 本次布局工厂借用的玩家
+     * @return 当前连接已加载资源包，且服务端没有公布与本插件不匹配的摘要
+     */
+    public boolean hasMenuResources(Player viewer) {
+        return accepting() && compatiblePack && viewer.hasResourcePack();
     }
 
     /**

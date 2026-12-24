@@ -14,9 +14,9 @@ import java.util.random.RandomGenerator;
  * @param parents 当前参与传粉的成熟亲本
  * @param next 下一段截止时间或第二株成熟时间，没有待办时为最大值
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.7.0
  */
 record PollenWindow(CropFieldState state, List<CropParent> parents, long next) {
     /**
@@ -73,7 +73,9 @@ record PollenWindow(CropFieldState state, List<CropParent> parents, long next) {
                 break;
             }
             var strain = parent.strain();
-            int value = breeding.species(strain.species()).pollenSeconds().applyAsInt(strain);
+            var type = breeding.species(strain.species());
+            var active = type.traits().effective(strain);
+            int value = type.pollenSeconds().applyAsInt(active) + active.level("fluff");
             if (value < 0 || value >= 10) {
                 throw new IllegalArgumentException("接粉缩时必须在零至九秒之间：" + strain.species());
             }

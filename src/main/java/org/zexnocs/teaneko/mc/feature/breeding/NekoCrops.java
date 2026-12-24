@@ -5,7 +5,6 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.Tag;
 import org.bukkit.inventory.ItemStack;
 import org.springframework.stereotype.Component;
-import org.zexnocs.teaneko.core.esc.EscSystem;
 import org.zexnocs.teaneko.mc.core.content.api.IFoliaContentModule;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
@@ -19,11 +18,13 @@ import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropCross;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropTrait;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropTraitConflict;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropTraitScope;
 import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import static org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils.parse;
 
@@ -31,11 +32,18 @@ import static org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils.parse;
  * 声明猫猫科技首批作物、配对、硝磷基肥和作物架配方。只有原版种子与花能直接转为基础品系。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 @Component
+@CropTraitScope(trait = "tillers", include = "teaneko:wheat_seedling")
+@CropTraitScope(trait = "fluff", include = "teaneko:dandelion_seedling")
+@CropTraitScope(trait = "spring", include = "teaneko:cat_tail")
+@CropTraitScope(trait = "affinity", tiers = 2)
+@CropTraitScope(trait = "rooted", tiers = 3)
+@CropTraitConflict({"early", "late"})
+@CropTraitConflict(value = {"fertile", "shriveled"}, legacy = true)
 @FoliaItemCategory(value = NekoCrops.CATEGORY, name = "i18n:breeding:category.teaneko.neko_tech", icon = Material.WHEAT,
         model = NekoCrops.TAIL_MODEL)
 final class NekoCrops implements ICropFamily, IFoliaContentModule {
@@ -76,9 +84,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
                 new CropSpecies.Form(msg.text("form.teaneko.wheat_seedling.normal"),
                         msg.text("form.teaneko.wheat_seedling.curled"),
                         parse(WHEAT_MODEL, "展叶小麦"), parse(LEAF_MODEL, "卷叶小麦")),
-                new CropSpecies.Trait("tillers", 3, 40, n -> Map.of("chance", 20 * n)),
-                strain -> 0, new CropSpecies.Effect(0, List.of(new EscSystem<>("teaneko:wheat/tillers", 0,
-                        Set.of(CropStrain.TRAITS), (strain, initial, chance) -> chance + 20 * strain.level("tillers")))),
+                "tillers", strain -> 0, strain -> 0,
                 List.of(msg.text("guide.teaneko.plant.wheat_seedling")));
         dandelion = new CropSpecies(
                 new CropStrain(new NamespacedKey("teaneko", "dandelion_seedling"), 0, 100, 5, 2, 4, Map.of()),
@@ -90,10 +96,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
                 new CropSpecies.Form(msg.text("form.teaneko.dandelion_seedling.normal"),
                         msg.text("form.teaneko.dandelion_seedling.tuft"),
                         parse(FLOWER_MODEL, "散绒蒲公英"), parse(TUFT_MODEL, "抱绒蒲公英")),
-                new CropSpecies.Trait("fluff", 3, 40, n -> Map.of("seconds", n)),
-                new CropSpecies.Effect(0, List.of(new EscSystem<>("teaneko:dandelion/fluff", 0,
-                        Set.of(CropStrain.TRAITS), (strain, initial, seconds) -> seconds + strain.level("fluff")))),
-                strain -> 0, List.of(msg.text("guide.teaneko.plant.dandelion_seedling")));
+                "fluff", strain -> 0, strain -> 0, List.of(msg.text("guide.teaneko.plant.dandelion_seedling")));
         twin = new CropSpecies(
                 new CropStrain(CAT_TAIL, 0, 180, 4, 4, 3, Map.of()),
                 msg.text("species.teaneko.cat_tail"), msg.text("item.teaneko.cat_tail.name"),
@@ -104,9 +107,9 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
                 new CropSpecies.Form(msg.text("form.teaneko.cat_tail.straight"),
                         msg.text("form.teaneko.cat_tail.curled"),
                         parse(TAIL_MODEL, "直尾双尾麦"), parse(HEART_MODEL, "卷尾双尾麦")),
-                new CropSpecies.Trait("spring", 3, 40, n -> Map.of()),
+                "spring",
                 strain -> 0, strain -> 0,
-                List.of(msg.text("guide.teaneko.plant.cat_tail")));
+                List.of(msg.text("guide.teaneko.plant.cat_tail")), 0.20);
     }
 
     /** {@inheritDoc} */
@@ -121,11 +124,16 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
         return List.of(wheat, twin, dandelion);
     }
 
+    /** @return 每项只声明一次，未绑定到物种的定义不会进入物品或图鉴 */
+    @Override
+    public List<CropTrait> traits() {
+        return NekoTraits.definitions(labels.messages);
+    }
+
     /** {@inheritDoc} */
     @Override
     public List<CropCross> crosses() {
-        return List.of(new CropCross(wheat.initial().species(), dandelion.initial().species(), twin.initial().species(),
-                (wheat, flower) -> 0.20));
+        return List.of(new CropCross(wheat.initial().species(), dandelion.initial().species(), CAT_TAIL));
     }
 
     /** {@inheritDoc} */
@@ -162,7 +170,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.2.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemModel(value = "teaneko:crops/nitrophosphate", variants = FIELD_MODEL, category = CATEGORY)
     @FoliaViewModel(value = FIELD_MODEL, connected = "teaneko:crops/breeding_rows")
@@ -180,7 +188,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemModel(value = "teaneko:crops/rack", variants = {SINGLE_MODEL, DOUBLE_MODEL}, category = CATEGORY)
     private record Rack(NamespacedKey key, CropLabels labels) implements IFoliaItemDefinition {
@@ -197,7 +205,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemModel(value = WHEAT_MODEL, variants = LEAF_MODEL, category = CATEGORY, iconTemplate = PACKET,
             stages = CropPlant.STAGES, stageTemplate = "teaneko:crops/rows")
@@ -212,7 +220,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemModel(value = FLOWER_MODEL, variants = TUFT_MODEL, category = CATEGORY, iconTemplate = PACKET,
             stages = CropPlant.STAGES, stageTemplate = CROSS)
@@ -227,7 +235,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemModel(value = TAIL_MODEL, variants = HEART_MODEL, category = CATEGORY, iconTemplate = PACKET,
             stages = CropPlant.STAGES, stageTemplate = CROSS)
@@ -242,7 +250,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.1
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     @FoliaItemModel(value = "teaneko:crops/cat_tail_ear", category = CATEGORY)
     private record CatTailEar(NamespacedKey key, CropLabels labels) implements IFoliaItemDefinition {

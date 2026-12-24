@@ -9,15 +9,20 @@ import java.util.List;
  * 通过 Spring 贡献作物与配对。所有物种收集完毕后统一验证跨模块引用。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.7.0
  */
 public interface ICropFamily {
     /** @return 当前模块拥有的物种，种苗须同时登记为同键的内容物品 */
     Collection<CropSpecies> species();
 
-    /** @return 当前模块新增的无序配对，每对只能声明一次 */
+    /** @return 本模块拥有的特性定义，适用范围通过作物族上的注解合并 */
+    default Collection<CropTrait> traits() {
+        return List.of();
+    }
+
+    /** @return 当前模块新增的无序配对，同一对亲本的每个目标只声明一次 */
     default Collection<CropCross> crosses() {
         return List.of();
     }

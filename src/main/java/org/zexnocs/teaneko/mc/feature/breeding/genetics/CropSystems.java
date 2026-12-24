@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.UUID;
 import java.util.random.RandomGenerator;
 
 /**
@@ -27,9 +28,9 @@ import java.util.random.RandomGenerator;
  * 只有真正出苗和收获时才将随机源交给系统。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.7.0
  */
 public final class CropSystems {
     private final Map<NamespacedKey, CropSpecies> species;
@@ -143,9 +144,13 @@ public final class CropSystems {
             throw new IllegalArgumentException("收获种子数量不能为负数。");
         }
         var type = species.get(plant.strain().species());
+        var source = type.traits().effective(plant.strain());
+        if (source != plant.strain() && !seeds.isEmpty()) {
+            plant = new SeedSource(plant.id(), source, plant.plantedAt());
+        }
         var result = new LinkedHashMap<CropStrain, Integer>();
         for (int index = 0; index < count; index++) {
-            var seed = CropTraits.direct(type, plant.strain(), random);
+            var seed = CropTraits.direct(type, source, random);
             if (!seeds.isEmpty()) {
                 seed = checked(seed, seeds.run(plant, new ICropPlant.Seed(index, random), seed));
             }
@@ -169,5 +174,16 @@ public final class CropSystems {
         }
         result.attributes().forEach(this::checkDeclaration);
         return result;
+    }
+
+    /**
+     * 停用项不进入直属扩展的实体视图，原株与原种仍保留其完整数据。
+     *
+     * @author zExNocs
+     * @date 2026/12/25
+     * @since MC-1.6.0
+     * @version MC-1.7.0
+     */
+    private record SeedSource(UUID id, CropStrain strain, long plantedAt) implements ICropPlant {
     }
 }

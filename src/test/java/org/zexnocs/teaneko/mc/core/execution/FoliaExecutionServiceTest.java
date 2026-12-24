@@ -34,9 +34,9 @@ import static org.mockito.Mockito.*;
  * 验证执行域调度、指令反馈、取消传播、关闭竞态和已加载区块恢复。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.7.0
  */
 class FoliaExecutionServiceTest {
     private final JavaPlugin plugin = mock(JavaPlugin.class);
@@ -532,6 +532,37 @@ class FoliaExecutionServiceTest {
         verify(dispatch.task()).cancel();
         dispatch.fire();
         verify(world, never()).getBlockAt(anyInt(), anyInt(), anyInt());
+    }
+
+    @Test
+    void repeatingGlobalTasksKeepTheirScopeAndStopWithTheirOwner() throws Exception {
+        when(global.runAtFixedRate(eq(plugin), any(), eq(20L), eq(20L))).thenAnswer(invocation -> {
+            var dispatch = new Dispatch(mock(ScheduledTask.class), invocation.getArgument(1));
+            globals.add(dispatch);
+            return dispatch.task();
+        });
+        var branch = new TaskScope<String>();
+        var calls = new ArrayList<String>();
+        var subscription = branch.where("全局采样").call(() -> execution.repeatGlobal(20, source -> {
+            assertSame(server, source);
+            calls.add(branch.orElse("独立请求"));
+        }));
+        var first = globals.remove();
+        first.fire();
+        first.fire();
+        subscription.close();
+        subscription.close();
+        first.fire();
+        verify(first.task()).cancel();
+        assertEquals(List.of("全局采样", "全局采样"), calls);
+        assertEquals("独立请求", branch.orElse("独立请求"));
+
+        execution.repeatGlobal(20, ignored -> fail("关闭后不能重新调用旧周期任务"));
+        var old = globals.remove();
+        execution.close();
+        execution.initialize(plugin);
+        old.fire();
+        verify(old.task()).cancel();
     }
 
     @Test

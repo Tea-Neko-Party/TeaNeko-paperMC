@@ -1,0 +1,74 @@
+{
+  "colors": {
+    "name": "#FFDB91",
+    "story": "#C3BECB",
+    "body": "#FCF4DF"
+  },
+  "panel": {
+    "action": "#70F1CA",
+    "warning": "#FFD059",
+    "danger": "#FF8275"
+  },
+  "traitGroups": [
+    {
+      "line": "seed.teaneko.trait.highlight",
+      "colors": {
+        "limit": "#FFF643",
+        "reserve": "#FFDA32",
+        "legacy": "#FFB52E"
+      }
+    },
+    {
+      "line": "seed.teaneko.trait.positive",
+      "colors": {
+        "tillers": "#93ED79",
+        "fertile": "#45EB9C",
+        "clean": "#A5F4DF",
+        "spring": "#66ECFF",
+        "fluff": "#8EBFFF",
+        "mutable": "#9F9FFF",
+        "spirit": "#D19CFF",
+        "early": "#BEF982",
+        "plump": "#72F395",
+        "shade": "#64DCC0",
+        "affinity": "#85DAFF",
+        "rooted": "#8DE8AF",
+        "sugar": "#F6A9F4",
+        "rind": "#C5E974",
+        "juicy": "#6FF3E9",
+        "fork": "#B8F455",
+        "eyes": "#94D991",
+        "dew": "#48CAFF",
+        "sunny": "#D5F681",
+        "companion": "#CDEBFF",
+        "sticky": "#58F7B6",
+        "twist": "#C0B8FF",
+        "woody": "#8FD575",
+        "jointing": "#75F16D",
+        "orchard": "#7AD99E",
+        "bark": "#DFD8FF",
+        "petals": "#E6A0FF",
+        "cutting": "#41D9AF"
+      }
+    },
+    {
+      "line": "seed.teaneko.trait.tradeoff",
+      "colors": {
+        "locked": "#FF9162",
+        "leggy": "#FFD28B",
+        "seedy": "#FFAE86",
+        "bloom": "#FFC482",
+        "bold": "#FFA05E"
+      }
+    },
+    {
+      "line": "seed.teaneko.trait.caution",
+      "colors": {
+        "late": "#FB83A4",
+        "sparse": "#FF7870",
+        "pollen_poor": "#FF6394",
+        "shriveled": "#FF697D"
+      }
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.classfile.AnnotationValue;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.constantpool.ClassEntry;
@@ -27,9 +28,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 分别检查生产源码和编译结果的模块与包依赖。分别核对顶层类型和嵌套实现。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.7.0
  */
 class ModuleBoundaryTest {
     private static final String BASE = "org.zexnocs.teaneko.";
@@ -138,10 +139,19 @@ class ModuleBoundaryTest {
                 };
                 model.superclass().ifPresent(parent -> reference.accept(parent.asInternalName()));
                 model.interfaces().forEach(contract -> reference.accept(contract.asInternalName()));
+                // 可重复注解必须引用其容器，容器的 value 又必须返回原注解数组。
+                // 只跳过这条元注解常量，仍检查方法签名、成员调用和全部其他描述符。
+                var container = model.findAttribute(Attributes.runtimeVisibleAnnotations()).stream()
+                        .flatMap(attribute -> attribute.annotations().stream())
+                        .filter(annotation -> annotation.className().equalsString("Ljava/lang/annotation/Repeatable;"))
+                        .flatMap(annotation -> annotation.elements().stream())
+                        .filter(element -> element.value() instanceof AnnotationValue.OfClass)
+                        .map(element -> ((AnnotationValue.OfClass) element.value()).className())
+                        .findFirst();
                 for (var entry : model.constantPool()) {
                     if (entry instanceof MemberRefEntry member) {
                         reference.accept(member.owner().asInternalName());
-                    } else if (entry instanceof Utf8Entry text) {
+                    } else if (entry instanceof Utf8Entry text && container.filter(text::equals).isEmpty()) {
                         var matches = DESCRIPTOR.matcher(text.stringValue());
                         while (matches.find()) {
                             reference.accept(matches.group(1));

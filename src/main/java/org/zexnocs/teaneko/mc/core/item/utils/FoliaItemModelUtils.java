@@ -6,18 +6,43 @@ import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Modifier;
+import java.nio.charset.StandardCharsets;
 
 /**
- * 统一物品注册与资源包构建使用的模型标识规则。标识必须可以逐段映射为相同的资源路径。
+ * 统一资源包构建与运行时使用的模型标识和配套资源包摘要。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 public final class FoliaItemModelUtils {
     private FoliaItemModelUtils() {
+    }
+
+    /**
+     * 菜单和世界展示在初始化时读取同一份构建摘要，打开窗口与绘制期间不再访问文件。
+     *
+     * @return 插件配套资源包的 SHA-1
+     * @throws IllegalStateException 插件未携带有效的资源包摘要
+     * @throws UncheckedIOException 无法读取摘要
+     */
+    public static String readPackDigest() {
+        try (var source = FoliaItemModelUtils.class.getResourceAsStream("/teaneko-render.sha1")) {
+            if (source == null) {
+                throw new IllegalStateException("插件缺少资源包摘要，请重新构建插件和资源包。");
+            }
+            var digest = new String(source.readAllBytes(), StandardCharsets.US_ASCII).strip();
+            if (!digest.matches("[0-9a-f]{40}")) {
+                throw new IllegalStateException("插件携带的资源包摘要无效。");
+            }
+            return digest;
+        } catch (IOException failure) {
+            throw new UncheckedIOException("无法读取插件中的资源包摘要。", failure);
+        }
     }
 
     /**
@@ -67,6 +92,14 @@ public final class FoliaItemModelUtils {
      */
     public static NamespacedKey menuIcon(NamespacedKey source, boolean focus) {
         return new NamespacedKey(source.namespace(), "menu/" + source.value() + (focus ? "/focus" : "/flat"));
+    }
+
+    /**
+     * @param source 数字图标使用的原始贴图
+     * @return 构建与菜单共用的数字叠加模型标识，与普通和焦点图标分开
+     */
+    public static NamespacedKey menuNumber(NamespacedKey source) {
+        return new NamespacedKey(source.namespace(), "menu/" + source.value() + "/number");
     }
 
     /**

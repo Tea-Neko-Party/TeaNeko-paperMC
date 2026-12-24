@@ -23,9 +23,9 @@ import static org.mockito.Mockito.*;
  * 对照策划给出的精确案例，验证普通品系的起始潜力、三维补正、特性继承及实际出苗。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 class CropGenesTest {
     private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops(CropTestData.LABELS)));
@@ -155,6 +155,7 @@ class CropGenesTest {
         assertEquals(0.10, child.growth().down(), 1e-12);
         var random = mock(RandomGenerator.class);
         when(random.nextDouble()).thenReturn(0.0, 0.259, 0.9999);
+        when(random.nextInt(100)).thenReturn(25);
         var seed = breeding.detect(parents, 1, random).strain();
         assertEquals(0, seed.potential());
         assertEquals(Map.of("mutable", 3), seed.traits());
@@ -190,8 +191,14 @@ class CropGenesTest {
         var type = breeding.species(twin.species());
         assertEquals(0.52, forecast(marked, plain).special(), 1e-12);
         var pair = List.of(new CropParent(0, marked, 0), new CropParent(1, marked, 0));
-        var upgraded = breeding.detect(pair, 1000, new Random(1)).strain();
+        var random = mock(RandomGenerator.class);
+        when(random.nextInt(100)).thenReturn(74);
+        var unchanged = breeding.detect(pair, 1000, random).strain();
+        when(random.nextInt(100)).thenReturn(75);
+        var upgraded = breeding.detect(pair, 1000, random).strain();
+        assertEquals(1, unchanged.level("spring"));
         assertEquals(2, upgraded.level("spring"));
+        assertEquals(type.model(unchanged), type.model(upgraded));
         assertEquals("直尾", type.appearance(plain));
         assertEquals("卷尾", type.appearance(upgraded));
         assertEquals(type.model(marked), type.model(upgraded));
@@ -200,8 +207,9 @@ class CropGenesTest {
 
     @ParameterizedTest
     @CsvSource({
-            "0,0.10,2,1,0", "0,0.30,3,0,0", "0,0.60,2,0,1", "0,0.87,0,0,0", "0,0.97,2,0,-1",
-            "3,0.75,0,0,0", "3,0.87,2,0,-1", "11,0.60,0,0,0", "11,0.75,2,0,-1"
+            "0,0.10,1,1,0", "0,0.30,2,0,0", "0,0.60,1,0,1", "0,0.87,0,0,0", "0,0.97,1,0,-1",
+            "3,0.75,1,0,1", "3,0.81,0,0,0", "3,0.87,1,0,-1",
+            "11,0.60,1,0,1", "11,0.75,0,0,0", "11,0.77,1,0,-1"
     })
     void breakthroughChoosesOneChangeUsingTheNewLevel(int level, double change, int tillers, int mutable, int delta) {
         int limit = CropStrain.Cultivation.limit(level);
@@ -213,6 +221,77 @@ class CropGenesTest {
         assertEquals(limit + 4 + delta, child.growth());
         assertEquals(limit + 4 + Math.min(0, delta), child.yield());
         assertEquals(child.yield(), child.resistance());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "0,2639999,101,98,101,true", "0,2640000,100,98,101,false",
+            "1,217799,99,101,101,true", "1,217800,99,100,101,false",
+            "2,0,99,98,105,false"
+    })
+    void resistanceCanTriggerBreakthroughButOnlyFinalGrowthAndYieldCauseRisk(
+            int axis, int ticket, int growth, int yield, int resistance, boolean risk) {
+        var parent = new CropStrain(wheat.species(), 11, 120, 99, 98, 97, Map.of());
+        var parents = List.of(new CropParent(0, parent, 0), new CropParent(8, parent, 0));
+        var random = mock(RandomGenerator.class);
+        // 只有抗性先越界到 101。升到 12 级后，生长须再加 2 点、产量须再加 3 点才有变草风险。
+        when(random.nextDouble()).thenReturn(0.0, 0.0, 0.5, 0.5, Math.nextDown(1.0), 0.0, 0.0, 0.5);
+        when(random.nextInt(3)).thenReturn(axis);
+        when(random.nextInt(8_000_000)).thenReturn(ticket);
+        var result = breeding.detect(parents, 1, random);
+        assertNotNull(result);
+        var child = result.strain();
+        assertEquals(12, child.potential());
+        assertEquals(new CropStrain.Stats(growth, yield, resistance), child.components().require(CropStrain.STATS));
+        assertEquals(risk, child.weedChance() > 0);
+        assertEquals(parent, result.pedigree().baseline());
+        assertEquals(parent, result.pedigree().first().strain());
+        assertEquals(parent, result.pedigree().second().strain());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "1,0.5,15,14", "11,0.5,108,104", "11,0.99,100,100", "20,0.5,198,194", "21,0.5,200,200"
+    })
+    void theFirstThreeCropsKeepTheirFinalStatsAndOriginalPedigreeAfterReload(
+            int level, double branch, int growth, int other) {
+        for (var source : List.of(wheat, flower, twin)) {
+            int limit = CropStrain.Cultivation.limit(level);
+            var parent = new CropStrain(source.species(), level, source.baseSeconds(), limit, limit, limit, Map.of());
+            var parents = List.of(new CropParent(0, parent, 0), new CropParent(8, parent, 0));
+            var random = mock(RandomGenerator.class);
+            double high = Math.nextDown(1.0);
+            when(random.nextDouble()).thenReturn(0.0, 0.0, high, high, high, 0.0, 0.0, branch);
+            var result = breeding.detect(parents, 1, random);
+            assertNotNull(result);
+            var child = result.strain();
+            assertEquals(Math.min(21, level + 1), child.potential());
+            assertEquals(new CropStrain.Stats(growth, other, other), child.components().require(CropStrain.STATS));
+            assertEquals(parent, result.pedigree().baseline());
+            verify(random, times(level == 21 ? 0 : 1)).nextInt(8_000_000);
+            var plant = CropPlant.start(breeding.species(child.species()), child, 1, result.pedigree());
+            var field = CropFieldState.rack(0).planted(plant);
+            assertEquals(field, CropData.field(CropData.field(field), breeding, 2));
+            assertEquals(child, CropData.seed(CropData.seed(child), child.species(), breeding));
+        }
+    }
+
+    @Test
+    void boldAddsToTheHigherLimitBonusAndTransfersEightPointsFromGrowthToSetback() {
+        var plain = new CropStrain(wheat.species(), 11, 120, 100, 100, 100, Map.of());
+        var bold = new CropStrain(wheat.species(), 11, 120, 100, 100, 100, Map.of("limit", 3, "bold", 1));
+        var normal = new CropStrain(wheat.species(), 11, 120, 100, 100, 100, Map.of("limit", 3));
+        double base = forecast(plain, plain).breakthrough();
+        assertEquals(1.5 * base, forecast(bold, normal).breakthrough(), 1e-12);
+        assertEquals(1.5 * base, forecast(bold, bold).breakthrough(), 1e-12);
+        assertEquals(105, breakthrough(normal, normal, 0.63, 0).growth());
+        var lost = breakthrough(bold, bold, 0.63, 0);
+        assertEquals(1, lost.traits().size());
+        assertEquals(104, lost.growth());
+        var reduced = breakthrough(bold, bold, 0.70, 12);
+        assertEquals(12, reduced.potential());
+        assertEquals(bold.traits(), reduced.traits());
+        assertEquals(new CropStrain.Stats(103, 103, 103), reduced.components().require(CropStrain.STATS));
     }
 
     @Test
@@ -241,6 +320,7 @@ class CropGenesTest {
         double plusFour = Math.nextDown(1.0);
         when(random.nextDouble()).thenReturn(0.0, 0.0, plusFour, plusFour, plusFour, 0.0, 0.0, change);
         when(random.nextInt(100)).thenReturn(choice);
+        when(random.nextInt(8_000_000)).thenReturn(7_999_999);
         var result = breeding.detect(parents, 1, random);
         assertNotNull(result);
         assertEquals(left.potential(), result.pedigree().baseline().potential());

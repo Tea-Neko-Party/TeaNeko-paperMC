@@ -16,7 +16,7 @@ chmod 600 update_folia.py
 ./start.sh
 ```
 
-把已验证的 [Shadow JAR](../../README.md#构建与部署) 放到 `plugins/`，每个插件只保留一个可加载版本。需要支持 26.4 客户端时，本次验证使用 [ViaVersion 5.13.2](https://github.com/ViaVersion/ViaVersion/releases/tag/5.13.2) 和 [ViaBackwards 5.13.2](https://github.com/ViaVersion/ViaBackwards/releases/tag/5.13.2)。
+把已验证的 [Shadow JAR](../../README.md#构建与部署) 放到 `plugins/`，每个插件只保留一个可加载版本。需要跨版本连接时可参考 [ViaVersion 5.13.2](https://github.com/ViaVersion/ViaVersion/releases/tag/5.13.2) 和 [ViaBackwards 5.13.2](https://github.com/ViaVersion/ViaBackwards/releases/tag/5.13.2)。
 
 TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启动前将 `TEANEKO_ENV_FILE` 指向受信任的私有 Bash 文件，在其中用 `export` 设置下列环境变量。私有目录和文件权限分别设为 `0700`、`0600`。不要把实例配置放入仓库。
 
@@ -43,7 +43,7 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 
 ## 同机分发资源包
 
-> [MC-1.6.0](../../docs/changelog/MC-1.6.0.md#升级与回退) 的虚拟展示沿用锁定 Folia 26.3 Build 31 的独立引导。需停用原脚本的自动更新并保留普通入口供回退。只有客户端需要安装可选的 [Fabric Mod](../../client-mod/README.md)。
+> [MC-1.7.0](../../docs/changelog/MC-1.7.0.md#升级与回退) 的虚拟展示沿用锁定 Folia 26.3 Build 31 的独立引导。需停用原脚本的自动更新并保留普通入口供回退。只有客户端需要安装可选的 [Fabric Mod](../../client-mod/README.md)。
 >
 > [MC-1.4.0](../../docs/changelog/MC-1.4.0.md#升级与回退) 会更新田块与种子存档。正常停服后，先备份并验证全部世界、玩家与容器、插件目录、数据库、旧插件和分发配置。备份未通过校验时保留旧版。重新开启旧程序前须恢复同一时间点的完整数据。
 
@@ -58,11 +58,20 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 
 ### 选装下载页
 
-客户端由[独立公开仓库](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render)的 [GitHub Releases](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.0.0) 分发。发布页包含简体中文安装步骤，Assets 中有[客户端 JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.0.0/TeaNeko-Render-26.3-1.0.0.jar) 和 [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.0.0/TeaNeko-Render-26.3-1.0.0.jar.sha256)。游戏服务器只沿用原来的资源包分发配置。不要将服务端插件、引导或私有代码复制到公开仓库。
+客户端由[独立公开仓库](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render)的 GitHub Releases 分发。每个发布页都有中文安装说明、JAR 和 SHA-256。[玩家安装表](../../client-mod/README.md#给玩家)列出配套 Fabric API。资源包按上节独立分发。不要将服务端插件、引导或私有代码复制到公开仓库。
 
-安装建议使用 `plugins/TeaNekoMC/config.yml` 中的 `render.install-url` 和 `render.download-url`，分别用于打开指南和下载 JAR。未填写此项的旧配置继承内置地址，已有配置无需整体覆盖。安装页留空关闭推荐，直链留空仅显示指南。更换地址后正常重启即可。地址会发给玩家，必须是公开的 HTTP 或 HTTPS 网页，不能包含凭据。无效地址会停用提示并记录原因。可选通道关闭时也不发送提示。
+| 客户端 | 协议号 | 安装指南 | 下载文件 |
+| --- | --- | --- | --- |
+| 26.3 | 777 | [1.0.0 稳定版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.0.0) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.0.0/TeaNeko-Render-26.3-1.0.0.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.0.0/TeaNeko-Render-26.3-1.0.0.jar.sha256) |
+| 26.2 | 776 | [1.1.0-beta.1 测试版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.1.0-beta.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.1.0-beta.1/TeaNeko-Render-26.2-1.1.0-beta.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.1.0-beta.1/TeaNeko-Render-26.2-1.1.0-beta.1.jar.sha256) |
 
-开服前用未登录的浏览器访问安装页，确认 JAR 与校验文件可下载，内容和[发布记录](../../docs/changelog/MC-1.5.0.md#构建产物)一致。首次登录后，原版玩家应只收到一次可点击的推荐，已装玩家不收到提示。
+虚拟展示和可选通道开启时，客户端首次加载世界后收到一次私聊推荐。已登记绘制通道的客户端或没有匹配版本的连接不收到提示。跨版本连接可通过 [ViaVersion API](https://github.com/ViaVersion/ViaVersion/wiki/Basic-API-usage) 读取原始协议，未装时读取 Folia 看到的协议。如果只有前置代理进行协议转换，后端可能只看到转换后的版本。
+
+在 `plugins/TeaNekoMC/config.yml` 里按[内置配置](../../src/main/resources/config.yml)的 `render.clients.<协议号>` 覆盖需要调整的字段，正常重启后生效。
+
+- `version` 用于显示游戏版本，`preview: true` 标注测试版。`install-url` 留空关闭该版本的提示，`download-url` 留空仅显示指南。地址须为不带登录信息的公开 HTTP 或 HTTPS 链接。无效地址只停用对应版本。
+- 缺少新字段的旧配置继承内置值，无需替换整个文件。旧的 `render.install-url` 和 `render.download-url` 只覆盖 26.3 未单独配置的链接。旧安装页显式留空仍关闭全服推荐，旧直链显式留空仍对全服隐藏下载按钮。
+- 开服前用未登录的浏览器打开两个发布页，核对 JAR 与校验文件。再用两版原版客户端分别检查指南、文件名和悬停说明，换世界不应重复提示。
 
 ## 后台控制台与日志
 

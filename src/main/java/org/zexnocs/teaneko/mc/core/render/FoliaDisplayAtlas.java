@@ -8,7 +8,6 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -19,9 +18,9 @@ import java.util.TreeMap;
  * 启动时一次性装入随插件生成的模型表。单格、组合和临时展示均使用同一高度和朝向。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 final class FoliaDisplayAtlas {
     private final Map<Key, Entry> entries;
@@ -34,7 +33,7 @@ final class FoliaDisplayAtlas {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     private record Key(NamespacedKey model, boolean detail, FoliaViewRotation rotation) {
     }
@@ -45,21 +44,17 @@ final class FoliaDisplayAtlas {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     record Entry(String code, FoliaDisplayImage image, int model) {
     }
 
     /** 启动时校验构建产物，拒绝用不完整的选择表绘制世界。 */
     FoliaDisplayAtlas() {
-        try (var source = FoliaDisplayAtlas.class.getResourceAsStream("/" + FoliaGridModel.FILE);
-             var hash = FoliaDisplayAtlas.class.getResourceAsStream("/teaneko-render.sha1")) {
-            if (source == null || hash == null) {
-                throw new IllegalStateException("插件缺少组合模型表或资源包摘要，请重新构建插件和资源包。");
-            }
-            digest = new String(hash.readAllBytes(), StandardCharsets.US_ASCII).strip();
-            if (!digest.matches("[0-9a-f]{40}")) {
-                throw new IllegalStateException("插件携带的资源包摘要无效。");
+        digest = FoliaItemModelUtils.readPackDigest();
+        try (var source = FoliaDisplayAtlas.class.getResourceAsStream("/" + FoliaGridModel.FILE)) {
+            if (source == null) {
+                throw new IllegalStateException("插件缺少组合模型表，请重新构建插件和资源包。");
             }
             var table = new HashMap<Key, Entry>();
             var linked = new HashMap<String, TreeMap<Integer, Entry>>();

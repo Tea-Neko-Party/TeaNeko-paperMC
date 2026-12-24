@@ -48,9 +48,9 @@ import static net.kyori.adventure.text.format.NamedTextColor.*;
  * 普通耕地的原地转化、播种、观察与收获入口。只有当前事件同时拥有玩家和方块时才修改手持物与田间记录。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.2.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 @Component
 final class BreedingField implements IFoliaBlockDefinition {
@@ -189,7 +189,7 @@ final class BreedingField implements IFoliaBlockDefinition {
         if (plant != null && (plant.matureAt() <= now || plant.weed(now) > 0)) {
             var drops = new ArrayList<ItemStack>();
             drops.add(dirt);
-            drops.addAll(harvest(plant, now).stacks());
+            drops.addAll(harvest(block, plant, now, false).stacks());
             return List.copyOf(drops);
         }
         return List.of(dirt);
@@ -239,7 +239,7 @@ final class BreedingField implements IFoliaBlockDefinition {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.6.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     private enum Use {
         INSPECT, HANDLED, PLACE
@@ -278,7 +278,7 @@ final class BreedingField implements IFoliaBlockDefinition {
             data.set(FIRST_PLANT, PersistentDataType.BOOLEAN, true);
         } else {
             player.sendActionBar(text(labels.field("guide.planted", of("species", type.name(),
-                    "seconds", Math.ceilDiv(seed.growthMillis(), 1000L))), labels.action));
+                    "seconds", Math.ceilDiv(plant.duration(), 1000L))), labels.action));
         }
         return Use.HANDLED;
     }
@@ -310,7 +310,7 @@ final class BreedingField implements IFoliaBlockDefinition {
     /** 田间与菜单按同一植株标识结算。任意一堆放不下时，背包和原植株都保持不变。 */
     private void collect(Player player, Block block, FoliaBlockInstance instance, CropFieldState plot,
                          CropPlant plant, long now) {
-        var harvest = harvest(plant, now);
+        var harvest = harvest(block, plant, now, true);
         var changes = pack(player, harvest.stacks());
         if (changes == null) {
             player.sendMessage(labels.field(plant.weed(now) > 0 ? "guide.weedFull" : "guide.full"));
@@ -350,37 +350,32 @@ final class BreedingField implements IFoliaBlockDefinition {
     /**
      * 每株播种时分配的标识随田块保存。按固定顺序判定产物、结籽和附加特性，满包、重载或挖掘不重抽。
      *
+     * @param block 所属区域中的育种田
+     * @param normal 是否正常收获，挖田只结算基础收获
      * @param plant 成熟植株或已变草的原株
      * @param now 当前结算时刻
      * @return 按品系分别合堆的种子与仅由物种决定的产物
      */
-    private Harvest harvest(CropPlant plant, long now) {
-        var strain = plant.strain();
+    private Harvest harvest(Block block, CropPlant plant, long now, boolean normal) {
+        var strain = plant.active();
         var type = breeding.species(strain.species());
         if (plant.weed(now) > 0) {
             var seed = ICropSeedItem.create(items, type, plant.degraded(), 1, labels);
             return new Harvest(List.of(seed), 1, 0);
         }
         var rolls = new Random(plant.id().getMostSignificantBits() ^ plant.id().getLeastSignificantBits());
-        int products = rolls.nextDouble() < strain.extraYield() ? 2 : 1;
-        int seeds = 0;
-        double chance = strain.seedChance();
-        for (int attempt = 0; attempt < 2; attempt++) {
-            if (rolls.nextDouble() < chance) {
-                seeds++;
-            }
-        }
-        if (seeds == 0 && strain.level("reserve") > 0) {
-            seeds = 1;
-        }
-        if (seeds > 0 && rolls.nextInt(100) < type.bonusSeedPercent().applyAsInt(strain)) {
-            seeds++;
-        }
-        var groups = breeding.systems().seeds(plant, seeds, rolls);
-        var stacks = new ArrayList<ItemStack>(groups.size() + 1);
+        long time = normal && (strain.level("dew") > 0 || strain.level("sunny") > 0)
+                ? block.getWorld().getTime() : 0;
+        boolean companion = normal && strain.level("companion") > 0 && field.neighbors(block, now).values().stream()
+                .anyMatch(other -> other.matureAt() <= now
+                        && other.strain().species().asString().equals("teaneko:fire_wheat"));
+        var result = CropHarvest.roll(type, strain, normal, time, companion, rolls);
+        var groups = breeding.systems().seeds(plant, result.seeds(), rolls);
+        var stacks = new ArrayList<ItemStack>(groups.size() + result.extras().size() + 1);
         groups.forEach((child, count) -> stacks.add(ICropSeedItem.create(items, type, child, count, labels)));
-        stacks.add(type.product().factory().apply(items, products));
-        return new Harvest(List.copyOf(stacks), seeds, products);
+        result.extras().forEach(material -> stacks.add(ItemStack.of(material)));
+        stacks.add(type.product().factory().apply(items, result.products()));
+        return new Harvest(List.copyOf(stacks), result.seeds(), result.products());
     }
 
     /**
@@ -392,7 +387,7 @@ final class BreedingField implements IFoliaBlockDefinition {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.1
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     private record Harvest(List<ItemStack> stacks, int seeds, int products) {
     }
@@ -404,7 +399,7 @@ final class BreedingField implements IFoliaBlockDefinition {
         var neighbors = field.neighbors(block, now);
         var rack = rackAt(block);
         menus.openForViewer(player, "", viewer -> {
-            var journal = new CropJournal(viewer.hasResourcePack(), labels);
+            var journal = new CropJournal(menus.hasMenuResources(viewer), labels);
             return new CropInspection(breeding, items, menus, journal, plot, neighbors, now,
                     (current, action) -> modify(current, position, instance, rack, plot, now, action)).layout();
         }).whenComplete((ignored, failure) -> {

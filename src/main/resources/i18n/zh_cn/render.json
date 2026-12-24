@@ -1,5 +1,7 @@
 {
   "render.teaneko.recommend": "建议安装 {mod}，让大片农田显示更流畅。",
+  "render.teaneko.stable": "{mod}（{version}）",
+  "render.teaneko.preview": "{mod}（{version} 测试版）",
   "render.teaneko.optional": "原版也能正常游玩。 ",
   "render.teaneko.install": "［安装指南］",
   "render.teaneko.download": " ［下载 Mod］",

@@ -6,7 +6,7 @@
 
 随包提供一个[独立物品定义](../src/main/java/org/zexnocs/teaneko/mc/feature/modeltest/MatchaKittenItem.java)，标识为 `teaneko:matcha_kitten`。物品和「模型测试」分类共用模型 `teaneko:icons/matcha_kitten` 和 [16×16 透明贴图](assets/teaneko/textures/item/icons/matcha_kitten.png)。载体是纸，无配方或饮用效果。
 
-1. 在服务端安装 `build/libs/TeaNeko-MC-1.6.0.jar`，客户端启用同一次构建的 `build/resourcepack/TeaNeko-MC-1.6.0.zip`。只在自己的客户端测试时，直接把 ZIP 放入游戏的 `resourcepacks` 目录并启用即可。
+1. 在服务端安装 `build/libs/TeaNeko-MC-1.7.0.jar`，客户端启用同一次构建的 `build/resourcepack/TeaNeko-MC-1.7.0.zip`。只在自己的客户端测试时，直接把 ZIP 放入游戏的 `resourcepacks` 目录并启用即可。
 2. 以 OP 身份执行 `/itembrowser`。选择「模型测试」或「全部物品」，把鼠标移到猫咪茶杯上，应能看到名称「猫猫抹茶」、描述「请勿搅拌，奶泡正在打呼噜。」和物品标识。
 3. 左键点击猫咪茶杯领取一件带插件身份的「猫猫抹茶」，手持查看贴图。需要 `teaneko.item.give`，默认授予 OP。用它替代普通纸合成书时应看不到结果，换回普通纸后应可正常合成。
 4. 在 `/recipes` 中找到同一物品，左右键分别查看合成方式和用途。样品尚未登记玩法配方，两个页面都会提示暂无记录，并可用指南针返回。
@@ -21,12 +21,12 @@
 
 ## 作物与形态
 
-[田间杂交](../docs/crop-breeding.md)使用 [106 张 16×16 物品贴图](assets/teaneko/textures/item/crops)，其中 48 张用于展示生长阶段，3 张用于杂草，42 张用于田间面板。加上猫猫抹茶，本版共有 107 张物品贴图，另生成 15 种土面收边、150 种作物架连接变体、32 种平面图标和 6 个组合入口。1×1、2×2、4×4、8×4、4×8、8×8 共用同一份外观声明和[尺寸与槽位规则](../docs/block-rendering.md#运行边界)，新增外观无需按尺寸另写模型。
+[田间杂交](../docs/crop-breeding.md)使用 [134 张 16×16 物品贴图](assets/teaneko/textures/item/crops)，其中 48 张用于展示生长阶段，3 张用于杂草，70 张用于田间面板，其中 40 张是特性图标。加上猫猫抹茶，本版共有 135 张物品贴图，另生成 15 种土面收边、150 种作物架连接变体、32 种平面图标、6 个组合入口和 3 个[菜单数字入口](#菜单数字图标)。1×1、2×2、4×4、8×4、4×8、8×8 共用同一份外观声明和[尺寸与槽位规则](../docs/block-rendering.md#运行边界)，新增外观无需按尺寸另写模型。
 
 ![育种田连片时的连续土面、水池与外沿，原版 26.3 客户端实拍](../docs/images/render-field-soil.png)
 
 - 硝磷基肥使用 [`teaneko:crops/nitrophosphate`](assets/teaneko/textures/item/crops/nitrophosphate.png)。[单格土面](assets/teaneko/models/item/crops/breeding_field.json)与连片土面都不放猫爪牌。[连片土面](assets/teaneko/models/item/crops/breeding_rows.json)使用一张[16×16 碎土贴图](assets/teaneko/textures/item/crops/breeding_rows.png)，外沿木条和铜扣复用[单格图集](assets/teaneko/textures/item/crops/breeding_field.png)。相邻格隐藏共享边，斜角相接保留四边。普通耕地沿用原版贴图。
-- [观察面板图标](assets/teaneko/textures/item/crops/journal) 使用 `teaneko:crops/journal/<小写图标名>`。[CropJournal](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropJournal.java) 同时指定原版替代材料。构建时按 PNG 路径生成物品与模型 JSON。这些按钮不注册为可领取的物品，邻株复用未熟或成熟的阶段原图，接粉预测复用已有种子袋。查看[面板布局和点击说明](../docs/crop-breeding.md#看苗和留种)。
+- [观察面板图标](assets/teaneko/textures/item/crops/journal) 使用 `teaneko:crops/journal/<小写图标名>`。[CropJournal](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropJournal.java) 同时指定原版替代材料。特性图标沿用 `trait_<标识>.png`。新增 28 张直接取自[绘画师交付的原图](../docs/schema/sketches/crops/journal)，图鉴和面板只显示当前物种开放的特性。构建时按 PNG 路径生成物品与模型 JSON。这些按钮不注册为可领取的物品，邻株复用未熟或成熟的阶段原图，接粉预测复用已有种子袋。查看[面板布局和点击说明](../docs/crop-breeding.md#看苗和留种)。
 - 作物架的背包图标仍为 `teaneko:crops/rack`。搭在空育种田上时使用[青釉矮架](assets/teaneko/models/item/crops/rack_single.json) `teaneko:crops/rack_single`。旧版[青耳双层架](assets/teaneko/models/item/crops/rack_double.json) `teaneko:crops/rack_double` 保留在包内，当前不再叠架。可查看[育种田与作物架实拍](../docs/images/field-panel-irregular.png)。
 
 物品栏显示袋装种子，田里按实际品系使用阶段模型。小麦有四排双面麦苗，蒲公英和双尾麦有两片交叉的双面枝叶。全部植株以土面为起点，外观从 0 到 7 变化，不随玩家视角转动。
@@ -135,6 +135,14 @@ record ExampleItem(NamespacedKey key) implements IFoliaItemDefinition {
 
 在已有声明上加 [`@FoliaMenuIcons`](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaMenuIcons.java)。`stages = {5, 7}` 同时展开主模型和全部变体。静态来源可直接写 `value`，或复用同类的静态世界展示。指定 `focus` 后，构建器以同一张前景图额外生成带定位标记的模型。菜单通过 `FoliaItemModelUtils.menuIcon` 选用，不另存贴图或登记背包物品。
 
+### 菜单数字图标
+
+用 `@FoliaMenuIcons(numbered = {...})` 声明原图标识，不必再填写 `value`。构建时只给这些贴图生成 `menu/<原路径>/number`，与原图、`flat` 和 `focus` 独立。沙漏的入口是 `assets/teaneko/items/menu/crops/journal/hourglass/number.json`。业务接入见[数字按钮示例](../docs/menu.md#数字图标)。
+
+所有图标共用 30 个字形模型。`assets/minecraft/atlases/items.json` 把客户端自带的 `minecraft:font/ascii` 引入物品图集，`assets/teaneko/models/item/menu/digits/` 下的模型取出十个数字，分别放在个位、十位或百位。无需制作数字 PNG 或为每个数值保存一张图。替换原版 ASCII 字体贴图的第三方资源包可能影响字形。
+
+原版客户端将底图与三位数字组合。`minecraft:custom_model_data` 的前三个浮点数依次为个位、十位、百位。`-1` 隐藏空位，`0` 是有效数字。例如 1 使用 `[1, -1, -1]`，101 使用 `[1, 0, 1]`。最后一条数字声明移除后，构建不再生成共享字形和图集条目。
+
 ## 分类与图标
 
 在物品实现类上使用 `@FoliaItemModel(value = "teaneko:icons/example", category = "materials")`。分类标识可直接使用中文，按原文精确匹配，不能留空或带首尾空白。省略 `category` 时归入「其他」。物品注册方式和持久标识不变。
@@ -170,8 +178,8 @@ final class MachineCategory {}
 | Gradle 任务 | 结果 |
 |---|---|
 | `generateResourcePack` | 编译生产类，校验模型绑定、图标底图、阶段模板、16×16 PNG 和立体几何，生成 `pack.mcmeta`、物品入口、几何、组合选择器、最终 PNG、服务端模型表和共享外观目录。 |
-| `resourcePackZip` | 只从生成目录取成品，生成 `build/resourcepack/TeaNeko-MC-1.6.0.zip`。 |
-| `resourcePack` | 完成以上两步并计算最终 ZIP 的 SHA-1，写入同目录的 `TeaNeko-MC-1.6.0.zip.sha1`。 |
+| `resourcePackZip` | 只从生成目录取成品，生成 `build/resourcepack/TeaNeko-MC-1.7.0.zip`。 |
+| `resourcePack` | 完成以上两步并计算最终 ZIP 的 SHA-1，写入同目录的 `TeaNeko-MC-1.7.0.zip.sha1`。 |
 
 `processResources` 将服务端模型表 `teaneko-render.json` 和本次 ZIP 的摘要 `teaneko-render.sha1` 写入插件，这两个文件不会进入客户端 ZIP。共享外观目录同时写入 ZIP 与插件 JAR，供连接双方核对。`check` 包含模型校验，`shadowJar`、`assemble` 和 `build` 都会生成独立资源包和校验文件。没有任何贴图或模型声明时，只会打包 `pack.mcmeta`。
 
@@ -194,4 +202,4 @@ assets/teaneko/textures/item/icons/example.png
 
 验证育种田手册的自定义图标时，请接受服务端下发的同版 ZIP，等待加载完成后重新潜行右键育种田。仅手动启用本地 ZIP 不会让服务端收到对应的成功回执，手册会使用原版图标。[虚拟展示](../docs/block-rendering.md#运行模式)也要求收到匹配的成功回执。手动安装 ZIP 时可用普通实体组合验证模型。
 
-正式发布时，服务器的 `plugins/` 目录只接收插件 JAR。将 ZIP 放到客户端可下载的地址，把地址和 `.sha1` 文件中的 40 位摘要分别填入 [server.properties](https://docs.papermc.io/paper/reference/server-properties/) 的 `resource-pack` 和 `resource-pack-sha1`。每次更新后同步更新摘要。构建任务不会上传资源、改动服务器配置或通知在线玩家重新加载。
+正式发布时，服务器的 `plugins/` 目录只接收插件 JAR。将 ZIP 放到客户端可下载的地址，把地址和 `.sha1` 文件中的 40 位摘要分别填入 [server.properties](https://docs.papermc.io/paper/reference/server-properties/) 的 `resource-pack` 和 `resource-pack-sha1`。每次更新后同步更新摘要。菜单初始化时会与插件内的摘要比对，已知不一致时回退到原版图标并记录警告。未配置摘要时无法识别旧包。构建任务不会上传资源、改动服务器配置或通知在线玩家重新加载。

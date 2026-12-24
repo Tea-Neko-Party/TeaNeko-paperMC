@@ -10,7 +10,7 @@ import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
 
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -25,15 +25,15 @@ import java.util.random.RandomGenerator;
  * 计算只依赖传入的邻格快照，跨区域不共享随机数状态。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.7.0
  */
 @Component
 public final class CropBreeding {
     private final Map<NamespacedKey, CropSpecies> species;
     private final Map<Material, CropStrain> starters;
-    private final Map<Set<NamespacedKey>, CropCross> crosses;
+    private final Map<Set<NamespacedKey>, List<CropCross>> crosses;
     private final CropSystems systems;
 
     /**
@@ -54,19 +54,23 @@ public final class CropBreeding {
                 }
             }
         }
-        species = Collections.unmodifiableMap(types);
+        species = new CropTraitRegistry(families, types).compile();
         starters = Map.copyOf(ordinary);
-        var rules = new HashMap<Set<NamespacedKey>, CropCross>();
+        var rules = new HashMap<Set<NamespacedKey>, List<CropCross>>();
         for (var family : families) {
             for (var rule : family.crosses()) {
                 species(rule.first());
                 species(rule.second());
                 species(rule.child());
-                if (rules.putIfAbsent(Set.of(rule.first(), rule.second()), rule) != null) {
-                    throw new IllegalArgumentException("作物配对重复：" + rule.first() + " × " + rule.second());
+                var routes = rules.computeIfAbsent(Set.of(rule.first(), rule.second()), ignored -> new ArrayList<>());
+                if (routes.stream().anyMatch(route -> route.child().equals(rule.child()))) {
+                    throw new IllegalArgumentException("作物配对的目标重复：" + rule.first() + " × " + rule.second()
+                            + " → " + rule.child());
                 }
+                routes.add(rule);
             }
         }
+        rules.replaceAll((key, routes) -> routes.stream().sorted(Comparator.comparing(CropCross::child)).toList());
         crosses = Map.copyOf(rules);
         systems = new CropSystems(families, species);
     }
@@ -115,7 +119,7 @@ public final class CropBreeding {
         for (var pair : pairs) {
             all += pair.sprout();
             pair.outcomes().forEach((child, chance) -> {
-                var selection = new CropSelection(species(child), pair.first().strain(), pair.second().strain());
+                var selection = new CropSelection(species(child), pair.left().active(), pair.right().active());
                 selection.forecast(totals.computeIfAbsent(child, key -> new CropForecast.Builder()),
                         chance * pair.sprout());
             });
@@ -127,33 +131,31 @@ public final class CropBreeding {
         return Map.copyOf(result);
     }
 
-    /** 先固定声明顺序，再应用物种与附加系统的概率，锁变最后否决突变。 */
+    /** 每株只过滤一次，原始快照留给亲本记录。不同目标按各自声明的方向计算。 */
     private List<Pair> pairs(List<CropParent> mature) {
         var slots = new HashSet<Integer>();
+        var parents = new ArrayList<Parent>(mature.size());
         var pairs = new ArrayList<Pair>();
-        for (int i = 0; i < mature.size(); i++) {
-            var a = mature.get(i);
-            if (!slots.add(a.slot())) {
+        for (var parent : mature) {
+            if (!slots.add(parent.slot())) {
                 throw new IllegalArgumentException("同一邻格不能重复充当亲本。");
             }
-            for (int j = i + 1; j < mature.size(); j++) {
-                var b = mature.get(j);
-                var first = a.strain().species();
-                var second = b.strain().species();
-                var rule = first.equals(second) ? null : crosses.get(Set.of(first, second));
-                var left = rule == null || rule.first().equals(first) ? a : b;
+            var source = species(parent.strain().species());
+            parents.add(new Parent(parent, source.traits().effective(parent.strain()), source.tier()));
+        }
+        for (int i = 0; i < parents.size(); i++) {
+            var a = parents.get(i);
+            for (int j = i + 1; j < parents.size(); j++) {
+                var b = parents.get(j);
+                var first = a.active().species();
+                var second = b.active().species();
+                List<CropCross> routes = first.equals(second) ? List.of()
+                        : crosses.getOrDefault(Set.of(first, second), List.of());
+                var left = routes.isEmpty() || routes.getFirst().first().equals(first) ? a : b;
                 var right = left == a ? b : a;
-                var x = left.strain();
-                var y = right.strain();
-                double chance = rule == null ? 0 : rule.chance().applyAsDouble(x, y);
-                var odds = systems.chances(x, y, rule == null ? null : rule.child(), mature.size(), chance);
-                if (rule != null) {
-                    double bonus = 0.02 * Math.max(x.level("mutable"), y.level("mutable"));
-                    boolean locked = x.level("locked") + y.level("locked") > 0;
-                    odds = new CropCross.Chances(locked ? 0 : Math.min(1, odds.hybrid() + bonus), odds.first());
-                }
-                double sprout = CropPotential.sprout(Math.max(x.potential(), y.potential()));
-                pairs.add(new Pair(left, right, rule, odds, sprout));
+                var odds = CropMutation.calculate(left.active(), right.active(), mature.size(), routes, species, systems);
+                double sprout = CropPotential.sprout(left.active(), right.active(), a.tier() == b.tier());
+                pairs.add(new Pair(left, right, odds, sprout));
             }
         }
         return pairs;
@@ -196,55 +198,70 @@ public final class CropBreeding {
                 }
             }
         }
-        var a = selected.first().strain();
-        var b = selected.second().strain();
+        var a = selected.left().active();
+        var b = selected.right().active();
         var type = species(selected.draw(random));
         var result = new CropSelection(type, a, b).draw(random);
-        var pedigree = new CropPedigree(selected.first(), selected.second(), (a.growth() + b.growth()) / 2.0,
+        var pedigree = new CropPedigree(selected.left().original(), selected.right().original(),
+                (a.growth() + b.growth()) / 2.0,
                 (a.yield() + b.yield()) / 2.0, (a.resistance() + b.resistance()) / 2.0, result.baseline());
         var parents = new CropCross.Parents(a, b, mature.size(), random);
         return new Offspring(systems.inherit(result.child(), type.initial(), parents), pedigree, attempt);
     }
 
     /**
-     * 按声明顺序排列的候选亲本，附带本次出苗及回交权重。
+     * 单格亲本快照。出苗读取启用项，出生记录保留完整品系。
      *
      * @author zExNocs
-     * @date 2026/12/24
-     * @since MC-1.1.0
-     * @version MC-1.6.0
+     * @date 2026/12/25
+     * @since MC-1.6.0
+     * @version MC-1.7.0
      */
-    private record Pair(CropParent first, CropParent second, @Nullable CropCross rule, CropCross.Chances chances,
-                        double sprout) {
+    private record Parent(CropParent original, CropStrain active, int tier) {
+    }
+
+    /**
+     * 每对亲本使用自己的出苗率和物种分布，未分配份额只进入回交。
+     *
+     * @author zExNocs
+     * @date 2026/12/25
+     * @since MC-1.1.0
+     * @version MC-1.7.0
+     */
+    private record Pair(Parent left, Parent right, CropMutation chances, double sprout) {
+        /** 新物种共用一次抽取，未命中沿用原回交选择。 */
         NamespacedKey draw(RandomGenerator random) {
-            var a = first.strain().species();
-            var b = second.strain().species();
+            var a = left.active().species();
+            var b = right.active().species();
             if (a.equals(b)) {
                 return a;
             }
-            if (rule != null && random.nextDouble() < chances.hybrid()) {
-                return rule.child();
+            if (!chances.targets().isEmpty()) {
+                double roll = random.nextDouble();
+                for (var entry : chances.targets().entrySet()) {
+                    roll -= entry.getValue();
+                    if (roll < 0) {
+                        return entry.getKey();
+                    }
+                }
             }
             boolean pickFirst = chances.first() == 0.5 ? random.nextBoolean() : random.nextDouble() < chances.first();
             return pickFirst ? a : b;
         }
 
-        /** 没有概率质量的候选不会出现在物种选择页。 */
+        /** 预测直接读取实际配对分布，不再扫描或抽取。 */
         Map<NamespacedKey, Double> outcomes() {
-            var a = first.strain().species();
-            var b = second.strain().species();
+            var a = left.active().species();
+            var b = right.active().species();
             if (a.equals(b)) {
                 return Map.of(a, 1.0);
             }
-            var outcomes = new LinkedHashMap<NamespacedKey, Double>();
-            if (rule != null && chances.hybrid() > 0) {
-                outcomes.put(rule.child(), chances.hybrid());
-            }
-            double remaining = 1 - chances.hybrid();
-            if (remaining > 0 && chances.first() > 0) {
+            var outcomes = new LinkedHashMap<>(chances.targets());
+            double remaining = 1 - chances.targets().values().stream().mapToDouble(Double::doubleValue).sum();
+            if (chances.first() > 0) {
                 outcomes.put(a, remaining * chances.first());
             }
-            if (remaining > 0 && chances.first() < 1) {
+            if (chances.first() < 1) {
                 outcomes.put(b, remaining * (1 - chances.first()));
             }
             return outcomes;
@@ -258,7 +275,7 @@ public final class CropBreeding {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.6.0
+     * @version MC-1.7.0
      */
     public record Offspring(CropStrain strain, CropPedigree pedigree, long attempt) {
     }

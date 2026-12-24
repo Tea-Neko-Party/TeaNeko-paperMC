@@ -3,6 +3,7 @@ package org.zexnocs.teaneko.mc.feature.breeding.api;
 import org.bukkit.NamespacedKey;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Objects;
 import java.util.function.ToDoubleBiFunction;
 import java.util.random.RandomGenerator;
 
@@ -12,16 +13,30 @@ import java.util.random.RandomGenerator;
  * @param first 第一亲本物种
  * @param second 第二亲本物种
  * @param child 新物种
- * @param chance 按亲本品系计算新物种基础机会，通用易变和锁变由配对系统处理
+ * @param chance 可选的配对基础率覆盖，默认使用目标物种的基础率
+ * @param score 两株达到本目标的吻合度，取零至一百分，五十分及以下不参与。仅用于后台
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.7.0
  */
 public record CropCross(NamespacedKey first, NamespacedKey second, NamespacedKey child,
-                        ToDoubleBiFunction<CropStrain, CropStrain> chance) {
+                        @Nullable ToDoubleBiFunction<CropStrain, CropStrain> chance,
+                        ToDoubleBiFunction<CropStrain, CropStrain> score) {
+    /** 固定配对默认完全吻合，基础机会随目标物种声明。 */
+    public CropCross(NamespacedKey first, NamespacedKey second, NamespacedKey child) {
+        this(first, second, child, null, (a, b) -> 100);
+    }
+
+    /** 沿用原配对扩展的概率函数，不要求为固定配对声明吻合度。 */
+    public CropCross(NamespacedKey first, NamespacedKey second, NamespacedKey child,
+                     ToDoubleBiFunction<CropStrain, CropStrain> chance) {
+        this(first, second, child, chance, (a, b) -> 100);
+    }
+
     /** @throws IllegalArgumentException 亲本重复或子代与亲本相同 */
     public CropCross {
+        Objects.requireNonNull(score, "配对必须声明吻合度计算方式。");
         if (first.equals(second) || first.equals(child) || second.equals(child)) {
             throw new IllegalArgumentException("新物种配对必须使用三个不同的物种标识。");
         }

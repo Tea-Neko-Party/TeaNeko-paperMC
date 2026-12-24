@@ -18,6 +18,7 @@ version = versionProperties.getProperty("version")
 val foliaVersion: String = versionProperties.getProperty("foliaVersion")
 val foliaBuild = versionProperties.getProperty("foliaBuild").toInt()
 val foliaApi = "dev.folia:folia-api:${foliaVersion}.build.${foliaBuild}-stable"
+val viaApi = "com.viaversion:viaversion-api:5.13.2"
 description = "TeaNeko MC core utilities for Folia"
 
 java {
@@ -29,11 +30,19 @@ repositories {
     maven("https://repo.papermc.io/repository/maven-public/") {
         name = "papermc"
     }
+    exclusiveContent {
+        forRepository { maven("https://repo.viaversion.com") }
+        filter { includeModule("com.viaversion", "viaversion-api") }
+    }
 }
 
 dependencies {
     // Folia 在运行时提供服务器 API，禁止将其打入插件 JAR。
     compileOnly(foliaApi)
+    // 仅在服务器安装 ViaVersion 时读取转换前的客户端协议，插件不携带其实现。
+    compileOnly(viaApi) {
+        isTransitive = false
+    }
     // Folia API 的 Maven Resolver 传递引入该依赖；升级以修复 CVE-2025-67030。
     compileOnly("org.codehaus.plexus:plexus-utils:3.6.1") {
         because("修复 Expand.extractFile 的目录穿越漏洞")
@@ -62,6 +71,9 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     // 测试代码需要直接引用 Bukkit/Folia 类型，主源集的 compileOnly 不会自动传递至此。
     testImplementation(foliaApi)
+    testImplementation(viaApi) {
+        isTransitive = false
+    }
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -139,7 +151,8 @@ val resourcePackZip = tasks.register<Zip>("resourcePackZip") {
     duplicatesStrategy = DuplicatesStrategy.FAIL
     from(generateResourcePack) {
         include("pack.mcmeta", "assets/*/items/**/*.json", "assets/*/models/item/**/*.json",
-            "assets/*/textures/item/**/*.png", "assets/teaneko/render/catalog.json")
+            "assets/*/textures/item/**/*.png", "assets/minecraft/atlases/items.json",
+            "assets/teaneko/render/catalog.json")
     }
 }
 
