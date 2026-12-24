@@ -5,6 +5,7 @@ import org.zexnocs.teaneko.core.actuator.task.KeyedStageQueue;
 import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDto;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
 import org.zexnocs.teaneko.core.database.easydata.general.GeneralEasyData;
+import org.zexnocs.teaneko.mc.core.execution.FoliaChangeListeners;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 
 import java.util.*;
@@ -18,9 +19,9 @@ import java.util.function.Supplier;
  * 使用 GeneralEasyData 异步管理玩家家的位置、数量上限和补全快照。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since paperMC-1.0.0alpha
- * @version MC-1.1.0
+ * @version MC-1.8.0
  */
 @Service
 public class HomeService implements AutoCloseable {
@@ -32,6 +33,7 @@ public class HomeService implements AutoCloseable {
 
     private final FoliaExecutionService executionService;
     private final GeneralEasyData homes;
+    private final FoliaChangeListeners<UUID> changes = new FoliaChangeListeners<>();
     private final KeyedStageQueue<UUID> playerQueues = new KeyedStageQueue<>();
     private final ConcurrentMap<UUID, List<String>> cachedHomeNames =
             new ConcurrentHashMap<>();
@@ -91,6 +93,11 @@ public class HomeService implements AutoCloseable {
                                 updating ? SaveStatus.UPDATED : SaveStatus.CREATED, limit
                         );
                     });
+        }).thenApply(result -> {
+            if (result.status() != SaveStatus.LIMIT_REACHED) {
+                changes.changed(playerUuid);
+            }
+            return result;
         });
     }
 
@@ -152,7 +159,17 @@ public class HomeService implements AutoCloseable {
                         cacheHomeNames(playerUuid, data, cacheGeneration);
                         return true;
                     });
+        }).thenApply(removed -> {
+            if (removed) {
+                changes.changed(playerUuid);
+            }
+            return removed;
         });
+    }
+
+    /** 仅在实际提交成功后通知该玩家的目录，读取和预热不会触发重入。 */
+    AutoCloseable watch(UUID playerUuid, Runnable refresh) {
+        return changes.watch(playerUuid, refresh);
     }
 
     /**
@@ -267,6 +284,7 @@ public class HomeService implements AutoCloseable {
     @Override
     public void close() {
         playerQueues.close();
+        changes.close();
         synchronized (this) {
             closed = true;
             clearCachedHomeNames();

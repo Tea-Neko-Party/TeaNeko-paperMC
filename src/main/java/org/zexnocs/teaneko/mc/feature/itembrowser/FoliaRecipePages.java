@@ -3,13 +3,16 @@ package org.zexnocs.teaneko.mc.feature.itembrowser;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuClick;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.menu.FoliaPagedMenu;
+import org.zexnocs.teaneko.mc.core.menu.api.FoliaMenuSkin;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeEntry;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredient;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaProcessingRecipe;
@@ -23,6 +26,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletionStage;
+import java.util.function.Supplier;
 
 import static net.kyori.adventure.text.Component.text;
 import static net.kyori.adventure.text.format.NamedTextColor.*;
@@ -32,12 +36,18 @@ import static net.kyori.adventure.text.format.NamedTextColor.*;
  * 页面只持有不可变的索引结果和返回动作，不持有玩家或库存。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.3.1
+ * @version MC-1.8.0
  */
 record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, IFoliaRecipeItem subject, boolean usage,
-                        List<FoliaRecipeEntry> entries, FoliaMenuButton back) {
+                        List<FoliaRecipeEntry> entries, FoliaMessages messages, boolean textured,
+                        Supplier<Map<Integer, FoliaMenuButton>> listing) {
+    static final String PERMISSION = "teaneko.recipe.browse";
+    static final FoliaMenuSkin CATALOG =
+            new FoliaMenuSkin(new NamespacedKey("teaneko", "recipe_browser"), FoliaMenu.DEFAULT_ROWS);
+    private static final FoliaMenuSkin TABLE =
+            new FoliaMenuSkin(new NamespacedKey("teaneko", "recipe_detail"), FoliaMenu.DEFAULT_ROWS);
     private static final List<Integer> CRAFTING_FRAME = List.of(
             9, 10, 11, 12, 13,
             18,             22,
@@ -46,20 +56,22 @@ record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, IFolia
             45, 46, 47, 48, 49);
 
     /**
-     * 在同一会话显示一条配方，空结果保留返回入口。工作台的底边占据前五格，导航集中在右下角。
+     * 在相同版式内原窗翻页。工作台的底边占据前五格，导航集中在右下角。
      *
      * @param click 当前会话的点击
      * @param index 从零开始的配方序号
      * @param part 当前配方内从零开始的原料与产物页
+     * @param fromTable 点击来自工作台版式，决定是否需要切换背景
      * @return 本次窗口更新完成的阶段
      */
-    CompletionStage<Void> show(FoliaMenuClick click, int index, int part) {
+    CompletionStage<Void> show(FoliaMenuClick click, int index, int part, boolean fromTable) {
         var buttons = new HashMap<Integer, FoliaMenuButton>();
-        String label = usage ? "用途" : "合成方式";
+        String label = messages.text(usage ? "browser.teaneko.uses" : "browser.teaneko.craft");
         if (entries.isEmpty()) {
             buttons.put(4, subjectButton());
-            buttons.put(22, FoliaMenuButton.named(Material.BARRIER, text("尚未登记此物品的" + label, GRAY)));
-            buttons.put(47, back);
+            buttons.put(22, FoliaMenuButton.named(Material.BARRIER,
+                    text(messages.format("browser.teaneko.none", Map.of("kind", label)), GRAY)));
+            buttons.put(47, back(false));
             return menus.update(click.player(), click.sessionId(), buttons);
         }
 
@@ -67,32 +79,58 @@ record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, IFolia
         int previousSlot;
         int pageSlot;
         int parts;
+        boolean table;
         if (recipe instanceof FoliaStationRecipe station
                 && (station.station() == Station.SHAPED || station.station() == Station.SHAPELESS)) {
+            table = true;
             showCrafting(buttons, station, index);
-            buttons.put(50, back);
+            buttons.put(50, back(true));
             previousSlot = 51;
             pageSlot = 52;
             parts = 1;
         } else {
+            table = false;
             parts = showProcessing(buttons, recipe, index, part);
-            buttons.put(47, back);
+            buttons.put(47, back(false));
             previousSlot = 45;
             pageSlot = 49;
         }
 
         if (index > 0) {
-            buttons.put(previousSlot, FoliaMenuButton.named(Material.ARROW, text("上一条配方", GREEN))
-                    .withAction(next -> show(next, index - 1, 0)));
+            buttons.put(previousSlot, FoliaMenuButton.named(Material.ARROW,
+                            text(messages.text("browser.teaneko.previous"), GREEN))
+                    .withAction(next -> show(next, index - 1, 0, table)));
         }
         if (index + 1 < entries.size()) {
-            buttons.put(53, FoliaMenuButton.named(Material.ARROW, text("下一条配方", GREEN))
-                    .withAction(next -> show(next, index + 1, 0)));
+            buttons.put(53, FoliaMenuButton.named(Material.ARROW, text(messages.text("browser.teaneko.next"), GREEN))
+                    .withAction(next -> show(next, index + 1, 0, table)));
         }
-        String group = parts > 1 ? " · 第 " + (part + 1) + " / " + parts + " 组" : "";
-        buttons.put(pageSlot, FoliaMenuButton.named(Material.BOOK,
-                text(label + " · " + (index + 1) + " / " + entries.size() + group, GOLD)));
-        return menus.update(click.player(), click.sessionId(), buttons);
+        String page = messages.format("browser.teaneko.page",
+                Map.of("kind", label, "index", index + 1, "total", entries.size()));
+        if (parts > 1) {
+            page = messages.format("browser.teaneko.group", Map.of("page", page, "index", part + 1, "total", parts));
+        }
+        buttons.put(pageSlot, FoliaMenuButton.named(Material.BOOK, text(page, GOLD)));
+        return display(click, fromTable, table, buttons);
+    }
+
+    /** 从详情返回时重建原有分类和页码，避免积累历史会话及整页图标。 */
+    private FoliaMenuButton back(boolean fromTable) {
+        return FoliaMenuButton.named(Material.COMPASS, text(messages.text("browser.teaneko.back.items"), YELLOW))
+                .withAction(click -> display(click, fromTable, false, listing.get()));
+    }
+
+    /** 工作台的木框属于窗口标题。仅当有包且跨越工作台边界时更换窗口，旧会话不能覆盖新窗口。 */
+    private CompletionStage<Void> display(FoliaMenuClick click, boolean fromTable, boolean table,
+                                          Map<Integer, FoliaMenuButton> buttons) {
+        if (!textured || fromTable == table) {
+            return menus.update(click.player(), click.sessionId(), buttons);
+        }
+        var skin = table ? TABLE : CATALOG;
+        return menus.replaceForViewer(click, PERMISSION, viewer -> {
+            var title = text(messages.text("browser.teaneko.catalog"));
+            return new FoliaMenu(skin.title(title, FoliaMenu.DEFAULT_ROWS, menus.hasMenuResources(viewer)), buttons);
+        }).thenApply(ignored -> null);
     }
 
     /** @return 保留物品名称与模型的查询目标，便于在用途页辨认备选原料 */
@@ -101,7 +139,7 @@ record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, IFolia
     }
 
     /**
-     * 玻璃框共用一个无提示的按钮快照。图案空位保持空白，无序配方按可容纳它的合成栏示范摆放。
+     * 有包时由工作台背景绘制完整九宫格。无包时共用一个无提示的玻璃框，配方空格保持空白。
      *
      * @param buttons 当前会话的布局
      * @param recipe 单次产出一堆物品的工作台配方
@@ -113,24 +151,28 @@ record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, IFolia
             buttons.put(0, subjectButton());
         }
         buttons.put(4, station(recipe));
-        var pane = ItemStack.of(Material.WHITE_STAINED_GLASS_PANE);
-        if (!pane.editMeta(meta -> meta.setHideTooltip(true))) {
-            throw new IllegalStateException("无法隐藏合成表边框的物品提示。");
+        if (!textured) {
+            var pane = ItemStack.of(Material.WHITE_STAINED_GLASS_PANE);
+            if (!pane.editMeta(meta -> meta.setHideTooltip(true))) {
+                throw new IllegalStateException("无法隐藏合成表边框的物品提示。");
+            }
+            var border = new FoliaMenuButton(pane);
+            CRAFTING_FRAME.forEach(slot -> buttons.put(slot, border));
         }
-        var border = new FoliaMenuButton(pane);
-        CRAFTING_FRAME.forEach(slot -> buttons.put(slot, border));
         var output = recipe.outputs().getFirst();
-        buttons.put(34, stack(output, output.getAmount(), "产物", GREEN));
+        buttons.put(34, stack(output, output.getAmount(), messages.text("browser.teaneko.output"), GREEN));
 
         if (recipe.station() == Station.SHAPELESS) {
             int count = recipe.inputs().size();
-            int width = count <= 4 ? 2 : 3;
-            buttons.put(5, FoliaMenuButton.named(Material.KNOWLEDGE_BOOK, text("无序合成", GREEN), List.of(
-                    text("每份材料各占一格，位置不限。", GRAY),
-                    text(width == 2 ? "背包的 2×2 合成栏也能制作。" : "需要工作台的 3×3 合成栏。", AQUA))));
+            int width = count <= 4 && !recipe.requiresWorkbench() ? 2 : 3;
+            var hint = width == 2 ? "browser.teaneko.shapeless.small" : "browser.teaneko.shapeless.large";
+            buttons.put(5, FoliaMenuButton.named(Material.KNOWLEDGE_BOOK,
+                    text(messages.text("browser.teaneko.shapeless"), GREEN),
+                    List.of(text(messages.text("browser.teaneko.shapeless.hint"), GRAY),
+                            text(messages.text(hint), AQUA))));
             for (int i = 0; i < count; i++) {
                 int slot = count == 1 ? 29 : grid(19, width, i);
-                buttons.put(slot, ingredient(index, i, 0));
+                buttons.put(slot, ingredient(index, i, 0, true));
             }
             return;
         }
@@ -139,7 +181,7 @@ record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, IFolia
             String line = recipe.shape().get(row);
             for (int column = 0; column < line.length(); column++) {
                 if (line.charAt(column) != ' ') {
-                    buttons.put(19 + row * 9 + column, ingredient(index, input++, 0));
+                    buttons.put(19 + row * 9 + column, ingredient(index, input++, 0, true));
                 }
             }
         }
@@ -155,30 +197,33 @@ record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, IFolia
      * @return 原料与产物所需的总组数
      */
     private int showProcessing(Map<Integer, FoliaMenuButton> buttons, IFoliaRecipe recipe, int index, int part) {
-        buttons.put(1, FoliaMenuButton.named(Material.CHEST, text("原料", AQUA)));
+        buttons.put(1, FoliaMenuButton.named(Material.CHEST, text(messages.text("browser.teaneko.input"), AQUA)));
         buttons.put(4, subjectButton());
-        buttons.put(7, FoliaMenuButton.named(Material.HOPPER, text("产物", GREEN)));
+        var product = messages.text("browser.teaneko.output");
+        buttons.put(7, FoliaMenuButton.named(Material.HOPPER, text(product, GREEN)));
         buttons.put(22, station(recipe));
         var inputs = recipe.inputs();
         var outputs = recipe.outputs();
         int start = part * 9;
         for (int i = start; i < Math.min(inputs.size(), start + 9); i++) {
             int slot = inputs.size() == 1 ? 19 : grid(9, 3, i - start);
-            buttons.put(slot, ingredient(index, i, part));
+            buttons.put(slot, ingredient(index, i, part, false));
         }
         for (int i = start; i < Math.min(outputs.size(), start + 9); i++) {
             var output = outputs.get(i);
             int slot = outputs.size() == 1 ? 25 : grid(15, 3, i - start);
-            buttons.put(slot, stack(output, output.getAmount(), "产物", GREEN));
+            buttons.put(slot, stack(output, output.getAmount(), product, GREEN));
         }
         int parts = Math.ceilDiv(Math.max(inputs.size(), outputs.size()), 9);
         if (part > 0) {
-            buttons.put(36, FoliaMenuButton.named(Material.ARROW, text("上一组原料与产物", YELLOW))
-                    .withAction(next -> show(next, index, part - 1)));
+            buttons.put(36, FoliaMenuButton.named(Material.ARROW,
+                            text(messages.text("browser.teaneko.previous_group"), YELLOW))
+                    .withAction(next -> show(next, index, part - 1, false)));
         }
         if (part + 1 < parts) {
-            buttons.put(44, FoliaMenuButton.named(Material.ARROW, text("下一组原料与产物", YELLOW))
-                    .withAction(next -> show(next, index, part + 1)));
+            buttons.put(44, FoliaMenuButton.named(Material.ARROW,
+                            text(messages.text("browser.teaneko.next_group"), YELLOW))
+                    .withAction(next -> show(next, index, part + 1, false)));
         }
         return parts;
     }
@@ -194,33 +239,38 @@ record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, IFolia
      * @param index 当前配方序号
      * @param input 跳过图案空格后的原料序号
      * @param part 当前分组序号
+     * @param table 进入备选页前是否为工作台版式
      * @return 显示用量和消耗规则的原料图标，存在多个候选时可点击查看
      */
-    private FoliaMenuButton ingredient(int index, int input, int part) {
+    private FoliaMenuButton ingredient(int index, int input, int part, boolean table) {
         var entry = entries.get(index);
         FoliaIngredient requirement = entry.recipe().inputs().get(input);
         var variants = entry.examples(input);
         int amount = requirement.amount();
         String role;
         if (entry.recipe() instanceof FoliaStationRecipe station && station.station() == Station.SMITHING) {
-            role = List.of("模板", "装备", "添加材料").get(input);
+            role = messages.text(List.of("browser.teaneko.smithing.template", "browser.teaneko.smithing.base",
+                    "browser.teaneko.smithing.addition").get(input));
         } else {
-            role = requirement.consumed() ? "消耗" : "催化剂 · 保留";
+            role = messages.text(requirement.consumed() ? "browser.teaneko.consumed" : "browser.teaneko.kept");
         }
         var color = requirement.consumed() ? AQUA : YELLOW;
         if (variants.isEmpty()) {
-            return FoliaMenuButton.named(Material.PAPER, text(role + " × " + amount + " · 自定义条件", color));
+            return FoliaMenuButton.named(Material.PAPER,
+                    text(messages.format("browser.teaneko.custom", Map.of("role", role, "count", amount)), color));
         }
         if (variants.size() == 1) {
             return stack(variants.getFirst(), amount, role, color);
         }
-        String description = role + " · 点击查看 " + variants.size() + " 种备选";
+        String description = messages.format("browser.teaneko.choices", Map.of("role", role, "count", variants.size()));
         return stack(variants.getFirst(), amount, description, color).withAction(click -> {
-            var previous = FoliaMenuButton.named(Material.COMPASS, text("返回配方", YELLOW))
-                    .withAction(next -> show(next, index, part));
-            var pages = new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS, text("任选一种", GOLD), variants,
+            var previous = FoliaMenuButton.named(Material.COMPASS,
+                            text(messages.text("browser.teaneko.back.recipe"), YELLOW))
+                    .withAction(next -> show(next, index, part, false));
+            var pages = new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS,
+                    text(messages.text("browser.teaneko.choose"), GOLD), variants,
                     (variant, page) -> stack(variant, amount, role, color), previous);
-            return pages.show(click, 1);
+            return display(click, table, false, pages.page(1));
         });
     }
 
@@ -228,13 +278,13 @@ record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, IFolia
     private FoliaMenuButton stack(ItemStack stack, int amount, String role, NamedTextColor color) {
         var hints = new ArrayList<Component>();
         items.keyOf(stack).ifPresent(key -> hints.add(text(key.asString(), DARK_GRAY)));
-        hints.add(text(role + " × " + amount, color));
+        hints.add(text(messages.format("browser.teaneko.stack", Map.of("role", role, "count", amount)), color));
         return FoliaMenuButton.described(stack.asQuantity(Math.min(amount, stack.getMaxStackSize())),
                 hints.toArray(Component[]::new));
     }
 
     /** @return 显示工作站、加工范围、烧制参数和唯一标识的说明图标 */
-    private static FoliaMenuButton station(IFoliaRecipe recipe) {
+    private FoliaMenuButton station(IFoliaRecipe recipe) {
         Material icon;
         String label;
         if (recipe instanceof FoliaStationRecipe station) {
@@ -248,15 +298,17 @@ record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, IFolia
                 case SMITHING -> Material.SMITHING_TABLE;
             };
             label = switch (station.station()) {
-                case SHAPED -> "有序合成";
-                case SHAPELESS -> "无序合成";
-                case SMITHING -> "锻造";
-                case STONECUTTER -> "切石";
-                default -> "烧制 · " + station.ticks() + " 刻 · " + station.experience() + " 经验";
+                case SHAPED -> messages.text("browser.teaneko.shaped");
+                case SHAPELESS -> messages.text("browser.teaneko.shapeless");
+                case SMITHING -> messages.text("browser.teaneko.smithing");
+                case STONECUTTER -> messages.text("browser.teaneko.stonecutting");
+                default -> messages.format("browser.teaneko.cooking",
+                        Map.of("ticks", station.ticks(), "xp", station.experience()));
             };
         } else {
             icon = Material.PISTON;
-            label = "机器加工 · " + ((FoliaProcessingRecipe) recipe).scope().asString();
+            label = messages.format("browser.teaneko.machine",
+                    Map.of("scope", ((FoliaProcessingRecipe) recipe).scope().asString()));
         }
         return FoliaMenuButton.described(ItemStack.of(icon),
                 text(label, GOLD), text(recipe.id().asString(), DARK_GRAY));

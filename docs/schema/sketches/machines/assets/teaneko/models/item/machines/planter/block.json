@@ -1,0 +1,392 @@
+{
+  "ambientocclusion": false,
+  "gui_light": "side",
+  "textures": {
+    "particle": "#layer0",
+    "layer0": "teaneko:item/machines/planter/block",
+    "front": "teaneko:item/machines/planter/front",
+    "right": "teaneko:item/machines/planter/right",
+    "back": "teaneko:item/machines/planter/back",
+    "left": "teaneko:item/machines/planter/left",
+    "top": "teaneko:item/machines/planter/top",
+    "bottom": "teaneko:item/machines/planter/bottom"
+  },
+  "elements": [
+    {
+      "name": "盛土内胆", "from": [1.5,0.75,1.5], "to": [14.5,9,14.5],
+      "faces": {
+        "south": {"uv":[3,3,13,12],"texture":"#front"},
+        "east": {"uv":[3,3,13,12],"texture":"#right"},
+        "north": {"uv":[3,3,13,12],"texture":"#back"},
+        "west": {"uv":[3,3,13,12],"texture":"#left"},
+        "up": {"uv":[2,2,14,14],"texture":"#top"},
+        "down": {"uv":[1,1,15,15],"texture":"#bottom"}
+      }
+    },
+    {
+      "name": "堆肥桶立柱", "from": [0.4,0,0.4], "to": [2.9,8,2.9],
+      "faces": {
+        "south": {"uv":[0,3,3,16],"texture":"#front"},
+        "east": {"uv":[13,3,16,16],"texture":"#right"},
+        "north": {"uv":[13,3,16,16],"texture":"#back"},
+        "west": {"uv":[0,3,3,16],"texture":"#left"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "青釉角扣", "from": [0,7.7,0], "to": [3,10,3],
+      "faces": {
+        "south": {"uv":[0,1,3,3],"texture":"#layer0"},
+        "east": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "north": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "west": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "up": {"uv":[0,0,3,3],"texture":"#top"},
+        "down": {"uv":[0,3,4,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "堆肥桶立柱", "from": [0.4,0,13.1], "to": [2.9,8,15.6],
+      "faces": {
+        "south": {"uv":[0,3,3,16],"texture":"#front"},
+        "east": {"uv":[0,3,3,16],"texture":"#right"},
+        "north": {"uv":[13,3,16,16],"texture":"#back"},
+        "west": {"uv":[13,3,16,16],"texture":"#left"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "青釉角扣", "from": [0,7.7,13], "to": [3,10,16],
+      "faces": {
+        "south": {"uv":[0,1,3,3],"texture":"#layer0"},
+        "east": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "north": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "west": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "up": {"uv":[0,13,3,16],"texture":"#top"},
+        "down": {"uv":[0,3,4,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "堆肥桶立柱", "from": [13.1,0,0.4], "to": [15.6,8,2.9],
+      "faces": {
+        "south": {"uv":[13,3,16,16],"texture":"#front"},
+        "east": {"uv":[13,3,16,16],"texture":"#right"},
+        "north": {"uv":[0,3,3,16],"texture":"#back"},
+        "west": {"uv":[0,3,3,16],"texture":"#left"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "青釉角扣", "from": [13,7.7,0], "to": [16,10,3],
+      "faces": {
+        "south": {"uv":[0,1,3,3],"texture":"#layer0"},
+        "east": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "north": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "west": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "up": {"uv":[13,0,16,3],"texture":"#top"},
+        "down": {"uv":[0,3,4,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "堆肥桶立柱", "from": [13.1,0,13.1], "to": [15.6,8,15.6],
+      "faces": {
+        "south": {"uv":[13,3,16,16],"texture":"#front"},
+        "east": {"uv":[0,3,3,16],"texture":"#right"},
+        "north": {"uv":[0,3,3,16],"texture":"#back"},
+        "west": {"uv":[13,3,16,16],"texture":"#left"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "青釉角扣", "from": [13,7.7,13], "to": [16,10,16],
+      "faces": {
+        "south": {"uv":[0,1,3,3],"texture":"#layer0"},
+        "east": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "north": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "west": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "up": {"uv":[13,13,16,16],"texture":"#top"},
+        "down": {"uv":[0,3,4,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "浅木盆沿", "from": [2.9,7.5,13.25], "to": [13.1,9.5,15.35],
+      "faces": {
+        "south": {"uv":[3,0,13,3],"texture":"#front"},
+        "east": {"uv":[8,1,12,3],"texture":"#layer0"},
+        "north": {"uv":[8,1,12,3],"texture":"#layer0"},
+        "west": {"uv":[8,1,12,3],"texture":"#layer0"},
+        "up": {"uv":[3,14,13,16],"texture":"#top"},
+        "down": {"uv":[8,3,12,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "上透气板", "from": [2.9,5.35,14.05], "to": [13.1,6.949999999999999,14.930000000000001],
+      "faces": {
+        "south": {"uv":[3,5,13,8],"texture":"#front"},
+        "up": {"uv":[0,4,3,5],"texture":"#layer0"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "接穗屉", "from": [2.9,0.65,13.95], "to": [13.1,4.65,15.129999999999999],
+      "faces": {
+        "south": {"uv":[3,11,13,16],"texture":"#front"},
+        "north": {"uv":[0,5,4,7],"texture":"#layer0"},
+        "up": {"uv":[0,4,3,5],"texture":"#layer0"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "浅木盆沿", "from": [13.25,7.5,2.9], "to": [15.35,9.5,13.1],
+      "faces": {
+        "south": {"uv":[8,1,11,3],"texture":"#layer0"},
+        "east": {"uv":[3,0,13,3],"texture":"#right"},
+        "north": {"uv":[8,1,12,3],"texture":"#layer0"},
+        "west": {"uv":[8,1,12,3],"texture":"#layer0"},
+        "up": {"uv":[14,3,16,13],"texture":"#top"},
+        "down": {"uv":[8,3,12,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "上透气板", "from": [14.05,5.35,2.9], "to": [14.930000000000001,6.949999999999999,13.1],
+      "faces": {
+        "east": {"uv":[3,5,13,8],"texture":"#right"},
+        "up": {"uv":[0,4,3,5],"texture":"#layer0"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "中透气板", "from": [14.05,3.15,2.9], "to": [14.96,4.85,13.1],
+      "faces": {
+        "east": {"uv":[3,9,13,12],"texture":"#right"},
+        "up": {"uv":[0,4,3,5],"texture":"#layer0"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "下托条", "from": [14.05,1,2.9], "to": [15.010000000000002,2.65,13.1],
+      "faces": {
+        "east": {"uv":[3,13,13,15],"texture":"#right"},
+        "up": {"uv":[0,4,3,5],"texture":"#layer0"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "浅木盆沿", "from": [2.9,7.5,0.6499999999999999], "to": [13.1,9.5,2.75],
+      "faces": {
+        "south": {"uv":[8,1,11,3],"texture":"#layer0"},
+        "east": {"uv":[8,1,12,3],"texture":"#layer0"},
+        "north": {"uv":[3,0,13,3],"texture":"#back"},
+        "west": {"uv":[8,1,12,3],"texture":"#layer0"},
+        "up": {"uv":[3,0,13,2],"texture":"#top"},
+        "down": {"uv":[8,3,12,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "上透气板", "from": [2.9,5.35,1.0699999999999994], "to": [13.1,6.949999999999999,1.9499999999999993],
+      "faces": {
+        "north": {"uv":[3,5,13,8],"texture":"#back"},
+        "up": {"uv":[0,4,3,5],"texture":"#layer0"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "中透气板", "from": [2.9,3.15,1.0399999999999991], "to": [13.1,4.85,1.9499999999999993],
+      "faces": {
+        "north": {"uv":[3,9,13,12],"texture":"#back"},
+        "up": {"uv":[0,4,3,5],"texture":"#layer0"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "下托条", "from": [2.9,1,0.9899999999999993], "to": [13.1,2.65,1.9499999999999993],
+      "faces": {
+        "north": {"uv":[3,13,13,15],"texture":"#back"},
+        "up": {"uv":[0,4,3,5],"texture":"#layer0"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "浅木盆沿", "from": [0.6499999999999999,7.5,2.9], "to": [2.75,9.5,13.1],
+      "faces": {
+        "south": {"uv":[8,1,11,3],"texture":"#layer0"},
+        "east": {"uv":[8,1,12,3],"texture":"#layer0"},
+        "north": {"uv":[8,1,12,3],"texture":"#layer0"},
+        "west": {"uv":[3,0,13,3],"texture":"#left"},
+        "up": {"uv":[0,3,2,13],"texture":"#top"},
+        "down": {"uv":[8,3,12,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "上透气板", "from": [1.0699999999999994,5.35,2.9], "to": [1.9499999999999993,6.949999999999999,13.1],
+      "faces": {
+        "west": {"uv":[3,5,13,8],"texture":"#left"},
+        "up": {"uv":[0,4,3,5],"texture":"#layer0"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "中透气板", "from": [1.0399999999999991,3.15,2.9], "to": [1.9499999999999993,4.85,13.1],
+      "faces": {
+        "west": {"uv":[3,9,13,12],"texture":"#left"},
+        "up": {"uv":[0,4,3,5],"texture":"#layer0"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "下托条", "from": [0.9899999999999993,1,2.9], "to": [1.9499999999999993,2.65,13.1],
+      "faces": {
+        "west": {"uv":[3,13,13,15],"texture":"#left"},
+        "up": {"uv":[0,4,3,5],"texture":"#layer0"},
+        "down": {"uv":[0,7,4,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "接穗屉左耳", "from": [6,2.2,15.13], "to": [6.8,3.36,15.7],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[4,0,7,1],"texture":"#layer0"},
+        "down": {"uv":[4,3,8,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "接穗屉右耳", "from": [9.2,2.2,15.13], "to": [10,3.36,15.7],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[4,0,7,1],"texture":"#layer0"},
+        "down": {"uv":[4,3,8,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "接穗屉把手", "from": [5.94,2.05,15.48], "to": [10.06,2.89,16],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[4,0,7,1],"texture":"#layer0"},
+        "down": {"uv":[4,3,8,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "穗轴底扣", "from": [0.3,10,13.28], "to": [2.7,10.43,15.66],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[4,0,7,1],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "回弹轴座", "from": [0.65,10.43,13.58], "to": [2.23,11.96,15.3],
+      "faces": {
+        "south": {"uv":[4,5,7,7],"texture":"#layer0"},
+        "east": {"uv":[4,5,8,7],"texture":"#layer0"},
+        "north": {"uv":[4,5,8,7],"texture":"#layer0"},
+        "west": {"uv":[4,5,8,7],"texture":"#layer0"},
+        "up": {"uv":[4,4,7,5],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "穗轴铜钉", "from": [0.92,10.65,15.3], "to": [1.95,11.62,15.72],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[4,0,7,1],"texture":"#layer0"},
+        "down": {"uv":[4,3,8,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "穗轴", "from": [1.72,11.38,13.85], "to": [2.84,12.52,14.99],
+      "faces": {
+        "south": {"uv":[8,1,11,3],"texture":"#layer0"},
+        "east": {"uv":[8,1,12,3],"texture":"#layer0"},
+        "north": {"uv":[8,1,12,3],"texture":"#layer0"},
+        "west": {"uv":[8,1,12,3],"texture":"#layer0"},
+        "up": {"uv":[8,0,11,1],"texture":"#layer0"},
+        "down": {"uv":[8,3,12,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "穗刷束环", "from": [1.83,12.22,13.51], "to": [3.75,12.91,15.18],
+      "faces": {
+        "south": {"uv":[4,10,7,12],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[4,0,7,1],"texture":"#layer0"},
+        "down": {"uv":[4,3,8,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "金色穗根", "from": [2.12,12.91,13.58], "to": [4.22,13.7,15.11],
+      "faces": {
+        "south": {"uv":[8,10,10,11],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[4,0,7,1],"texture":"#layer0"},
+        "down": {"uv":[4,3,8,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "穗刷", "from": [2.35,13.7,13.27], "to": [5.05,14.59,15.28],
+      "faces": {
+        "south": {"uv":[8,9,11,11],"texture":"#layer0"},
+        "east": {"uv":[9,10,11,11],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[4,0,7,1],"texture":"#layer0"},
+        "down": {"uv":[4,3,8,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "穗尖内层", "from": [2.88,14.59,13.3], "to": [5.8,15.38,15.34],
+      "faces": {
+        "south": {"uv":[8,9,10,10],"texture":"#layer0"},
+        "east": {"uv":[12,1,16,3],"texture":"#layer0"},
+        "north": {"uv":[12,1,16,3],"texture":"#layer0"},
+        "west": {"uv":[12,1,16,3],"texture":"#layer0"},
+        "up": {"uv":[12,0,15,1],"texture":"#layer0"},
+        "down": {"uv":[12,3,16,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "左绒", "from": [2.46,14.59,13.41], "to": [2.88,15.09,15.17],
+      "faces": {
+        "south": {"uv":[12,1,15,3],"texture":"#layer0"},
+        "north": {"uv":[12,1,16,3],"texture":"#layer0"},
+        "west": {"uv":[12,1,16,3],"texture":"#layer0"},
+        "up": {"uv":[12,0,15,1],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "穗尖外层", "from": [3.61,15.38,13.49], "to": [5.14,15.79,15.1],
+      "faces": {
+        "south": {"uv":[12,1,15,3],"texture":"#layer0"},
+        "east": {"uv":[12,1,16,3],"texture":"#layer0"},
+        "north": {"uv":[12,1,16,3],"texture":"#layer0"},
+        "west": {"uv":[12,1,16,3],"texture":"#layer0"},
+        "up": {"uv":[12,0,15,1],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "穗尖", "from": [5.14,15.38,13.5], "to": [6.18,16,14.99],
+      "faces": {
+        "south": {"uv":[12,1,15,3],"texture":"#layer0"},
+        "east": {"uv":[12,1,16,3],"texture":"#layer0"},
+        "north": {"uv":[12,1,16,3],"texture":"#layer0"},
+        "west": {"uv":[12,1,16,3],"texture":"#layer0"},
+        "up": {"uv":[12,0,15,1],"texture":"#layer0"},
+        "down": {"uv":[12,3,16,4],"texture":"#layer0"}
+      }
+    }
+  ]
+}

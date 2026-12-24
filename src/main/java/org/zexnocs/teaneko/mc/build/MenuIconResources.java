@@ -1,6 +1,7 @@
 package org.zexnocs.teaneko.mc.build;
 
 import org.bukkit.NamespacedKey;
+import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaMenuIcons;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
@@ -17,15 +18,21 @@ import java.util.TreeMap;
  * @author zExNocs
  * @date 2026/12/25
  * @since MC-1.6.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 final class MenuIconResources {
     private final Map<String, Object> generated = new TreeMap<>();
     private final Set<NamespacedKey> numbered = new LinkedHashSet<>();
+    private boolean labels;
 
     /** 先展开明确的阶段或静态来源，再核对所有引用是否对应原图。 */
-    void bind(Class<?> type, FoliaMenuIcons icons, Set<NamespacedKey> bases, int count,
+    void bind(Class<?> type, @Nullable FoliaMenuIcons icons, Set<NamespacedKey> bases, int count,
               List<FoliaViewModel> views, Set<NamespacedKey> textures) {
+        // 基础层可以附带私有标牌，独立世界模型无需另外声明菜单图标。
+        labels |= views.stream().anyMatch(view -> !view.value().isEmpty() && !view.detail());
+        if (icons == null) {
+            return;
+        }
         var sources = new LinkedHashSet<NamespacedKey>();
         for (String id : icons.value()) {
             sources.add(FoliaItemModelUtils.parse(id, type.getName()));
@@ -89,8 +96,8 @@ final class MenuIconResources {
     }
 
     void addModels(Map<String, Object> documents) {
-        if (!numbered.isEmpty()) {
-            MenuNumberResources.generate(numbered, generated);
+        if (labels || !numbered.isEmpty()) {
+            MenuNumberResources.generate(numbered, labels, generated);
         }
         generated.forEach((file, content) -> {
             if (documents.putIfAbsent(file, content) != null) {

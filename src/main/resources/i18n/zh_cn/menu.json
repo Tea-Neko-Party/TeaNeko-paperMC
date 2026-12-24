@@ -1,0 +1,10 @@
+{
+  "menu.teaneko.loading": "正在读取最新内容…",
+  "menu.teaneko.denied": "你没有查看此菜单的权限。",
+  "menu.teaneko.revoked": "你已没有查看此菜单的权限。",
+  "menu.teaneko.action_failed": "菜单操作失败，请稍后重试。",
+  "menu.teaneko.page.empty": "暂无内容",
+  "menu.teaneko.page.previous": "上一页",
+  "menu.teaneko.page.next": "下一页",
+  "menu.teaneko.page.suffix": " · 第 {page} / {pages} 页"
+}

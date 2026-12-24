@@ -13,6 +13,7 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaPrivateLabel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewSwing;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayTransport;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
@@ -25,9 +26,9 @@ import java.util.UUID;
  * 区域内提交可见状态的入口。展示为可选能力，故障不能撤销实物、库存或存档操作。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 @TeaNekoInitializer(priority = 700, dependsOn = FoliaExecutionService.class)
 public final class FoliaRenderService implements ITeaNekoInitializer {
@@ -135,6 +136,24 @@ public final class FoliaRenderService implements ITeaNekoInitializer {
                 scene.show(block, view, swing);
             } catch (RuntimeException failure) {
                 logger.error("方块渲染", "发布外观失败，实例 " + view.instance(), failure);
+            }
+        }
+    }
+
+    /**
+     * 在方块所属 Region 更新私有标牌。只有已发布的相同实例可以接收标牌。
+     *
+     * @param block 已提交公开外观的方块
+     * @param instance 放置实例
+     * @param label 限定观察者的外观，空值撤下标牌
+     */
+    public void showLabel(Block block, UUID instance, @Nullable FoliaPrivateLabel label) {
+        var scene = scenes.current();
+        if (scene != null) {
+            try {
+                scene.label(block, instance, label);
+            } catch (RuntimeException failure) {
+                logger.error("方块渲染", "更新私有标牌失败，实例 " + instance, failure);
             }
         }
     }

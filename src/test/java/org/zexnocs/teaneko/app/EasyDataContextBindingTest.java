@@ -15,6 +15,8 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -22,9 +24,9 @@ import static org.mockito.Mockito.when;
  * 验证各上下文访问相同命名空间和目标时，用户映射和配置各自使用注入的服务。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.8.0
  */
 class EasyDataContextBindingTest {
     @Test
@@ -60,11 +62,9 @@ class EasyDataContextBindingTest {
     }
 
     private static IEasyDataService storage(String namespace, String target, IEasyDataDto dto) {
-        return (data, requestedTarget) -> {
-            assertEquals(GeneralEasyDataObject.class, data.getEntityClass());
-            assertEquals(namespace, data.getNamespace());
-            assertEquals(target, requestedTarget);
-            return dto;
-        };
+        IEasyDataService service = mock();
+        when(service.getEasyData(argThat(data -> data.getEntityClass() == GeneralEasyDataObject.class
+                && namespace.equals(data.getNamespace())), eq(target))).thenReturn(dto);
+        return service;
     }
 }

@@ -23,6 +23,7 @@ import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaViewObserver;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -41,9 +42,9 @@ import static org.mockito.Mockito.when;
  * 每次测试持有独立连接，不需要启动世界或建立外部连接。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.8.0
  */
 final class FoliaRenderChannelTest {
     private static final String WORLD = "minecraft:overworld";
@@ -64,6 +65,12 @@ final class FoliaRenderChannelTest {
     @AfterEach
     void close() {
         channel.finishAndReleaseAll();
+    }
+
+    /** 加载真实适配器时逐项验证 Display 的缩放、旋转和物品元数据类型。 */
+    @Test
+    void pinnedDisplayMetadataSupportsIndependentScale() {
+        assertDoesNotThrow(FoliaDisplayTransport::new);
     }
 
     @Test

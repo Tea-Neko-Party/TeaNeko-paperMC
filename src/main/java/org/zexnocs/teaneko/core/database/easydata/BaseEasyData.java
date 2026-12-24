@@ -12,9 +12,9 @@ import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
  * 业务实例绑定其数据库服务。只有 Spring 注入的登记实例可以更新和撤销兼容入口。
  *
  * @author zExNocs
- * @date 2026/12/21
+ * @date 2026/12/25
  * @since 4.0.8
- * @version MC-1.0.0
+ * @version MC-1.8.0
  */
 public abstract class BaseEasyData implements IEasyData {
     /// EasyData 服务
@@ -64,5 +64,12 @@ public abstract class BaseEasyData implements IEasyData {
     @NonNull
     public IEasyDataDto get(String target) {
         return service.getEasyData(this, target);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @NonNull
+    public IEasyDataDto createUncached(String target) {
+        return service.createUncached(this, target);
     }
 }

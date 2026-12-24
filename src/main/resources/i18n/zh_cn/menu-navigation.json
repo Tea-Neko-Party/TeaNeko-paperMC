@@ -1,0 +1,12 @@
+{
+  "menu.teaneko.player": "主菜单",
+  "menu.teaneko.guide": "教程目录",
+  "menu.teaneko.admin": "管理员菜单",
+  "menu.teaneko.heading": "TeaNeko · {page}",
+  "menu.teaneko.close": "关闭",
+  "menu.teaneko.back": "返回主菜单",
+  "menu.teaneko.open_failed": "该功能暂时无法打开，请稍后再试。",
+  "menu.teaneko.in_game": "请在游戏内打开{page}。",
+  "menu.teaneko.denied": "你没有打开此菜单的权限。",
+  "menu.teaneko.guide_usage": "用法：/guide [手册组]"
+}

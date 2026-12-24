@@ -7,12 +7,16 @@ import org.bukkit.Server;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
 import org.bukkit.event.EventException;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.*;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
@@ -24,11 +28,15 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInteraction;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
 import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
+import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockGuard;
 import org.zexnocs.teaneko.mc.core.block.state.FoliaBlockState;
 import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture;
@@ -36,6 +44,7 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -52,16 +61,21 @@ import static org.mockito.Mockito.*;
  * 用实际注册的监听器和 Bukkit 取消分派规则验证放置、破坏与交互的权限边界。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 class FoliaBlockListenerTest {
     private static final NamespacedKey TYPE = new NamespacedKey("test", "component");
+    private static final NamespacedKey GUARDED = new NamespacedKey("test", "guarded");
     private final FoliaItemService items = mock(FoliaItemService.class);
     private final IFoliaBlockDefinition definition = mock(IFoliaBlockDefinition.class);
+    private final IFoliaBlockDefinition protectedBlock = mock(IFoliaBlockDefinition.class,
+            withSettings().extraInterfaces(IFoliaBlockGuard.class));
+    private final IFoliaBlockGuard guard = (IFoliaBlockGuard) protectedBlock;
     private final Material carrier = mock(Material.class);
     private ItemStack item;
+    private ItemStack machine;
     private final Player player = mock(Player.class);
     private final JavaPlugin plugin = mock(JavaPlugin.class);
     private FoliaChunkDataFixture fixture;
@@ -86,6 +100,13 @@ class FoliaBlockListenerTest {
         when(items.create(TYPE, 1)).thenReturn(item);
         when(items.hasIdentity(item)).thenReturn(true);
         when(items.keyOf(item)).thenReturn(Optional.of(TYPE));
+        when(protectedBlock.key()).thenReturn(GUARDED);
+        when(protectedBlock.carrier()).thenReturn(carrier);
+        when(protectedBlock.drops(any(), any(), any())).thenCallRealMethod();
+        machine = stack(1, 0);
+        when(items.create(GUARDED, 1)).thenReturn(machine);
+        when(items.hasIdentity(machine)).thenReturn(true);
+        when(items.keyOf(machine)).thenReturn(Optional.of(GUARDED));
         when(player.getGameMode()).thenReturn(GameMode.SURVIVAL);
         when(player.getUniqueId()).thenReturn(UUID.randomUUID());
         when(player.getName()).thenReturn("玩家");
@@ -98,7 +119,8 @@ class FoliaBlockListenerTest {
         when(server.getPluginManager()).thenReturn(manager);
         var execution = mock(FoliaExecutionService.class);
         when(execution.forEachLoadedChunk(any())).thenReturn(CompletableFuture.completedFuture(null));
-        service = new FoliaBlockService(FoliaContentTestFixture.catalog(definition), items, execution, mock(FoliaBlockViews.class));
+        service = new FoliaBlockService(FoliaContentTestFixture.catalog(definition, protectedBlock), items,
+                execution, mock(FoliaBlockViews.class));
         service.initialize(plugin);
         var registered = ArgumentCaptor.forClass(Listener.class);
         verify(manager).registerEvents(registered.capture(), eq(plugin));
@@ -135,6 +157,75 @@ class FoliaBlockListenerTest {
         verify(definition).onPlaced(eq(block), eq(instance), placedItem.capture());
         assertNotSame(item, placedItem.getValue());
         assertEquals(1, placedItem.getValue().getAmount());
+    }
+
+    @Test
+    void guardedPlacementRejectsBeforeAnyWriteAndCompletesOnlyAfterFinalAcceptance() throws Exception {
+        var denied = placement(machine);
+        dispatch("validatePlacement", denied);
+        dispatch("placed", denied);
+        assertTrue(denied.isCancelled());
+        assertTrue(service.find(block).isEmpty());
+        verify(protectedBlock, never()).onPlaced(any(), any(), any());
+        verify(guard, never()).abortPlacement(any(), any(), anyBoolean());
+
+        when(guard.beginPlacement(eq(block), eq(player), any())).thenReturn(true);
+        var allowed = placement(machine);
+        dispatch("validatePlacement", allowed);
+        assertFalse(allowed.isCancelled());
+        assertTrue(service.find(block).isEmpty());
+        dispatch("placed", allowed);
+        var instance = service.find(block).orElseThrow();
+        assertEquals(GUARDED, instance.type());
+        verify(protectedBlock).onPlaced(eq(block), eq(instance), any(ItemStack.class));
+        verify(guard, never()).abortPlacement(any(), any(), anyBoolean());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void cancelledPlacementReleasesTheOriginalTicketWithoutMarkingItUncertain(boolean cancel) throws Exception {
+        when(guard.beginPlacement(eq(block), eq(player), any())).thenReturn(true);
+        var event = placement(machine);
+        dispatch("validatePlacement", event);
+        var ticket = ArgumentCaptor.forClass(UUID.class);
+        verify(guard).beginPlacement(eq(block), eq(player), ticket.capture());
+        if (cancel) {
+            event.setCancelled(true);
+        } else {
+            event.setBuild(false);
+        }
+        dispatch("placed", event);
+        verify(guard).abortPlacement(FoliaBlockPosition.capture(block), ticket.getValue(), false);
+        assertTrue(service.find(block).isEmpty());
+        verify(protectedBlock, never()).onPlaced(any(), any(), any());
+    }
+
+    @Test
+    void failedPlacementRollsBackIdentityButPreservesUncertainTicket() throws Exception {
+        when(guard.beginPlacement(eq(block), eq(player), any())).thenReturn(true);
+        doThrow(new IllegalStateException("登记失败")).when(protectedBlock).onPlaced(eq(block), any(), any());
+        var event = placement(machine);
+        dispatch("validatePlacement", event);
+        var ticket = ArgumentCaptor.forClass(UUID.class);
+        verify(guard).beginPlacement(eq(block), eq(player), ticket.capture());
+        dispatch("placed", event);
+        verify(guard).abortPlacement(FoliaBlockPosition.capture(block), ticket.getValue(), true);
+        assertTrue(service.find(block).isEmpty());
+    }
+
+    @Test
+    void nestedCancelledPlacementAtTheSamePositionCannotStealTheOuterTicket() throws Exception {
+        when(guard.beginPlacement(eq(block), eq(player), any())).thenReturn(true);
+        var outer = placement(machine);
+        dispatch("validatePlacement", outer);
+        var nested = placement(machine);
+        nested.setCancelled(true);
+        dispatch("validatePlacement", nested);
+        dispatch("placed", nested);
+        verify(guard, never()).abortPlacement(any(), any(), anyBoolean());
+        dispatch("placed", outer);
+        assertEquals(GUARDED, service.find(block).orElseThrow().type());
+        verify(protectedBlock).onPlaced(eq(block), any(), any());
     }
 
     @Test
@@ -194,6 +285,93 @@ class FoliaBlockListenerTest {
         assertNotSame(item, dropped.getValue());
         assertEquals(1, dropped.getValue().getAmount());
         assertEquals(item.getType(), dropped.getValue().getType());
+    }
+
+    @Test
+    void nestedCancelledBreakAtTheSamePositionCannotDiscardTheOuterPlan() throws Exception {
+        var instance = service.attach(block, GUARDED, null);
+        when(guard.beginBreak(block, instance, player)).thenReturn(true);
+        var outer = new BlockBreakEvent(block, player);
+        dispatch("prepareBreak", outer);
+        var nested = new BlockBreakEvent(block, player);
+        nested.setCancelled(true);
+        dispatch("prepareBreak", nested);
+        dispatch("broken", nested);
+        assertEquals(instance, service.find(block).orElseThrow());
+        verify(guard, never()).abortBreak(any(), any());
+        dispatch("broken", outer);
+        verify(protectedBlock).onRemoved(block, instance, FoliaBlockRemoval.PLAYER_BREAK);
+        verify(fixture.world).dropItemNaturally(any(), any());
+        assertTrue(service.find(block).isEmpty());
+    }
+
+    /** 即使不掉落任何物品，仍必须先获得拆机许可。 */
+    @ParameterizedTest
+    @CsvSource({"SURVIVAL,true", "SURVIVAL,false", "CREATIVE,true", "ADVENTURE,true", "SPECTATOR,false"})
+    void guardPrecedesAnyDropDecisionAndSuccessfulRemovalOnlyRunsOnce(GameMode mode, boolean drop) throws Exception {
+        var instance = service.attach(block, GUARDED, null);
+        when(player.getGameMode()).thenReturn(mode);
+        var denied = new BlockBreakEvent(block, player);
+        denied.setDropItems(drop);
+        dispatch("prepareBreak", denied);
+        dispatch("broken", denied);
+        assertTrue(denied.isCancelled());
+        assertEquals(instance, service.find(block).orElseThrow());
+        verify(guard).beginBreak(block, instance, player);
+        verify(protectedBlock, never()).drops(any(), any(), any());
+        verify(guard, never()).abortBreak(any(), any());
+
+        when(guard.beginBreak(block, instance, player)).thenReturn(true);
+        var accepted = new BlockBreakEvent(block, player);
+        accepted.setDropItems(drop);
+        dispatch("prepareBreak", accepted);
+        assertFalse(accepted.isCancelled());
+        assertFalse(accepted.isDropItems());
+        assertEquals(instance, service.find(block).orElseThrow());
+        dispatch("broken", accepted);
+        dispatch("broken", accepted);
+        verify(guard, times(2)).beginBreak(block, instance, player);
+        verify(protectedBlock).onRemoved(block, instance, FoliaBlockRemoval.PLAYER_BREAK);
+        verify(guard, never()).abortBreak(any(), any());
+        int expected = drop && mode != GameMode.CREATIVE ? 1 : 0;
+        verify(protectedBlock, times(expected)).drops(eq(block), eq(instance), any());
+        verify(fixture.world, times(expected)).dropItemNaturally(any(), any());
+        assertTrue(service.find(block).isEmpty());
+    }
+
+    @Test
+    void lateCancellationAndDropPreparationFailureBothReleaseTheOriginalBreak() throws Exception {
+        var instance = service.attach(block, GUARDED, null);
+        when(guard.beginBreak(block, instance, player)).thenReturn(true);
+        var cancelled = new BlockBreakEvent(block, player);
+        dispatch("prepareBreak", cancelled);
+        cancelled.setCancelled(true);
+        dispatch("broken", cancelled);
+        verify(guard).abortBreak(FoliaBlockPosition.capture(block), instance);
+        doThrow(new IllegalArgumentException("掉落无效")).when(protectedBlock).drops(eq(block), eq(instance), any());
+        var failed = new BlockBreakEvent(block, player);
+        dispatch("prepareBreak", failed);
+        assertTrue(failed.isCancelled());
+        dispatch("broken", failed);
+        verify(guard, times(2)).abortBreak(FoliaBlockPosition.capture(block), instance);
+        verify(protectedBlock, never()).onRemoved(any(), any(), any());
+        verify(fixture.world, never()).dropItemNaturally(any(), any());
+        assertEquals(instance, service.find(block).orElseThrow());
+    }
+
+    @Test
+    void staleGuardedBreakReleasesOnlyTheOriginalInstance() throws Exception {
+        var original = service.attach(block, GUARDED, null);
+        when(guard.beginBreak(block, original, player)).thenReturn(true);
+        var event = new BlockBreakEvent(block, player);
+        dispatch("prepareBreak", event);
+        service.detach(block, FoliaBlockRemoval.REPLACED);
+        var current = service.attach(block, GUARDED, null);
+        dispatch("broken", event);
+        verify(guard).abortBreak(FoliaBlockPosition.capture(block), original);
+        verify(guard, never()).abortBreak(any(), eq(current));
+        assertEquals(current, service.find(block).orElseThrow());
+        verify(fixture.world, never()).dropItemNaturally(any(), any());
     }
 
     @Test
@@ -399,6 +577,85 @@ class FoliaBlockListenerTest {
         assertTrue(service.find(second).isEmpty());
         verify(definition).onRemoved(block, firstInstance, FoliaBlockRemoval.REPLACED);
         verify(definition).onRemoved(second, secondInstance, FoliaBlockRemoval.REPLACED);
+    }
+
+    @Test
+    void singleAndMultiPlacementCannotReplaceAGuardedMember() throws Exception {
+        var protectedInstance = service.attach(block, GUARDED, null);
+        var ordinary = placement(mock(ItemStack.class));
+        dispatch("validatePlacement", ordinary);
+        dispatch("placed", ordinary);
+        assertTrue(ordinary.isCancelled());
+        assertEquals(protectedInstance, service.find(block).orElseThrow());
+
+        var neighbor = fixture.block(1, 63, 2, carrier);
+        var neighborInstance = service.attach(neighbor, TYPE, null);
+        var first = mock(BlockState.class);
+        var second = mock(BlockState.class);
+        when(first.getBlock()).thenReturn(neighbor);
+        when(second.getBlock()).thenReturn(block);
+        var multi = new BlockMultiPlaceEvent(List.of(first, second), neighbor, mock(ItemStack.class), player,
+                true, EquipmentSlot.HAND);
+        dispatch("validatePlacement", multi);
+        dispatch("placed", multi);
+        assertTrue(multi.isCancelled());
+        assertEquals(protectedInstance, service.find(block).orElseThrow());
+        assertEquals(neighborInstance, service.find(neighbor).orElseThrow());
+        verify(protectedBlock, never()).onRemoved(any(), any(), any());
+        verify(definition, never()).onRemoved(any(), any(), any());
+    }
+
+    @Test
+    void burningFadingAndEntityReplacementCannotDestroyAGuardedInstance() throws Exception {
+        var instance = service.attach(block, GUARDED, null);
+        var fire = new BlockBurnEvent(block, null);
+        dispatch("protectFromFire", fire);
+        dispatch("burned", fire);
+        assertTrue(fire.isCancelled());
+        var newState = mock(BlockState.class);
+        when(newState.getType()).thenReturn(Material.AIR);
+        var fade = new BlockFadeEvent(block, newState);
+        dispatch("protectFromFading", fade);
+        dispatch("faded", fade);
+        assertTrue(fade.isCancelled());
+        var data = mock(BlockData.class);
+        when(data.getMaterial()).thenReturn(Material.AIR);
+        var replace = new EntityChangeBlockEvent(mock(Entity.class), block, data);
+        dispatch("protectFromReplacement", replace);
+        dispatch("entityChanged", replace);
+        assertTrue(replace.isCancelled());
+        assertEquals(instance, service.find(block).orElseThrow());
+        verify(protectedBlock, never()).onRemoved(any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void explosionsExcludeOnlyProtectedBlocksAndRespectTheFinalList(boolean entity) throws Exception {
+        var guarded = service.attach(block, GUARDED, null);
+        var neighbor = fixture.block(1, 65, 2, carrier);
+        var ordinary = service.attach(neighbor, TYPE, null);
+        var excluded = fixture.block(1, 66, 2, carrier);
+        var spared = service.attach(excluded, TYPE, null);
+        var affected = new ArrayList<>(List.of(neighbor, block, excluded));
+        Event explosion;
+        if (entity) {
+            var event = mock(EntityExplodeEvent.class);
+            when(event.blockList()).thenReturn(affected);
+            explosion = event;
+        } else {
+            var event = mock(BlockExplodeEvent.class);
+            when(event.blockList()).thenReturn(affected);
+            explosion = event;
+        }
+        dispatch("protectFromExplosion", explosion);
+        assertEquals(List.of(neighbor, excluded), affected);
+        affected.remove(excluded);
+        dispatch("exploded", explosion);
+        assertEquals(guarded, service.find(block).orElseThrow());
+        assertEquals(spared, service.find(excluded).orElseThrow());
+        assertTrue(service.find(neighbor).isEmpty());
+        verify(protectedBlock, never()).onRemoved(any(), any(), any());
+        verify(definition).onRemoved(neighbor, ordinary, FoliaBlockRemoval.EXPLOSION);
     }
 
     @Test

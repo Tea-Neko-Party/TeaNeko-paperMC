@@ -1,0 +1,117 @@
+{
+  "ambientocclusion": false,
+  "gui_light": "side",
+  "textures": {
+    "particle": "#layer0",
+    "layer0": "teaneko:item/machines/workshop_hub/online"
+  },
+  "elements": [
+    {
+      "name": "亮灯", "from": [1.93,14.33,2.08], "to": [3.97,15.76,4.12],
+      "faces": {
+        "south": {"uv":[0,11,3,14],"texture":"#layer0"},
+        "east": {"uv":[0,11,3,14],"texture":"#layer0"},
+        "north": {"uv":[0,11,3,14],"texture":"#layer0"},
+        "west": {"uv":[0,11,3,14],"texture":"#layer0"},
+        "up": {"uv":[0,10,3,11],"texture":"#layer0"},
+        "down": {"uv":[0,11,3,14],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "亮灯", "from": [12.03,14.33,2.08], "to": [14.07,15.76,4.12],
+      "faces": {
+        "south": {"uv":[0,11,3,14],"texture":"#layer0"},
+        "east": {"uv":[0,11,3,14],"texture":"#layer0"},
+        "north": {"uv":[0,11,3,14],"texture":"#layer0"},
+        "west": {"uv":[0,11,3,14],"texture":"#layer0"},
+        "up": {"uv":[0,10,3,11],"texture":"#layer0"},
+        "down": {"uv":[0,11,3,14],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "联网图上沿", "from": [2.78,12.82,6.22], "to": [13.22,12.93,7.77],
+      "faces": {
+        "south": {"uv":[0,0,16,1],"texture":"#layer0"},
+        "east": {"uv":[0,0,16,1],"texture":"#layer0"},
+        "north": {"uv":[0,0,16,1],"texture":"#layer0"},
+        "west": {"uv":[0,0,16,1],"texture":"#layer0"},
+        "up": {"uv":[0,0,16,1],"texture":"#layer0"},
+        "down": {"uv":[0,0,16,1],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "联网图前沿", "from": [2.78,11.61,7.77], "to": [13.22,12.82,7.83],
+      "faces": {
+        "south": {"uv":[0,1,16,2],"texture":"#layer0"},
+        "east": {"uv":[0,1,16,2],"texture":"#layer0"},
+        "north": {"uv":[0,1,16,2],"texture":"#layer0"},
+        "west": {"uv":[0,1,16,2],"texture":"#layer0"},
+        "up": {"uv":[0,1,16,2],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "联网图上沿", "from": [2.78,11.5,7.77], "to": [13.22,11.61,9.32],
+      "faces": {
+        "south": {"uv":[0,2,16,3],"texture":"#layer0"},
+        "east": {"uv":[0,2,16,3],"texture":"#layer0"},
+        "north": {"uv":[0,2,16,3],"texture":"#layer0"},
+        "west": {"uv":[0,2,16,3],"texture":"#layer0"},
+        "up": {"uv":[0,2,16,3],"texture":"#layer0"},
+        "down": {"uv":[0,2,16,3],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "联网图前沿", "from": [2.78,10.29,9.32], "to": [13.22,11.5,9.38],
+      "faces": {
+        "south": {"uv":[0,3,16,4],"texture":"#layer0"},
+        "east": {"uv":[0,3,16,4],"texture":"#layer0"},
+        "north": {"uv":[0,3,16,4],"texture":"#layer0"},
+        "west": {"uv":[0,3,16,4],"texture":"#layer0"},
+        "up": {"uv":[0,3,16,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "联网图上沿", "from": [2.78,10.18,9.32], "to": [13.22,10.29,10.87],
+      "faces": {
+        "south": {"uv":[0,4,16,5],"texture":"#layer0"},
+        "east": {"uv":[0,4,16,5],"texture":"#layer0"},
+        "north": {"uv":[0,4,16,5],"texture":"#layer0"},
+        "west": {"uv":[0,4,16,5],"texture":"#layer0"},
+        "up": {"uv":[0,4,16,5],"texture":"#layer0"},
+        "down": {"uv":[0,4,16,5],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "联网图前沿", "from": [2.78,8.97,10.87], "to": [13.22,10.18,10.93],
+      "faces": {
+        "south": {"uv":[0,5,16,6],"texture":"#layer0"},
+        "east": {"uv":[0,5,16,6],"texture":"#layer0"},
+        "north": {"uv":[0,5,16,6],"texture":"#layer0"},
+        "west": {"uv":[0,5,16,6],"texture":"#layer0"},
+        "up": {"uv":[0,5,16,6],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "联网图上沿", "from": [2.78,8.86,10.87], "to": [13.22,8.97,12.42],
+      "faces": {
+        "south": {"uv":[0,6,16,7],"texture":"#layer0"},
+        "east": {"uv":[0,6,16,7],"texture":"#layer0"},
+        "north": {"uv":[0,6,16,7],"texture":"#layer0"},
+        "west": {"uv":[0,6,16,7],"texture":"#layer0"},
+        "up": {"uv":[0,6,16,7],"texture":"#layer0"},
+        "down": {"uv":[0,6,16,7],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "联网图前沿", "from": [2.78,8.66,12.42], "to": [13.22,8.86,12.48],
+      "faces": {
+        "south": {"uv":[0,7,16,8],"texture":"#layer0"},
+        "east": {"uv":[0,7,16,8],"texture":"#layer0"},
+        "north": {"uv":[0,7,16,8],"texture":"#layer0"},
+        "west": {"uv":[0,7,16,8],"texture":"#layer0"},
+        "up": {"uv":[0,7,16,8],"texture":"#layer0"},
+        "down": {"uv":[0,7,16,8],"texture":"#layer0"}
+      }
+    }
+  ]
+}

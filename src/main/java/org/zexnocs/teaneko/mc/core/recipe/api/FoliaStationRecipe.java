@@ -13,9 +13,9 @@ import java.util.Objects;
  * 由服务端工作站执行的固定产物配方。每个非空原料槽消耗一件，机器的跨槽数量与催化剂另行声明。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.1.0
+ * @version MC-1.8.0
  */
 public final class FoliaStationRecipe implements IFoliaRecipe {
     /**
@@ -37,6 +37,7 @@ public final class FoliaStationRecipe implements IFoliaRecipe {
     private final ItemStack result;
     private final float experience;
     private final int ticks;
+    private final boolean requiresWorkbench;
 
     private FoliaStationRecipe(NamespacedKey id, Station station, List<IFoliaIngredientMatcher> conditions,
                                List<String> shape, ItemStack result, float experience, int ticks) {
@@ -50,6 +51,36 @@ public final class FoliaStationRecipe implements IFoliaRecipe {
         this.result = result.clone();
         this.experience = experience;
         this.ticks = ticks;
+        this.requiresWorkbench = false;
+    }
+
+    private FoliaStationRecipe(FoliaStationRecipe source) {
+        this.id = source.id;
+        this.station = source.station;
+        this.inputs = source.inputs;
+        this.shape = source.shape;
+        this.result = source.result;
+        this.experience = source.experience;
+        this.ticks = source.ticks;
+        this.requiresWorkbench = true;
+    }
+
+    /**
+     * 限定手动工作台执行，保留原声明的原料、布局和图鉴身份。
+     *
+     * @return 不允许背包或自动合成器执行的独立声明
+     * @throws IllegalStateException 当前声明并非合成配方
+     */
+    public FoliaStationRecipe workbenchOnly() {
+        if (station != Station.SHAPED && station != Station.SHAPELESS) {
+            throw new IllegalStateException("只有有序或无序合成能限定为手动工作台。");
+        }
+        return requiresWorkbench ? this : new FoliaStationRecipe(this);
+    }
+
+    /** @return 是否仅限玩家使用九格工作台 */
+    public boolean requiresWorkbench() {
+        return requiresWorkbench;
     }
 
     /**

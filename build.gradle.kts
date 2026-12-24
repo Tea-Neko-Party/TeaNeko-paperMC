@@ -152,6 +152,7 @@ val resourcePackZip = tasks.register<Zip>("resourcePackZip") {
     from(generateResourcePack) {
         include("pack.mcmeta", "assets/*/items/**/*.json", "assets/*/models/item/**/*.json",
             "assets/*/textures/item/**/*.png", "assets/minecraft/atlases/items.json",
+            "assets/*/textures/gui/menu/**/*.png", "assets/*/font/menu/**/*.json",
             "assets/teaneko/render/catalog.json")
     }
 }

@@ -159,7 +159,7 @@ public class AuditStage implements ITaskStage {
 
 # 三. Timer 模块
 
-[CacheCleanupTask](timer/CacheCleanupTask.java) 负责注册周期清理，缓存模块只接收每轮清理时间。定时器使用 [生命周期契约](../framework/lifecycle/) 判断任务是否存活及是否暂停。
+[CacheCleanupTask](timer/CacheCleanupTask.java) 在 `TaskStageScanner` 发布完整快照后才登记[缓存清理任务](../cache/README.md#二-工作方式)。缓存模块只接收每轮清理时间。定时器使用 [生命周期契约](../framework/lifecycle/) 判断任务是否存活及是否暂停。
 
 ## 1. 定时器类型
 

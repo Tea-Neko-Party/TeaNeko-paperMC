@@ -7,6 +7,9 @@ import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
 import org.zexnocs.teaneko.view.ViewCatalog;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.DoubleNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.util.ArrayList;
@@ -21,13 +24,14 @@ import java.util.TreeMap;
  * 从同一份校验结果编译原版选择器、服务端映射和客户端外观目录。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
 final class GridModelResources {
     private final Map<String, Binding> bases = new TreeMap<>();
     private final Map<String, Binding> details = new TreeMap<>();
+    private final Map<String, Binding> derivatives = new TreeMap<>();
 
     /**
      * 展开阶段时保留原形态键，不从文件名反推阶段。数字结尾的静态模型仍是合法外观。
@@ -49,6 +53,19 @@ final class GridModelResources {
         var rotations = List.of(view.rotations());
         if (rotations.isEmpty() || new HashSet<>(rotations).size() != rotations.size()) {
             throw new IllegalArgumentException(type.getName() + " 的展示朝向为空或重复。");
+        }
+        if (!view.stageSource().isEmpty() || !view.stageTarget().isEmpty() || view.stageScale() != 1) {
+            if (!view.detail() || !view.value().isEmpty() || !view.template().isEmpty()
+                    || !view.connected().isEmpty() || !Double.isFinite(view.stageScale()) || view.stageScale() <= 0) {
+                throw new IllegalArgumentException(type.getName() + " 的阶段派生只能使用独立上层及有效的正数缩放。");
+            }
+            var source = FoliaItemModelUtils.parse(view.stageSource(), type.getName());
+            var target = FoliaItemModelUtils.parse(view.stageTarget(), type.getName());
+            if (source.equals(target) || derivatives.putIfAbsent(target.asString(),
+                    new Binding(type, view, source.asString(), -1)) != null) {
+                throw new IllegalArgumentException("阶段派生目标重复或与来源相同：" + target);
+            }
+            return;
         }
         if (!view.connected().isEmpty()) {
             if (view.value().isEmpty() || view.detail()) {
@@ -89,6 +106,7 @@ final class GridModelResources {
 
     /** 同一次遍历展开两端的合法组合。原版分配短码，客户端只识别本次目录中的外观键。 */
     void addModels(Map<String, Object> documents) {
+        deriveStages(documents);
         var table = new ArrayList<FoliaGridModel>();
         var catalog = new ArrayList<ViewCatalog.Model>();
         var connections = new TreeMap<String, List<String>>();
@@ -219,9 +237,78 @@ final class GridModelResources {
             String path = model.model().replace(":", ":item/");
             int cos = model.rotation().cos();
             int sin = model.rotation().sin();
+            // 物品子模型在 0～1 空间内变换。平移中心减去旋转后的中心，避免旋转后偏到邻格。
+            double pivotX = (1 - cos - sin) * 0.5;
+            double pivotZ = (1 - cos + sin) * 0.5;
             cases.add(Map.of("when", model.code(), "model", Map.of("type", "minecraft:model", "model", path,
-                    "transformation", List.of(cos, 0, sin, 0, 0, 1, 0, model.lift(), -sin, 0, cos, 0, 0, 0, 0, 1))));
+                    "transformation", List.of(cos, 0, sin, pivotX, 0, 1, 0, model.lift(),
+                            -sin, 0, cos, pivotZ, 0, 0, 0, 1))));
         }
         return cases;
     }
+
+    /** 从原始阶段快照派生，不依赖扫描顺序，也不递归派生或复制任何 PNG。 */
+    private void deriveStages(Map<String, Object> documents) {
+        var original = List.copyOf(details.values());
+        derivatives.forEach((name, request) -> {
+            var source = FoliaItemModelUtils.parse(request.form(), request.source().getName());
+            var target = FoliaItemModelUtils.parse(name, request.source().getName());
+            int count = 0;
+            for (var declaration : original) {
+                if (declaration.stage() < 0 || !declaration.form().startsWith(source.asString() + "/")) {
+                    continue;
+                }
+                var form = FoliaItemModelUtils.parse(declaration.form(), declaration.source().getName());
+                var derived = FoliaItemModelUtils.derived(form, source, target);
+                var base = FoliaItemModelUtils.stage(form, declaration.stage());
+                var key = FoliaItemModelUtils.stage(derived, declaration.stage());
+                var binding = new Binding(request.source(), request.view(), derived.asString(), declaration.stage());
+                if (details.putIfAbsent(key.asString(), binding) != null) {
+                    throw new IllegalArgumentException("派生阶段与已有外观重复：" + key);
+                }
+                String path = "assets/" + base.namespace() + "/models/item/" + base.value() + ".json";
+                if (!(documents.get(path) instanceof ObjectNode model) || !model.path("elements").isArray()) {
+                    throw new IllegalArgumentException("阶段派生缺少可缩放的来源几何：" + path);
+                }
+                var copy = model.deepCopy();
+                for (var element : copy.get("elements")) {
+                    scale(element.path("from"), request.view().stageScale(), path);
+                    scale(element.path("to"), request.view().stageScale(), path);
+                    if (element.has("rotation")) {
+                        scale(element.path("rotation").path("origin"), request.view().stageScale(), path);
+                    }
+                }
+                String root = "assets/" + key.namespace() + "/";
+                String modelId = key.namespace() + ":item/" + key.value();
+                var item = Map.of("model", Map.of("type", "minecraft:model", "model", modelId));
+                if (documents.putIfAbsent(root + "items/" + key.value() + ".json", item) != null
+                        || documents.putIfAbsent(root + "models/item/" + key.value() + ".json", copy) != null) {
+                    throw new IllegalArgumentException("派生阶段与已有模型入口冲突：" + key);
+                }
+                count++;
+            }
+            if (count == 0) {
+                throw new IllegalArgumentException("阶段派生目录下没有已声明的阶段外观：" + source);
+            }
+        });
+    }
+
+    /** 以底面中心为锚点，平移高度只在目录里设置一次。 */
+    private static void scale(JsonNode vector, double scale, String path) {
+        if (!(vector instanceof ArrayNode point) || point.size() != 3) {
+            throw new IllegalArgumentException("派生模型的端点或旋转中心缺少三维坐标：" + path);
+        }
+        for (int i = 0; i < 3; i++) {
+            if (!point.get(i).isNumber()) {
+                throw new IllegalArgumentException("派生模型的坐标必须为数字：" + path);
+            }
+            double pivot = i == 1 ? 0 : 8;
+            double value = pivot + (point.get(i).doubleValue() - pivot) * scale;
+            if (!Double.isFinite(value) || value < -16 || value > 32) {
+                throw new IllegalArgumentException("派生模型的缩放坐标超出范围：" + path);
+            }
+            point.set(i, DoubleNode.valueOf(value));
+        }
+    }
+
 }

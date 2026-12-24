@@ -1,6 +1,7 @@
 package org.zexnocs.teaneko.mc.feature.mainmenu;
 
 import net.kyori.adventure.inventory.Book;
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickEvent;
@@ -16,19 +17,27 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
 import org.springframework.core.type.filter.AnnotationTypeFilter;
 import org.springframework.core.type.filter.AssignableTypeFilter;
+import org.zexnocs.teaneko.core.actuator.task.result.ITaskResult;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.command.api.CommandData;
+import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDto;
+import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDtoTaskConfig;
+import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
 import org.zexnocs.teaneko.core.framework.pair.IndependentPair;
 import org.zexnocs.teaneko.core.framework.pair.Pair;
+import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.scanner.BeanScanner;
 import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
@@ -48,13 +57,19 @@ import org.zexnocs.teaneko.mc.feature.mainmenu.command.FoliaAdminMenuCommand;
 import org.zexnocs.teaneko.mc.feature.mainmenu.command.FoliaGuideCommand;
 import org.zexnocs.teaneko.mc.feature.mainmenu.command.FoliaMainMenuCommand;
 import org.zexnocs.teaneko.mc.feature.menueditor.FoliaMenuEditorService;
+import org.zexnocs.teaneko.mc.feature.rtp.RtpMenuEntry;
 import org.zexnocs.teaneko.mc.feature.rtp.RtpService;
 import org.zexnocs.teaneko.mc.feature.tpa.TpaService;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -68,15 +83,20 @@ import static org.mockito.Mockito.*;
  * @author zExNocs
  * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 class FoliaMainMenuTest {
     private final Player player = mock(Player.class);
+    private Runnable visiblePlayersChanged;
     private final FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "玩家", UUID.randomUUID());
     private final FoliaMenuActionFixture window = new FoliaMenuActionFixture(player, reference, UUID.randomUUID());
-    private final FoliaMenuService menus = mock(FoliaMenuService.class);
+    private final FoliaMenuService menus = FoliaMenuActionFixture.menus();
     private final FoliaPlayerDirectory players = mock(FoliaPlayerDirectory.class);
-    private final HomeService homes = mock(HomeService.class);
+    private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
+    private final IEasyDataService storage = mock(IEasyDataService.class);
+    private final HomeService homes = new HomeService(execution, storage);
+    private CompletionStage<Void> homeRefresh;
+    private AutoCloseable homeWatch;
     private final IBeanScanner scanner = mock(IBeanScanner.class);
     private final FoliaMainMenuService service = new FoliaMainMenuService(scanner, menus);
     private final AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
@@ -115,6 +135,7 @@ class FoliaMainMenuTest {
         context.register(CropBreeding.class, CropLabels.class);
         discovery.scan("org.zexnocs.teaneko.mc.feature");
         context.refresh();
+        var stacks = new FoliaItemStackFixture();
         var entries = new HashMap<String, Pair<FoliaMainMenuEntry, Object>>();
         new BeanScanner(context).getBeansWithAnnotation(FoliaMainMenuEntry.class).forEach((name, bean) -> {
             var entry = mock(FoliaMainMenuEntry.class, delegatesTo(bean.first()));
@@ -122,7 +143,7 @@ class FoliaMainMenuTest {
             when(material.isItem()).thenReturn(true);
             doReturn(material).when(entry).icon();
             entries.put(name, IndependentPair.of(entry, bean.second()));
-            icons.put(bean.first().icon(), new FoliaItemStackFixture().stack(material, 1, new HashMap<>()));
+            icons.put(bean.first().icon(), stacks.stack(material, 1, new HashMap<>()));
             icons.put(material, icons.get(bean.first().icon()));
         });
         when(scanner.getBeansWithAnnotation(FoliaMainMenuEntry.class)).thenReturn(entries);
@@ -148,12 +169,41 @@ class FoliaMainMenuTest {
             buttons = IFoliaInventoryMenu.snapshotSlots(panel.size(), layout.apply(player));
             return CompletableFuture.completedFuture(null);
         });
+        when(players.watchVisiblePlayers(eq(reference.uuid()), any())).thenAnswer(call -> {
+            visiblePlayersChanged = call.getArgument(1);
+            return mock(AutoCloseable.class);
+        });
+        when(menus.watchForViewer(eq(reference), eq(window.session()), anyString(), any(), any())).thenAnswer(call -> {
+            assertTrue(player.hasPermission(call.getArgument(2, String.class)));
+            Function<Runnable, AutoCloseable> subscribe = call.getArgument(3);
+            Function<Player, Map<Integer, FoliaMenuButton>> layout = call.getArgument(4);
+            Runnable refresh = () -> buttons = IFoliaInventoryMenu.snapshotSlots(panel.size(), layout.apply(player));
+            subscribe.apply(refresh);
+            refresh.run();
+            return CompletableFuture.completedFuture(null);
+        });
+        when(menus.watchForViewer(eq(reference), eq(window.session()), anyString(), any(), any(), any()))
+                .thenAnswer(call -> {
+                    assertTrue(player.hasPermission(call.getArgument(2, String.class)));
+                    Function<Runnable, AutoCloseable> subscribe = call.getArgument(3);
+                    Supplier<CompletionStage<Object>> read = call.getArgument(4);
+                    BiFunction<Player, Object, Map<Integer, FoliaMenuButton>> layout = call.getArgument(5);
+                    Runnable refresh = () -> homeRefresh = read.get().thenAccept(data ->
+                            buttons = IFoliaInventoryMenu.snapshotSlots(panel.size(), layout.apply(player, data)));
+                    if (homeWatch != null) {
+                        homeWatch.close();
+                    }
+                    homeWatch = subscribe.apply(refresh);
+                    refresh.run();
+                    return homeRefresh;
+                });
         when(menus.update(eq(reference), eq(window.session()), anyMap())).thenAnswer(call -> {
             buttons = IFoliaInventoryMenu.snapshotSlots(panel.size(), call.getArgument(2));
             return CompletableFuture.completedFuture(null);
         });
-        var stacks = new FoliaItemStackFixture();
         factory = mockStatic(ItemStack.class);
+        factory.when(() -> ItemStack.deserializeBytes(any(byte[].class)))
+                .thenAnswer(call -> stacks.restore(call.getArgument(0)));
         factory.when(() -> ItemStack.of(any(Material.class))).thenAnswer(call ->
                 icons.computeIfAbsent(call.getArgument(0), material -> stacks.stack(material, 1, new HashMap<>())));
     }
@@ -164,7 +214,25 @@ class FoliaMainMenuTest {
             factory.close();
         }
         service.close();
+        homes.close();
         context.close();
+    }
+
+    @Test
+    void playerArtworkKeepsPermissionFilteredSlotsAndDoesNotReachGuideOrAdmin() throws Exception {
+        when(menus.hasMenuResources(player)).thenReturn(true);
+        openMain();
+        assertEquals(Set.of(4, 11, 13, 15, 21, 23, 49), buttons.keySet());
+        assertEquals(Key.key("teaneko:menu/main_menu"), panel.title().children().getFirst().font());
+        assertEquals("TeaNeko · 主菜单", text(panel.title().children().getLast()));
+        permissions.remove(FoliaItemBrowser.RECIPE_PERMISSION);
+        openMain();
+        assertEquals(Set.of(4, 11, 13, 15, 21, 49), buttons.keySet());
+        service.open(actor, true).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertEquals(Component.text("教程目录"), panel.title());
+        permissions.addAll(Set.of(FoliaMenuLinks.ADMIN_PERMISSION, FoliaItemBrowser.PERMISSION));
+        service.openAdmin(actor).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertEquals(Component.text("TeaNeko · 管理员菜单"), panel.title());
     }
 
     @Test
@@ -266,7 +334,15 @@ class FoliaMainMenuTest {
         window.click(buttons, 11, ClickType.RIGHT);
         var opened = ArgumentCaptor.forClass(Book.class);
         verify(player, times(4)).openBook(opened.capture());
-        assertEquals(Component.text("配方图鉴"), opened.getAllValues().getFirst().title());
+        var recipe = opened.getAllValues().getFirst();
+        assertEquals(Component.text("配方图鉴"), recipe.title());
+        var recipePages = recipe.pages().stream().map(FoliaMainMenuTest::text).toList();
+        assertTrue(recipePages.getFirst().contains("第一盆双尾麦"));
+        assertTrue(recipePages.get(1).contains("右键猫尾穗查用途"));
+        assertTrue(recipePages.get(2).contains("九格"));
+        assertTrue(recipePages.get(3).contains("猫尾穗、泥土、堆肥桶"));
+        assertTrue(recipePages.get(4).contains("木桶或单箱"));
+        assertTrue(recipePages.get(5).contains("全网收一次"));
         assertEquals(Component.text("随机传送"), opened.getAllValues().get(2).title());
         Book crop = opened.getValue();
         assertEquals(opened.getAllValues().get(1), crop);
@@ -426,10 +502,32 @@ class FoliaMainMenuTest {
     }
 
     @Test
+    void navigationUsesStartupOverridesAndRetainsTheOriginalStaticCalls(@TempDir Path directory) throws Exception {
+        var file = Files.createDirectories(directory.resolve("i18n/zh_cn")).resolve("menu-navigation.json");
+        Files.writeString(file, """
+                {"menu.teaneko.back":"回到目录","menu.teaneko.open_failed":"当前入口不可用"}
+                """);
+        var entry = new RtpMenuEntry(menus, directory.toString());
+        Files.writeString(file, "{}");
+        openMain();
+        var activation = new FoliaMenuButton(ItemStack.of(Material.COMPASS), entry::open);
+        window.click(Map.of(13, activation), 13, ClickType.LEFT);
+        assertEquals(Component.text("回到目录", NamedTextColor.GREEN), window.icon(buttons, 23).getItemMeta().itemName());
+        when(player.performCommand("teanekomc:menu")).thenReturn(false);
+        window.click(buttons, 23, ClickType.LEFT);
+        verify(player).sendMessage(Component.text("当前入口不可用", NamedTextColor.RED));
+        var defaults = Map.of(23, FoliaMenuLinks.back());
+        assertEquals(Component.text("返回主菜单", NamedTextColor.GREEN), window.icon(defaults, 23).getItemMeta().itemName());
+        FoliaMenuLinks.run(player, "menu");
+        verify(player).sendMessage(Component.text("该功能暂时无法打开，请稍后再试。", NamedTextColor.RED));
+    }
+
+    @Test
     void requiresASecondLeftClickForRandomTeleportAndSupportsCancel() throws Exception {
         openMain();
         window.click(buttons, 13, ClickType.LEFT);
         assertEquals(Set.of(21, 23), buttons.keySet());
+        assertEquals("确认随机传送", text(window.icon(buttons, 21).getItemMeta().itemName()));
         window.click(buttons, 21, ClickType.RIGHT);
         verify(player, never()).performCommand(anyString());
         window.click(buttons, 23, ClickType.LEFT);
@@ -442,19 +540,86 @@ class FoliaMainMenuTest {
 
     @Test
     void opensPersonalHomeListAndDispatchesOnlyTheSelectedDestination() throws Exception {
-        var home = new HomeService.HomeSnapshot("farm", "世界", -0.2, 64, 5, 0, 0);
-        when(homes.findAllHomes(reference.uuid())).thenReturn(CompletableFuture.completedFuture(List.of()))
-                .thenReturn(CompletableFuture.completedFuture(List.of(home)));
+        var records = new HashMap<String, HomeService.HomeSnapshot>();
+        var data = mock(IEasyDataDto.class);
+        var write = mock(IEasyDataDtoTaskConfig.class);
+        var owner = reference.uuid();
+        when(execution.supplyAsync(any())).thenAnswer(call -> {
+            Supplier<?> work = call.getArgument(0);
+            return CompletableFuture.completedFuture(work.get());
+        });
+        when(storage.getEasyData(any(), eq(owner.toString()))).thenReturn(data);
+        when(data.get("max-homes", Integer.class, HomeService.DEFAULT_HOME_LIMIT)).thenReturn(3);
+        when(data.keySet()).thenAnswer(call -> List.copyOf(records.keySet()));
+        when(data.has(anyString())).thenAnswer(call -> records.containsKey(call.getArgument(0)));
+        when(data.get(anyString(), eq(HomeService.HomeSnapshot.class)))
+                .thenAnswer(call -> records.get(call.getArgument(0)));
+        when(data.getTaskConfig(anyString())).thenReturn(write);
+        when(write.set(anyString(), any(HomeService.HomeSnapshot.class))).thenAnswer(call -> {
+            records.put(call.getArgument(0), call.getArgument(1));
+            return write;
+        });
+        when(write.remove(anyString())).thenAnswer(call -> {
+            records.remove(call.getArgument(0));
+            return write;
+        });
+        when(write.pushWithFuture()).thenAnswer(call -> new TaskFuture<ITaskResult<Void>>(
+                mock(ILogger.class), "家目录写入", CompletableFuture.completedFuture(null)));
         openMain();
         window.click(buttons, 11, ClickType.LEFT);
         assertEquals(Set.of(22, 47), buttons.keySet());
-        openMain();
-        window.click(buttons, 11, ClickType.LEFT);
+        saveHomeAndRefresh("base", 1);
         assertEquals(Set.of(0, 47, 49), buttons.keySet());
-        window.click(buttons, 0, ClickType.RIGHT);
+        saveHomeAndRefresh("farm", 7);
+        assertEquals("farm", text(window.icon(buttons, 1).getItemMeta().itemName()));
+        assertTrue(homes.deleteHome(owner, "base").toCompletableFuture().get(1, TimeUnit.SECONDS));
+        homeRefresh.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertEquals(Set.of(1, 47, 49), buttons.keySet());
+        saveHomeAndRefresh("dock", 4);
+        assertFalse(buttons.containsKey(0));
+        assertEquals("dock", text(window.icon(buttons, 2).getItemMeta().itemName()));
+        saveHomeAndRefresh("farm", -0.2);
+        assertEquals("世界 · -1, 64, 5", text(window.icon(buttons, 1).getItemMeta().lore().getFirst()));
+        window.click(buttons, 1, ClickType.RIGHT);
         verify(player, never()).performCommand(anyString());
-        window.click(buttons, 0, ClickType.LEFT);
+        window.click(buttons, 1, ClickType.LEFT);
         verify(player).performCommand("teanekomc:home tp farm");
+    }
+
+    /** 由真实保存通知触发目录重读，测试本身不直接调用重绘。 */
+    private void saveHomeAndRefresh(String name, double x) throws Exception {
+        var previous = homeRefresh;
+        homes.saveHome(reference.uuid(), name, "世界", x, 64, 5, 0, 0).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertNotSame(previous, homeRefresh);
+        homeRefresh.toCompletableFuture().get(1, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void refreshKeepsVisiblePlayerPositionsAndRebindsTheCurrentConnection() throws Exception {
+        var anna = new FoliaOnlinePlayerRef(UUID.randomUUID(), "Anna", UUID.randomUUID());
+        var ben = new FoliaOnlinePlayerRef(UUID.randomUUID(), "Ben", UUID.randomUUID());
+        var alex = new FoliaOnlinePlayerRef(UUID.randomUUID(), "Alex", UUID.randomUUID());
+        var names = new ArrayList<>(List.of(anna.name(), ben.name()));
+        when(players.visibleOnlinePlayerNames(player)).thenReturn(names);
+        for (var target : List.of(anna, ben, alex)) {
+            when(players.findOnline(target.name())).thenReturn(Optional.of(target));
+        }
+        openMain();
+        window.click(buttons, 15, ClickType.LEFT);
+        assertEquals("Ben", text(window.icon(buttons, 1).getItemMeta().itemName()));
+        names.remove(anna.name());
+        visiblePlayersChanged.run();
+        assertEquals(Set.of(1, 47, 49), buttons.keySet());
+        names.addFirst(alex.name());
+        visiblePlayersChanged.run();
+        assertEquals(Set.of(1, 2, 47, 49), buttons.keySet());
+        assertEquals("Alex", text(window.icon(buttons, 2).getItemMeta().itemName()));
+        var rejoined = new FoliaOnlinePlayerRef(ben.uuid(), ben.name(), UUID.randomUUID());
+        when(players.findOnline(ben.name())).thenReturn(Optional.of(rejoined));
+        when(players.isOnline(rejoined)).thenReturn(true);
+        visiblePlayersChanged.run();
+        window.click(buttons, 1, ClickType.LEFT);
+        verify(player).performCommand("teanekomc:tpa " + ben.uuid());
     }
 
     @Test
@@ -478,6 +643,18 @@ class FoliaMainMenuTest {
         var front = buttons;
         window.click(buttons, 53, ClickType.LEFT);
         assertEquals(Set.of(0, 45, 47, 49), buttons.keySet());
+        var second = buttons;
+        names.remove(last.name());
+        visiblePlayersChanged.run();
+        assertFalse(buttons.containsKey(45));
+        assertTrue(buttons.containsKey(44));
+        names.add(last.name());
+        visiblePlayersChanged.run();
+        assertEquals(second.keySet(), buttons.keySet());
+        window.click(buttons, 45, ClickType.LEFT);
+        assertEquals(first.name(), text(window.icon(buttons, 0).getItemMeta().itemName()));
+        window.click(buttons, 53, ClickType.LEFT);
+        assertEquals(last.name(), text(window.icon(buttons, 0).getItemMeta().itemName()));
         window.click(buttons, 0, ClickType.RIGHT);
         verify(player).performCommand("teanekomc:tpa here " + last.uuid());
         window.click(front, 0, ClickType.LEFT);
@@ -489,8 +666,7 @@ class FoliaMainMenuTest {
         verify(player, times(2)).performCommand(anyString());
         verify(player, times(2)).sendMessage(contains("已不可选"));
         when(players.visibleOnlinePlayerNames(player)).thenReturn(List.of(reference.name()));
-        openMain();
-        window.click(buttons, 15, ClickType.LEFT);
+        visiblePlayersChanged.run();
         assertEquals(Set.of(22, 47), buttons.keySet());
     }
 

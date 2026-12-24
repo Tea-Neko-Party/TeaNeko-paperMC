@@ -13,7 +13,9 @@ import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
 import org.zexnocs.teaneko.mc.core.block.state.FoliaBlockState;
+import org.zexnocs.teaneko.mc.core.execution.FoliaChangeListeners;
 import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryChanges;
+import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
 
@@ -33,12 +35,12 @@ import java.util.concurrent.ThreadLocalRandom;
  * 移走亲本时先兑现邻田已到期的子代，由后续唤醒通知更远的育种田，避免递归结算整片田地。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.8.0
  */
 @Component
-final class CropField {
+final class CropField implements AutoCloseable {
     /**
      * 恢复仍要重新计算邻田和截止时间，但不能重放成熟或授粉效果。
      *
@@ -56,6 +58,7 @@ final class CropField {
     private final CropBreeding breeding;
     private final CropVisuals visuals;
     private final ILogger logger;
+    private final FoliaChangeListeners<FoliaBlockPosition> changes = new FoliaChangeListeners<>();
 
     CropField(FoliaBlockService blocks, CropBreeding breeding, CropVisuals visuals, ILogger logger) {
         this.blocks = blocks;
@@ -64,6 +67,27 @@ final class CropField {
         this.breeding = breeding;
         this.visuals = visuals;
         this.logger = logger;
+    }
+
+    /** 同高九格包含当前为空、之后可能播种的位置。只登记不可变坐标，不加载或持有对应区块。 */
+    AutoCloseable watch(FoliaBlockPosition center, Runnable refresh) {
+        var handles = new ArrayList<AutoCloseable>(9);
+        for (int slot = 0; slot < 9; slot++) {
+            var position = new FoliaBlockPosition(center.worldId(), center.x() + slot % 3 - 1,
+                    center.y(), center.z() + slot / 3 - 1);
+            handles.add(changes.watch(position, refresh));
+        }
+        return () -> {
+            for (var handle : handles) {
+                handle.close();
+            }
+        };
+    }
+
+    /** 释放未随窗口关闭的观察登记。 */
+    @Override
+    public void close() {
+        changes.close();
     }
 
     /** 迁移时先只写入原状态。所有相邻旧架完成登记后再统一按时间结算。 */
@@ -115,6 +139,7 @@ final class CropField {
         var after = plot.plant() == null ? CropFieldState.empty(now)
                 : CropFieldState.empty(plot.emptySince()).planted(plot.plant());
         state.write(block, instance, CropData.field(after));
+        changes.changed(FoliaBlockPosition.capture(block));
         if (after.plant() == null) {
             blocks.cancelWake(block, instance);
         }
@@ -131,6 +156,7 @@ final class CropField {
             if (adjusted != plot.plant()) {
                 plot = plot.planted(adjusted);
                 state.write(block, instance, CropData.field(plot));
+                changes.changed(FoliaBlockPosition.capture(block));
                 schedule(block, instance, now, now);
             }
         }
@@ -152,6 +178,7 @@ final class CropField {
             throw failure;
         }
         settle(block, instance, after, now, Update.CHANGE);
+        changes.changed(FoliaBlockPosition.capture(block));
         if (before.plant() != null) {
             notifyNeighbors(block, now, before.plant(), true, Update.CHANGE);
         }
@@ -189,6 +216,9 @@ final class CropField {
                 schedule(block, instance, plant.nextStageAt(now), now);
             }
         }
+        if (update == Update.RESTORE || wake && plant != null && (plant.finished() || started)) {
+            changes.changed(FoliaBlockPosition.capture(block));
+        }
         visuals.render(block, instance, plot, now, wake);
         return plot;
     }
@@ -197,6 +227,7 @@ final class CropField {
     void remove(Block block, FoliaBlockInstance instance, long now) {
         var removed = CropData.field(stored(block, instance), breeding, now).plant();
         state.remove(block, instance);
+        changes.changed(FoliaBlockPosition.capture(block));
         visuals.remove(block, instance);
         if (removed != null) {
             notifyNeighbors(block, now, reconcile(block, removed, now), true, Update.CHANGE);
@@ -327,6 +358,7 @@ final class CropField {
                 }
                 if (adjusted != plot.plant()) {
                     state.write(block, instance, CropData.field(plot.planted(adjusted)));
+                    changes.changed(FoliaBlockPosition.capture(block));
                     schedule(block, instance, now, now);
                 }
             }
@@ -364,6 +396,7 @@ final class CropField {
         }
         if (!result.equals(plot)) {
             state.write(block, instance, CropData.field(result));
+            changes.changed(FoliaBlockPosition.capture(block));
         }
         if (result.plant() == null) {
             if (window.next() == Long.MAX_VALUE) {

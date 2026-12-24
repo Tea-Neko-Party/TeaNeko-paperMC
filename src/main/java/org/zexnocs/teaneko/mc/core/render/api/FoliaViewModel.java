@@ -15,9 +15,9 @@ import java.lang.annotation.Target;
  * 原版和可选客户端共用同一份声明，不改变物品身份、获取方式和实体方块的材质。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 @Documented
 @Target(ElementType.TYPE)
@@ -28,6 +28,15 @@ public @interface FoliaViewModel {
 
     /** @return 静态外观复用的几何模板。未指定时使用同名独立几何或平面模型 */
     String template() default "";
+
+    /** @return 派生阶段的来源目录，包含命名空间。只选中该目录下已声明的阶段外观 */
+    String stageSource() default "";
+
+    /** @return 派生阶段的独立目标目录。保留来源下的相对形态路径与阶段编号 */
+    String stageTarget() default "";
+
+    /** @return 派生几何绕底面中心的等比缩放，原模型与贴图均保持不变 */
+    double stageScale() default 1;
 
     /** @return 与同类基础层相邻时使用的模型。留空时不维护邻接关系 */
     String connected() default "";

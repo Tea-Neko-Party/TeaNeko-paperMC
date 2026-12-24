@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.core.i18n;
 
+import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -21,9 +22,9 @@ import java.util.stream.Collectors;
  * 按功能加载简体中文文案。加载时核对内置模板和服主的局部覆盖，发布后只在内存中替换具名参数。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.5.0
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
 public final class FoliaMessages {
     private static final JsonMapper JSON = JsonMapper.builder()
@@ -80,8 +81,21 @@ public final class FoliaMessages {
         return new FoliaMessages(result);
     }
 
+    /**
+     * 启动时为没有插件数据目录的旧入口准备内置文案，不查找外部覆盖。
+     *
+     * @param bundle 功能文件名，不含扩展名
+     * @return 包内文案的不可变快照
+     * @throws UncheckedIOException 读取内置文件失败
+     * @throws IllegalStateException 插件缺少内置文件
+     * @throws IllegalArgumentException 功能名或文案无效
+     */
+    public static FoliaMessages bundled(String bundle) {
+        return new FoliaMessages(loadBundle(null, bundle));
+    }
+
     /** 每个外部文件只能覆盖同名内置文件，不能受合并次序影响。 */
-    private static Map<String, String> loadBundle(Path dataDirectory, String bundle) {
+    private static Map<String, String> loadBundle(@Nullable Path dataDirectory, String bundle) {
         if (!bundle.matches("[a-z0-9_-]+")) {
             throw new IllegalArgumentException("语言文件名无效：" + bundle);
         }
@@ -92,6 +106,9 @@ public final class FoliaMessages {
                 throw new IllegalStateException("插件缺少内置语言文件：" + file);
             }
             read(defaults, entries, false);
+            if (dataDirectory == null) {
+                return entries;
+            }
             var external = dataDirectory.resolve(file);
             if (Files.exists(external)) {
                 try (var input = Files.newInputStream(external)) {

@@ -6,8 +6,6 @@ import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.api.ICropPlant;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropPedigree;
 
-import java.util.Random;
-import java.util.TreeMap;
 import java.util.UUID;
 
 /**
@@ -22,14 +20,12 @@ import java.util.UUID;
  * @author zExNocs
  * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 record CropPlant(UUID id, CropStrain strain, long plantedAt, @Nullable CropPedigree pedigree,
                  long duration, int weedLevel, long since, long units, int pressure,
                  CropStrain active) implements ICropPlant {
     static final int STAGES = 8;
-    private static final int[] ORDINARY = {100, 75, 50, 25, 10};
-    private static final int[] THORNS = {0, 0, 10, 25, 50};
 
     CropPlant {
         if (duration <= 0 || duration > Integer.MAX_VALUE * 1000L || plantedAt < 0 || since < plantedAt
@@ -45,18 +41,7 @@ record CropPlant(UUID id, CropStrain strain, long plantedAt, @Nullable CropPedig
     static CropPlant start(CropSpecies type, CropStrain strain, long now, @Nullable CropPedigree pedigree) {
         var id = UUID.randomUUID();
         var active = type.traits().effective(strain);
-        int level = 0;
-        double risk = strain.weedChance();
-        if (risk > 0) {
-            var random = new Random(id.getMostSignificantBits());
-            if (random.nextDouble() < risk) {
-                int high = Math.max(strain.growth(), strain.yield());
-                int row = Math.min(4, (high - 101) / 20 + type.tier());
-                int roll = random.nextInt(100);
-                level = roll < ORDINARY[row] ? 1 : roll >= 100 - THORNS[row] ? 3 : 2;
-                level = Math.max(1, level - active.level("clean"));
-            }
-        }
+        int level = CropRisk.roll(type, active, id.getMostSignificantBits());
         return new CropPlant(id, strain, now, pedigree, active.growthMillis(), level, now, 0, 0, active);
     }
 
@@ -134,31 +119,32 @@ record CropPlant(UUID id, CropStrain strain, long plantedAt, @Nullable CropPedig
         return Math.max(0, Math.ceilDiv(deadline(20 * duration) - now, 1000L));
     }
 
+    /** 仅为面板正在展示的秒数和百分比预约下次变化。半程判定前按正常成熟时间显示倒计时。 */
+    long nextProgressAt(long now, boolean percentage) {
+        if (weed(now) > 0 || matureAt() <= now) {
+            return Long.MAX_VALUE;
+        }
+        long second = deadline(20 * duration) - (secondsLeft(now) - 1L) * 1000L;
+        long next = Math.min(second, weedAt());
+        if (percentage) {
+            long units = Math.ceilDiv((percent(now) + 1L) * duration, 5L);
+            next = Math.min(next, deadline(units));
+        }
+        return next;
+    }
+
     /** 护根只补偿潜力损失，三项仍按原草级折损。 */
     int retainedPotential() {
-        return Math.min(strain.potential(), strain.potential() / (weedLevel + 1) + active.level("rooted"));
+        return CropRisk.retainedPotential(active, weedLevel);
     }
 
     /** @return 以原株厚皮等级计算的单项丢失百分数，拔草面板与实际结算共用 */
     int lossPercent() {
-        return weedLevel * (5 - active.level("rind")) * 5;
+        return CropRisk.lossPercent(active, weedLevel);
     }
 
     /** 按本株固定的独立随机序列返还退化种，满包重试和挖田都使用同一结果。 */
     CropStrain degraded() {
-        int divisor = weedLevel + 1;
-        var cultivation = new CropStrain.Cultivation(retainedPotential(), strain.baseSeconds());
-        int max = cultivation.limit();
-        var points = new CropStrain.Stats(Math.clamp(strain.growth() / divisor, 1, max),
-                Math.clamp(strain.yield() / divisor, 1, max), Math.clamp(strain.resistance() / divisor, 1, max));
-        var random = new Random(id.getLeastSignificantBits());
-        var kept = new TreeMap<>(strain.traits());
-        // 不带厚皮的存量株沿用原随机序列，满包后重试仍会获得相同的退化种。
-        int tickets = active.level("rind") == 0 ? 4 : 20;
-        int lost = lossPercent() * tickets / 100;
-        kept.keySet().removeIf(key -> random.nextInt(tickets) < lost);
-        var components = strain.components().without(CropStrain.HISTORY).with(CropStrain.CULTIVATION, cultivation)
-                .with(CropStrain.STATS, points).with(CropStrain.TRAITS, new CropStrain.Traits(kept));
-        return new CropStrain(strain.species(), components);
+        return CropRisk.degraded(strain, active, weedLevel, id.getLeastSignificantBits());
     }
 }

@@ -30,9 +30,9 @@ import java.util.Map;
  * 无法识别的身份也受保护。配方命名空间、物品名称、模型和结果外观均不能单独授权消费特殊物品。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.1.0
+ * @version MC-1.8.0
  */
 final class FoliaStationListener implements Listener {
     private final IFoliaItemRegistry items;
@@ -102,8 +102,11 @@ final class FoliaStationListener implements Listener {
     /** 红石触发时读取合成器当前库存，不读取玩家视图或缓存方块。 */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void craftAutomatically(CrafterCraftEvent event) {
-        if (!(event.getBlock().getState(false) instanceof Crafter crafter)
-                || blocked(event.getRecipe(), crafter.getInventory().getContents(), event.getResult())) {
+        var recipe = event.getRecipe();
+        var rule = recipe instanceof Keyed keyed ? rules.get(keyed.getKey()) : null;
+        if (rule != null && !rule.allowsAutomation()
+                || !(event.getBlock().getState(false) instanceof Crafter crafter)
+                || blocked(recipe, crafter.getInventory().getContents(), event.getResult())) {
             event.setCancelled(true);
         }
     }

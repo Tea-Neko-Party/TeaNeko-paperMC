@@ -1,0 +1,20 @@
+{
+  "item.teaneko.planter.name": "猫尾栽培盆",
+  "item.teaneko.planter.story": "穗刷轻轻一拨，原种又落回土里。",
+  "item.teaneko.planter.use": "右键放入育种种子，确认开始后连续收获。",
+  "item.teaneko.planter_fertilizer.name": "施肥Ⅰ",
+  "item.teaneko.planter_fertilizer.story": "穗刷一动，肥料刚好落下一勺。",
+  "item.teaneko.planter_fertilizer.use": "装入栽培盆，补充{fertilizer}可缩短生长时间。",
+  "item.teaneko.planter_gleaner.name": "精收Ⅰ",
+  "item.teaneko.planter_gleaner.story": "藏在叶背的那一支，也够得着了。",
+  "item.teaneko.planter_gleaner.use": "装入栽培盆，收成只有一件时有机会再收一件。",
+  "item.teaneko.planter_weeder.name": "除草Ⅰ",
+  "item.teaneko.planter_weeder.story": "针尖停在叶缘，等第一根杂草冒头。",
+  "item.teaneko.planter_weeder.use": "装入栽培盆，另备{herbicide}救护母种。",
+  "item.teaneko.planter_counter.name": "定量Ⅰ",
+  "item.teaneko.planter_counter.story": "每收一轮，小齿轮就走一格。",
+  "item.teaneko.planter_counter.use": "装入栽培盆，设定收成轮数后自动停机。",
+  "item.teaneko.herbicide.name": "除草剂",
+  "item.teaneko.herbicide.story": "一瓶蓝药，给长歪的苗留条退路。",
+  "item.teaneko.herbicide.use": "放进装有{weeder}的栽培盆，遇草时自动使用。"
+}

@@ -1,5 +1,7 @@
 package org.zexnocs.teaneko.mc.core.item.api;
 
+import org.bukkit.Material;
+
 import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
@@ -12,9 +14,9 @@ import java.lang.annotation.Target;
  * 仅声明外观，不会自动注册 Spring Bean。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.3.1
+ * @version MC-1.8.0
  */
 @Documented
 @Target(ElementType.TYPE)
@@ -22,6 +24,12 @@ import java.lang.annotation.Target;
 public @interface FoliaItemModel {
     /** @return 完整的命名空间和模型路径，如 {@code teaneko:icons/example}，不含贴图目录和扩展名 */
     String value();
+
+    /**
+     * @return 菜单无配套资源包时显示的原版物品，所有变体沿用同一选择。{@link Material#AIR} 表示未声明
+     * @since MC-1.8.0
+     */
+    Material menuFallback() default Material.AIR;
 
     /** @return 此物品按状态切换的其他模型，构建时一并检查贴图，不单独注册为物品 */
     String[] variants() default {};

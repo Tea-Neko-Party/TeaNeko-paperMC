@@ -3,17 +3,22 @@ package org.zexnocs.teaneko.mc.feature.mainmenu;
 import net.kyori.adventure.text.event.ClickEvent;
 import org.bukkit.Material;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.zexnocs.teaneko.core.framework.pair.IndependentPair;
 import org.zexnocs.teaneko.core.framework.pair.Pair;
 import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaGuidePage;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMainMenuEntry;
+import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMenuLinks;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.IFoliaGuide;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.IFoliaGuideCollection;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.IFoliaMainMenuAction;
 
+import java.io.File;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
@@ -25,14 +30,19 @@ import static org.mockito.Mockito.*;
  * 从启动入口验证标识和位置冲突、声明约束及多页目录的页码规则。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
 class FoliaMainMenuRegistrationTest {
     private final IBeanScanner scanner = mock(IBeanScanner.class);
     private final FoliaMainMenuService service = new FoliaMainMenuService(scanner, mock(FoliaMenuService.class));
     private final JavaPlugin plugin = mock(JavaPlugin.class);
+
+    @BeforeEach
+    void prepare(@TempDir File folder) {
+        when(plugin.getDataFolder()).thenReturn(folder);
+    }
 
     @Test
     void rejectsConflictsBeforePublishingAndAllowsAnExplicitRetry() {
@@ -123,7 +133,8 @@ class FoliaMainMenuRegistrationTest {
         var chapters = IntStream.rangeClosed(1, 9)
                 .mapToObj(index -> new FoliaGuidePage("第" + index + "章", "正文")).toList();
         var entry = declaration("books", 0).first();
-        var destination = FoliaMenuDestination.bind(entry, (IFoliaGuide) () -> chapters, text -> text);
+        var links = new FoliaMenuLinks(FoliaMessages.bundled("menu-navigation"));
+        var destination = FoliaMenuDestination.bind(entry, (IFoliaGuide) () -> chapters, text -> text, links);
         var pages = destination.guides().getFirst().book().pages();
         assertEquals(11, pages.size());
         assertTrue(pages.getFirst().children().stream()

@@ -49,7 +49,7 @@ table(entity class) + namespace + target + key -> value
 | `IEasyDataDto` / `EasyDataDto` | 某个 target 下的数据 DTO，懒加载数据库数据并提供 typed getter。 |
 | `IEasyDataDtoTaskConfig` | 修改 EasyData 的数据库任务，支持 `set`、`setBoolean`、`remove`。 |
 | `EasyDataRepositoryScanner` | 扫描 `BaseEasyDataRepository` 子类，并按实体类映射 Repository。 |
-| `EasyDataService` | 根据 `IEasyData` 和 target 获取缓存的 `EasyDataDto`。 |
+| `EasyDataService` | 根据 `IEasyData` 和 target 获取共享视图或创建独立视图。 |
 | `@EasyData` | 标注 EasyData 实现类的任务阶段 namespace；为空时使用数据库默认 namespace。 |
 
 在业务组件的构造器中注入 `IEasyDataService` 并绑定命名空间，同一实例中的读写始终使用该上下文的服务。
@@ -63,6 +63,8 @@ dto.getTaskConfig("更新配置")
         .set("key", "new-value")
         .push();
 ```
+
+同一业务目标反复读写时用 `data.get(target)` 共享视图。按操作号生成且很少再读的回执可用 `data.createUncached(target)`。每次调用都会创建独立 DTO，查询未命中也不会占用共享目标缓存。首次读取仍会查库，写任务沿用原表、条件校验和合并事务，提交后仅更新本次视图。对同一可变目标请统一使用一种方式，避免读到其他视图中尚未刷新的值。
 
 旧入口 `GeneralEasyData.of(namespace)`、`CommandEasyData.of(namespace)`、`CleanableEasyData.of(namespace)` 和 `DebugEasyData.of(namespace)` 使用最近登记的服务。容器关闭只撤回自己的登记，关闭后未重新登记时调用会抛出 `IllegalStateException`。业务服务应使用构造器显式绑定当前 `IEasyDataService`，不要在回调中通过静态工厂重新选取容器。
 

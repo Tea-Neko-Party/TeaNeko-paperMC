@@ -1,0 +1,7 @@
+{
+  "workshop.teaneko.error.denied": "只有放置这台机器的玩家可以在旁边操作。",
+  "workshop.teaneko.error.retry": "正在核对附近的机器。物品已保留，请稍后重试。",
+  "workshop.teaneko.error.limit": "这片 16×16 范围已有两个栽培盆。上下层和其他玩家的盆也占名额。",
+  "workshop.teaneko.error.busy": "机器正在核对实物或交付记录，请稍后再试。",
+  "workshop.teaneko.error.remove": "请先停机并取清物品。如果已连接其他设备，请在面板确认拆除。"
+}

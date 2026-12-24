@@ -1,0 +1,12 @@
+{
+  "rtp.teaneko.title": "随机传送",
+  "rtp.teaneko.intro": "在当前世界寻找新的落脚点。",
+  "rtp.teaneko.hint": "点开后确认才会传送。",
+  "rtp.teaneko.open": "查看并确认",
+  "rtp.teaneko.confirm": "确认随机传送",
+  "rtp.teaneko.cooldown": "左键 · 离开当前位置，成功后进入冷却",
+  "rtp.teaneko.guide.start.title": "出发前",
+  "rtp.teaneko.guide.start.body": "想回来先设家。\n主菜单点随机传送，\n再左键绿色图标确认。\n箭头可取消并返回。\n\n直接输入 /rtp\n会立即开始找落点。",
+  "rtp.teaneko.guide.range.title": "范围与冷却",
+  "rtp.teaneko.guide.range.body": "以你当前位置为中心，\n在当前世界寻找落点。\n默认半径 1000 格，\n成功后默认等 60 秒。\n两项均可由服主调整。\n\n失败时不扣冷却。"
+}

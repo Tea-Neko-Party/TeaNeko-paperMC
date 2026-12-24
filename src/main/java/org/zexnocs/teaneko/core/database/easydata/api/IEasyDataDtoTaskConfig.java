@@ -2,15 +2,16 @@ package org.zexnocs.teaneko.core.database.easydata.api;
 
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.database.base.interfaces.IDatabaseTaskConfig;
+import org.zexnocs.teaneko.core.database.easydata.core.exception.EasyDataConflictException;
 import org.zexnocs.teaneko.core.database.easydata.core.exception.JsonSerializationFailedException;
 
 /**
  * 配置当前目标的键值写入，沿用数据库任务的事务与缓存更新顺序。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/25
  * @since 4.0.8
- * @version MC-1.0.0
+ * @version MC-1.8.0
  */
 public interface IEasyDataDtoTaskConfig extends IDatabaseTaskConfig {
     /**
@@ -40,4 +41,15 @@ public interface IEasyDataDtoTaskConfig extends IDatabaseTaskConfig {
      * @return 当前任务配置
      */
     IEasyDataDtoTaskConfig remove(String key);
+
+    /**
+     * 按读取时的原始字符串进行事务条件写入，前提不满足时任务以 {@link EasyDataConflictException} 失败。
+     * 新旧原文相同只核对读前提，有变化的键在事务提交后按最新持久行发布。
+     *
+     * @param key 数据键
+     * @param expected 原文，空表示记录必须不存在
+     * @param update 新的完整原文，空表示删除
+     * @return 可继续合并的本次配置
+     */
+    IEasyDataDtoTaskConfig replaceIfEqual(String key, @Nullable String expected, @Nullable String update);
 }

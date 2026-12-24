@@ -17,7 +17,7 @@ import java.nio.charset.StandardCharsets;
  * @author zExNocs
  * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 public final class FoliaItemModelUtils {
     private FoliaItemModelUtils() {
@@ -81,6 +81,23 @@ public final class FoliaItemModelUtils {
      */
     public static NamespacedKey stage(NamespacedKey base, int stage) {
         return new NamespacedKey(base.namespace(), base.value() + "/" + stage);
+    }
+
+    /**
+     * 通过两个目录之间的相对路径派生独立形态，生成资源与运行时选择使用相同的键。
+     *
+     * @param base 已登记的形态
+     * @param source 来源目录
+     * @param target 目标目录
+     * @return 保留相对路径的派生形态
+     * @throws IllegalArgumentException 形态不在来源目录内
+     */
+    public static NamespacedKey derived(NamespacedKey base, NamespacedKey source, NamespacedKey target) {
+        String prefix = source.value() + "/";
+        if (!base.namespace().equals(source.namespace()) || !base.value().startsWith(prefix)) {
+            throw new IllegalArgumentException("形态不在派生来源目录：" + base + "，来源 " + source);
+        }
+        return new NamespacedKey(target.namespace(), target.value() + "/" + base.value().substring(prefix.length()));
     }
 
     /**

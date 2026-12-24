@@ -26,21 +26,23 @@ import java.util.concurrent.CompletionStage;
  * 入口的不可变发布快照。只在注册时读取注解和编排教程，玩家打开界面时根据实时权限附加操作提示。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
 record FoliaMenuDestination(int slot, boolean adminOnly, Material icon, String title, List<String> description,
                             String permission, String command, String actionLabel,
-                            @Nullable IFoliaMainMenuAction action, List<FoliaGuideBook> guides) {
+                            @Nullable IFoliaMainMenuAction action, List<FoliaGuideBook> guides, FoliaMenuLinks links) {
     /**
      * @param entry 业务模块的声明
      * @param bean 容器创建的入口实例
      * @param resolve 从语言表解析注解中的文案引用
+     * @param links 当次注册共用的插件指令导航
      * @return 已校验且有明确点击行为的入口
      * @throws IllegalArgumentException 展示信息或操作声明不完整、有歧义
      */
-    static FoliaMenuDestination bind(FoliaMainMenuEntry entry, Object bean, UnaryOperator<String> resolve) {
+    static FoliaMenuDestination bind(FoliaMainMenuEntry entry, Object bean, UnaryOperator<String> resolve,
+                                     FoliaMenuLinks links) {
         String title = resolve.apply(entry.title());
         String actionLabel = resolve.apply(entry.actionLabel());
         var description = List.of(entry.description()).stream().map(resolve).toList();
@@ -61,7 +63,7 @@ record FoliaMenuDestination(int slot, boolean adminOnly, Material icon, String t
             throw new IllegalArgumentException("菜单入口缺少指令、操作或教程：" + entry.id());
         }
         return new FoliaMenuDestination(entry.slot(), entry.adminOnly(), entry.icon(), title, description,
-                entry.permission(), entry.command(), actionLabel, action, guides);
+                entry.permission(), entry.command(), actionLabel, action, guides, links);
     }
 
     /** @return 当前玩家是否仍拥有此功能的权限 */
@@ -121,7 +123,7 @@ record FoliaMenuDestination(int slot, boolean adminOnly, Material icon, String t
         } else if (action != null) {
             return action.open(click);
         } else {
-            FoliaMenuLinks.run(viewer, command);
+            links.execute(viewer, command);
         }
         return CompletableFuture.completedFuture(null);
     }
@@ -158,7 +160,7 @@ record FoliaMenuDestination(int slot, boolean adminOnly, Material icon, String t
         int navigation = FoliaMenu.sizeForRows(rows - 1);
         buttons.put(navigation, FoliaMenuButton.named(Material.ARROW,
                 Component.text(adminOnly ? "返回管理员菜单" : "返回教程目录", NamedTextColor.GREEN))
-                .withPlayerAction((click, reader) -> FoliaMenuLinks.run(reader, adminOnly ? "adminmenu" : "guide")));
+                .withPlayerAction((click, reader) -> links.execute(reader, adminOnly ? "adminmenu" : "guide")));
         buttons.put(navigation + 4, FoliaMenuButton.named(Material.BARRIER, Component.text("关闭", NamedTextColor.RED))
                 .withPlayerAction((click, reader) -> reader.closeInventory()));
         return new FoliaMenu(Component.text(title + " · 选择手册"), rows, buttons);

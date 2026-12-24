@@ -27,7 +27,7 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  * @author zExNocs
  * @date 2026/12/25
  * @since MC-1.3.1
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 @FoliaMenuIcons(value = "teaneko:crops/journal/bed", focus = NekoCrops.FOCUS, numbered = {
         "teaneko:crops/journal/hourglass", "teaneko:crops/journal/basket", "teaneko:crops/journal/shield"
@@ -171,6 +171,12 @@ record CropJournal(boolean textured, CropLabels labels) {
         var model = icon == Icon.BED ? FoliaItemModelUtils.menuIcon(icon.model, true) : icon.model;
         return picture(ItemStack.of(textured ? Material.PAPER : icon.fallback), textured ? model : null,
                 name, List.of(lines));
+    }
+
+    /** 静态窗口标题下的生长百分比，未加载资源包时仍能从状态名称读取。 */
+    FoliaMenuButton progress(String title, int percent) {
+        return FoliaMenuButton.numbered(Icon.HOURGLASS.model, Material.CLOCK, textured, percent,
+                text(title, labels.name), List.of(line("progress", Map.of("progress", percent))));
     }
 
     /** 同一个有效点数同时用于图标和名称，预测与等待供粉继续使用普通图标。 */

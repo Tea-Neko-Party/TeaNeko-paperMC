@@ -34,9 +34,9 @@ import static org.mockito.Mockito.*;
  * 验证执行域调度、指令反馈、取消传播、关闭竞态和已加载区块恢复。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 class FoliaExecutionServiceTest {
     private final JavaPlugin plugin = mock(JavaPlugin.class);
@@ -127,6 +127,36 @@ class FoliaExecutionServiceTest {
             verify(sender, never()).sendMessage("已退休");
             assertTrue(globals.isEmpty());
         }
+    }
+
+    @Test
+    void delayedPlayerWorkUsesTheRequestedDeadlineAndCanBeWithdrawn() throws Exception {
+        var reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "观察玩家");
+        var player = mock(Player.class);
+        var scheduler = mock(EntityScheduler.class);
+        var actions = new ArrayDeque<Dispatch>();
+        when(players.onlineHandle(reference.uuid()))
+                .thenReturn(Optional.of(new FoliaPlayerDirectory.PlayerHandle(player, reference)));
+        when(player.getScheduler()).thenReturn(scheduler);
+        when(server.isOwnedByCurrentRegion(player)).thenReturn(true);
+        when(scheduler.runDelayed(eq(plugin), any(), any(), eq(17L))).thenAnswer(invocation -> {
+            var dispatch = new Dispatch(mock(ScheduledTask.class), invocation.getArgument(1));
+            actions.add(dispatch);
+            return dispatch.task();
+        });
+        var shown = new ArrayList<Player>();
+        assertThrows(IllegalArgumentException.class, () -> execution.runForPlayerLater(reference, 0, shown::add));
+        var first = execution.runForPlayerLater(reference, 17, shown::add);
+        var later = execution.runForPlayerLater(reference, 17, shown::add);
+        assertTrue(first.toCompletableFuture().cancel(false));
+        var stale = actions.remove();
+        verify(stale.task()).cancel();
+        stale.fire();
+        assertTrue(shown.isEmpty());
+        actions.remove().fire();
+        later.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertEquals(List.of(player), shown);
+        assertTrue(actions.isEmpty());
     }
 
     @Test

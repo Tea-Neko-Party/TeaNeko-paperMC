@@ -203,12 +203,12 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * 小麦种子与田间成排麦苗的模型声明。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/25
      * @since MC-1.1.0
-     * @version MC-1.7.0
+     * @version MC-1.8.0
      */
     @FoliaItemModel(value = WHEAT_MODEL, variants = LEAF_MODEL, category = CATEGORY, iconTemplate = PACKET,
-            stages = CropPlant.STAGES, stageTemplate = "teaneko:crops/rows")
+            stages = CropPlant.STAGES, stageTemplate = "teaneko:crops/rows", menuFallback = Material.WHEAT_SEEDS)
     @FoliaMenuIcons(stages = {5, 7}, focus = FOCUS)
     @FoliaViewModel(lift = 15f / 16)
     private record Wheat(CropSpecies species, CropLabels labels) implements ICropSeedItem {
@@ -218,12 +218,12 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * 蒲公英种子与田间花株的模型声明。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/25
      * @since MC-1.1.0
-     * @version MC-1.7.0
+     * @version MC-1.8.0
      */
     @FoliaItemModel(value = FLOWER_MODEL, variants = TUFT_MODEL, category = CATEGORY, iconTemplate = PACKET,
-            stages = CropPlant.STAGES, stageTemplate = CROSS)
+            stages = CropPlant.STAGES, stageTemplate = CROSS, menuFallback = Material.DANDELION)
     @FoliaMenuIcons(stages = {5, 7}, focus = FOCUS)
     @FoliaViewModel(lift = 15f / 16)
     private record Dandelion(CropSpecies species, CropLabels labels) implements ICropSeedItem {
@@ -233,12 +233,12 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * 双尾麦种子沿用旧版猫尾穗的物品标识，已有种子仍可按原品系播种。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/25
      * @since MC-1.1.0
-     * @version MC-1.7.0
+     * @version MC-1.8.0
      */
     @FoliaItemModel(value = TAIL_MODEL, variants = HEART_MODEL, category = CATEGORY, iconTemplate = PACKET,
-            stages = CropPlant.STAGES, stageTemplate = CROSS)
+            stages = CropPlant.STAGES, stageTemplate = CROSS, menuFallback = Material.TORCHFLOWER_SEEDS)
     @FoliaMenuIcons(stages = {5, 7}, focus = FOCUS)
     @FoliaViewModel(lift = 15f / 16)
     private record CatTail(CropSpecies species, CropLabels labels) implements ICropSeedItem {
@@ -248,11 +248,12 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * 不带品系的猫尾穗。直尾与卷尾的产物共用相同身份和外观。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/25
      * @since MC-1.3.1
-     * @version MC-1.7.0
+     * @version MC-1.8.0
      */
-    @FoliaItemModel(value = "teaneko:crops/cat_tail_ear", category = CATEGORY)
+    @FoliaItemModel(value = "teaneko:crops/cat_tail_ear",
+            category = CATEGORY, menuFallback = Material.WHEAT)
     private record CatTailEar(NamespacedKey key, CropLabels labels) implements IFoliaItemDefinition {
         /** {@inheritDoc} */
         @Override

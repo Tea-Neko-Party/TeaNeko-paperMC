@@ -12,7 +12,7 @@
 
 # 二. 工作方式
 
-调度模块的 [CacheCleanupTask](../actuator/timer/CacheCleanupTask.java) 通过 `TimerService.registerBySmartRate` 注册清理任务，关闭后停止派发。周期由下列配置控制。
+调度模块的 [CacheCleanupTask](../actuator/timer/CacheCleanupTask.java) 随重载服务在任务阶段首扫成功后通过 `TimerService.registerBySmartRate` 登记一次。首次扫描失败时保留报错，显式重载成功后补登记。后续重载不叠加定时器，关闭后停止派发。周期由下列配置控制。
 
 ```properties
 tea-neko.cache.general-clean-rate-ms=1000

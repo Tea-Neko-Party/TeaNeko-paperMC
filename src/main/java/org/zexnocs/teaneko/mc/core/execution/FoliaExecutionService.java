@@ -41,9 +41,9 @@ import java.util.logging.Level;
  * 统一管理 Folia 全局、异步、区域和实体执行域，并跟踪插件拥有的任务。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 @TeaNekoInitializer(required = true, priority = 900, dependsOn = FoliaPlayerDirectory.class)
 public final class FoliaExecutionService implements ITeaNekoInitializer {
@@ -192,7 +192,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
             Function<Player, T> action) {
         RuntimeState current = requireRunning();
         CompletableFuture<T> future = newTrackedFuture(current);
-        schedulePlayer(current, playerRef, future, player -> future.complete(action.apply(player)));
+        schedulePlayer(current, playerRef, future, 1L, player -> future.complete(action.apply(player)));
         return ScopedStage.from(future);
     }
 
@@ -218,7 +218,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
 
     /** 在请求所属的生命周期中取得在线句柄，玩家离线或服务已关闭时结束阶段。 */
     private void schedulePlayer(RuntimeState current, FoliaOnlinePlayerRef playerRef,
-                                CompletableFuture<?> future, Consumer<Player> action) {
+                                CompletableFuture<?> future, long delayTicks, Consumer<Player> action) {
         if (!canExecute(current, future)) {
             return;
         }
@@ -227,7 +227,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
             future.completeExceptionally(new CancellationException("玩家已经离线。"));
             return;
         }
-        scheduleEntity(current, handle.player(), future, () -> {
+        scheduleEntity(current, handle.player(), future, delayTicks, () -> {
             if (playerRef.connectionId() != null && !playerDirectory.isOnline(playerRef)) {
                 throw new CancellationException("玩家连接已经失效。");
             }
@@ -253,7 +253,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
             delivery = message -> {
                 CompletableFuture<Void> future = newTrackedFuture(current);
                 if (!future.isDone()) {
-                    scheduleEntity(current, entity, future, () -> {
+                    scheduleEntity(current, entity, future, 1L, () -> {
                         sender.sendMessage(message);
                         future.complete(null);
                     });
@@ -275,9 +275,10 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
     }
 
     /**
-     * 保留下一个游戏刻的调度句柄，撤销玩家操作或发送者反馈时可以取消排队中的实体任务。
+     * 保留一次性调度句柄，撤销玩家操作或发送者反馈时可以取消排队中的实体任务。
      */
-    private void scheduleEntity(RuntimeState current, Entity entity, CompletableFuture<?> future, Runnable action) {
+    private void scheduleEntity(RuntimeState current, Entity entity, CompletableFuture<?> future, long delayTicks,
+                                Runnable action) {
         try {
             var task = entity.getScheduler().runDelayed(
                     current.plugin,
@@ -288,7 +289,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
                         action.run();
                     }),
                     TaskScope.capture(() -> future.completeExceptionally(new CancellationException("实体已经退休。"))),
-                    1L
+                    delayTicks
             );
             if (task == null) {
                 future.completeExceptionally(new CancellationException("实体不再可调度。"));
@@ -313,6 +314,29 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
             action.accept(player);
             return null;
         });
+    }
+
+    /**
+     * 在原玩家连接上预约一次实体任务，取消返回阶段时同时撤回排队中的调度。
+     *
+     * @param playerRef 玩家连接身份
+     * @param delayTicks 延迟的游戏刻
+     * @param action 到期时在实体域借用玩家执行的操作
+     * @return 执行完成阶段，离线、退休或关闭时取消
+     * @throws IllegalArgumentException 延迟不足一个游戏刻
+     */
+    public CompletionStage<Void> runForPlayerLater(FoliaOnlinePlayerRef playerRef, long delayTicks,
+                                                   Consumer<Player> action) {
+        if (delayTicks < 1) {
+            throw new IllegalArgumentException("玩家调度延迟必须至少为一个游戏刻。");
+        }
+        var current = requireRunning();
+        CompletableFuture<Void> future = newTrackedFuture(current);
+        schedulePlayer(current, playerRef, future, delayTicks, player -> {
+            action.accept(player);
+            future.complete(null);
+        });
+        return ScopedStage.from(future);
     }
 
     /**
@@ -399,7 +423,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
         RuntimeState current = requireRunning();
         return scheduleGlobal(current, future -> {
             Location target = resolveLocation(current, destination);
-            schedulePlayer(current, playerRef, future, player -> {
+            schedulePlayer(current, playerRef, future, 1L, player -> {
                 if (!allowed.test(player)) {
                     future.complete(false);
                     return;

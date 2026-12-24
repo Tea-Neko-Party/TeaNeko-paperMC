@@ -1,0 +1,512 @@
+{
+  "root": "docs/schema/sketches/",
+  "currentAssetsFromProjectRoot": {
+    "cat_tail_ear": "resourcepack/assets/teaneko/textures/item/crops/cat_tail_ear.png",
+    "nitrophosphate": "resourcepack/assets/teaneko/textures/item/crops/nitrophosphate.png",
+    "close": "resourcepack/assets/teaneko/textures/item/crops/journal/close.png",
+    "back": "resourcepack/assets/teaneko/textures/item/crops/journal/back.png",
+    "weed": "resourcepack/assets/teaneko/textures/item/crops/weed.png"
+  },
+  "packetTemplate": "crops/seed_packet",
+  "packetPatterns": [
+    "crops/wheat_seedling",
+    "crops/dandelion_seedling",
+    "crops/cat_tail"
+  ],
+  "vanilla": [
+    "minecraft:wheat",
+    "minecraft:dandelion",
+    "minecraft:barrel",
+    "minecraft:chest"
+  ],
+  "namespace": "teaneko",
+  "items": {
+    "planter": {
+      "texture": "machines/assets/teaneko/textures/item/machines/planter.png",
+      "key": "machines/planter"
+    },
+    "collector": {
+      "texture": "machines/assets/teaneko/textures/item/machines/collector.png",
+      "key": "machines/collector"
+    },
+    "silo": {
+      "texture": "machines/assets/teaneko/textures/item/machines/silo.png",
+      "key": "machines/silo"
+    },
+    "workshop_hub": {
+      "texture": "machines/assets/teaneko/textures/item/machines/workshop_hub.png",
+      "key": "machines/workshop_hub"
+    },
+    "paddle_wheel": {
+      "texture": "machines/assets/teaneko/textures/item/machines/parts/paddle_wheel.png",
+      "key": "machines/parts/paddle_wheel"
+    },
+    "reed": {
+      "texture": "machines/assets/teaneko/textures/item/machines/parts/reed.png",
+      "key": "machines/parts/reed"
+    },
+    "planter_fertilizer": {
+      "texture": "machine-panels/assets/teaneko/textures/item/machines/panel/module/planter_fertilizer.png",
+      "key": "machines/panel/module/planter_fertilizer",
+      "template": "machines/chip",
+      "preview": "machine-panels/previews/finished/module/planter_fertilizer.png"
+    },
+    "planter_gleaner": {
+      "texture": "machine-panels/assets/teaneko/textures/item/machines/panel/module/planter_gleaner.png",
+      "key": "machines/panel/module/planter_gleaner",
+      "template": "machines/chip",
+      "preview": "machine-panels/previews/finished/module/planter_gleaner.png"
+    },
+    "planter_weeder": {
+      "texture": "machine-panels/assets/teaneko/textures/item/machines/panel/module/planter_weeder.png",
+      "key": "machines/panel/module/planter_weeder",
+      "template": "machines/chip",
+      "preview": "machine-panels/previews/finished/module/planter_weeder.png"
+    },
+    "planter_counter": {
+      "texture": "machine-panels/assets/teaneko/textures/item/machines/panel/module/planter_counter.png",
+      "key": "machines/panel/module/planter_counter",
+      "template": "machines/chip",
+      "preview": "machine-panels/previews/finished/module/planter_counter.png"
+    },
+    "herbicide": {
+      "texture": "supplies/assets/teaneko/textures/item/supplies/herbicide.png",
+      "key": "supplies/herbicide",
+      "template": "supplies/vial",
+      "preview": "supplies/previews/finished/supplies/herbicide.png"
+    }
+  },
+  "templateStems": {
+    "machines/chip": "machines/assets/teaneko/textures/templates/machines/chip",
+    "supplies/vial": "supplies/assets/teaneko/textures/templates/supplies/vial"
+  },
+  "models": {
+    "machines/planter/block": {
+      "model": "machines/assets/teaneko/models/item/machines/planter/block.json",
+      "atlas": "machines/assets/teaneko/textures/item/machines/planter/block.png"
+    },
+    "machines/collector/block": {
+      "model": "machines/assets/teaneko/models/item/machines/collector/block.json",
+      "atlas": "machines/assets/teaneko/textures/item/machines/collector/block.png"
+    },
+    "machines/silo/block": {
+      "model": "machines/assets/teaneko/models/item/machines/silo/block.json",
+      "atlas": "machines/assets/teaneko/textures/item/machines/silo/block.png"
+    },
+    "machines/workshop_hub/block": {
+      "model": "machines/assets/teaneko/models/item/machines/workshop_hub/block.json",
+      "atlas": "machines/assets/teaneko/textures/item/machines/workshop_hub/block.png"
+    },
+    "machines/workshop_hub/online": {
+      "model": "machines/assets/teaneko/models/item/machines/workshop_hub/online.json",
+      "atlas": "machines/assets/teaneko/textures/item/machines/workshop_hub/online.png"
+    }
+  },
+  "faces": [
+    "front",
+    "right",
+    "back",
+    "left",
+    "top",
+    "bottom"
+  ],
+  "menu": {
+    "start": {
+      "name": "开始",
+      "key": "machines/panel/action/start",
+      "ready": "machine-panels/previews/finished/action/start.png"
+    },
+    "accept": {
+      "name": "确认",
+      "key": "machines/panel/action/accept",
+      "ready": "machine-panels/previews/finished/action/accept.png"
+    },
+    "repeat": {
+      "name": "连续运行",
+      "key": "machines/panel/action/repeat",
+      "ready": "machine-panels/previews/finished/action/repeat.png"
+    },
+    "stop_later": {
+      "name": "本轮后停",
+      "key": "machines/panel/action/stop_later",
+      "ready": "machine-panels/previews/finished/action/stop_later.png"
+    },
+    "stop": {
+      "name": "停机",
+      "key": "machines/panel/action/stop",
+      "ready": "machine-panels/previews/finished/action/stop.png"
+    },
+    "end_take": {
+      "name": "立即取回",
+      "key": "machines/panel/action/end_take",
+      "ready": "machine-panels/previews/finished/action/end_take.png"
+    },
+    "minus": {
+      "name": "减少",
+      "key": "machines/panel/adjust/minus",
+      "ready": "machine-panels/previews/finished/adjust/minus.png"
+    },
+    "plus": {
+      "name": "增加",
+      "key": "machines/panel/adjust/plus",
+      "ready": "machine-panels/previews/finished/adjust/plus.png"
+    },
+    "reserve": {
+      "name": "锁定数量",
+      "key": "machines/panel/adjust/reserve",
+      "ready": "machine-panels/previews/finished/adjust/reserve.png"
+    },
+    "filter": {
+      "name": "物品筛选",
+      "key": "machines/panel/adjust/filter",
+      "ready": "machine-panels/previews/finished/adjust/filter.png"
+    },
+    "quota": {
+      "name": "目标数量",
+      "key": "machines/panel/adjust/quota",
+      "ready": "machine-panels/previews/finished/adjust/quota.png"
+    },
+    "idle": {
+      "name": "空闲",
+      "key": "machines/panel/state/idle",
+      "ready": "machine-panels/previews/finished/state/idle.png"
+    },
+    "running": {
+      "name": "运行中",
+      "key": "machines/panel/state/running",
+      "ready": "machine-panels/previews/finished/state/running.png"
+    },
+    "completed": {
+      "name": "已完成",
+      "key": "machines/panel/state/completed",
+      "ready": "machine-panels/previews/finished/state/completed.png"
+    },
+    "paused": {
+      "name": "暂停",
+      "key": "machines/panel/state/paused",
+      "ready": "machine-panels/previews/finished/state/paused.png"
+    },
+    "stopped": {
+      "name": "已停机",
+      "key": "machines/panel/state/stopped",
+      "ready": "machine-panels/previews/finished/state/stopped.png"
+    },
+    "product_full": {
+      "name": "产物已满",
+      "key": "machines/panel/state/product_full",
+      "ready": "machine-panels/previews/finished/state/product_full.png"
+    },
+    "sink_full": {
+      "name": "目标仓满",
+      "key": "machines/panel/state/sink_full",
+      "ready": "machine-panels/previews/finished/state/sink_full.png"
+    },
+    "seed_low": {
+      "name": "缺少母种",
+      "key": "machines/panel/state/seed_low",
+      "ready": "machine-panels/previews/finished/state/seed_low.png"
+    },
+    "supply_low": {
+      "name": "缺少耗材",
+      "key": "machines/panel/state/supply_low",
+      "ready": "machine-panels/previews/finished/state/supply_low.png"
+    },
+    "mismatch": {
+      "name": "品类不符",
+      "key": "machines/panel/state/mismatch",
+      "ready": "machine-panels/previews/finished/state/mismatch.png"
+    },
+    "online": {
+      "name": "在线",
+      "key": "machines/panel/state/online",
+      "ready": "machine-panels/previews/finished/state/online.png"
+    },
+    "offline": {
+      "name": "断开连接",
+      "key": "machines/panel/state/offline",
+      "ready": "machine-panels/previews/finished/state/offline.png"
+    },
+    "unassigned": {
+      "name": "未选去向",
+      "key": "machines/panel/state/unassigned",
+      "ready": "machine-panels/previews/finished/state/unassigned.png"
+    },
+    "denied": {
+      "name": "未授权",
+      "key": "machines/panel/state/denied",
+      "ready": "machine-panels/previews/finished/state/denied.png"
+    },
+    "assigned": {
+      "name": "已有归属",
+      "key": "machines/panel/state/assigned",
+      "ready": "machine-panels/previews/finished/state/assigned.png"
+    },
+    "no_container": {
+      "name": "无收货容器",
+      "key": "machines/panel/state/no_container",
+      "ready": "machine-panels/previews/finished/state/no_container.png"
+    },
+    "out_of_range": {
+      "name": "超出范围",
+      "key": "machines/panel/state/out_of_range",
+      "ready": "machine-panels/previews/finished/state/out_of_range.png"
+    },
+    "load_seed": {
+      "name": "装入母种",
+      "key": "machines/panel/farm/load_seed",
+      "ready": "machine-panels/previews/finished/farm/load_seed.png"
+    },
+    "return_seed": {
+      "name": "取回母种",
+      "key": "machines/panel/farm/return_seed",
+      "ready": "machine-panels/previews/finished/farm/return_seed.png"
+    },
+    "socket": {
+      "name": "插件槽",
+      "key": "machines/panel/farm/socket",
+      "ready": "machine-panels/previews/finished/farm/socket.png"
+    },
+    "eject": {
+      "name": "拆下插件",
+      "key": "machines/panel/farm/eject",
+      "ready": "machine-panels/previews/finished/farm/eject.png"
+    },
+    "feed": {
+      "name": "插件用料",
+      "key": "machines/panel/farm/feed",
+      "ready": "machine-panels/previews/finished/farm/feed.png"
+    },
+    "rounds": {
+      "name": "运行轮数",
+      "key": "machines/panel/farm/rounds",
+      "ready": "machine-panels/previews/finished/farm/rounds.png"
+    },
+    "gauge_0": {
+      "name": "表管 0/4",
+      "key": "machines/panel/meter/gauge_0",
+      "ready": "machine-panels/previews/finished/meter/gauge_0.png"
+    },
+    "gauge_1": {
+      "name": "表管 1/4",
+      "key": "machines/panel/meter/gauge_1",
+      "ready": "machine-panels/previews/finished/meter/gauge_1.png"
+    },
+    "gauge_2": {
+      "name": "表管 2/4",
+      "key": "machines/panel/meter/gauge_2",
+      "ready": "machine-panels/previews/finished/meter/gauge_2.png"
+    },
+    "gauge_3": {
+      "name": "表管 3/4",
+      "key": "machines/panel/meter/gauge_3",
+      "ready": "machine-panels/previews/finished/meter/gauge_3.png"
+    },
+    "gauge_4": {
+      "name": "表管 4/4",
+      "key": "machines/panel/meter/gauge_4",
+      "ready": "machine-panels/previews/finished/meter/gauge_4.png"
+    },
+    "enabled": {
+      "name": "开启",
+      "key": "machines/panel/action/enabled",
+      "ready": "machine-panels/previews/finished/action/enabled.png"
+    },
+    "disabled": {
+      "name": "关闭开关",
+      "key": "machines/panel/action/disabled",
+      "ready": "machine-panels/previews/finished/action/disabled.png"
+    },
+    "weeds": {
+      "name": "草害中断",
+      "key": "machines/panel/state/weeds",
+      "ready": "machine-panels/previews/finished/state/weeds.png"
+    },
+    "untreated": {
+      "name": "待补除草剂",
+      "key": "machines/panel/state/untreated",
+      "ready": "machine-panels/previews/finished/state/untreated.png"
+    },
+    "withered": {
+      "name": "母种退化",
+      "key": "machines/panel/state/withered",
+      "ready": "machine-panels/previews/finished/state/withered.png"
+    },
+    "space_low": {
+      "name": "收纳不足",
+      "key": "machines/panel/state/space_low",
+      "ready": "machine-panels/previews/finished/state/space_low.png"
+    },
+    "fert_wait": {
+      "name": "缺肥等待",
+      "key": "machines/panel/farm/fert_wait",
+      "ready": "machine-panels/previews/finished/farm/fert_wait.png"
+    },
+    "fert_skip": {
+      "name": "缺肥照常",
+      "key": "machines/panel/farm/fert_skip",
+      "ready": "machine-panels/previews/finished/farm/fert_skip.png"
+    },
+    "give_up": {
+      "name": "放弃救治",
+      "key": "machines/panel/farm/give_up",
+      "ready": "machine-panels/previews/finished/farm/give_up.png"
+    },
+    "gear": {
+      "name": "插件设置",
+      "key": "machines/panel/utility/gear",
+      "ready": "machine-panels/assets/teaneko/textures/item/machines/panel/utility/gear.png"
+    },
+    "inspect": {
+      "name": "查找",
+      "key": "machines/panel/utility/inspect",
+      "ready": "machine-panels/assets/teaneko/textures/item/machines/panel/utility/inspect.png"
+    },
+    "view": {
+      "name": "查看明细",
+      "key": "machines/panel/utility/view",
+      "ready": "machine-panels/assets/teaneko/textures/item/machines/panel/utility/view.png"
+    },
+    "deposit": {
+      "name": "存入",
+      "key": "machines/panel/store/deposit",
+      "ready": "machine-panels/previews/finished/store/deposit.png"
+    },
+    "withdraw": {
+      "name": "取出",
+      "key": "machines/panel/store/withdraw",
+      "ready": "machine-panels/previews/finished/store/withdraw.png"
+    },
+    "collect_all": {
+      "name": "全部入仓",
+      "key": "machines/panel/store/collect_all",
+      "ready": "machine-panels/previews/finished/store/collect_all.png"
+    },
+    "stock": {
+      "name": "库存明细",
+      "key": "machines/panel/store/stock",
+      "ready": "machine-panels/previews/finished/store/stock.png"
+    },
+    "free_room": {
+      "name": "可用仓容",
+      "key": "machines/panel/store/free_room",
+      "ready": "machine-panels/previews/finished/store/free_room.png"
+    },
+    "change_kind": {
+      "name": "更换品类",
+      "key": "machines/panel/store/change_kind",
+      "ready": "machine-panels/previews/finished/store/change_kind.png"
+    },
+    "range": {
+      "name": "查看范围",
+      "key": "machines/panel/routing/range",
+      "ready": "machine-panels/assets/teaneko/textures/item/machines/panel/routing/range.png"
+    },
+    "local": {
+      "name": "本机",
+      "key": "machines/panel/routing/local",
+      "ready": "machine-panels/assets/teaneko/textures/item/machines/panel/routing/local.png"
+    },
+    "network": {
+      "name": "同网收集",
+      "key": "machines/panel/routing/network",
+      "ready": "machine-panels/assets/teaneko/textures/item/machines/panel/routing/network.png"
+    },
+    "flow": {
+      "name": "送往",
+      "key": "machines/panel/routing/flow",
+      "ready": "machine-panels/assets/teaneko/textures/item/machines/panel/routing/flow.png"
+    },
+    "deliver": {
+      "name": "选择出货仓",
+      "key": "machines/panel/routing/deliver",
+      "ready": "machine-panels/assets/teaneko/textures/item/machines/panel/routing/deliver.png"
+    },
+    "cable_link": {
+      "name": "确认接入",
+      "key": "machines/panel/routing/cable_link",
+      "ready": "machine-panels/assets/teaneko/textures/item/machines/panel/routing/cable_link.png"
+    },
+    "disconnect": {
+      "name": "解除关联",
+      "key": "machines/panel/routing/disconnect",
+      "ready": "machine-panels/assets/teaneko/textures/item/machines/panel/routing/disconnect.png"
+    },
+    "east": {
+      "name": "朝东出货",
+      "key": "machines/panel/routing/east",
+      "ready": "machine-panels/previews/finished/routing/east.png"
+    },
+    "west": {
+      "name": "朝西出货",
+      "key": "machines/panel/routing/west",
+      "ready": "machine-panels/previews/finished/routing/west.png"
+    },
+    "north": {
+      "name": "朝北出货",
+      "key": "machines/panel/routing/north",
+      "ready": "machine-panels/previews/finished/routing/north.png"
+    },
+    "south": {
+      "name": "朝南出货",
+      "key": "machines/panel/routing/south",
+      "ready": "machine-panels/previews/finished/routing/south.png"
+    },
+    "quota_done": {
+      "name": "定量结束",
+      "key": "machines/panel/state/quota_done",
+      "ready": "machine-panels/previews/finished/state/quota_done.png"
+    },
+    "untyped": {
+      "name": "待定品",
+      "key": "machines/panel/state/untyped",
+      "ready": "machine-panels/previews/finished/state/untyped.png"
+    },
+    "typed_empty": {
+      "name": "空仓留品",
+      "key": "machines/panel/state/typed_empty",
+      "ready": "machine-panels/previews/finished/state/typed_empty.png"
+    },
+    "no_silo": {
+      "name": "缺少收货仓",
+      "key": "machines/panel/state/no_silo",
+      "ready": "machine-panels/previews/finished/state/no_silo.png"
+    },
+    "revoked": {
+      "name": "授权失效",
+      "key": "machines/panel/state/revoked",
+      "ready": "machine-panels/previews/finished/state/revoked.png"
+    },
+    "detached": {
+      "name": "已解除",
+      "key": "machines/panel/state/detached",
+      "ready": "machine-panels/previews/finished/state/detached.png"
+    },
+    "unloaded": {
+      "name": "暂未加载",
+      "key": "machines/panel/state/unloaded",
+      "ready": "machine-panels/previews/finished/state/unloaded.png"
+    },
+    "pending": {
+      "name": "待收产品",
+      "key": "machines/panel/state/pending",
+      "ready": "machine-panels/previews/finished/state/pending.png"
+    },
+    "slots_full": {
+      "name": "接入名额已满",
+      "key": "machines/panel/state/slots_full",
+      "ready": "machine-panels/previews/finished/state/slots_full.png"
+    }
+  },
+  "sharedMenuUsingItem": [
+    "planter_fertilizer",
+    "planter_gleaner",
+    "planter_weeder",
+    "planter_counter"
+  ],
+  "rotationFromSouth": {
+    "south": 0,
+    "east": 90,
+    "north": 180,
+    "west": -90
+  }
+}

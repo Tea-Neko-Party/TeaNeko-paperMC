@@ -66,10 +66,12 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuActionFixture;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuSession;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeItem;
+import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropGenes;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
@@ -102,7 +104,7 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropExtensionFixture.LOCUS
  * @author zExNocs
  * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 class BreedingFieldTest {
     private final NekoCrops crops = new NekoCrops(CropTestData.LABELS);
@@ -112,6 +114,11 @@ class BreedingFieldTest {
     private final FoliaBlockService blocks = mock(FoliaBlockService.class);
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
     private final FoliaMenuService menus = mock(FoliaMenuService.class);
+    private Component windowTitle;
+    private AutoCloseable watching;
+    private Runnable pending;
+    private CompletableFuture<Void> deadline;
+    private Consumer<Player> elapsed;
     private final CropVisuals visuals = mock(CropVisuals.class);
     private final ILogger logger = mock(ILogger.class);
     private final CropField field = new CropField(blocks, breeding, visuals, logger);
@@ -143,7 +150,8 @@ class BreedingFieldTest {
         for (var material : gates) {
             doReturn(item).when(Registry.ITEM).get(material.getKey());
         }
-        for (var material : List.of(Material.GUNPOWDER, Material.BONE_MEAL, Material.SUGAR, Material.PAPER)) {
+        for (var material : List.of(Material.GUNPOWDER, Material.BONE_MEAL, Material.SUGAR, Material.PAPER,
+                Material.WHEAT_SEEDS, Material.DANDELION, Material.TORCHFLOWER_SEEDS, Material.WHEAT)) {
             doReturn(item).when(Registry.ITEM).get(material.getKey());
         }
         try (var bukkit = mockStatic(Bukkit.class)) {
@@ -233,15 +241,37 @@ class BreedingFieldTest {
             action.accept(reference, player);
             return true;
         });
-        when(menus.openForViewer(eq(reference), eq(""), any())).thenAnswer(call -> {
+        when(execution.visitLoadedBlock(eq(world), any(), any())).thenAnswer(call -> {
+            FoliaBlockPosition position = call.getArgument(1);
+            Consumer<Block> action = call.getArgument(2);
+            action.accept(world.getBlockAt(position.x(), position.y(), position.z()));
+            return true;
+        });
+        when(execution.runForPlayerLater(eq(reference), anyLong(), any())).thenAnswer(call -> {
+            assertTrue(call.getArgument(1, Long.class) > 0);
+            deadline = new CompletableFuture<>();
+            elapsed = call.getArgument(2);
+            return deadline;
+        });
+        var session = mock(FoliaMenuSession.class);
+        when(session.id()).thenReturn(actions.session());
+        when(menus.openSession(eq(reference), eq(""), any())).thenAnswer(call -> {
             Function<Player, ?> render = call.getArgument(2);
             var menu = assertInstanceOf(FoliaMenu.class, render.apply(player));
             assertEquals(3, menu.rows());
+            windowTitle = menu.title();
             buttons = menu.buttons();
-            return CompletableFuture.completedFuture(null);
+            return CompletableFuture.completedFuture(session);
         });
-        when(menus.update(eq(reference), eq(actions.session()), any())).thenAnswer(call -> {
-            buttons = call.getArgument(2);
+        when(menus.watchForViewer(eq(reference), eq(actions.session()), isNull(), any(), any())).thenAnswer(call -> {
+            if (watching != null) {
+                watching.close();
+            }
+            Function<Runnable, AutoCloseable> subscribe = call.getArgument(3);
+            Function<Player, Map<Integer, FoliaMenuButton>> render = call.getArgument(4);
+            pending = null;
+            watching = subscribe.apply(() -> pending = () -> buttons = render.apply(player));
+            buttons = render.apply(player);
             return CompletableFuture.completedFuture(null);
         });
         factory = mockStatic(ItemStack.class);
@@ -259,7 +289,11 @@ class BreedingFieldTest {
     }
 
     @AfterEach
-    void release() {
+    void release() throws Exception {
+        if (watching != null) {
+            watching.close();
+        }
+        field.close();
         items.close();
         if (factory != null) {
             factory.close();
@@ -1128,12 +1162,104 @@ class BreedingFieldTest {
     }
 
     @Test
+    void liveInspectionKeepsTheSameIntentAcrossNeighborChangesAndWithdrawsItAtMaturity() throws Exception {
+        var strain = breeding.starter(Material.WHEAT_SEEDS).orElseThrow();
+        interact(center, true);
+        assertNull(deadline);
+        sow(place(12, 12), strain, 0);
+        assertNull(pending);
+        sow(wheat, strain, 0);
+        assertNotNull(pending);
+        pending.run();
+        assertTrue(tooltip(0).getFirst().contains("小麦"));
+        assertNull(deadline);
+        sow(center, strain, System.currentTimeMillis());
+        pending.run();
+        assertTrue(tooltip(7).getFirst().contains("%"));
+        var first = deadline;
+        clearInvocations(execution);
+        elapsed.accept(player);
+        pending.run();
+        verify(execution, never()).visitLoadedBlock(any(), any(), any());
+        assertTrue(first.isCancelled());
+        var previous = deadline;
+        actions.click(buttons, 17, ClickType.LEFT);
+        assertTrue(previous.isCancelled());
+        assertFalse(deadline.isDone());
+        sow(flower, breeding.starter(Material.DANDELION).orElseThrow(), 0);
+        pending.run();
+        assertTrue(tooltip(20).getFirst().contains("蒲公英"));
+        assertTrue(buttons.containsKey(8));
+        actions.click(buttons, 17, ClickType.LEFT);
+        assertFalse(buttons.containsKey(8));
+        assertTrue(tooltip(20).getFirst().contains("蒲公英"));
+        actions.click(buttons, 17, ClickType.LEFT);
+        assertTrue(buttons.containsKey(8));
+        sow(center, strain, 0);
+        pending.run();
+        assertFalse(buttons.containsKey(8));
+        assertTrue(tooltip(7).getFirst().contains("成熟"));
+        assertTrue(deadline.isCancelled());
+        blocks.detach(center, FoliaBlockRemoval.PROGRAMMATIC);
+        assertThrows(java.util.concurrent.CancellationException.class, pending::run);
+        verify(player).closeInventory();
+    }
+
+    @Test
+    void freshSeedlingAtSameSiteNeverInheritsAnotherPlantsConfirmation() throws Exception {
+        var type = breeding.starter(Material.WHEAT_SEEDS).orElseThrow();
+        long now = System.currentTimeMillis();
+        sow(center, type, now);
+        interact(center, true);
+        actions.click(buttons, 17, ClickType.LEFT);
+        assertTrue(buttons.containsKey(8));
+        var replacement = CropPlant.start(breeding.species(type.species()), type, now, null);
+        field.change(center, placed.get(center), state(center), CropFieldState.empty(now).planted(replacement),
+                new FoliaInventoryChanges(), now);
+        pending.run();
+        assertFalse(buttons.containsKey(8));
+        assertTrue(buttons.containsKey(17));
+        assertEquals(replacement.id(), state(center).plant().id());
+    }
+
+    @Test
+    void visibleDeadlinesAdvanceAcrossExactSecondsPercentagesAndPollinationBoundaries() {
+        var strain = breeding.starter(Material.WHEAT_SEEDS).orElseThrow();
+        var plant = new CropPlant(UUID.randomUUID(), strain, 0L, null, 12_345L, 0, 0, 0, 0, strain);
+        assertEquals(124L, plant.nextProgressAt(0, true));
+        assertEquals(345L, plant.nextProgressAt(0, false));
+        assertEquals(1_345L, plant.nextProgressAt(345, false));
+        assertEquals(12_345L, plant.nextProgressAt(12_344L, true));
+        assertEquals(Long.MAX_VALUE, plant.nextProgressAt(12_345L, true));
+        var slowed = plant.affected(2, 1_000);
+        for (long now = 1_000L; now < slowed.matureAt(); now += 137L) {
+            long next = slowed.nextProgressAt(now, true);
+            assertTrue(next > now && next <= slowed.matureAt());
+            assertTrue(slowed.percent(next) > slowed.percent(now) || slowed.secondsLeft(next) < slowed.secondsLeft(now));
+            assertEquals(slowed.secondsLeft(now), slowed.secondsLeft(next - 1));
+            assertEquals(slowed.percent(now), slowed.percent(next - 1));
+        }
+        var risk = weed(wheat, 2, 100_000);
+        assertEquals(100_000, risk.nextProgressAt(99_999, true));
+        assertEquals(Long.MAX_VALUE, risk.nextProgressAt(100_000, false));
+        var rack = new CropFieldState(true, 0, 13_000, 23_000, null);
+        var ready = Map.of(0, plant.stopped(), 1, plant.stopped());
+        var panel = new CropInspection(breeding, items, new CropJournal(false, CropTestData.LABELS), rack, ready,
+                22_000, null, (viewer, action) -> fail(), (click, action) -> fail());
+        assertEquals(23_000L, panel.nextChangeAt());
+        var due = new CropInspection(breeding, items, panel.journal(), rack, ready, 23_000, null,
+                panel.modify(), panel.navigate());
+        assertEquals(Long.MAX_VALUE, due.nextChangeAt());
+    }
+
+    @Test
     void plainAndTexturedMenusUseTheSameSlotsAndSeparateThePlantFromItsPacket() {
         var strain = breeding.starter(Material.WHEAT_SEEDS).orElseThrow();
         var type = breeding.species(strain.species());
         sow(center, strain, System.currentTimeMillis());
         interact(center, false);
         var plain = buttons.keySet();
+        assertEquals(Component.text("田间观察"), windowTitle);
         assertTrue(tooltip(10).getFirst().startsWith("本田"));
         assertEquals(Material.WHEAT_SEEDS, actions.icon(buttons, 10).getType());
         assertNull(actions.icon(buttons, 10).getItemMeta().getItemModel());
@@ -1143,6 +1269,13 @@ class BreedingFieldTest {
         when(menus.hasMenuResources(player)).thenReturn(true);
         interact(center, true);
         assertEquals(plain, buttons.keySet());
+        var background = windowTitle.children().getFirst();
+        assertEquals("teaneko:menu/field_inspection", background.font().asString());
+        assertEquals("田间观察", assertInstanceOf(TextComponent.class, windowTitle.children().getLast()).content());
+        assertTrue(buttons.containsKey(7));
+        assertFalse(buttons.containsKey(8));
+        assertFalse(buttons.containsKey(16));
+        assertFalse(buttons.containsKey(25));
         assertEquals(type.model(strain), actions.icon(buttons, 6).getItemMeta().getItemModel());
         assertEquals(new NamespacedKey("teaneko", "menu/crops/wheat_seedling/5/focus"),
                 actions.icon(buttons, 10).getItemMeta().getItemModel());
@@ -1214,7 +1347,7 @@ class BreedingFieldTest {
         assertEquals(first, state(center).plant());
         actions.click(before, 17, ClickType.LEFT);
         assertTrue(buttons.containsKey(8));
-        assertSame(before.get(10), buttons.get(10));
+        assertEquals(actions.icon(before, 10).getType(), actions.icon(buttons, 10).getType());
         actions.click(buttons, 26, ClickType.LEFT);
         assertTrue(state(center).supported());
         actions.click(buttons, 17, ClickType.LEFT);
@@ -1336,7 +1469,7 @@ class BreedingFieldTest {
         var eye = standNearCenter();
         interact(center, true);
         assertTrue(buttons.keySet().containsAll(List.of(10, 13, 15, 26)));
-        factory.verify(() -> ItemStack.of(Material.IRON_HOE));
+        assertEquals(Material.IRON_HOE, actions.icon(buttons, 26).getType());
         var before = buttons;
         actions.click(before, 26, ClickType.RIGHT);
         assertFalse(buttons.containsKey(8));

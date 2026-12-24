@@ -10,15 +10,17 @@ import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 
+import java.util.Base64;
+
 import static net.kyori.adventure.text.Component.text;
 
 /**
  * 育种种子以纸为载体，由育种田入口校验品系后播种。普通收获物不使用这份品系数据。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
 public interface ICropSeedItem extends IFoliaItemDefinition {
     NamespacedKey STRAIN = new NamespacedKey("teaneko", "crop/strain");
@@ -85,6 +87,45 @@ public interface ICropSeedItem extends IFoliaItemDefinition {
     }
 
     /**
+     * @param strain 已核验的完整品系
+     * @return 与种子物品使用同一版本格式、可独立持久化的品系数据
+     */
+    static String encode(CropStrain strain) {
+        return Base64.getEncoder().encodeToString(CropData.seed(strain));
+    }
+
+    /**
+     * 纯计算时从品系数据恢复，不反序列化物品。
+     *
+     * @param encoded 独立保存的品系
+     * @param key 入盆时核实的母种身份
+     * @param breeding 当前物种与特性表
+     * @return 恢复的完整品系
+     * @throws IllegalArgumentException 数据损坏或物种不符
+     */
+    static CropStrain decode(String encoded, NamespacedKey key, CropBreeding breeding) {
+        return CropData.seed(Base64.getDecoder().decode(encoded), key, breeding);
+    }
+
+    /**
+     * 仅在物品所属域更新原种副本，保留自定义名称及其他无关组件。
+     *
+     * @param original 已核验的原种
+     * @param species 母种物种
+     * @param strain 更新后的品系
+     * @param labels 当前育种文案与样式
+     * @return 可直接交还的种子
+     * @throws IllegalArgumentException 品系不符合物种声明
+     * @throws IllegalStateException 无法写入品系
+     */
+    static ItemStack replace(ItemStack original, CropSpecies species, CropStrain strain, CropLabels labels) {
+        species.validate(strain);
+        var result = original.clone();
+        write(result, species, strain, labels);
+        return result;
+    }
+
+    /**
      * 以旧物品的副本为基础更新显示，保留数量、原始基因、玩家自定义名和其他附加数据。
      *
      * @param stack 已确定需要更新说明的旧种子
@@ -97,9 +138,7 @@ public interface ICropSeedItem extends IFoliaItemDefinition {
      */
     static ItemStack refresh(ItemStack stack, NamespacedKey key, CropBreeding breeding, CropLabels labels) {
         var strain = read(stack, key, breeding);
-        var result = stack.clone();
-        write(result, breeding.species(key), strain, labels);
-        return result;
+        return replace(stack, breeding.species(key), strain, labels);
     }
 
     /** 完整替换品系说明，避免初始数值和真实数值并存。 */

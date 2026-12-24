@@ -14,6 +14,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
+import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
 import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
@@ -34,9 +35,13 @@ import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
+import java.util.UUID;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
@@ -50,7 +55,7 @@ import static net.kyori.adventure.text.format.NamedTextColor.*;
  * @author zExNocs
  * @date 2026/12/25
  * @since MC-1.2.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 @Component
 final class BreedingField implements IFoliaBlockDefinition {
@@ -396,16 +401,152 @@ final class BreedingField implements IFoliaBlockDefinition {
     private void inspect(FoliaOnlinePlayerRef player, Block block, FoliaBlockInstance instance,
                          CropFieldState plot, long now) {
         var position = FoliaBlockPosition.capture(block);
-        var neighbors = field.neighbors(block, now);
-        var rack = rackAt(block);
-        menus.openForViewer(player, "", viewer -> {
-            var journal = new CropJournal(menus.hasMenuResources(viewer), labels);
-            return new CropInspection(breeding, items, menus, journal, plot, neighbors, now,
-                    (current, action) -> modify(current, position, instance, rack, plot, now, action)).layout();
-        }).whenComplete((ignored, failure) -> {
-            if (failure != null && !(TaskFuture.unwrapException(failure) instanceof CancellationException)) {
-                logger.error("育种田", "打开田间观察界面失败。", TaskFuture.unwrapException(failure));
+        var initial = new FieldSnapshot(plot, field.neighbors(block, now), rackAt(block), CropField.covered(block));
+        var page = new InspectionPage(player, position, instance, null);
+        menus.openSession(player, "", viewer -> inspection(page, viewer, initial, now).layout())
+                .thenCompose(handle -> watch(page, handle.id()))
+                .whenComplete((ignored, failure) -> {
+                    if (failure != null && !(TaskFuture.unwrapException(failure) instanceof CancellationException)) {
+                        logger.error("育种田", "打开田间观察界面失败。", TaskFuture.unwrapException(failure));
+                    }
+                });
+    }
+
+    /**
+     * 已核对身份的田间快照。时间变化只读这些不可变值，不触发田间结算或加载区块。
+     *
+     * @author zExNocs
+     * @date 2026/12/25
+     * @since MC-1.8.0
+     * @version MC-1.8.0
+     */
+    private record FieldSnapshot(CropFieldState plot, Map<Integer, CropPlant> neighbors,
+                                 @Nullable FoliaBlockInstance rack, boolean covered) {
+    }
+
+    /**
+     * 确认只绑定最初选择的那株幼苗或那一次空田，邻田和倒计时变化不会改变操作目标。
+     *
+     * @author zExNocs
+     * @date 2026/12/25
+     * @since MC-1.8.0
+     * @version MC-1.8.0
+     */
+    private record Confirmation(Action action, CropFieldState selected, @Nullable FoliaBlockInstance rack) {
+        /** 即使当前按钮槽位相同，也不能把旧确认转移给另一株苗或已经收获过的空田。 */
+        private boolean valid(FieldSnapshot current, long now) {
+            var plot = current.plot();
+            if (!Objects.equals(rack, current.rack()) || plot.supported() != selected.supported()
+                    || plot.supported() != (rack != null)) {
+                return false;
             }
+            var plant = plot.plant();
+            if (action == Action.RESTORE) {
+                return !current.covered() && plant == null && plot.emptySince() == selected.emptySince();
+            }
+            return action == Action.DESTROY && plant != null && selected.plant() != null
+                    && plant.id().equals(selected.plant().id()) && plant.weed(now) == 0 && plant.matureAt() > now;
+        }
+    }
+
+    /**
+     * 观察和确认各自独占一组田块订阅和一个到期任务，切换时先撤销旧页，再重新读取现场。
+     *
+     * @author zExNocs
+     * @date 2026/12/25
+     * @since MC-1.8.0
+     * @version MC-1.8.0
+     */
+    private static final class InspectionPage {
+        private final FoliaOnlinePlayerRef player;
+        private final FoliaBlockPosition position;
+        private final FoliaBlockInstance instance;
+        private final StageScope deadlines = new StageScope();
+        private final AtomicBoolean changed = new AtomicBoolean(true);
+        private @Nullable Confirmation pending;
+        private @Nullable FieldSnapshot snapshot;
+        private @Nullable CompletableFuture<Void> timer;
+        private Runnable refresh;
+
+        private InspectionPage(FoliaOnlinePlayerRef player, FoliaBlockPosition position, FoliaBlockInstance instance,
+                               @Nullable Confirmation pending) {
+            this.player = player;
+            this.position = position;
+            this.instance = instance;
+            this.pending = pending;
+        }
+
+        /** 田块变更要求重读现场，单纯到期只需要按原快照重新计算时间。 */
+        private AutoCloseable subscribe(CropField field, Runnable signal) {
+            refresh = signal;
+            var fields = field.watch(position, () -> {
+                changed.set(true);
+                signal.run();
+            });
+            return () -> {
+                deadlines.close();
+                fields.close();
+            };
+        }
+    }
+
+    /** 同一代的按钮绑定同一次观察值，确认前仍由修改入口复核世界和交互距离。 */
+    private CropInspection inspection(InspectionPage page, Player viewer, FieldSnapshot data, long now) {
+        var journal = new CropJournal(menus.hasMenuResources(viewer), labels);
+        if (page.pending != null && (!page.pending.valid(data, now) || !canFarm(viewer))) {
+            page.pending = null;
+        }
+        return new CropInspection(breeding, items, journal, data.plot(), data.neighbors(), now,
+                page.pending == null ? null : page.pending.action(),
+                (current, action) -> modify(current, page.position, page.instance, data.rack(), data.plot(), now, action),
+                (click, action) -> {
+                    var next = action == null ? null : new Confirmation(action, data.plot(), data.rack());
+                    return watch(new InspectionPage(page.player, page.position, page.instance, next), click.sessionId());
+                });
+    }
+
+    /** 先登记九格，后补读首屏。实体域仅在首次进入或田间通知后读取原实例。 */
+    private CompletionStage<Void> watch(InspectionPage page, UUID session) {
+        return menus.watchForViewer(page.player, session, null, signal -> page.subscribe(field, signal), viewer -> {
+            if (page.timer != null) {
+                page.timer.cancel(false);
+                page.timer = null;
+            }
+            long now = System.currentTimeMillis();
+            var world = viewer.getWorld();
+            if (page.changed.getAndSet(false)) {
+                page.snapshot = null;
+                var position = page.position;
+                var instance = page.instance;
+                if (world.getUID().equals(position.worldId())
+                        && Bukkit.isOwnedByCurrentRegion(world, position.chunkX(), position.chunkZ())) {
+                    execution.visitLoadedBlock(world, position, block -> {
+                        if (block.getType() == carrier() && blocks.find(block).filter(instance::equals).isPresent()) {
+                            page.snapshot = new FieldSnapshot(field.read(block, instance), field.neighbors(block, now),
+                                    rackAt(block), CropField.covered(block));
+                        }
+                    });
+                }
+            }
+            var data = page.snapshot;
+            if (data == null) {
+                viewer.closeInventory();
+                throw new CancellationException("观察中的育种田已卸载、移除或更换实例。");
+            }
+            var inspection = inspection(page, viewer, data, now);
+            var buttons = inspection.layout().buttons();
+            long next = inspection.nextChangeAt();
+            if (next != Long.MAX_VALUE) {
+                long ticks = Math.max(1L, Math.ceilDiv(next - System.currentTimeMillis(), 50L));
+                page.timer = page.deadlines.track(execution.runForPlayerLater(page.player, ticks,
+                        ignored -> page.refresh.run()));
+                page.timer.whenComplete((ignored, failure) -> {
+                    if (failure != null && !(TaskFuture.unwrapException(failure) instanceof CancellationException)) {
+                        logger.error("育种田", "预约观察面板更新失败。", TaskFuture.unwrapException(failure));
+                    }
+                });
+            }
+            return buttons;
         });
     }
 

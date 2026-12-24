@@ -1,38 +1,47 @@
 package org.zexnocs.teaneko.mc.feature.breeding;
 
 import net.kyori.adventure.text.Component;
+import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
+import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
-import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuClick;
+import org.zexnocs.teaneko.mc.core.menu.api.FoliaMenuSkin;
 import org.zexnocs.teaneko.mc.feature.breeding.CropJournal.Icon;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 
 import static java.util.Map.of;
 import static net.kyori.adventure.text.Component.text;
 
 /**
- * 用打开时的田间快照绘制三行箱子。九宫格北朝上，所有操作只针对中心田。
- * 确认时只替换按钮快照，不更换窗口、重新读取世界或重算接粉。
+ * 用本次收到的田间快照绘制三行箱子。九宫格北朝上，所有操作只针对中心田。
+ * 确认页面保留玩家看到的选择，取消后重新订阅现场。
  *
+ * @param pending 仍针对原目标有效的待确认动作
  * @param modify 在玩家实体域内复核所选操作、田块、架子及植株身份
+ * @param navigate 在原窗口切换至确认页面，传入空动作时退出确认
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
-record CropInspection(CropBreeding breeding, IFoliaItemRegistry items, FoliaMenuService menus, CropJournal journal,
-                      CropFieldState plot, Map<Integer, CropPlant> neighbors, long now, BiConsumer<Player, Action> modify) {
+record CropInspection(CropBreeding breeding, IFoliaItemRegistry items, CropJournal journal,
+                      CropFieldState plot, Map<Integer, CropPlant> neighbors, long now, @Nullable Action pending,
+                      BiConsumer<Player, Action> modify,
+                      BiFunction<FoliaMenuClick, @Nullable Action, CompletionStage<Void>> navigate) {
+    private static final FoliaMenuSkin SKIN = new FoliaMenuSkin(new NamespacedKey("teaneko", "field_inspection"), 3);
 
     /**
      * 明确记录点击时的意图，禁止在复核时将过期操作改为其他动作。
@@ -83,11 +92,41 @@ record CropInspection(CropBreeding breeding, IFoliaItemRegistry items, FoliaMenu
             } else {
                 keep = journal.line("action.keepPlant", of("species", breeding.species(plant.strain().species()).name()));
             }
-            buttons.put(26, submit(journal.button(Icon.ACTION_REMOVE,
+            var remove = journal.button(Icon.ACTION_REMOVE,
                     text(labels.field("action.remove", of("rack", rack)), labels.action),
-                    journal.line("action.getRack", of("rack", rack)), keep), Action.REMOVE));
+                    journal.line("action.getRack", of("rack", rack)), keep);
+            buttons.put(26, pending == null ? submit(remove, Action.REMOVE) : remove);
         }
-        return new FoliaMenu(text(title), 3, buttons);
+        if (plant != null && plant.weed(now) == 0) {
+            buttons.put(7, journal.progress(title, plant.percent(now)));
+        } else if (plant != null || plot.pollenDue() >= 0) {
+            buttons.put(7, journal.button(Icon.HOURGLASS, text(title, labels.name)));
+        }
+        return new FoliaMenu(SKIN.title(text(labels.field("title.inspection")), 3, journal.textured()), 3, buttons);
+    }
+
+    /** 仅中心株、正在检测的空架和等待页实际列出的未成熟亲本带有倒计时。 */
+    long nextChangeAt() {
+        var plant = plot.plant();
+        if (plant != null) {
+            return plant.nextProgressAt(now, true);
+        }
+        if (!plot.supported()) {
+            return Long.MAX_VALUE;
+        }
+        if (plot.pollenDue() > now) {
+            return plot.pollenDue() - (Math.ceilDiv(plot.pollenDue() - now, 1000L) - 1L) * 1000L;
+        }
+        long missing = 2 - neighbors.values().stream().filter(other -> other.matureAt() <= now).count();
+        long next = Long.MAX_VALUE;
+        for (int slot = 0; slot < 9 && missing > 0; slot++) {
+            var neighbor = neighbors.get(slot);
+            if (neighbor != null && neighbor.weed(now) == 0 && neighbor.matureAt() > now) {
+                next = Math.min(next, neighbor.nextProgressAt(now, false));
+                missing--;
+            }
+        }
+        return next;
     }
 
     /** 按中心植株的可见状态选择唯一动作。未成熟植株只能在原窗二次确认后清除。 */
@@ -197,17 +236,13 @@ record CropInspection(CropBreeding breeding, IFoliaItemRegistry items, FoliaMenu
     private void prompt(Map<Integer, FoliaMenuButton> original, Action action, int slot, FoliaMenuButton button,
                         Component confirm, Component cost) {
         var labels = journal.labels();
-        original.put(slot, button.withAction(click -> {
-            if (click.click() != ClickType.LEFT) {
-                return CompletableFuture.completedFuture(null);
-            }
-            var pending = new HashMap<>(original);
-            pending.computeIfPresent(26, (key, other) ->
-                    other.withAction(ignored -> CompletableFuture.completedFuture(null)));
-            pending.put(slot, journal.button(Icon.BACK, text(labels.field("confirm.cancel"), labels.action),
-                    journal.line("confirm.back")).withAction(back -> menus.update(back.player(), back.sessionId(), original)));
-            pending.put(8, submit(journal.button(Icon.ACTION_CONFIRM, confirm, cost), action));
-            return menus.update(click.player(), click.sessionId(), pending);
-        }));
+        if (pending == action) {
+            original.put(slot, journal.button(Icon.BACK, text(labels.field("confirm.cancel"), labels.action),
+                    journal.line("confirm.back")).withAction(click -> navigate.apply(click, null)));
+            original.put(8, submit(journal.button(Icon.ACTION_CONFIRM, confirm, cost), action));
+        } else {
+            original.put(slot, button.withAction(click -> click.click() == ClickType.LEFT
+                    ? navigate.apply(click, action) : CompletableFuture.completedFuture(null)));
+        }
     }
 }

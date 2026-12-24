@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.core.database.easydata.core;
 
+import lombok.AccessLevel;
 import lombok.Getter;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -9,21 +10,23 @@ import org.zexnocs.teaneko.core.database.easydata.BaseEasyDataRepository;
 import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDto;
 import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDtoTaskConfig;
 import org.zexnocs.teaneko.core.database.easydata.core.exception.JsonSerializationFailedException;
+import org.zexnocs.teaneko.core.framework.function.VoidCallable;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.Supplier;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 
 /**
  * 单个目标的 EasyData 读写视图。刷新后原子替换缓存，写任务在事务提交后更新当前视图。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/25
  * @since 4.0.0
- * @version MC-1.0.0
+ * @version MC-1.8.0
  */
 @Getter
 public class EasyDataDto implements IEasyDataDto {
@@ -50,6 +53,10 @@ public class EasyDataDto implements IEasyDataDto {
 
     /// 锁，防止多线程同时刷新数据导致重复刷新和数据不一致
     private final ReentrantLock lock = new ReentrantLock();
+
+    /// 全量刷新和条件写入发布后，先前排队的普通写入也必须按持久行更新缓存。
+    @Getter(AccessLevel.NONE)
+    private volatile long revision;
 
     /**
      * @param databaseService 当前上下文的数据库服务
@@ -85,6 +92,7 @@ public class EasyDataDto implements IEasyDataDto {
             }
             // 原子性地替换 data 引用
             this.data = newData;
+            revision++;
         } finally {
             lock.unlock();
         }
@@ -188,7 +196,7 @@ public class EasyDataDto implements IEasyDataDto {
     @Override
     public IEasyDataDtoTaskConfig getTaskConfig(String taskName) {
         return new EasyDataDtoTaskConfig(databaseService, taskName, repository, namespace, target,
-                objectMapper, this::currentData);
+                objectMapper, this::ordinaryUpdate, this::conditionalUpdate);
     }
 
     /**
@@ -201,30 +209,75 @@ public class EasyDataDto implements IEasyDataDto {
         return data;
     }
 
+    /** 普通写入在排队前记录代次，只有跨过刷新或条件发布时才需重查。 */
+    private VoidCallable ordinaryUpdate(String key, @Nullable String value) {
+        refreshIfNecessary();
+        long baseline = revision;
+        return () -> publish(key, value, baseline);
+    }
+
+    /** 条件写入在提交后读取持久行，排队时不捕获可能过期的值或缓存映射。 */
+    private VoidCallable conditionalUpdate(String key) {
+        refreshIfNecessary();
+        return () -> publish(key, null, null);
+    }
+
+    /**
+     * 事务已结束，回调顺序未必与提交顺序相同。只锁定当前目标，重读和发布不能被刷新或其他回调穿插。
+     * 合并任务的下一个目标由其自己的回调处理，不嵌套持锁。
+     *
+     * @param key 已写入的键
+     * @param update 普通写入值，删除时为空
+     * @param baseline 普通写入组装时的缓存代次，条件写入传空并重读最新持久行
+     */
+    private void publish(String key, @Nullable String update, @Nullable Long baseline) {
+        lock.lock();
+        try {
+            if (baseline == null) {
+                revision++;
+            }
+            if (baseline == null || baseline != revision) {
+                var row = repository.findByNamespaceAndTargetAndKey(namespace, target, key);
+                update = row == null ? null : row.getValue();
+            }
+            if (update == null) {
+                data.remove(key);
+            } else {
+                data.put(key, update);
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /**
      * 将目标的写入分成持久化和提交后缓存更新两步，合并任务时也保留这一顺序。
      *
      * @author zExNocs
-     * @date 2026/12/20
+     * @date 2026/12/25
      * @since 4.0.8
-     * @version MC-1.0.0
+     * @version MC-1.8.0
      */
     public static class EasyDataDtoTaskConfig extends DatabaseTaskConfig implements IEasyDataDtoTaskConfig {
         private final BaseEasyDataRepository<?> repository;
         private final String namespace;
         private final String target;
         private final ObjectMapper objectMapper;
-        private final Supplier<Map<String, String>> cache;
+        private final BiFunction<String, @Nullable String, VoidCallable> ordinary;
+        private final Function<String, VoidCallable> conditional;
 
         private EasyDataDtoTaskConfig(IDatabaseService databaseService, String taskName,
                                       BaseEasyDataRepository<?> repository, String namespace, String target,
-                                      ObjectMapper objectMapper, Supplier<Map<String, String>> cache) {
+                                      ObjectMapper objectMapper,
+                                      BiFunction<String, @Nullable String, VoidCallable> ordinary,
+                                      Function<String, VoidCallable> conditional) {
             super(databaseService, taskName);
             this.repository = repository;
             this.namespace = namespace;
             this.target = target;
             this.objectMapper = objectMapper;
-            this.cache = cache;
+            this.ordinary = ordinary;
+            this.conditional = conditional;
         }
 
         /** {@inheritDoc} */
@@ -233,8 +286,6 @@ public class EasyDataDto implements IEasyDataDto {
             if (value == null) {
                 return remove(key);
             }
-            // 在组装任务时完成首次加载，提交后的缓存更新不再查询数据库。
-            cache.get();
             String stored;
             try {
                 stored = value instanceof String text ? text : objectMapper.writeValueAsString(value);
@@ -242,17 +293,29 @@ public class EasyDataDto implements IEasyDataDto {
                 throw new JsonSerializationFailedException(
                         "键 %s 的值序列化失败，类型为 %s。".formatted(key, value.getClass().getName()), exception);
             }
+            var update = ordinary.apply(key, stored);
             addTransactionTask(() -> repository.updateDataObjectData(namespace, target, key, stored));
-            addCacheTask(() -> cache.get().put(key, stored));
+            addCacheTask(update);
+            return this;
+        }
+
+        /** {@inheritDoc} */
+        @Override
+        public IEasyDataDtoTaskConfig replaceIfEqual(String key, @Nullable String expected, @Nullable String update) {
+            var change = Objects.equals(expected, update) ? null : conditional.apply(key);
+            addTransactionTask(() -> repository.replaceIfEqual(namespace, target, key, expected, update));
+            if (change != null) {
+                addCacheTask(change);
+            }
             return this;
         }
 
         /** {@inheritDoc} */
         @Override
         public IEasyDataDtoTaskConfig remove(String key) {
-            cache.get();
+            var update = ordinary.apply(key, null);
             addTransactionTask(() -> repository.deleteByNamespaceAndTargetAndKey(namespace, target, key));
-            addCacheTask(() -> cache.get().remove(key));
+            addCacheTask(update);
             return this;
         }
     }

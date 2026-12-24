@@ -21,6 +21,8 @@
   "field.teaneko.neighbor.slowed": "生长中 · 受草减速",
   "field.teaneko.neighbor.level": "潜力 {potential} 级",
   "field.teaneko.title.empty": "空育种田",
+  "field.teaneko.title.inspection": "田间观察",
+  "field.teaneko.progress": "生长进度 {progress}%",
   "field.teaneko.title.waiting": "{rack} · 还差 {missing} 株",
   "field.teaneko.title.pollinating": "{rack} · 出苗 {chance}%",
   "field.teaneko.title.ripe": "{species} 成熟 生{growth} 产{yield} 抗{resistance}",

@@ -8,6 +8,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.world.ChunkUnloadEvent;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaPrivateLabel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewSwing;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
@@ -23,9 +24,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * 实物先于外观提交，渲染失败时下一次发布仍可使用现有快照恢复。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.8.0
  */
 final class FoliaRenderScene implements Listener, AutoCloseable {
     private final ConcurrentMap<FoliaViewChunk, Map<FoliaBlockPosition, FoliaViewFrame>> chunks =
@@ -51,8 +52,21 @@ final class FoliaRenderScene implements Listener, AutoCloseable {
             return;
         }
         var frame = new FoliaViewFrame(position, revisions.incrementAndGet(), view);
+        if (previous != null && !previous.view().instance().equals(view.instance())) {
+            renderer.label(previous, null);
+        }
         cells.put(position, frame);
         renderer.show(block, frame, view.detail() == null ? null : swing);
+    }
+
+    /** 私有信息不写入公开帧。已卸载、尚未显示或已替换的实例不能再发布标牌。 */
+    void label(Block block, UUID instance, @Nullable FoliaPrivateLabel label) {
+        var position = FoliaBlockPosition.capture(block);
+        var cells = chunks.get(FoliaViewChunk.of(position));
+        var frame = cells == null ? null : cells.get(position);
+        if (!closed && frame != null && frame.view().instance().equals(instance)) {
+            renderer.label(frame, label);
+        }
     }
 
     /** 迟到的移除只匹配原放置实例，不能清理同一位置的下一次放置。 */
@@ -71,6 +85,7 @@ final class FoliaRenderScene implements Listener, AutoCloseable {
         if (cells.isEmpty()) {
             chunks.remove(chunk, cells);
         }
+        renderer.label(previous, null);
         renderer.remove(block, previous, revisions.incrementAndGet());
     }
 

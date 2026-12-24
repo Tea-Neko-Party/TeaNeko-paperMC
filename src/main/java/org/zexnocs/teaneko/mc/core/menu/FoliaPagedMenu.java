@@ -24,9 +24,9 @@ import java.util.function.BiFunction;
  * @param renderer 根据条目和从一开始的页码构造按钮
  * @param back 可选的上级菜单按钮
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.8.0
  */
 public record FoliaPagedMenu<T>(FoliaMenuService menus, int rows, Component label, List<T> entries,
                                 BiFunction<T, Integer, FoliaMenuButton> renderer, @Nullable FoliaMenuButton back) {
@@ -59,6 +59,19 @@ public record FoliaPagedMenu<T>(FoliaMenuService menus, int rows, Component labe
      * @throws IllegalArgumentException 请求的页面不存在
      */
     public Map<Integer, FoliaMenuButton> page(int number) {
+        return page(number, this::show);
+    }
+
+    /**
+     * 让动态目录的翻页动作按新页码重新订阅，避免复用上次读取的旧条目。
+     *
+     * @param number 目标页码
+     * @param navigate 处理当前点击和新页码的动作
+     * @return 本页完整布局
+     * @throws IllegalArgumentException 请求的页面不存在
+     */
+    public Map<Integer, FoliaMenuButton> page(int number,
+            BiFunction<FoliaMenuClick, Integer, CompletionStage<Void>> navigate) {
         int count = pageCount();
         if (number < 1 || number > count) {
             throw new IllegalArgumentException("菜单页码超出范围：" + number);
@@ -66,26 +79,30 @@ public record FoliaPagedMenu<T>(FoliaMenuService menus, int rows, Component labe
         int capacity = pageSize();
         int start = (number - 1) * capacity;
         int visible = Math.min(capacity, entries.size() - start);
+        var messages = menus.messages();
         Map<Integer, FoliaMenuButton> buttons = new HashMap<>();
         for (int slot = 0; slot < visible; slot++) {
             buttons.put(slot, renderer.apply(entries.get(start + slot), number));
         }
         if (entries.isEmpty()) {
             buttons.put((rows - 2) / 2 * 9 + 4, FoliaMenuButton.named(Material.BARRIER,
-                    Component.text("暂无内容", NamedTextColor.GRAY)));
+                    Component.text(messages.text("menu.teaneko.page.empty"), NamedTextColor.GRAY)));
         }
         if (number > 1) {
-            buttons.put(capacity, FoliaMenuButton.named(Material.ARROW, Component.text("上一页", NamedTextColor.GREEN))
-                    .withAction(click -> show(click, number - 1)));
+            buttons.put(capacity, FoliaMenuButton.named(Material.ARROW,
+                            Component.text(messages.text("menu.teaneko.page.previous"), NamedTextColor.GREEN))
+                    .withAction(click -> navigate.apply(click, number - 1)));
         }
         if (back != null) {
             buttons.put(capacity + 2, back);
         }
-        buttons.put(capacity + 4, FoliaMenuButton.named(Material.BOOK, label.append(
-                Component.text(" · 第 " + number + " / " + count + " 页", NamedTextColor.GRAY))));
+        var suffix = messages.format("menu.teaneko.page.suffix", Map.of("page", number, "pages", count));
+        buttons.put(capacity + 4, FoliaMenuButton.named(Material.BOOK,
+                label.append(Component.text(suffix, NamedTextColor.GRAY))));
         if (number < count) {
-            buttons.put(capacity + 8, FoliaMenuButton.named(Material.ARROW, Component.text("下一页", NamedTextColor.GREEN))
-                    .withAction(click -> show(click, number + 1)));
+            buttons.put(capacity + 8, FoliaMenuButton.named(Material.ARROW,
+                            Component.text(messages.text("menu.teaneko.page.next"), NamedTextColor.GREEN))
+                    .withAction(click -> navigate.apply(click, number + 1)));
         }
         return Map.copyOf(buttons);
     }

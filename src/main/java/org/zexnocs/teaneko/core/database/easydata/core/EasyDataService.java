@@ -23,9 +23,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * 按实体和命名空间隔离 EasyData 缓存，绑定当前上下文的数据库服务。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/25
  * @since 4.0.8
- * @version MC-1.0.0
+ * @version MC-1.8.0
  */
 @Service("easyDataService")
 public class EasyDataService implements IEasyDataService {
@@ -64,10 +64,25 @@ public class EasyDataService implements IEasyDataService {
     @Override
     @NonNull
     public IEasyDataDto getEasyData(IEasyData easyData, String target) {
+        return namespaceCache(easyData).get(target);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @NonNull
+    public IEasyDataDto createUncached(IEasyData easyData, String target) {
+        return namespaceCache(easyData).create(target);
+    }
+
+    /**
+     * @param easyData 绑定实体和命名空间的业务入口
+     * @return 复用同一仓库和任务阶段的命名空间缓存
+     */
+    private EasyDataCache namespaceCache(IEasyData easyData) {
         var entity = easyData.getEntityClass();
         var namespace = easyData.getNamespace();
         var key = HashPair.of(entity.getName(), namespace);
-        var cache = easyDataCache.computeIfAbsent(key, ignored -> {
+        return easyDataCache.computeIfAbsent(key, ignored -> {
             String stage = taskStageNamespaceCache.computeIfAbsent(entity, type -> {
                 var annotation = easyData.getClass().getAnnotation(EasyData.class);
                 return annotation == null || annotation.value().isEmpty()
@@ -76,16 +91,15 @@ public class EasyDataService implements IEasyDataService {
             return new EasyDataCache(databaseService, easyDataRepositoryScanner.getRepository(entity),
                     stage, namespace, objectMapper);
         });
-        return cache.get(target);
     }
 
     /**
-     * 一个命名空间内的目标缓存。首次读取各目标时才创建数据视图。
+     * 一个命名空间内的视图工厂，仅保留需要共享的目标。
      *
      * @author zExNocs
-     * @date 2026/12/20
+     * @date 2026/12/25
      * @since 4.0.8
-     * @version MC-1.0.0
+     * @version MC-1.8.0
      */
     public static class EasyDataCache {
         private final Map<String, IEasyDataDto> data = new ConcurrentHashMap<>();
@@ -110,8 +124,11 @@ public class EasyDataService implements IEasyDataService {
          */
         @NonNull
         public IEasyDataDto get(String target) {
-            return data.computeIfAbsent(target, key ->
-                    new EasyDataDto(databaseService, repository, taskStageNamespace, namespace, key, objectMapper));
+            return data.computeIfAbsent(target, this::create);
+        }
+
+        private IEasyDataDto create(String target) {
+            return new EasyDataDto(databaseService, repository, taskStageNamespace, namespace, target, objectMapper);
         }
     }
 }

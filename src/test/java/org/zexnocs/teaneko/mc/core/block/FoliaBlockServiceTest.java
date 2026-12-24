@@ -32,6 +32,7 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
 import org.zexnocs.teaneko.mc.core.render.FoliaRenderService;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaPrivateLabel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
@@ -51,9 +52,9 @@ import static org.mockito.Mockito.*;
  * 通过注册、持久字段恢复及受控区域任务验证实例生命周期，不依赖真实服务器 tick。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 class FoliaBlockServiceTest {
     private static final NamespacedKey TYPE = new NamespacedKey("test", "component");
@@ -173,8 +174,17 @@ class FoliaBlockServiceTest {
             verify(render).remove(block, instance.instanceId());
             var next = new FoliaBlockView(instance.instanceId(), TYPE, FoliaViewRotation.LEFT, null);
             when(provider.view(block, instance)).thenReturn(next);
+            var label = new FoliaPrivateLabel(UUID.randomUUID(), player -> true, carrier, TYPE, 4096,
+                    new FoliaPrivateLabel.Layout(4, 11, 8, 16, 4, 6));
+            when(provider.label(block, instance)).thenReturn(label)
+                    .thenThrow(new IllegalStateException("无法读取授权状态。"));
             service.refreshView(block, instance);
-            verify(render).show(block, next, null);
+            var order = inOrder(render);
+            order.verify(render).show(block, next, null);
+            order.verify(render).showLabel(block, instance.instanceId(), label);
+            service.refreshView(block, instance);
+            order.verify(render).show(block, next, null);
+            order.verify(render).showLabel(block, instance.instanceId(), null);
             verifyNoMoreInteractions(render);
             views.close();
             var other = mock(IFoliaBlockViewProvider.class);

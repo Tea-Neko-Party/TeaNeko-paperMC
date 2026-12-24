@@ -21,6 +21,7 @@ TeaNeko MC 以 Folia 插件与资源包提供完整玩法。可选的 Fabric 客
 | `mc.core.recipe` | [统一配方声明与原料保护](extension-foundations.md#配方声明与原料保护) | 注册表编译产物和用途索引，机器按范围提交库存计划，`station` 负责工作站的注册和事件校验 |
 | `mc.feature.itembrowser` | [配方图鉴与管理员模型预览](menu.md#物品浏览器) | 合并物品分类、图标与配方检索项。通用菜单负责分页与窗口权限，领取动作单独复核权限 |
 | `mc.feature.breeding` | [田间杂交与双尾麦](crop-breeding.md) | `api` 定义物种、品系和[作物 ESC](crop-esc.md) 扩展契约，`genetics` 从配对快照计算潜力、三项补正、特性、留种和概率。`CropTutorial` 用已登记的物种与特性编排[三册手册](crop-breeding.md#杂交选育三册手册)。`CropField` 用区块字段和到期唤醒管理接粉、生长和减速。`BreedingField` 统一田块与架上的交互，`LegacyCropRacks` 迁移历史架，`CropVisuals` 按实物状态提供土面、作物和杂草快照 |
+| `mc.feature.workshop` | [低级机器与实际交付](workshop-development.md) | `api` 统一归属、实存和操作号。`planter` 负责栽培，`logistics` 负责路由、仓储和箱桶，`transfer` 管理玩家储物槽的改槽前后像。业务共享同主队列及条件写入，平台只识别通用方块准入、菜单与模型声明。 |
 | `mc.feature` | 具体扩展的定义、业务状态及行为 | 组合平台契约，平台不反向引用扩展 |
 | `mc.build` | 扫描生产类，生成插件描述与[物品模型资源包](../resourcepack/README.md) | 仅构建期运行。服务端映射与客户端目录同源，插件包含映射、摘要和目录，生成器和美术资源独立于运行时 |
 | [src/renderProtocol](../src/renderProtocol/java/org/zexnocs/teaneko/view) | 外观目录、控制消息与分层快照的编解码 | 两端从同一源集编译。只依赖 JDK，不包含游戏类或业务数据 |
@@ -165,7 +166,7 @@ flowchart LR
 
 ## 当前扩展范围
 
-当前提供响应式库存菜单、铁砧输入、书本确认和前端模板管理，以及借用库存上的加工计划与提交、实例生命周期和按需唤醒。模板编辑器只编辑图标副本；让玩家真实存取材料仍需要独立解决库存权威副本、跨区域交接、离线回收和恢复协议，不能仅解除点击取消。区块级批调度同样需要单独的工作量限制与实机测量。
+当前提供响应式库存菜单、铁砧输入、书本确认和前端模板管理，以及借用库存上的加工计划与提交、实例生命周期和按需唤醒。模板编辑器只编辑图标副本。[工坊](workshop-development.md)用独立的实存和交付协议处理玩家、箱桶与机器之间的移交，界面点击只发起请求。区块级批调度同样需要单独的工作量限制与实机测量。
 
 平台菜单按 `api`、`anvil`、`book`、`template` 分工。库存布局共用会话服务，原生输入及书本确认各自管理会话。管理员编辑流程属于 `feature.menueditor`，预览和代码绑定共享同一模板渲染入口。接口与管理流程见 [菜单文档](menu.md)。
 

@@ -37,9 +37,9 @@ import java.util.regex.Pattern;
  * @param templates 阶段及静态外观可共享的几何模板
  * @param icons 可由多个主图和变体共用的图标模板
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
 record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, Path> geometry,
                           Map<NamespacedKey, Path> templates, Map<NamespacedKey, ItemIconTemplate> icons) {
@@ -53,11 +53,12 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
      *
      * @param json 构建器使用的模板解析器
      * @param assets 资源包的 assets 目录，尚无贴图时可以不存在
+     * @param skins 与物品共用这次遍历的独立菜单背景
      * @return 已完成路径配对的资源清单
      * @throws IOException 贴图不可读或解码失败
      * @throws IllegalArgumentException 路径不符合资源约定
      */
-    static ItemModelResources read(JsonMapper json, Path assets) throws IOException {
+    static ItemModelResources read(JsonMapper json, Path assets, MenuSkinResources skins) throws IOException {
         if (Files.notExists(assets)) {
             return new ItemModelResources(Map.of(), Map.of(), Map.of(), Map.of());
         }
@@ -69,6 +70,9 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
         try (var files = Files.walk(assets)) {
             for (Path file : files.filter(Files::isRegularFile).sorted().toList()) {
                 String name = assets.relativize(file).toString().replace(File.separatorChar, '/');
+                if (skins.collect(assets, name, file)) {
+                    continue;
+                }
                 var shape = GEOMETRY.matcher(name);
                 if (shape.matches()) {
                     var sources = shape.group(2).equals("item") ? shapes : templates;
@@ -190,9 +194,7 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
                 Collections.addAll(views, group.value());
             }
             int count = item == null ? 0 : item.stages();
-            if (menu != null) {
-                menuIcons.bind(type, menu, bases, count, views, textures.keySet());
-            }
+            menuIcons.bind(type, menu, bases, count, views, textures.keySet());
             for (var view : views) {
                 grids.bind(type, view, bases, count, textures.keySet());
                 if (!view.template().isEmpty()) {

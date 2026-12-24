@@ -5,6 +5,7 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaPrivateLabel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewSwing;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
 
@@ -13,9 +14,9 @@ import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
  * 动画只临时借用当前单格，上层实例或修订变化时立即失效。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 final class FoliaVanillaRenderer implements IFoliaViewRenderer {
     private final FoliaDisplayAtlas atlas;
@@ -70,6 +71,13 @@ final class FoliaVanillaRenderer implements IFoliaViewRenderer {
         }
         if (swing != null && detail != null) {
             motions.start(block, frame, detail, swing);
+        }
+    }
+
+    @Override
+    public void label(FoliaViewFrame frame, @Nullable FoliaPrivateLabel label) {
+        if (!closed && output instanceof FoliaVirtualDisplays virtual) {
+            virtual.label(frame, label);
         }
     }
 

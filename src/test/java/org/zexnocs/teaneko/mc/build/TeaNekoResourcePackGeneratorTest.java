@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * @author zExNocs
  * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 class TeaNekoResourcePackGeneratorTest {
     private static final JsonMapper JSON = new JsonMapper();
@@ -460,6 +460,48 @@ class TeaNekoResourcePackGeneratorTest {
     }
 
     @Test
+    void worldNumbersHaveFourSlotsWithoutChangingMenusOrThePublicCatalog() throws Exception {
+        includeDefinition(StackModels.class);
+        writeTexture("icons/textures/item/body.png");
+        writeTexture("icons/textures/item/indicator.png");
+        generate();
+        var output = root.resolve("output");
+        var assets = output.resolve("assets/teaneko");
+        var entry = assets.resolve("items/render/number.json");
+        var digits = JSON.readTree(entry.toFile()).at("/model/models");
+        assertEquals(4, digits.size());
+        assertFalse(Files.exists(assets.resolve("models/item/menu/digits")));
+        assertFalse(Files.readString(output.resolve(ViewCatalog.FILE)).contains("render/number"));
+        for (int i = 0; i < digits.size(); i++) {
+            var slot = digits.get(i);
+            assertEquals(i, slot.get("index").asInt());
+            assertEquals("minecraft:empty", slot.at("/fallback/type").asString());
+            var entries = slot.get("entries");
+            assertEquals(10, entries.size());
+            for (int n = 0; n < entries.size(); n++) {
+                var glyph = entries.get(n);
+                assertEquals(n, glyph.get("threshold").asInt());
+                assertEquals("teaneko:item/render/digits/" + i + "/" + n, glyph.at("/model/model").asString());
+                var file = assets.resolve("models/item/render/digits/" + i + "/" + n + ".json");
+                var part = JSON.readTree(file.toFile()).at("/elements/0");
+                assertEquals(12.25 - 4 * i, part.at("/from/0").asDouble());
+                assertEquals(n, part.at("/faces/south/uv/0").asInt());
+                assertEquals(0, part.at("/faces/south/tintindex").asInt());
+            }
+        }
+        includeDefinition(NumberedIcons.class);
+        writeTexture("icons/textures/item/shared/test.png");
+        writeTexture("other/textures/item/counter.png");
+        generate();
+        assertEquals(digits, JSON.readTree(entry.toFile()).at("/model/models"));
+        var menu = output.resolve("assets/other/items/menu/counter/number.json");
+        var parts = JSON.readTree(menu.toFile()).at("/model/models");
+        assertEquals(4, parts.size());
+        assertEquals("minecraft:model", parts.get(0).get("type").asString());
+        assertEquals(2, parts.get(3).get("index").asInt());
+    }
+
+    @Test
     void standaloneBodiesAndIndicatorsNeedNoInventoryDefinition() throws Exception {
         includeDefinition(StackModels.class);
         writeTexture("icons/textures/item/body.png");
@@ -477,6 +519,10 @@ class TeaNekoResourcePackGeneratorTest {
             assertEquals("icons:item/body", choice.at("/model/model").asString());
             assertEquals(new int[]{1, 0, -1, 0}[i], choice.at("/model/transformation/0").asInt());
             assertEquals(new int[]{0, 1, 0, -1}[i], choice.at("/model/transformation/2").asInt());
+            var matrix = choice.at("/model/transformation");
+            // 两轴的方块中心在四个朝向都必须保持原位。
+            assertEquals(0.5, 0.5 * (matrix.get(0).asDouble() + matrix.get(2).asDouble()) + matrix.get(3).asDouble());
+            assertEquals(0.5, 0.5 * (matrix.get(8).asDouble() + matrix.get(10).asDouble()) + matrix.get(11).asDouble());
         }
         assertTrue(table[4].detail());
         assertEquals("icons:item/indicator", parts.at("/1/cases/1/model/model").asString());

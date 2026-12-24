@@ -6,8 +6,10 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
+import org.bukkit.event.player.PlayerHideEntityEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerShowEntityEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
@@ -28,9 +30,9 @@ import java.util.stream.Collectors;
  * 维护在线与历史玩家的线程安全身份快照，并在内部保留实体调度所需句柄。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 @TeaNekoInitializer(required = true, priority = 1000)
 public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
@@ -157,6 +159,20 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
     }
 
     /**
+     * @param viewer 观察者身份
+     * @param refresh 玩家上下线或该观察者的可见范围改变后的刷新信号
+     * @return 当前目录的注销句柄
+     * @throws CancellationException 当前目录已关闭
+     */
+    public AutoCloseable watchVisiblePlayers(UUID viewer, Runnable refresh) {
+        var current = directory.current();
+        if (current == null) {
+            throw new CancellationException("玩家目录已关闭。");
+        }
+        return current.changes.watch(viewer, refresh);
+    }
+
+    /**
      * 获取在线玩家的内部调度句柄。
      *
      * @param uuid 玩家 UUID
@@ -192,12 +208,13 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
      * 每轮监听只更新自己的玩家索引。停服时先撤下整个目录，迟到事件无法写入新一轮。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/25
      * @since MC-1.0.0
-     * @version MC-1.1.0
+     * @version MC-1.8.0
      */
     private static final class PlayerDirectoryListener implements Listener, AutoCloseable {
         private volatile boolean closed;
+        private final FoliaChangeListeners<UUID> changes = new FoliaChangeListeners<>();
         private final ConcurrentMap<UUID, PlayerHandle> onlinePlayers = new ConcurrentHashMap<>();
         private final ConcurrentMap<UUID, FoliaKnownPlayerRef> knownPlayers = new ConcurrentHashMap<>();
         private final ConcurrentMap<String, UUID> uuidByLowerName = new ConcurrentHashMap<>();
@@ -234,6 +251,7 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
         public void onJoin(PlayerJoinEvent event) {
             if (!closed) {
                 playerJoined(event.getPlayer());
+                changes.changedAll();
             }
         }
 
@@ -241,8 +259,27 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
         @EventHandler
         public void onQuit(PlayerQuitEvent event) {
             var player = event.getPlayer();
-            onlinePlayers.computeIfPresent(player.getUniqueId(), (id, handle) ->
-                    handle.player() == player ? null : handle);
+            var id = player.getUniqueId();
+            var handle = onlinePlayers.get(id);
+            if (handle != null && handle.player() == player && onlinePlayers.remove(id, handle)) {
+                changes.changedAll();
+            }
+        }
+
+        /** 其他实体的显隐不影响可见玩家名录。 */
+        @EventHandler
+        public void onShow(PlayerShowEntityEvent event) {
+            if (event.getEntity() instanceof Player) {
+                changes.changed(event.getPlayer().getUniqueId());
+            }
+        }
+
+        /** 仅刷新被改变可见性的观察者。 */
+        @EventHandler
+        public void onHide(PlayerHideEntityEvent event) {
+            if (event.getEntity() instanceof Player) {
+                changes.changed(event.getPlayer().getUniqueId());
+            }
         }
 
         /** 异步预登录仅写入名称快照。 */
@@ -261,6 +298,7 @@ public final class FoliaPlayerDirectory implements ITeaNekoInitializer {
             }
             closed = true;
             HandlerList.unregisterAll(this);
+            changes.close();
             onlinePlayers.clear();
             knownPlayers.clear();
             uuidByLowerName.clear();

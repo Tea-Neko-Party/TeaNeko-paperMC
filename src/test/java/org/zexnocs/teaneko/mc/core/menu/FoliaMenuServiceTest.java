@@ -9,7 +9,9 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.Server;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.*;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerResourcePackStatusEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.InventoryView;
@@ -22,15 +24,20 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.core.framework.pair.IndependentPair;
 import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
 import org.zexnocs.teaneko.core.scanner.interfaces.IClassScanner;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
+import org.zexnocs.teaneko.mc.core.execution.FoliaChangeListeners;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
@@ -47,6 +54,7 @@ import org.zexnocs.teaneko.mc.feature.mainmenu.FoliaMainMenuService;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMainMenuEntry;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMenuLinks;
 
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
@@ -67,11 +75,13 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * @author zExNocs
  * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 class FoliaMenuServiceTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
-    private final FoliaMenuService menus = new FoliaMenuService(execution);
+    private final FoliaPlayerDirectory players = mock(FoliaPlayerDirectory.class);
+    private final IFoliaItemRegistry icons = mock(IFoliaItemRegistry.class);
+    private FoliaMenuService menus;
     private final Player player = mock(Player.class);
     private final FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "玩家");
     private final AtomicReference<Inventory> displayed = new AtomicReference<>(mock(Inventory.class));
@@ -89,8 +99,11 @@ class FoliaMenuServiceTest {
     }
 
     @BeforeEach
-    void prepare() {
+    void prepare(@TempDir Path dataDirectory) {
+        menus = new FoliaMenuService(execution, players, icons, dataDirectory.toString());
+        when(plugin.getDataFolder()).thenReturn(dataDirectory.toFile());
         when(player.getUniqueId()).thenReturn(reference.uuid());
+        when(players.referenceOf(player)).thenReturn(reference);
         var view = mock(InventoryView.class);
         when(view.getTopInventory()).thenAnswer(ignored -> displayed.get());
         when(player.getOpenInventory()).thenReturn(view);
@@ -201,17 +214,23 @@ class FoliaMenuServiceTest {
 
     @Test
     void loadedPackIsCheckedForTheCurrentConnectionAndAnOldServerPackFallsBack() {
-        var other = mock(Player.class);
         when(player.hasResourcePack()).thenReturn(true);
-        assertTrue(menus.hasMenuResources(player));
-        assertFalse(menus.hasMenuResources(other));
+        assertFalse(menus.hasMenuResources(player));
 
         var pack = mock(ResourcePack.class);
         bukkit.when(Bukkit::getServerResourcePack).thenReturn(pack);
-        when(pack.getHash()).thenReturn("0".repeat(40), FoliaItemModelUtils.readPackDigest().toUpperCase(Locale.ROOT));
+        UUID id = UUID.randomUUID();
+        when(pack.getId()).thenReturn(id);
+        when(pack.getHash()).thenReturn("", "0".repeat(40), FoliaItemModelUtils.readPackDigest().toUpperCase(Locale.ROOT));
+        when(players.onlinePlayers()).thenReturn(Set.of(reference));
         menus.close();
         assertFalse(menus.hasMenuResources(player));
         menus.initialize(plugin);
+        assertFalse(menus.hasMenuResources(player));
+        menus.close();
+        menus.initialize(plugin);
+        menus.onPackStatus(new PlayerResourcePackStatusEvent(player, id,
+                PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED));
         assertFalse(menus.hasMenuResources(player));
 
         menus.close();
@@ -219,7 +238,153 @@ class FoliaMenuServiceTest {
         assertTrue(menus.hasMenuResources(player));
         when(player.hasResourcePack()).thenReturn(false);
         assertFalse(menus.hasMenuResources(player));
-        verify(pack, times(2)).getHash();
+        verify(pack, times(3)).getHash();
+    }
+
+    @Test
+    void loginAndLivePackChangesAreScopedToTheOriginalConnectionAndThemedWindow() throws Exception {
+        var pack = mock(ResourcePack.class);
+        UUID id = UUID.randomUUID();
+        when(pack.getId()).thenReturn(id);
+        when(pack.getHash()).thenReturn(FoliaItemModelUtils.readPackDigest());
+        bukkit.when(Bukkit::getServerResourcePack).thenReturn(pack);
+        menus.close();
+        menus.initialize(plugin);
+        var actual = new FoliaOnlinePlayerRef(reference.uuid(), reference.name(), UUID.randomUUID());
+        when(players.referenceOf(player)).thenReturn(actual);
+        when(player.hasResourcePack()).thenReturn(true);
+        assertFalse(menus.hasMenuResources(player));
+        var login = mock(PlayerJoinEvent.class);
+        when(login.getPlayer()).thenReturn(player);
+        menus.onJoin(login);
+        assertTrue(menus.hasMenuResources(player));
+        var success = new PlayerResourcePackStatusEvent(player, id,
+                PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED);
+        var unknown = new PlayerResourcePackStatusEvent(player, UUID.randomUUID(),
+                PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED);
+        menus.onPackStatus(unknown);
+        assertFalse(menus.hasMenuResources(player));
+        var menu = new FoliaMenu(Component.text("普通标题"), 1, Map.of());
+        var plain = menus.openSession(reference, menu);
+        drain();
+        menus.onPackStatus(success);
+        assertTrue(menus.hasMenuResources(player));
+        for (var status : PlayerResourcePackStatusEvent.Status.values()) {
+            if (status != PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED) {
+                menus.onPackStatus(new PlayerResourcePackStatusEvent(player, id, status));
+                assertFalse(menus.hasMenuResources(player));
+                menus.onPackStatus(success);
+            }
+        }
+        drain();
+        verify(player, never()).closeInventory();
+        plain.toCompletableFuture().get(1, TimeUnit.SECONDS).close();
+        drain();
+        var themed = menus.openSession(reference, "", viewer -> {
+            assertTrue(menus.hasMenuResources(viewer));
+            return menu;
+        });
+        drain();
+        var handle = themed.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var old = mock(Player.class);
+        when(old.getUniqueId()).thenReturn(reference.uuid());
+        when(players.referenceOf(old)).thenThrow(new CancellationException("旧连接"));
+        menus.onPackStatus(new PlayerResourcePackStatusEvent(old, id, PlayerResourcePackStatusEvent.Status.DECLINED));
+        var quit = mock(PlayerQuitEvent.class);
+        when(quit.getPlayer()).thenReturn(old);
+        menus.onQuit(quit);
+        assertFalse(handle.closed().toCompletableFuture().isDone());
+        assertTrue(menus.hasMenuResources(player));
+        menus.onPackStatus(unknown);
+        drain();
+        handle.closed().toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertFalse(menus.hasMenuResources(player));
+        menus.onPackStatus(success);
+        when(quit.getPlayer()).thenReturn(player);
+        menus.onQuit(quit);
+        assertFalse(menus.hasMenuResources(player));
+        when(players.referenceOf(player)).thenReturn(new FoliaOnlinePlayerRef(reference.uuid(), reference.name(),
+                UUID.randomUUID()));
+        assertFalse(menus.hasMenuResources(player));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void unavailablePackOnlyChangesOurDisplayedIconOnOpenNavigationAndRefresh(boolean registered) throws Exception {
+        preserveMenuIcons();
+        var resource = new NamespacedKey("teaneko", "food/cat_tail_ear");
+        var external = new NamespacedKey("another", "fruit");
+        var replacement = registered ? NamespacedKey.minecraft("wheat") : null;
+        when(icons.menuFallback(any())).thenReturn(Optional.ofNullable(replacement));
+        var name = Component.text("猫尾穗");
+        var hints = List.of(Component.text("右键取一件"));
+        var source = ItemStack.of(Material.PAPER).asQuantity(7);
+        source.editMeta(meta -> {
+            meta.setItemModel(resource);
+            meta.itemName(name);
+            meta.lore(hints);
+        });
+        var next = new FoliaMenuButton(source);
+        var first = next.withAction(click -> menus.update(click.player(), click.sessionId(), Map.of(6, next)));
+        var other = ItemStack.of(Material.APPLE);
+        other.editMeta(meta -> meta.setItemModel(external));
+        var open = menus.openSession(reference, new FoliaMenu(Component.text("出货"), 1,
+                Map.of(2, first, 3, new FoliaMenuButton(other))));
+        drain();
+        var session = open.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var window = displayed.get();
+        var icon = ArgumentCaptor.forClass(ItemStack.class);
+        verify(window).setItem(eq(2), icon.capture());
+        var fallback = icon.getValue();
+        assertEquals(replacement, fallback.getItemMeta().getItemModel());
+        assertEquals(Material.PAPER, fallback.getType());
+        assertEquals(7, fallback.getAmount());
+        assertEquals(name, fallback.getItemMeta().itemName());
+        assertEquals(hints, fallback.getItemMeta().lore());
+        verify(window).setItem(eq(3), icon.capture());
+        assertEquals(external, icon.getValue().getItemMeta().getItemModel());
+        var contents = observeContents(window);
+        navigate(window, 2);
+        assertEquals(replacement, contents.get()[6].getItemMeta().getItemModel());
+        var refresh = menus.watchForViewer(reference, session.id(), null, signal -> () -> {},
+                viewer -> Map.of(7, next));
+        drain();
+        refresh.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        verify(window).setItem(eq(7), icon.capture());
+        assertEquals(replacement, icon.getValue().getItemMeta().getItemModel());
+        assertEquals(resource, source.getItemMeta().getItemModel());
+        assertEquals(resource, next.createIcon().getItemMeta().getItemModel());
+    }
+
+    @Test
+    void modelWithoutCustomTitleAlsoBelongsToTheLoadedConnection() throws Exception {
+        preserveMenuIcons();
+        var pack = mock(ResourcePack.class);
+        var id = UUID.randomUUID();
+        when(pack.getId()).thenReturn(id);
+        when(pack.getHash()).thenReturn(FoliaItemModelUtils.readPackDigest());
+        bukkit.when(Bukkit::getServerResourcePack).thenReturn(pack);
+        menus.close();
+        menus.initialize(plugin);
+        when(player.hasResourcePack()).thenReturn(true);
+        menus.onPackStatus(new PlayerResourcePackStatusEvent(player, id,
+                PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED));
+        var source = ItemStack.of(Material.PAPER);
+        var resource = new NamespacedKey("teaneko", "workshop/planter");
+        source.editMeta(meta -> meta.setItemModel(resource));
+        var open = menus.openSession(reference, new FoliaMenu(Component.text("普通标题"), 1,
+                Map.of(0, new FoliaMenuButton(source))));
+        drain();
+        var session = open.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var icon = ArgumentCaptor.forClass(ItemStack.class);
+        verify(displayed.get()).setItem(eq(0), icon.capture());
+        assertEquals(resource, icon.getValue().getItemMeta().getItemModel());
+        verifyNoInteractions(icons);
+        menus.onPackStatus(new PlayerResourcePackStatusEvent(player, id,
+                PlayerResourcePackStatusEvent.Status.DISCARDED));
+        drain();
+        assertTrue(session.closed().toCompletableFuture().isDone());
+        verify(player).closeInventory();
     }
 
     @ParameterizedTest
@@ -296,10 +461,32 @@ class FoliaMenuServiceTest {
         menus.onClick(click(inventory, ClickType.RIGHT, 0));
         assertTrue(entityTasks.isEmpty());
         business.complete(null);
-        drain();
+        // 完成后客户端可能已看到下一页，此时发来的第一次点击必须受理。
         menus.onClick(click(inventory, ClickType.RIGHT, 0));
         drain();
         assertEquals(2, clicks.size());
+    }
+
+    @Test
+    void firstClickAfterTheNewPageAppearsIsNotLost() throws Exception {
+        var selected = new ArrayList<Integer>();
+        var next = new FoliaMenuButton(icon).withPlayerAction((click, viewer) -> selected.add(click.slot()));
+        var first = new FoliaMenuButton(icon).withAction(click ->
+                menus.update(click.player(), click.sessionId(), Map.of(5, next)));
+        var open = menus.open(reference, new FoliaMenu(Component.text("翻页"), 1, Map.of(1, first)));
+        drain();
+        open.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var window = displayed.get();
+        var visible = observeContents(window);
+        menus.onClick(click(window, ClickType.LEFT, 1));
+        for (int step = 0; step < 30 && visible.get() == null && !entityTasks.isEmpty(); step++) {
+            entityTasks.remove().run();
+        }
+        assertNotNull(visible.get());
+        assertNotNull(visible.get()[5]);
+        menus.onClick(click(window, ClickType.LEFT, 5));
+        drain();
+        assertEquals(List.of(5), selected);
     }
 
     @Test
@@ -602,6 +789,357 @@ class FoliaMenuServiceTest {
         menus.onClick(click(inventory, ClickType.LEFT, 0));
         drain();
         assertEquals(List.of("新布局"), actions);
+    }
+
+    @Test
+    void observerFailuresDoNotBreakOtherViewersOrPermitRegistrationsAfterShutdown() throws Exception {
+        var source = new FoliaChangeListeners<Integer>();
+        var delivered = new ArrayList<String>();
+        try (source; var broken = source.watch(2, () -> {
+            throw new IllegalStateException("模拟单个订阅者失效");
+        }); var healthy = source.watch(2, () -> delivered.add("已收到"))) {
+            source.changed(2);
+            source.changedAll();
+            assertEquals(List.of("已收到", "已收到"), delivered);
+        }
+        assertThrows(CancellationException.class, () -> source.watch(2, () -> fail()));
+    }
+
+    @Test
+    void partialInventoryFailureStopsTheWindowAndUnsubscribes() throws Exception {
+        var original = new FoliaMenu(Component.text("操作"), 1, Map.of(0, new FoliaMenuButton(icon)));
+        var opening = menus.openSession(reference, original);
+        drain();
+        var session = opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var window = displayed.get();
+        var unsubscribed = mock(AutoCloseable.class);
+        doThrow(new IllegalStateException("模拟库存写入失败")).when(window).setItem(eq(2), any(ItemStack.class));
+        var updating = menus.watchForViewer(reference, session.id(), null, signal -> unsubscribed,
+                ignored -> Map.of(1, new FoliaMenuButton(icon), 2, new FoliaMenuButton(icon)));
+        drain();
+        assertThrows(ExecutionException.class, () -> updating.toCompletableFuture().get(1, TimeUnit.SECONDS));
+        verify(window).setItem(eq(1), any(ItemStack.class));
+        verify(unsubscribed).close();
+        verify(player).closeInventory();
+        session.closed().toCompletableFuture().get(1, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void replacingAWatchWithAFailedQueryCannotLeaveItsOldActionsActive() throws Exception {
+        var opening = menus.openSession(reference, new FoliaMenu(Component.text("目录"), 1, Map.of()));
+        drain();
+        var session = opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var old = mock(AutoCloseable.class);
+        var replacement = mock(AutoCloseable.class);
+        var initial = menus.watchForViewer(reference, session.id(), null, signal -> old,
+                ignored -> Map.of(0, new FoliaMenuButton(icon)));
+        drain();
+        initial.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var changing = menus.watchForViewer(reference, session.id(), null, signal -> replacement,
+                () -> CompletableFuture.failedStage(new IllegalStateException("模拟读取失败")),
+                (ignored, data) -> fail());
+        drain();
+        assertThrows(ExecutionException.class, () -> changing.toCompletableFuture().get(1, TimeUnit.SECONDS));
+        verify(old).close();
+        verify(replacement).close();
+        verify(player).closeInventory();
+        session.closed().toCompletableFuture().get(1, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void sharedChangesReachOnlyBoundViewersAndStopWhenTheyLeave() throws Exception {
+        var other = new FoliaOnlinePlayerRef(UUID.randomUUID(), "另一个观察者");
+        var second = mock(Player.class);
+        when(players.referenceOf(second)).thenReturn(other);
+        var view = mock(InventoryView.class);
+        when(second.getOpenInventory()).thenReturn(view);
+        when(second.openInventory(any(Inventory.class))).thenAnswer(call -> {
+            var inventory = call.getArgument(0, Inventory.class);
+            when(view.getTopInventory()).thenReturn(inventory);
+            return view;
+        });
+        when(execution.runForPlayer(eq(other), any())).thenAnswer(call -> {
+            Consumer<Player> action = call.getArgument(1);
+            action.accept(second);
+            return CompletableFuture.completedFuture(null);
+        });
+        var menu = new FoliaMenu(Component.text("共享目录"), 1, Map.of());
+        var first = menus.openSession(reference, "", ignored -> menu);
+        var next = menus.openSession(other, "", ignored -> menu);
+        drain();
+        var one = first.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var two = next.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var source = new FoliaChangeListeners<Integer>();
+        var deliveries = new ArrayList<UUID>();
+        var content = new AtomicReference<>(Map.of(0, new FoliaMenuButton(icon)));
+        for (var handle : List.of(one, two)) {
+            var initial = menus.watchForViewer(handle.player(), handle.id(), null, signal -> source.watch(1, signal),
+                    viewer -> {
+                        deliveries.add(handle.player().uuid());
+                        return content.get();
+                    });
+            drain();
+            initial.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        }
+        deliveries.clear();
+        source.changed(2);
+        drain();
+        assertTrue(deliveries.isEmpty());
+        content.set(Map.of(1, new FoliaMenuButton(icon)));
+        source.changed(1);
+        drain();
+        assertEquals(Set.of(reference.uuid(), other.uuid()), Set.copyOf(deliveries));
+        for (var inventory : List.of(displayed.get(), view.getTopInventory())) {
+            verify(inventory).setItem(0, null);
+            verify(inventory).setItem(eq(1), any(ItemStack.class));
+            verify(inventory, never()).setContents(any());
+        }
+        verify(player).openInventory(any(Inventory.class));
+        verify(second).openInventory(any(Inventory.class));
+        player.closeInventory();
+        deliveries.clear();
+        source.changed(1);
+        drain();
+        assertEquals(List.of(other.uuid()), deliveries);
+        var quit = mock(PlayerQuitEvent.class);
+        when(second.getUniqueId()).thenReturn(other.uuid());
+        when(quit.getPlayer()).thenReturn(second);
+        menus.onQuit(quit);
+        source.changed(1);
+        assertTrue(entityTasks.isEmpty());
+        assertEquals(List.of(other.uuid()), deliveries);
+    }
+
+    @Test
+    void passiveNotificationsKeepAcceptedClicksAndRebindIdenticalIconsWithoutResending() throws Exception {
+        var opening = menus.openSession(reference, new FoliaMenu(Component.text("观察"), 1, Map.of()));
+        drain();
+        var session = opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var window = displayed.get();
+        var signals = new FoliaChangeListeners<Integer>();
+        var actions = new ArrayList<String>();
+        var state = new AtomicReference<>("原数据");
+        var renders = new ArrayList<String>();
+        var initial = menus.watchForViewer(reference, session.id(), null, signal -> signals.watch(1, signal),
+                viewer -> {
+                    String snapshot = state.get();
+                    renders.add(snapshot);
+                    return Map.of(0, new FoliaMenuButton(icon).withPlayerAction((ignored, actor) -> actions.add(snapshot)));
+                });
+        drain();
+        initial.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        state.set("新数据");
+        signals.changed(1);
+        signals.changed(1);
+        assertEquals(1, entityTasks.size());
+        navigate(window, 0);
+        assertEquals(List.of("原数据"), actions);
+        assertEquals(List.of("原数据", "新数据"), renders);
+        navigate(window, 0);
+        assertEquals(List.of("原数据", "新数据"), actions);
+        verify(window).setItem(eq(0), any(ItemStack.class));
+        menus.close();
+        drain();
+        signals.changed(1);
+        assertTrue(entityTasks.isEmpty());
+    }
+
+    @Test
+    void queuedNavigationCannotExecuteWhileItsReplacementIsStillReading() throws Exception {
+        var attempts = new ArrayList<String>();
+        var old = new FoliaMenuButton(icon).withPlayerAction((click, viewer) -> attempts.add("旧动作"));
+        var opening = menus.openSession(reference, new FoliaMenu(Component.text("导航"), 1, Map.of(0, old)));
+        drain();
+        var session = opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        menus.onClick(click(displayed.get(), ClickType.LEFT, 0));
+        var query = new CompletableFuture<String>();
+        var listener = mock(AutoCloseable.class);
+        var replacement = menus.watchForViewer(reference, session.id(), null, signal -> listener, () -> query,
+                (viewer, result) -> Map.of(0, old.withPlayerAction((click, actor) -> attempts.add(result))));
+        drain();
+        navigate(displayed.get(), 0);
+        assertTrue(attempts.isEmpty());
+        query.complete("新动作");
+        drain();
+        replacement.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        navigate(displayed.get(), 0);
+        assertEquals(List.of("新动作"), attempts);
+        player.closeInventory();
+        verify(listener).close();
+    }
+
+    @Test
+    void invalidatedAndReplacedQueriesCannotPaintOverANewerPage() throws Exception {
+        preserveMenuIcons();
+        var opening = menus.openSession(reference, new FoliaMenu(Component.text("异步目录"), 1, Map.of()));
+        drain();
+        var session = opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var signals = new FoliaChangeListeners<Integer>();
+        var queries = new ArrayDeque<CompletableFuture<Integer>>();
+        var results = new ArrayList<Integer>();
+        var initial = menus.watchForViewer(reference, session.id(), null, signal -> signals.watch(1, signal), () -> {
+            var query = new CompletableFuture<Integer>();
+            queries.add(query);
+            return query;
+        }, (viewer, result) -> {
+            results.add(result);
+            return Map.of(0, FoliaMenuButton.named(Material.PAPER, Component.text("有效数据")));
+        });
+        signals.changed(1);
+        signals.changed(1);
+        queries.remove().complete(1);
+        drain();
+        initial.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        for (int stale = -3; stale < 0; stale++) {
+            signals.changed(1);
+            queries.remove().complete(stale);
+            drain();
+        }
+        assertEquals(1, queries.size());
+        assertTrue(results.isEmpty());
+        var loading = ArgumentCaptor.forClass(ItemStack.class);
+        verify(displayed.get()).setItem(eq(4), loading.capture());
+        assertEquals(Material.CLOCK, loading.getValue().getType());
+        assertEquals(Component.text("正在读取最新内容…"), loading.getValue().getItemMeta().itemName());
+        queries.remove().complete(2);
+        drain();
+        verify(displayed.get()).setItem(4, null);
+        signals.changed(1);
+        var pending = queries.remove();
+        var replacing = session.update(Map.of(1, FoliaMenuButton.named(Material.BOOK, Component.text("新页面"))));
+        drain();
+        replacing.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertTrue(pending.complete(3));
+        signals.changed(1);
+        drain();
+        assertTrue(queries.isEmpty());
+        assertEquals(List.of(2), results);
+        verify(displayed.get()).setContents(any());
+    }
+
+    @Test
+    void invalidationWhileRenderingWithdrawsTheStaleIconsAndFailedRereadClosesTheLoader() throws Exception {
+        preserveMenuIcons();
+        var opening = menus.openSession(reference, new FoliaMenu(Component.text("异步目录"), 1, Map.of()));
+        drain();
+        var session = opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var window = displayed.get();
+        var signals = new FoliaChangeListeners<Integer>();
+        var queries = new ArrayDeque<CompletableFuture<String>>();
+        var first = menus.watchForViewer(reference, session.id(), null, signal -> signals.watch(1, signal), () -> {
+            var read = new CompletableFuture<String>();
+            queries.add(read);
+            return read;
+        }, (viewer, value) -> {
+            signals.changed(1);
+            return Map.of(0, FoliaMenuButton.named(Material.PAPER, Component.text(value)));
+        });
+        queries.remove().complete("已撤回");
+        drain();
+        first.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        verify(window, never()).setItem(eq(0), any());
+        verify(window).setItem(eq(4), any(ItemStack.class));
+        queries.remove().completeExceptionally(new IllegalStateException("补读失败"));
+        drain();
+        session.closed().toCompletableFuture().get(1, TimeUnit.SECONDS);
+        signals.changed(1);
+        assertTrue(queries.isEmpty());
+        verify(player).closeInventory();
+    }
+
+    @Test
+    void closingBeforeFirstResultStopsWatchingWithoutCancellingTheSharedRead() throws Exception {
+        var opening = menus.openSession(reference, new FoliaMenu(Component.text("异步目录"), 1, Map.of()));
+        drain();
+        var session = opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var listener = mock(AutoCloseable.class);
+        var query = new CompletableFuture<String>();
+        var first = menus.watchForViewer(reference, session.id(), null, signal -> listener, () -> query,
+                (viewer, result) -> fail("已关闭窗口不应再调用布局工厂。"));
+        player.closeInventory();
+        verify(listener).close();
+        var failure = assertThrows(ExecutionException.class, () -> first.toCompletableFuture().get(1, TimeUnit.SECONDS));
+        assertInstanceOf(CancellationException.class, failure.getCause());
+        assertTrue(query.complete("共享结果"));
+        assertTrue(entityTasks.isEmpty());
+    }
+
+    @Test
+    void navigationRetiresOnlyTheOldObservationAndKeepsTheNewWindowWatching() throws Exception {
+        var source = new AtomicReference<FoliaMenuClick>();
+        var signals = new FoliaChangeListeners<Integer>();
+        var draws = new ArrayList<UUID>();
+        var navigation = new FoliaMenuButton(icon, click -> {
+            source.set(click);
+            return menus.replaceForViewer(click, "menu.target", viewer ->
+                    new FoliaMenu(Component.text("选物"), 6, Map.of())).thenCompose(next ->
+                    menus.watchForViewer(next.player(), next.id(), null, signal -> signals.watch(1, signal), viewer -> {
+                        draws.add(next.id());
+                        return Map.of(0, new FoliaMenuButton(icon));
+                    }));
+        });
+        when(player.hasPermission("menu.target")).thenReturn(true);
+        var opening = menus.openSession(reference, new FoliaMenu(Component.text("主机"), 5, Map.of()));
+        drain();
+        var original = opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var listener = mock(AutoCloseable.class);
+        menus.watchForViewer(reference, original.id(), null, signal -> listener, viewer -> Map.of(0, navigation));
+        drain();
+        var old = displayed.get();
+        var view = player.getOpenInventory();
+        when(player.openInventory(any(Inventory.class))).thenAnswer(call -> {
+            player.closeInventory();
+            displayed.set(call.getArgument(0));
+            return view;
+        });
+        navigate(old, 0);
+        verify(listener).close();
+        original.closed().toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertEquals(54, displayed.get().getSize());
+        assertEquals(1, draws.size());
+        assertNotEquals(original.id(), draws.getFirst());
+        var late = menus.replaceForViewer(source.get(), "", viewer -> fail("旧请求不能抢占选物窗口。"));
+        assertTrue(late.toCompletableFuture().isCompletedExceptionally());
+        signals.changed(1);
+        drain();
+        assertEquals(List.of(draws.getFirst(), draws.getFirst()), draws);
+        verify(player, times(2)).openInventory(any(Inventory.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, true", "true, false"})
+    void replacementChecksTheSourceConnectionAndBothPermissionsUntilDispatch(boolean sourceAllowed,
+                                                                              boolean targetAllowed) throws Exception {
+        when(player.hasPermission("menu.source")).thenReturn(true);
+        var opening = menus.openSession(reference, "menu.source", viewer ->
+                new FoliaMenu(Component.text("导航"), 1, Map.of()));
+        drain();
+        var session = opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var other = new FoliaOnlinePlayerRef(reference.uuid(), reference.name(), UUID.randomUUID());
+        var wrong = new FoliaMenuClick(other, session.id(), 0, ClickType.LEFT);
+        assertTrue(menus.replaceForViewer(wrong, "", viewer -> fail("不同连接不能替换。"))
+                .toCompletableFuture().isCompletedExceptionally());
+        var source = new FoliaMenuClick(reference, session.id(), 0, ClickType.LEFT);
+        var denied = menus.replaceForViewer(source, "menu.target", viewer -> fail("原窗口与目标窗口都需要权限。"));
+        when(player.hasPermission("menu.source")).thenReturn(sourceAllowed);
+        when(player.hasPermission("menu.target")).thenReturn(targetAllowed);
+        drain();
+        assertTrue(denied.toCompletableFuture().isCompletedExceptionally());
+        verify(player).closeInventory();
+        verify(player, times(1)).openInventory(any(Inventory.class));
+    }
+
+    @Test
+    void closingSourceBeforeReplacementDispatchDoesNotReopenIt() throws Exception {
+        var opening = menus.openSession(reference, new FoliaMenu(Component.text("目录"), 1, Map.of()));
+        drain();
+        var session = opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var click = new FoliaMenuClick(reference, session.id(), 0, ClickType.LEFT);
+        var pending = menus.replaceForViewer(click, "", viewer -> fail("来源窗口已关闭。"));
+        player.closeInventory();
+        drain();
+        assertTrue(pending.toCompletableFuture().isCompletedExceptionally());
+        verify(player, times(1)).openInventory(any(Inventory.class));
     }
 
     @Test
@@ -915,6 +1453,67 @@ class FoliaMenuServiceTest {
             verify(player, never()).getInventory();
             verify(player, never()).hasPermission(FoliaItemBrowser.GIVE_PERMISSION);
             verify(player, times(1)).openInventory(any(Inventory.class));
+        } finally {
+            browser.close();
+            recipes.close();
+        }
+    }
+
+    @Test
+    void recipeArtworkChangesOnlyWhenCrossingTheTableAndKeepsTheOriginalList() throws Exception {
+        var pack = mock(ResourcePack.class);
+        var id = UUID.randomUUID();
+        when(pack.getId()).thenReturn(id);
+        when(pack.getHash()).thenReturn(FoliaItemModelUtils.readPackDigest());
+        bukkit.when(Bukkit::getServerResourcePack).thenReturn(pack);
+        menus.close();
+        menus.initialize(plugin);
+        when(player.hasResourcePack()).thenReturn(true);
+        menus.onPackStatus(new PlayerResourcePackStatusEvent(player, id,
+                PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED));
+        when(player.hasPermission(FoliaItemBrowser.RECIPE_PERMISSION)).thenReturn(true);
+        var items = mock(IFoliaItemRegistry.class);
+        preserveMenuIcons();
+        var powder = FoliaIngredientMatchers.exact(ItemStack.of(Material.GUNPOWDER));
+        var bone = FoliaIngredientMatchers.exact(ItemStack.of(Material.BONE_MEAL));
+        var result = ItemStack.of(Material.PAPER);
+        IFoliaRecipeProvider provider = ignored -> List.of(
+                FoliaStationRecipe.shapeless(new NamespacedKey("test", "a"), result, powder, bone),
+                FoliaStationRecipe.shapeless(new NamespacedKey("test", "b"), result,
+                        FoliaIngredientMatchers.anyOf(powder, bone), bone));
+        var recipes = new FoliaRecipeService(catalog(provider), items);
+        var browser = new FoliaItemBrowser(items, mock(), menus, recipes);
+        try {
+            recipes.initialize(plugin);
+            browser.initialize(plugin);
+            var opening = browser.openRecipes(reference);
+            drain();
+            opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+            var listing = displayed.get();
+            navigate(listing, 0);
+            assertSame(listing, displayed.get());
+            navigate(listing, 2);
+            var table = displayed.get();
+            assertNotSame(listing, table);
+            verify(table, never()).setItem(eq(9), any());
+            verify(table).setItem(eq(34), argThat(item -> item.getType() == Material.PAPER));
+            var visible = observeContents(table);
+            navigate(table, 53);
+            assertSame(table, displayed.get());
+            assertNull(visible.get()[9]);
+            assertNotNull(visible.get()[19]);
+            navigate(table, 19);
+            var choices = displayed.get();
+            assertNotSame(table, choices);
+            verify(choices).setItem(eq(0), argThat(item -> item.getType() == Material.GUNPOWDER));
+            navigate(choices, 47);
+            var restored = displayed.get();
+            assertNotSame(choices, restored);
+            verify(restored).setItem(eq(51), argThat(item -> item.getType() == Material.ARROW));
+            navigate(restored, 50);
+            assertNotSame(restored, displayed.get());
+            verify(displayed.get()).setItem(eq(2), argThat(item -> item.getType() == Material.PAPER));
+            verify(player, never()).getInventory();
         } finally {
             browser.close();
             recipes.close();

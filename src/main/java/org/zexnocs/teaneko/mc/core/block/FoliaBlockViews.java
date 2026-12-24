@@ -3,7 +3,6 @@ package org.zexnocs.teaneko.mc.core.block;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.jspecify.annotations.Nullable;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
@@ -22,16 +21,16 @@ import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.function.BiFunction;
+import java.util.function.BiConsumer;
 
 /**
  * 在方块恢复前建立可选的外观索引。提供器可注入方块服务，故只在全部单例就绪的初始化阶段收集。
  * 没有绑定的定义继续自行发布快照。外观故障不能改变已提交的实物。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 @TeaNekoInitializer(priority = 650, dependsOn = {IFoliaBlockDeclarations.class, FoliaRenderService.class})
 public final class FoliaBlockViews implements ITeaNekoInitializer {
@@ -39,7 +38,7 @@ public final class FoliaBlockViews implements ITeaNekoInitializer {
     private final ObjectProvider<IFoliaBlockViewProvider> providers;
     private final FoliaRenderService render;
     private final ILogger logger;
-    private final RegistrationSlot<Map<NamespacedKey, BiFunction<Block, FoliaBlockInstance, @Nullable FoliaBlockView>>> bindings =
+    private final RegistrationSlot<Map<NamespacedKey, BiConsumer<Block, FoliaBlockInstance>>> bindings =
             new RegistrationSlot<>("方块外观绑定");
 
     /**
@@ -68,12 +67,22 @@ public final class FoliaBlockViews implements ITeaNekoInitializer {
                     register(explicit, provider);
                 }
             }
-            var result = new HashMap<NamespacedKey, BiFunction<Block, FoliaBlockInstance, @Nullable FoliaBlockView>>();
+            var result = new HashMap<NamespacedKey, BiConsumer<Block, FoliaBlockInstance>>();
             for (var definition : definitions) {
                 var key = definition.key();
                 var provider = explicit.remove(key);
                 if (provider != null) {
-                    result.put(key, provider::view);
+                    result.put(key, (block, instance) -> {
+                        var view = provider.view(block, instance);
+                        if (view == null) {
+                            render.remove(block, instance.instanceId());
+                        } else if (view.instance().equals(instance.instanceId())) {
+                            render.show(block, view, null);
+                            render.showLabel(block, instance.instanceId(), provider.label(block, instance));
+                        } else {
+                            throw new IllegalArgumentException("外观实例与实物不一致：" + instance.instanceId());
+                        }
+                    });
                     continue;
                 }
                 var type = AopUtils.getTargetClass(definition);
@@ -81,8 +90,8 @@ public final class FoliaBlockViews implements ITeaNekoInitializer {
                 if (views.length == 1 && !views[0].detail() && !views[0].value().isBlank()
                         && Arrays.equals(views[0].rotations(), new FoliaViewRotation[]{FoliaViewRotation.NONE})) {
                     var model = FoliaItemModelUtils.parse(views[0].value(), type.getName());
-                    result.put(key, (block, instance) ->
-                            new FoliaBlockView(instance.instanceId(), model, FoliaViewRotation.NONE, null));
+                    result.put(key, (block, instance) -> render.show(block,
+                            new FoliaBlockView(instance.instanceId(), model, FoliaViewRotation.NONE, null), null));
                 }
             }
             if (!explicit.isEmpty()) {
@@ -104,7 +113,7 @@ public final class FoliaBlockViews implements ITeaNekoInitializer {
         }
     }
 
-    /** 只读取本轮初始化发布的快照。提供器失败时保留上一个有效画面和实物。 */
+    /** 提供器失败时可保留上一帧公开外观，无法核实的私有数据必须立即撤销。 */
     void refresh(Block block, FoliaBlockInstance instance) {
         var index = bindings.current();
         var provider = index == null ? null : index.get(instance.type());
@@ -112,15 +121,9 @@ public final class FoliaBlockViews implements ITeaNekoInitializer {
             return;
         }
         try {
-            var view = provider.apply(block, instance);
-            if (view == null) {
-                render.remove(block, instance.instanceId());
-            } else if (view.instance().equals(instance.instanceId())) {
-                render.show(block, view, null);
-            } else {
-                throw new IllegalArgumentException("外观实例与实物不一致：" + instance.instanceId());
-            }
+            provider.accept(block, instance);
         } catch (RuntimeException failure) {
+            render.showLabel(block, instance.instanceId(), null);
             logger.error("方块渲染", "生成方块外观失败：" + instance.type(), failure);
         }
     }

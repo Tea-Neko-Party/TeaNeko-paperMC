@@ -7,7 +7,9 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.scanner.interfaces.IClassScanner;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
@@ -16,12 +18,14 @@ import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuActionFixture;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.menu.IFoliaInventoryMenu;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
 import org.zexnocs.teaneko.mc.feature.itembrowser.command.FoliaItemBrowserCommand;
 import org.zexnocs.teaneko.mc.feature.itembrowser.command.FoliaRecipeBrowserCommand;
 
+import java.io.File;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,16 +43,22 @@ import static org.mockito.Mockito.*;
  * 验证浏览指令的权限与反馈，以及分类声明通过真实浏览器入口生成首屏时的按需渲染。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
 class FoliaItemBrowserTest {
     private final IFoliaItemRegistry items = mock(IFoliaItemRegistry.class);
     private final IClassScanner classes = mock(IClassScanner.class);
-    private final FoliaMenuService menus = mock(FoliaMenuService.class);
+    private final FoliaMenuService menus = FoliaMenuActionFixture.menus();
     private final FoliaOnlinePlayerRef player = new FoliaOnlinePlayerRef(UUID.randomUUID(), "管理员");
     private final FoliaCommandActor actor = mock(FoliaCommandActor.class);
+    private final JavaPlugin plugin = mock(JavaPlugin.class);
+
+    @BeforeEach
+    void prepare(@TempDir File folder) {
+        when(plugin.getDataFolder()).thenReturn(folder);
+    }
 
     @Test
     void opensWithVanillaAndTexturedIconsAndKeepsUnknownCategoriesVisible() throws Exception {
@@ -82,7 +92,7 @@ class FoliaItemBrowserTest {
                 });
                 return icon;
             });
-            browser.initialize(mock(JavaPlugin.class));
+            browser.initialize(plugin);
             assertTrue(metadata.isEmpty());
             var command = new FoliaItemBrowserCommand(browser);
             var result = command.open(data(), List.of()).toCompletableFuture();
@@ -108,7 +118,6 @@ class FoliaItemBrowserTest {
                 .thenReturn(Map.of(FoliaItemBrowserTest.class, first, FoliaItemBrowser.class, second))
                 .thenReturn(Map.of(FoliaItemBrowserTest.class, first));
         var browser = new FoliaItemBrowser(items, classes, menus, mock(FoliaRecipeService.class));
-        var plugin = mock(JavaPlugin.class);
         try {
             assertThrows(IllegalArgumentException.class, () -> browser.initialize(plugin));
             browser.initialize(plugin);

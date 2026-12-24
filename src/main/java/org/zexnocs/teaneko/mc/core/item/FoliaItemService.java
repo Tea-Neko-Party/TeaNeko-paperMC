@@ -24,9 +24,9 @@ import java.util.*;
  * 查询和创建使用调用开始时取得的完整快照；关闭拒绝后续调用，已取得快照的操作可以完成。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.8.0
  */
 @TeaNekoInitializer(priority = 700, dependsOn = IFoliaItemDeclarations.class)
 public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRegistry {
@@ -75,11 +75,20 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
             var type = AopUtils.getTargetClass(definition);
             var annotation = type.getDeclaredAnnotation(FoliaItemModel.class);
             NamespacedKey model = null;
+            NamespacedKey menuFallback = null;
             if (annotation != null) {
                 model = FoliaItemModelUtils.itemModel(type, annotation);
+                var fallback = annotation.menuFallback();
+                if (fallback != Material.AIR) {
+                    if (!fallback.isItem() || fallback.isAir()) {
+                        throw new IllegalArgumentException("菜单回退模型必须是原版物品：" + key + "，声明为 " + fallback);
+                    }
+                    menuFallback = fallback.getKey();
+                }
                 categories.put(key, annotation.category());
             }
-            var item = new RegisteredItem(version, sample.getType(), definition, model, ScopedValue.newInstance());
+            var item = new RegisteredItem(version, sample.getType(), definition, model, menuFallback,
+                    ScopedValue.newInstance());
             if (items.putIfAbsent(key, item) != null) {
                 throw new IllegalStateException("物品标识重复声明：" + key);
             }
@@ -138,7 +147,28 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
     /** {@inheritDoc} */
     @Override
     public Optional<NamespacedKey> keyOf(@Nullable ItemStack stack) {
+        return keyOf(registry.requireReady(), stack);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public Optional<NamespacedKey> menuFallback(ItemStack stack) {
         Registry current = registry.requireReady();
+        try {
+            return keyOf(current, stack).map(key -> current.items().get(key).menuFallback());
+        } catch (IllegalArgumentException damagedIdentity) {
+            // 损坏物品仍可显示，由菜单沿用通用外观。
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * @param current 解析身份和查询模型共用的注册快照
+     * @param stack 当前执行域借用的物品
+     * @return 已校验版本和材料的物品标识，普通物品为空
+     * @throws IllegalArgumentException 身份字段损坏或与当前注册定义不匹配
+     */
+    private static Optional<NamespacedKey> keyOf(Registry current, @Nullable ItemStack stack) {
         if (stack == null || stack.isEmpty()) {
             return Optional.empty();
         }
@@ -200,15 +230,16 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
     }
 
     /**
-     * 固定声明的版本、材料和可选模型。每个物品在自己的调用分支标记工厂执行，允许其他区域并发创建。
+     * 按物品身份保存主模型和可选菜单回退。每个物品在自己的调用分支标记工厂执行，允许其他区域并发创建。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/25
      * @since MC-1.0.0
-     * @version MC-1.1.0
+     * @version MC-1.8.0
      */
     private record RegisteredItem(int version, Material material, IFoliaItemDefinition definition,
-                                  @Nullable NamespacedKey model, ScopedValue<Boolean> creating) {
+                                  @Nullable NamespacedKey model, @Nullable NamespacedKey menuFallback,
+                                  ScopedValue<Boolean> creating) {
     }
 
     /**

@@ -123,6 +123,9 @@ Optional<NamespacedKey> identified = items.keyOf(created);
 
 ## 接入单格方块生命周期
 
+需要在放置或拆除前预留业务资源时，同时实现 `IFoliaBlockGuard`。可取消阶段只做内存判定和预留。最终取消、`canBuild=false` 或其他放置条件改变时，按原票号释放或标为待核。嵌套分派按事件分别处理。`onPlaced` 在真实实例产生后接管登记，`onRemoved` 不能再发放已经由平台交付的掉落。跨区限额和恢复实例见[工坊开发指南](workshop-development.md)。
+
+
 `FoliaExecutionService.visitOwnedPlayer(reference, action)` 供玩家发起的同步事件短暂借用玩家。只有在线、连接匹配且当前区域持有玩家时才调用动作并返回 `true`。动作接收绑定本次连接的引用和玩家，回调以外只传递引用。其他执行域需要通过 `runForPlayer` 等入口调度。
 
 默认情况下，`IFoliaBlockDefinition` 使用与物品定义相同的标识，`carrier()` 必须是同键物品的可放置方块材料。
@@ -269,6 +272,9 @@ IFoliaRecipeProvider provider = items -> {
 自定义 `IFoliaIngredientMatcher` 在 `examples(items)` 中返回候选样品。平台在编译时校验样品能匹配该条件，为每个槽单独收集允许的特殊身份，运行时仍检查实际输入。工作站每个条件至少需要一个样品。没有样品的旧机器条件只能使用普通物品，在图鉴中显示「自定义条件」，无法按该条件反查原料。需要接收特殊物品的旧匹配器请改用 `custom(key)` 或补齐样品。匹配器可能在多个区域并发执行，不能修改物品或访问玩家、世界和外部存储。
 
 ### 注册、合成与查询
+
+`FoliaStationRecipe.shaped(...)` 或 `shapeless(...)` 返回的声明可追加 `.workbenchOnly()`。此限制只允许工作台九格制作，背包四格及原版合成器均拒绝。图鉴也按该标记说明制作场所。原有配方不调用此方法时沿用原范围。
+
 
 - `FoliaRecipeService.entries()` 按配方标识排序，机器与工作站的标识必须全局唯一。所有原料和产物校验成功后才发布完整索引，重建失败保留上一份完整快照。
 - `FoliaStationService` 在全局生命周期检查服务端重名后批量注册，禁止覆盖已存在的配方。失败时撤回本轮监听和已写入的配方，停用时旧原料谓词失效。修改工作站声明后需重启服务端，单独重建查询索引不会重装服务端配方。

@@ -2,15 +2,19 @@ package org.zexnocs.teaneko.mc.core.item;
 
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Registry;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.ItemType;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.ProxyFactory;
 import org.zexnocs.teaneko.mc.core.content.api.IFoliaContentModule;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
 
 import java.util.HashMap;
 import java.util.List;
@@ -25,9 +29,9 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * 从初始化、创建和身份解析入口验证物品声明隔离、持久标记和关闭契约。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.8.0
  */
 class FoliaItemServiceTest {
     private static final NamespacedKey ITEM = new NamespacedKey("test", "component");
@@ -35,6 +39,15 @@ class FoliaItemServiceTest {
     private static final NamespacedKey VERSION = new NamespacedKey("teanekomc", "item/version");
     private final FoliaItemStackFixture stacks = new FoliaItemStackFixture();
     private final Material material = mock(Material.class);
+
+    /** 原版物品检查使用 Folia 的材料注册表。水只有方块形态，不能作为回退模型。 */
+    @BeforeAll
+    static void vanillaItems() {
+        FoliaMenuTypeFixture.initialize();
+        var type = mock(ItemType.class);
+        doReturn(type).when(Registry.ITEM).get(Material.HEART_OF_THE_SEA.getKey());
+        doReturn(type).when(Registry.ITEM).get(Material.PRISMARINE_CRYSTALS.getKey());
+    }
 
     @Test
     void createsIndependentStampedItemsWithoutMutatingTheFactoryValue() {
@@ -55,6 +68,7 @@ class FoliaItemServiceTest {
             verify(first, never()).editMeta(any());
             assertTrue(service.modelCategories().isEmpty());
             assertEquals(Optional.of(ITEM), service.keyOf(first));
+            assertTrue(service.menuFallback(first).isEmpty());
             assertEquals(2, service.definitionVersion(ITEM));
             assertEquals(2, first.getPersistentDataContainer().get(VERSION, PersistentDataType.INTEGER));
             assertThrows(UnsupportedOperationException.class, () -> service.keys().clear());
@@ -83,6 +97,7 @@ class FoliaItemServiceTest {
                 var created = service.create(key, 4);
                 verify(created.getItemMeta()).setItemModel(new NamespacedKey("icons", "shared/test"));
                 assertEquals(Optional.of(key), service.keyOf(created));
+                assertTrue(service.menuFallback(created).isEmpty());
                 assertEquals(4, created.getAmount());
             }
             verify(template, never()).editMeta(any());
@@ -91,6 +106,61 @@ class FoliaItemServiceTest {
             service.close();
         }
         assertThrows(IllegalStateException.class, service::modelCategories);
+    }
+
+    @Test
+    void menuFallbackFollowsValidatedIdentityAcrossSharedModelsAndVariants() {
+        when(material.isItem()).thenReturn(true);
+        var template = stacks.stack(material, 1, new HashMap<>());
+        var heart = new CategorizedItem(template);
+        var crystal = new CrystalItem(ITEM, template);
+        var service = new FoliaItemService(catalog(heart, crystal));
+        assertThrows(IllegalStateException.class, () -> service.menuFallback(template));
+        try {
+            service.initialize(plugin());
+            var first = service.create(heart.key(), 5);
+            var second = service.create(ITEM, 3);
+            var shared = new NamespacedKey("icons", "shared/test");
+            assertEquals(shared, first.getItemMeta().getItemModel());
+            assertEquals(shared, second.getItemMeta().getItemModel());
+            var fallback = Optional.of(NamespacedKey.minecraft("heart_of_the_sea"));
+            assertEquals(fallback, service.menuFallback(first));
+            assertEquals(Optional.of(NamespacedKey.minecraft("prismarine_crystals")), service.menuFallback(second));
+
+            var category = stacks.stack(material, 1, new HashMap<>());
+            category.editMeta(meta -> meta.setItemModel(shared));
+            assertTrue(service.menuFallback(category).isEmpty());
+            assertFalse(service.hasIdentity(category));
+            assertEquals(shared, category.getItemMeta().getItemModel());
+
+            var variant = new NamespacedKey("icons", "shared/variant");
+            first.editMeta(meta -> meta.setItemModel(variant));
+            var before = first.clone();
+            assertEquals(fallback, service.menuFallback(first));
+            assertTrue(first.isSimilar(before));
+            assertEquals(5, first.getAmount());
+            assertEquals(Optional.of(heart.key()), service.keyOf(first));
+            assertEquals(variant, first.getItemMeta().getItemModel());
+        } finally {
+            service.close();
+        }
+        assertThrows(IllegalStateException.class, () -> service.menuFallback(template));
+    }
+
+    @Test
+    void rejectsNonItemFallbackBeforePublishingAnyDefinitions() {
+        when(material.isItem()).thenReturn(true);
+        var template = stacks.stack(material, 1, new HashMap<>());
+        var service = new FoliaItemService(catalog(new CategorizedItem(template), new InvalidFallback(ITEM, template)));
+        try {
+            var failure = assertThrows(IllegalArgumentException.class, () -> service.initialize(plugin()));
+            assertTrue(failure.getMessage().contains(ITEM.asString()));
+            assertTrue(failure.getMessage().contains("WATER"));
+            assertThrows(IllegalStateException.class, service::keys);
+            assertThrows(IllegalStateException.class, () -> service.menuFallback(template));
+        } finally {
+            service.close();
+        }
     }
 
     @Test
@@ -151,7 +221,7 @@ class FoliaItemServiceTest {
     @Test
     void preservesUnknownAndDamagedIdentityAsCustomInsteadOfPlainMaterial() {
         when(material.isItem()).thenReturn(true);
-        var service = new FoliaItemService(catalog(definition(ITEM, 1, stacks.stack(material, 1, new HashMap<>()))));
+        var service = new FoliaItemService(catalog(new CrystalItem(ITEM, stacks.stack(material, 1, new HashMap<>()))));
         service.initialize(plugin());
         try {
             assertFalse(service.hasIdentity(null));
@@ -159,6 +229,11 @@ class FoliaItemServiceTest {
             ItemStack ordinary = stacks.stack(material, 1, new HashMap<>());
             assertFalse(service.hasIdentity(ordinary));
             assertTrue(service.keyOf(ordinary).isEmpty());
+            assertTrue(service.menuFallback(ordinary).isEmpty());
+            var wrongMaterial = stacks.stack(mock(Material.class), 1,
+                    new HashMap<>(Map.of(TYPE, ITEM.asString(), VERSION, 1)));
+            assertTrue(service.menuFallback(wrongMaterial).isEmpty());
+            assertThrows(IllegalArgumentException.class, () -> service.keyOf(wrongMaterial));
 
             List<Map<NamespacedKey, Object>> invalid = List.of(
                     Map.of(VERSION, 1),
@@ -172,6 +247,7 @@ class FoliaItemServiceTest {
             for (var data : invalid) {
                 ItemStack damaged = stacks.stack(material, 1, new HashMap<>(data));
                 assertTrue(service.hasIdentity(damaged));
+                assertTrue(service.menuFallback(damaged).isEmpty());
                 assertThrows(IllegalArgumentException.class, () -> service.keyOf(damaged));
                 assertEquals(data.get(TYPE), damaged.getPersistentDataContainer().get(TYPE, PersistentDataType.STRING));
             }
@@ -299,20 +375,53 @@ class FoliaItemServiceTest {
     }
 
     /**
-     * 声明与模型标识无关的自定义分类。
+     * 声明自定义分类，主图与变体共用一个回退模型。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/25
      * @since MC-1.0.0
-     * @version MC-1.1.0
+     * @version MC-1.8.0
      */
-    @FoliaItemModel(value = "icons:shared/test", category = "materials")
+    @FoliaItemModel(value = "icons:shared/test", category = "materials", variants = "icons:shared/variant",
+            menuFallback = Material.HEART_OF_THE_SEA)
     private record CategorizedItem(ItemStack template) implements IFoliaItemDefinition {
         @Override
         public NamespacedKey key() {
             return new NamespacedKey("test", "categorized");
         }
 
+        @Override
+        public ItemStack createStack() {
+            return template;
+        }
+    }
+
+    /**
+     * 与其他定义共用主图但指定独立的原版外观。
+     *
+     * @author zExNocs
+     * @date 2026/12/25
+     * @since MC-1.8.0
+     * @version MC-1.8.0
+     */
+    @FoliaItemModel(value = "icons:shared/test", menuFallback = Material.PRISMARINE_CRYSTALS)
+    private record CrystalItem(NamespacedKey key, ItemStack template) implements IFoliaItemDefinition {
+        @Override
+        public ItemStack createStack() {
+            return template;
+        }
+    }
+
+    /**
+     * 不含物品形态的错误回退声明。
+     *
+     * @author zExNocs
+     * @date 2026/12/25
+     * @since MC-1.8.0
+     * @version MC-1.8.0
+     */
+    @FoliaItemModel(value = "icons:shared/test", menuFallback = Material.WATER)
+    private record InvalidFallback(NamespacedKey key, ItemStack template) implements IFoliaItemDefinition {
         @Override
         public ItemStack createStack() {
             return template;

@@ -14,9 +14,9 @@ import java.util.*;
  * 在扫描阶段按命名空间和优先级编排任务阶段，执行任务时直接复用只读列表。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/25
  * @since 4.0.2
- * @version MC-1.0.0
+ * @version MC-1.8.0
  */
 @Service
 public class TaskStageScanner extends AbstractScanner<Map<String, List<ITaskStage>>> {
@@ -24,6 +24,11 @@ public class TaskStageScanner extends AbstractScanner<Map<String, List<ITaskStag
 
     public TaskStageScanner(IBeanScanner beanScanner) {
         this.beanScanner = beanScanner;
+    }
+
+    /** @return 是否已经发布可供定时任务使用的完整阶段快照，不触发扫描 */
+    public boolean ready() {
+        return lastSuccessfulScan().isPresent();
     }
 
     /** 优先级高的阶段先执行，同优先级沿用发现顺序。 */

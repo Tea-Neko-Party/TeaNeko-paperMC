@@ -22,9 +22,9 @@ import java.util.HashSet;
  * 把一份声明转换成服务端配方。配方书使用原料样品，服务端谓词与取出事件按同一份身份规则验证实际输入。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.1.0
+ * @version MC-1.8.0
  */
 final class FoliaStationRule {
     private final FoliaRecipeEntry entry;
@@ -90,13 +90,19 @@ final class FoliaStationRule {
         retired = true;
     }
 
+    /** 自动合成器也有九个槽，必须另外检查执行来源。 */
+    boolean allowsAutomation() {
+        return !recipe.requiresWorkbench();
+    }
+
     private boolean matches(int index, @Nullable ItemStack stack) {
         return !retired && entry.matches(index, stack);
     }
 
     /** 取出结果前同时复核配方、实际物品组件和产量，防止过期的预览被领取。 */
     boolean permits(@Nullable ItemStack[] inputs, @Nullable ItemStack output) {
-        if (retired || output == null || output.getAmount() != result.getAmount() || !result.isSimilar(output)) {
+        if (retired || recipe.requiresWorkbench() && inputs.length != 9
+                || output == null || output.getAmount() != result.getAmount() || !result.isSimilar(output)) {
             return false;
         }
         return switch (recipe.station()) {

@@ -6,7 +6,9 @@
 
 ## 主菜单与教程
 
-输入 `/menu` 打开六行主菜单，左键进入功能，右键阅读教程。主菜单和教程目录只收录玩家功能，管理员也一样。管理工具集中在独立的[管理员菜单](#管理员菜单)。
+输入 `/menu` 打开六行主菜单，左键进入功能，右键阅读教程。主菜单和教程目录只收录玩家功能，管理员也一样。操作和实机截图见[菜单外观和自动更新](gui.md)。管理工具集中在独立的[管理员菜单](#管理员菜单)。
+
+玩家主菜单、「我的家」、「玩家传送」与随机传送确认共用六行 `main_menu` 背景。第 49 格在首页是关闭按钮，名单中可以是页码，空名单和随机传送确认中留空。进入子页时只变更格子，点击返回主菜单会重新执行 `/menu`。教程目录、选书页和管理工具保留各自原来的布局。
 
 输入 `/guide` 或点击主菜单顶部的书进入教程目录。各功能的位置与主菜单一致，左右键都能阅读。单册直接开书，多册先选书。点章名可跳页，页脚的「章节」回到本章所在的目录页，「选手册」返回同一组手册，单册的「教程目录」返回总目录。
 
@@ -17,7 +19,7 @@
 | 13 | 随机传送 | 左键绿色染料确认，点箭头取消。直接执行 `/rtp` 仍立即开始搜索 |
 | 15 | 玩家传送 | 左键玩家申请前往，右键邀请对方。对方在聊天栏点击接受或拒绝 |
 | 21 | 杂交选育 | 两键都打开[三册目录](crop-breeding.md#杂交选育三册手册)，可选基础教程手册、属性图鉴或植物图鉴，也可用 `/guide breeding` 直达 |
-| 23 | 配方图鉴 | 在[图鉴](#物品浏览器)中左键物品看合成方式，右键看用途 |
+| 23 | 配方图鉴 | 左键打开[图鉴](#物品浏览器)，右键读做法、栽培、收集和联网取货教程 |
 
 `teaneko.menu.use` 和 `teaneko.guide.use` 分别控制主菜单和教程目录，默认授予所有玩家。两者可分别授权，入口与其教程沿用所属功能的权限。只有教程权限时可以直接用 `/guide` 选书。撤销教程权限会隐藏书本、纯教程入口和右键阅读提示。主菜单不会授予传送、领取、管理等额外权限。
 
@@ -74,15 +76,17 @@ public final class RecipeShortcut implements IFoliaGuide {
 
 图鉴只查询[插件声明的配方](extension-foundations.md#配方声明与原料保护)。详情页只供查看，制作时请打开对应的工作站或背包。
 
-- **工作台合成**的顶部中央是工作台，左侧白色玻璃框内的 3×3 九宫格显示原料，右侧显示单次产物和数量。有序合成按图案保留空格。查看用途时，左上角显示正在查询的物品。
-- **无序合成**在工作台右边多一本绿色知识之书。每份材料各占一格，位置不限。悬停查看制作条件，原料占一至四格时也可使用背包的 2×2 合成栏，五至九格时需用工作台。
+- **工作台合成**的顶部中央是工作台，左侧 3×3 九宫格显示原料，右侧显示单次产物和数量。有序合成按图案保留空格。查看用途时，左上角显示正在查询的物品。资源包加载成功时用独立的木框，未加载时用白色玻璃框。
+- **无序合成**在工作台右边多一本绿色知识之书。每份材料各占一格，位置不限。悬停看制作条件。占一至四格且未限定工作台时，也可用背包的 2×2 合成栏。工坊配方均需工作台，包括只用三格的单品仓和收集器。
 - **其他工作站与机器**仍在中央显示设备，左侧显示原料，右侧显示产物。催化剂标明保留。原料或产物超过九项时，用倒数第二行的箭头切换分组。
 
 点有备选提示的原料可查看全部候选。底栏箭头切换配方，书本显示页码，指南针逐级返回并保留来源页。工作台配方的这些按钮都在右下角。没有合成方式或用途时显示对应提示。
 
+分类、物品、备选、非工作台配方和空结果使用 `recipe_browser`。工作台有序与无序配方使用 `recipe_detail`，不再叠加玻璃。已加载资源包时，仅在跨这两类版面时使用 `replaceForViewer` 核对原窗口、连接和权限后换窗。相同版面内的翻页继续更新原窗。没有加载资源包时，图鉴各页在同一窗口操作。模型预览仍是单独的管理功能。
+
 只有 PNG 或仅有物品模型注解、尚未注册的工厂不会进入目录。声明方法和图标示例见[分类与图标](../resourcepack/README.md#分类与图标)。启用配套资源包后，在「模型测试」或「全部物品」可查看[猫猫抹茶](../resourcepack/README.md#猫猫抹茶)。该样品没有玩法配方。移除所有模型物品后，预览目录仍可打开「全部物品」。
 
-在「猫猫科技」中左键硝磷基肥可查看无序配方。火药和骨粉各放一份，得到三份硝磷基肥。右键基肥可以查用途，左键杂交架能看到任意原版栅栏门加一份基肥的无序配方。并排的双尾麦种子和猫尾穗都标有[田间来源](crop-breeding.md#第一次收获)。种子袋可留种复种，单支猫尾穗用作材料，暂时没有工坊配方。自然杂交没有工作台产物条目，潜行右键空架看下一次检测和出苗后的物种占比。管理员可在 `/models` 左键领取杂交架和初始品系。双尾麦样品为 1 阶、潜力 0 级、基础 180 秒、4 / 4 / 3、无特性的直尾。
+在「猫猫科技」中左键硝磷基肥可查看无序配方。火药和骨粉各放一份，得到三份硝磷基肥。右键基肥可以查用途，左键杂交架能看到任意原版栅栏门加一份基肥的无序配方。并排的双尾麦种子和猫尾穗都标有[田间来源](crop-breeding.md#第一次收获)。种子可在田里复种，或留作母种。右键猫尾穗查看栽培盆、单品仓等[工坊配方](workshop-quickstart.md)。自然杂交没有工作台产物条目，潜行右键空架看下一次检测和出苗后的物种占比。管理员可在 `/itembrowser` 左键领取杂交架和初始品系。双尾麦样品为 1 阶、潜力 0 级、基础 180 秒、4 / 4 / 3、无特性的直尾。
 
 ## 管理权限与指令
 
@@ -172,6 +176,47 @@ return menus.open(playerRef, menu);
 
 `session.closed()` 可用于解除业务订阅。`session.close()` 只关闭自身，`menus.close(playerRef)` 关闭本服务拥有的该玩家窗口。运行期间停用组件须先组合 `closeAll()` 等待 Entity 清理，再调用同步 `close()`；完整停服期间只能尽力安排窗口关闭。关闭失败时窗口继续保有物品移动保护，允许恢复条件后显式再关闭。
 
+## 给不同的箱子菜单配图
+
+原版 26.3 在容器背景后绘制标题，之后绘制槽内物品和悬停提示。项目用标题的独立位图字体铺出上半部，再把文字起点移回原位。效果见[实机截图](gui.md)，普通箱子和下半部背包沿用原版显示。无需改动原版通用箱子纹理，也无需菜单专用客户端 Mod。
+
+1. 在 `resourcepack/assets/<命名空间>/textures/gui/menu/` 下放正式 PNG。宽度为 176，高度为 `17 + 18 × 行数`，支持一至六行。左上角对齐容器，标题从 (8,6) 开始。第一格物品从 (8,18) 开始，每格相隔 18 像素。把按钮图案、物品名称和数量留给真实图标，背景勿印操作文字。预览图放在资源目录外。
+2. 构建资源包时[生成器](../src/main/java/org/zexnocs/teaneko/mc/build/MenuSkinResources.java)会为每张图生成对应的 `font/menu/<相对标识>.json`。不要手写字体表。插件与 ZIP 须来自同一构建。
+3. 在对应功能中声明 [`FoliaMenuSkin`](../src/main/java/org/zexnocs/teaneko/mc/core/menu/api/FoliaMenuSkin.java)，打开窗口时在玩家实体域选择标题。下例使用[现有图鉴底图](../resourcepack/assets/teaneko/textures/gui/menu/recipe_browser.png)，`title` 为已本地化的普通标题。
+
+```java
+var catalog = new FoliaMenuSkin(new NamespacedKey("teaneko", "recipe_browser"), 6);
+return menus.openForViewer(player, permission, viewer -> {
+    var heading = catalog.title(title, 6, menus.hasMenuResources(viewer));
+    return new FoliaMenu(heading, 6, buttons);
+});
+```
+
+资源包不可用或行数不同，标题仍使用原文。已依赖资源包的窗口在本次连接失去配套资源时关闭。不同版面通过主动导航换窗，示例见[工作台详情与备选页](../src/main/java/org/zexnocs/teaneko/mc/feature/itembrowser/FoliaRecipePages.java)。
+
+自定义物品可在 [`@FoliaItemModel`](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaItemModel.java) 上声明 `menuFallback = Material.HOPPER` 等原版物品。未加载配套资源时，初次打开、翻页和自动刷新都只在独立的展示副本上替换 `teaneko` 模型。按物品身份选择，某个种子和分类封面即使共用一张图也能分开显示。未声明、没有物品身份或其标记损坏时显示原版载体。业务操作仍按原规则严格校验身份。
+
+图标的材料、身份、数量、名称和提示保持不变，玩家背包实物、按钮快照及其他命名空间的模型也不变。例子见[未加载包时的图鉴](images/gui-catalog-plain.png)。自建测试容器若手工装配菜单服务，需要同时提供 `IFoliaItemRegistry`。
+
+## 数据变化时刷新当前页
+
+需要持续显示业务状态的页面使用 [`FoliaMenuService.watchForViewer`](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaMenuService.java)。从 `openSession` 返回的会话或按钮点击取得窗口标识。每次切页重新登记，只让当前页响应，避免每隔若干刻查询所有打开的窗口。
+
+下面是带异步查询的写法。`owner` 为玩家 UUID，`layout` 以已保存的家列表生成整页按钮映射。完整接入见[我的家](../src/main/java/org/zexnocs/teaneko/mc/feature/home/HomeMenuEntry.java)。只需读取已发布内存状态的页面可以省略查询函数，见[玩家传送](../src/main/java/org/zexnocs/teaneko/mc/feature/tpa/TpaMenuEntry.java)。
+
+```java
+var owner = click.player().uuid();
+return menus.watchForViewer(click.player(), click.sessionId(), HomeService.PERMISSION,
+        refresh -> homes.watch(owner, refresh),
+        () -> homes.findAllHomes(owner),
+        (viewer, homesSnapshot) -> layout(viewer, homesSnapshot));
+```
+
+1. 先登记订阅，再读取首屏。订阅函数返回该页专属的 `AutoCloseable`。数据源在变化提交后调用 `refresh.run()`，只发信号，不从通知线程访问在线玩家或库存。
+2. 返回的完成阶段在首屏更新后结束。后续通知由页面合并。异步查询只读取业务快照，窗口仍有效时才在玩家实体域生成按钮。新数据到来时作废过时的查询结果。图标相同的槽位可省去写入，绑定的操作仍取自最新页面。
+3. 动作执行时再次检查权限、目标身份和实际库存。切页、一次性 `update`、换窗以及断开连接会解除原页订阅。确认页也要观察目标变化，不能用点开确认前保存的按钮恢复现场。
+4. 时间变化没有新的写入事件。对正在显示的倒计时，按下一次会改变显示值的时刻安排一次唤回。页面不再显示或计时暂停时撤销预约。生产和交付由业务模块推进，关闭窗口不应中断它们。
+
 ## 数字图标
 
 在菜单类上用 [`@FoliaMenuIcons`](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaMenuIcons.java) 的 `numbered` 指定一张或多张已有贴图。构建会生成独立的[数字模型](../resourcepack/README.md#菜单数字图标)。同一张图可重复声明，也可以继续给普通按钮使用。下面用育种面板的沙漏演示，`title`、`name` 和 `lore` 由所属功能从语言文件取得，名称或说明里保留实际点数。
@@ -194,8 +239,8 @@ final class CounterMenu {
 ```
 
 - [`FoliaMenuButton.numbered`](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaMenuButton.java) 接收 0 至 999 的整数，越界抛出 `IllegalArgumentException`。物品数量始终为 1。返回的按钮可以继续绑定动作，数值改变时用新按钮更新会话。
-- 在玩家实体域的布局工厂里调用 `menus.hasMenuResources(viewer)`。每次打开按当前连接选择外观，不跨玩家缓存按钮。未加载、拒绝、加载失败或服务端公布的 SHA-1 与本次构建不一致时使用传入的原版材料，不写入模型和数字数据。未公布摘要时只能依据连接的加载结果判断。
-- 已打开的窗口保留本次快照。资源包加载完成后重新打开即可。示例见[育种面板](crop-breeding.md#看苗和留种)。
+- 在玩家实体域的布局工厂里调用 `menus.hasMenuResources(viewer)`。服务端需要公布包 ID 和匹配本次构建的 SHA-1，并确认当前连接加载成功。缺少摘要、拒绝、未完成或失败时使用传入的原版材料，不写入模型和数字数据。
+- [独立背景](gui.md)在开窗时选择，同一窗口内的数据仍可更新。没有加载资源包时打开的窗口不会强制换窗。已使用该包的窗口在收到加载失效事件后关闭，避免残留缺失的模型或字形。示例见[育种面板](crop-breeding.md#看苗和留种)。
 
 ## 通用翻页菜单
 
@@ -284,6 +329,6 @@ return books.open(playerRef, book).thenCompose(submitted ->
 
 ## 验证边界
 
-自动化验证覆盖受控实体调度下的复制、权限、分页、分类返回、保存冲突和窗口关闭。真实 Folia 多区域、客户端库存交互及其他插件的事件配合仍需独立实机验收。
+自动化验证覆盖受控实体调度下的复制、权限、分页、分类返回、保存冲突和窗口关闭。Folia 26.3 隔离服已用原版客户端与可选客户端 Mod 逐页核对玩家菜单、配方和背包，并用双人连接核对同窗变化。与其他插件的事件配合以及实际跨 Region 执行另行核对。
 
 实施记录见[菜单底层](plan/old/menu-foundations.md)、[翻页与物品浏览](plan/old/item-browser.md)和[数字图标联机对照](plan/old/menu-number-overlay.md)。

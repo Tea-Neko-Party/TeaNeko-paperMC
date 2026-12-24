@@ -6,7 +6,7 @@
 
 随包提供一个[独立物品定义](../src/main/java/org/zexnocs/teaneko/mc/feature/modeltest/MatchaKittenItem.java)，标识为 `teaneko:matcha_kitten`。物品和「模型测试」分类共用模型 `teaneko:icons/matcha_kitten` 和 [16×16 透明贴图](assets/teaneko/textures/item/icons/matcha_kitten.png)。载体是纸，无配方或饮用效果。
 
-1. 在服务端安装 `build/libs/TeaNeko-MC-1.7.0.jar`，客户端启用同一次构建的 `build/resourcepack/TeaNeko-MC-1.7.0.zip`。只在自己的客户端测试时，直接把 ZIP 放入游戏的 `resourcepacks` 目录并启用即可。
+1. 在服务端安装 `build/libs/TeaNeko-MC-1.8.0.jar`，客户端启用同一次构建的 `build/resourcepack/TeaNeko-MC-1.8.0.zip`。只在自己的客户端测试时，直接把 ZIP 放入游戏的 `resourcepacks` 目录并启用即可。
 2. 以 OP 身份执行 `/itembrowser`。选择「模型测试」或「全部物品」，把鼠标移到猫咪茶杯上，应能看到名称「猫猫抹茶」、描述「请勿搅拌，奶泡正在打呼噜。」和物品标识。
 3. 左键点击猫咪茶杯领取一件带插件身份的「猫猫抹茶」，手持查看贴图。需要 `teaneko.item.give`，默认授予 OP。用它替代普通纸合成书时应看不到结果，换回普通纸后应可正常合成。
 4. 在 `/recipes` 中找到同一物品，左右键分别查看合成方式和用途。样品尚未登记玩法配方，两个页面都会提示暂无记录，并可用指南针返回。
@@ -40,6 +40,12 @@
 `@FoliaItemModel` 的 `value` 指定默认模型，`variants` 声明需要额外检查的模型路径。两者都使用完整命名空间。注册表只登记一个物品身份，扩展在独立物品副本上切换模型。实际声明见 [NekoCrops](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/NekoCrops.java)。
 
 [单支猫尾穗](assets/teaneko/textures/item/crops/cat_tail_ear.png) 使用 `teaneko:crops/cat_tail_ear`，直尾和卷尾收获相同的材料。原版小麦和蒲公英沿用客户端自己的图标。
+
+## 工坊外观
+
+[猫猫工坊](../docs/workshop-development.md)使用[交付清单](../docs/schema/neko-pilot-art.md)对应的 16×16 原图。机身和菜单图见 [machines](assets/teaneko/textures/item/machines)，除草剂见 [supplies](assets/teaneko/textures/item/supplies)。四款一级插件与除草剂由模板套印，成品预览图不打包。
+
+栽培盆沿用六种田间形态的八个阶段。构建任务派生 48 组盆内物品入口和模型，引用原贴图，按声明缩放和抬高。单品仓的空白牌随仓体展示，授权连接另收品样和四位数字。数字引用原版字形，深色仓牌使用浅色数字，菜单的数字阴影保持独立。检查方法见[工坊实施记录](../docs/plan/old/neko-pilot-implementation.md)。
 
 ## 共用种子袋
 
@@ -131,6 +137,10 @@ record ExampleItem(NamespacedKey key) implements IFoliaItemDefinition {
 - `rail` 沿 Z 轴布置，可绕 X 轴倾斜。构建器按实际柱距伸长中段，保持绳头的宽度和下垂角度。南北共边归北格，东西共边归西格，交点归在场格中最北一行的最西格。
 - 256 个邻接编号共用 151 份静态几何。重复几何写入同一索引的 `aliases`。客户端目录按生成后的静态模型登记，原版和已发布的选装 Mod 使用同一批几何，无需为绳和柱各生成展示实体。
 
+### 箱子菜单背景
+
+将不同页面的上半部 PNG 分别放入 [`textures/gui/menu`](assets/teaneko/textures/gui/menu)。构建按原图生成对应的独立字体。普通箱子、物品栏及悬停提示保留原版显示。画布尺寸、槽位留白和服务端调用见[给不同的箱子菜单配图](../docs/menu.md#给不同的箱子菜单配图)。
+
 ### 菜单平面图标
 
 在已有声明上加 [`@FoliaMenuIcons`](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaMenuIcons.java)。`stages = {5, 7}` 同时展开主模型和全部变体。静态来源可直接写 `value`，或复用同类的静态世界展示。指定 `focus` 后，构建器以同一张前景图额外生成带定位标记的模型。菜单通过 `FoliaItemModelUtils.menuIcon` 选用，不另存贴图或登记背包物品。
@@ -178,8 +188,8 @@ final class MachineCategory {}
 | Gradle 任务 | 结果 |
 |---|---|
 | `generateResourcePack` | 编译生产类，校验模型绑定、图标底图、阶段模板、16×16 PNG 和立体几何，生成 `pack.mcmeta`、物品入口、几何、组合选择器、最终 PNG、服务端模型表和共享外观目录。 |
-| `resourcePackZip` | 只从生成目录取成品，生成 `build/resourcepack/TeaNeko-MC-1.7.0.zip`。 |
-| `resourcePack` | 完成以上两步并计算最终 ZIP 的 SHA-1，写入同目录的 `TeaNeko-MC-1.7.0.zip.sha1`。 |
+| `resourcePackZip` | 只从生成目录取成品，生成 `build/resourcepack/TeaNeko-MC-1.8.0.zip`。 |
+| `resourcePack` | 完成以上两步并计算最终 ZIP 的 SHA-1，写入同目录的 `TeaNeko-MC-1.8.0.zip.sha1`。 |
 
 `processResources` 将服务端模型表 `teaneko-render.json` 和本次 ZIP 的摘要 `teaneko-render.sha1` 写入插件，这两个文件不会进入客户端 ZIP。共享外观目录同时写入 ZIP 与插件 JAR，供连接双方核对。`check` 包含模型校验，`shadowJar`、`assemble` 和 `build` 都会生成独立资源包和校验文件。没有任何贴图或模型声明时，只会打包 `pack.mcmeta`。
 

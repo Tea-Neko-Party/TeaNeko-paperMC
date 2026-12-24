@@ -7,6 +7,7 @@ import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
+import org.bukkit.event.player.PlayerHideEntityEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.EventExecutor;
@@ -31,9 +32,9 @@ import static org.mockito.Mockito.*;
  * 使用注册给服务端的玩家监听器，验证目录索引与预加载只接受当前轮次的事件。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 class FoliaPlayerLifecycleTest {
     @Test
@@ -160,7 +161,20 @@ class FoliaPlayerLifecycleTest {
             when(join.getPlayer()).thenReturn(player);
             var quit = mock(PlayerQuitEvent.class);
             when(quit.getPlayer()).thenReturn(player);
-            deliver(listeners.subList(2, 4), join);
+            var self = mock(Runnable.class);
+            var others = mock(Runnable.class);
+            try (var view = directory.watchVisiblePlayers(id, self);
+                 var other = directory.watchVisiblePlayers(UUID.randomUUID(), others)) {
+                deliver(listeners.subList(2, 4), join);
+                verify(self).run();
+                verify(others).run();
+                var hidden = mock(PlayerHideEntityEvent.class);
+                when(hidden.getPlayer()).thenReturn(player);
+                when(hidden.getEntity()).thenReturn(mock(Player.class));
+                deliver(listeners.subList(2, 4), hidden);
+                verify(self, times(2)).run();
+                verifyNoMoreInteractions(others);
+            }
             var original = directory.referenceOf(player);
             assertTrue(directory.isOnline(original));
             assertEquals(original, directory.findOnline("neko").orElseThrow());
@@ -168,6 +182,7 @@ class FoliaPlayerLifecycleTest {
             assertEquals(List.of("Neko"), directory.onlinePlayerNames());
             deliver(listeners.subList(2, 4), quit);
             assertTrue(directory.findOnline(id.toString()).isEmpty());
+            verifyNoMoreInteractions(self, others);
             assertFalse(directory.isOnline(original));
 
             var reconnected = mock(Player.class);

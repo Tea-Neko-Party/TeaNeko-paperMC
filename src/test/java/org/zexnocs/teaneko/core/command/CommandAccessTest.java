@@ -5,6 +5,7 @@ import org.zexnocs.teaneko.core.actuator.task.result.EmptyTaskResult;
 import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.command.api.*;
 import org.zexnocs.teaneko.core.command.easydata.CommandEasyDataObject;
+import org.zexnocs.teaneko.core.database.easydata.api.IEasyData;
 import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDto;
 import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDtoTaskConfig;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
@@ -23,9 +24,9 @@ import static org.mockito.Mockito.*;
  * 通过指令模块的数据入口验证权限包与作用域的读写坐标和优先级。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.8.0
  */
 class CommandAccessTest {
     private final Map<List<String>, Boolean> records = new HashMap<>();
@@ -56,7 +57,8 @@ class CommandAccessTest {
         var storage = storage();
         var permissions = new CommandPermissionManager(storage);
         var scopes = new CommandScopeManager(storage);
-        IEasyDataService otherStorage = (source, target) -> mock(IEasyDataDto.class);
+        IEasyDataService otherStorage = mock();
+        when(otherStorage.getEasyData(any(), anyString())).thenReturn(mock(IEasyDataDto.class));
         var otherPermissions = new CommandPermissionManager(otherStorage);
         var otherScopes = new CommandScopeManager(otherStorage);
 
@@ -85,7 +87,10 @@ class CommandAccessTest {
     /** 用实际命名空间、目标和键保存成功提交的写入，观察同一入口随后能否读回。 */
     private IEasyDataService storage() {
         ILogger logger = mock();
-        return (data, target) -> {
+        IEasyDataService service = mock();
+        when(service.getEasyData(any(), anyString())).thenAnswer(request -> {
+            IEasyData data = request.getArgument(0);
+            String target = request.getArgument(1);
             assertEquals(CommandEasyDataObject.class, data.getEntityClass());
             var namespace = data.getNamespace();
             IEasyDataDto dto = mock();
@@ -106,7 +111,8 @@ class CommandAccessTest {
                 return task;
             });
             return dto;
-        };
+        });
+        return service;
     }
 
     /**

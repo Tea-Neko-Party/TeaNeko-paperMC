@@ -1,0 +1,14 @@
+{
+  "tpa.teaneko.title": "玩家传送",
+  "tpa.teaneko.intro": "选择可见的在线玩家。",
+  "tpa.teaneko.hint": "可以去对方身边，也可以邀请对方。",
+  "tpa.teaneko.open": "选择在线玩家",
+  "tpa.teaneko.empty": "暂时没有可选择的玩家",
+  "tpa.teaneko.visit": "左键 · 申请去对方身边",
+  "tpa.teaneko.invite": "右键 · 邀请对方来这里",
+  "tpa.teaneko.unavailable": "这个玩家已不可选，请重新打开玩家传送。",
+  "tpa.teaneko.guide.find.title": "找朋友",
+  "tpa.teaneko.guide.find.body": "在主菜单点玩家传送，\n再选择在线玩家。\n\n左键申请去对方那里，\n/tpa 玩家名\n右键邀请对方过来，\n/tpa here 玩家名",
+  "tpa.teaneko.guide.receive.title": "收到请求",
+  "tpa.teaneko.guide.receive.body": "先看清是谁去谁那里。\n点聊天栏绿色「接受」\n或红色「拒绝」。\n\n每次只能收一条请求，\n60 秒内有效。\n传送地点取接受时\n目的玩家的位置。"
+}

@@ -24,12 +24,12 @@ import org.joml.Vector3fc;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayConnection;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayTransport;
+import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaScaledDisplayConnection;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaViewObserver;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 
@@ -37,9 +37,9 @@ import java.util.concurrent.CancellationException;
  * Folia 26.3 Build 31 原版连接适配。只有实体执行域内的同步调用会读取玩家。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.8.0
  */
 public final class FoliaDisplayTransport implements IFoliaDisplayTransport {
     private static final EntityDataAccessor<Integer> DELAY = field(Display.class,
@@ -48,6 +48,8 @@ public final class FoliaDisplayTransport implements IFoliaDisplayTransport {
             "DATA_TRANSFORMATION_INTERPOLATION_DURATION_ID", EntityDataSerializers.INT);
     private static final EntityDataAccessor<Vector3fc> TRANSLATION = field(Display.class,
             "DATA_TRANSLATION_ID", EntityDataSerializers.VECTOR3);
+    private static final EntityDataAccessor<Vector3fc> SCALE = field(Display.class,
+            "DATA_SCALE_ID", EntityDataSerializers.VECTOR3);
     private static final EntityDataAccessor<Quaternionfc> ROTATION = field(Display.class,
             "DATA_LEFT_ROTATION_ID", EntityDataSerializers.QUATERNION);
     private static final EntityDataAccessor<Float> RANGE = field(Display.class,
@@ -91,11 +93,11 @@ public final class FoliaDisplayTransport implements IFoliaDisplayTransport {
      * 停服和换世界可能晚于最后一次实体调度。弱引用只用于解绑时向同一个通道撤销已有编号。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/25
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.8.0
      */
-    private static final class Link implements IFoliaDisplayConnection {
+    private static final class Link implements IFoliaScaledDisplayConnection {
         private final WeakReference<Channel> channel;
         private final IntOpenHashSet ids = new IntOpenHashSet();
         private final Runnable detach;
@@ -106,10 +108,17 @@ public final class FoliaDisplayTransport implements IFoliaDisplayTransport {
             this.detach = detach;
         }
 
-        /** 使用与真实实体相同的全局编号分配器，不实例化或登记服务端展示实体。 */
+        /** 原有展示沿用原版的单位缩放。 */
         @Override
-        public synchronized int spawn(Player player, double x, double y, double z, float width, float range,
-                                      ItemStack item, Matrix4fc pose) {
+        public int spawn(Player player, double x, double y, double z, float width, float range,
+                         ItemStack item, Matrix4fc pose) {
+            return spawnScaled(player, x, y, z, width, range, item, pose, null);
+        }
+
+        /** 使用与真实实体相同的全局编号分配器。缩放单独发送，避免污染四元数。 */
+        @Override
+        public synchronized int spawnScaled(Player player, double x, double y, double z, float width, float range,
+                                            ItemStack item, Matrix4fc pose, @Nullable Vector3fc scale) {
             if (closed) {
                 throw new CancellationException("虚拟展示连接已关闭。");
             }
@@ -118,13 +127,17 @@ public final class FoliaDisplayTransport implements IFoliaDisplayTransport {
             var spawn = new ClientboundAddEntityPacket(id, UUID.randomUUID(), x, y, z,
                     0, 0, EntityTypes.ITEM_DISPLAY, 0, Vec3.ZERO, 0);
             // 首次同步时按原版默认的固定朝向和 NONE 物品姿态绘制。
-            var metadata = new ClientboundSetEntityDataPacket(id, List.of(
-                    DataValue.create(TRANSLATION, pose.getTranslation(new Vector3f())),
-                    DataValue.create(ROTATION, pose.getNormalizedRotation(new Quaternionf())),
-                    DataValue.create(RANGE, range),
-                    DataValue.create(WIDTH, width),
-                    DataValue.create(HEIGHT, 1.5f),
-                    DataValue.create(STACK, CraftItemStack.asNMSCopy(item))));
+            var values = new ArrayList<DataValue<?>>(7);
+            values.add(DataValue.create(TRANSLATION, pose.getTranslation(new Vector3f())));
+            values.add(DataValue.create(ROTATION, pose.getNormalizedRotation(new Quaternionf())));
+            if (scale != null) {
+                values.add(DataValue.create(SCALE, new Vector3f(scale)));
+            }
+            values.add(DataValue.create(RANGE, range));
+            values.add(DataValue.create(WIDTH, width));
+            values.add(DataValue.create(HEIGHT, 1.5f));
+            values.add(DataValue.create(STACK, CraftItemStack.asNMSCopy(item)));
+            var metadata = new ClientboundSetEntityDataPacket(id, values);
             handle.connection.send(spawn);
             try {
                 handle.connection.send(metadata);

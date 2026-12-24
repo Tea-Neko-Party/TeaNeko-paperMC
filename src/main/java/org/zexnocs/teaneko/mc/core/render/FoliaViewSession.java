@@ -7,7 +7,9 @@ import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayConnection;
+import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaScaledDisplayConnection;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaViewObserver;
+import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.view.IViewPacket;
 
 import java.util.ArrayDeque;
@@ -28,9 +30,9 @@ import java.util.function.Consumer;
  * 不在锁内生成物品或发送数据包，发送时重新读取所属区块的最新图像。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 final class FoliaViewSession implements IFoliaViewObserver {
     /**
@@ -47,6 +49,7 @@ final class FoliaViewSession implements IFoliaViewObserver {
     private final ConcurrentMap<UUID, FoliaViewSession> sessions;
     private final ConcurrentMap<FoliaViewChunk, Set<FoliaViewSession>> watchers;
     private final ConcurrentMap<FoliaViewChunk, Map<FoliaDisplayKey, FoliaDisplayImage>> images;
+    private final ConcurrentMap<FoliaViewChunk, Map<FoliaBlockPosition, FoliaLabelImage>> labels;
     private final FoliaExecutionService execution;
     private final ILogger logger;
     private final Consumer<Player> rebind;
@@ -56,6 +59,7 @@ final class FoliaViewSession implements IFoliaViewObserver {
     private final Set<FoliaViewChunk> failed = new HashSet<>();
     private final Map<FoliaViewChunk, Boolean> dirty = new HashMap<>();
     private final Map<FoliaViewChunk, Map<FoliaDisplayKey, Sent>> sent = new HashMap<>();
+    private final Map<FoliaViewChunk, Map<FoliaBlockPosition, FoliaLabelImage.Sent>> privateIds = new HashMap<>();
     private final @Nullable FoliaClientChannel channel;
     private final ArrayDeque<IViewPacket> requests = new ArrayDeque<>();
     private @Nullable FoliaClientStream stream;
@@ -70,12 +74,14 @@ final class FoliaViewSession implements IFoliaViewObserver {
                      ConcurrentMap<UUID, FoliaViewSession> sessions,
                      ConcurrentMap<FoliaViewChunk, Set<FoliaViewSession>> watchers,
                      ConcurrentMap<FoliaViewChunk, Map<FoliaDisplayKey, FoliaDisplayImage>> images,
+                     ConcurrentMap<FoliaViewChunk, Map<FoliaBlockPosition, FoliaLabelImage>> labels,
                      @Nullable FoliaClientChannel channel, Consumer<Player> rebind) {
         this.channel = channel;
         this.rebind = rebind;
         this.sessions = sessions;
         this.watchers = watchers;
         this.images = images;
+        this.labels = labels;
         this.execution = execution;
         this.logger = logger;
         this.reference = reference;
@@ -158,7 +164,8 @@ final class FoliaViewSession implements IFoliaViewObserver {
                 current.add(this);
                 return current;
             });
-            if (images.containsKey(chunk) || channel != null && !channel.layers().snapshot(chunk).isEmpty()) {
+            if (images.containsKey(chunk) || labels.containsKey(chunk)
+                    || channel != null && !channel.layers().snapshot(chunk).isEmpty()) {
                 dirty.putIfAbsent(chunk, false);
             }
         } else {
@@ -170,6 +177,21 @@ final class FoliaViewSession implements IFoliaViewObserver {
             // 离开后同一轮又进入，也要撤销旧编号，再以最新快照重建。
             dirty.put(chunk, true);
         }
+    }
+
+    /** 只重核当前观察者可见区块中的本人标牌。即使上次没有权限，也要能原地恢复显示。 */
+    synchronized void recheckLabels() {
+        if (stopped || !ready || !(connection instanceof IFoliaScaledDisplayConnection)) {
+            return;
+        }
+        for (var chunk : visible) {
+            var local = labels.get(chunk);
+            if (local != null && local.values().stream()
+                    .anyMatch(image -> image.label().viewer().equals(reference.uuid()))) {
+                dirty.putIfAbsent(chunk, false);
+            }
+        }
+        schedule();
     }
 
     /** 失败时等下一次显式刷新，既能重发相同快照，也不会在故障期间自旋。 */
@@ -241,12 +263,11 @@ final class FoliaViewSession implements IFoliaViewObserver {
             rebind.accept(player);
             return;
         }
+        boolean wasActive = stream != null && stream.active();
+        boolean clientActive = false;
         if (channel != null && (stream != null || !controls.isEmpty())) {
-            boolean wasActive = stream != null && stream.active();
             try {
-                if (synchronizeClient(player, channel, link, revoke, controls, pending)) {
-                    return;
-                }
+                clientActive = synchronizeClient(player, channel, link, revoke, controls, pending);
             } catch (RuntimeException failure) {
                 if (stream != null) {
                     try {
@@ -259,7 +280,7 @@ final class FoliaViewSession implements IFoliaViewObserver {
                 includeVisible(pending);
                 logger.warn("方块渲染", "客户端外观同步失败，恢复虚拟展示：" + reference.uuid(), failure);
             }
-            if (wasActive) {
+            if (wasActive && !clientActive) {
                 includeVisible(pending);
             }
         }
@@ -270,10 +291,16 @@ final class FoliaViewSession implements IFoliaViewObserver {
                 if (stopped) {
                     return;
                 }
-                show = ready && visible.contains(chunk);
+                show = !reset && ready && visible.contains(chunk);
                 failed.remove(chunk);
             }
             try {
+                if (link instanceof IFoliaScaledDisplayConnection scaled) {
+                    publishLabels(player, scaled, chunk, show, entry.getValue() || wasActive != clientActive);
+                }
+                if (clientActive) {
+                    continue;
+                }
                 if (entry.getValue() || !show) {
                     var previous = sent.get(chunk);
                     if (previous != null && !previous.isEmpty()) {
@@ -292,6 +319,72 @@ final class FoliaViewSession implements IFoliaViewObserver {
                     report(failure);
                 }
             }
+        }
+    }
+
+    /**
+     * 私有标牌始终走当前连接的原版展示，不进入客户端公开图层或其激活时回收的编号集合。
+     * 授权异常或发送中断时撤销本区块上次的结果，避免旧库存滞留。
+     */
+    private void publishLabels(Player player, IFoliaScaledDisplayConnection link, FoliaViewChunk chunk,
+                               boolean show, boolean rebuild) {
+        var latest = show ? labels.getOrDefault(chunk, Map.of()) : Map.<FoliaBlockPosition, FoliaLabelImage>of();
+        var known = privateIds.get(chunk);
+        if (known == null && latest.isEmpty()) {
+            return;
+        }
+        if (known == null) {
+            known = new HashMap<>();
+        }
+        try {
+            var retained = known.entrySet().iterator();
+            while (retained.hasNext()) {
+                var entry = retained.next();
+                var image = latest.get(entry.getKey());
+                if (rebuild || image == null || !image.label().viewer().equals(reference.uuid())
+                        || !image.compatible(entry.getValue())) {
+                    link.remove(player, entry.getValue().ids());
+                    retained.remove();
+                }
+            }
+            for (var entry : latest.entrySet()) {
+                var image = entry.getValue();
+                if (!image.label().viewer().equals(reference.uuid())) {
+                    continue;
+                }
+                var position = entry.getKey();
+                var previous = known.get(position);
+                if (!image.label().allowed().test(player) || !watching(chunk)
+                        || labels.getOrDefault(chunk, Map.of()).get(position) != image) {
+                    if (previous != null) {
+                        link.remove(player, previous.ids());
+                        known.remove(position);
+                    }
+                    continue;
+                }
+                known.put(position, image.send(player, link, position, previous));
+            }
+        } catch (RuntimeException failure) {
+            for (var previous : known.values()) {
+                try {
+                    link.remove(player, previous.ids());
+                } catch (RuntimeException cleanup) {
+                    if (cleanup != failure) {
+                        failure.addSuppressed(cleanup);
+                    }
+                    disconnected();
+                    break;
+                }
+            }
+            privateIds.remove(chunk);
+            // 标牌失败不阻断本轮公开机身的更新和撤销。
+            logger.warn("方块渲染", "私有标牌同步失败：" + reference.uuid(), failure);
+            return;
+        }
+        if (known.isEmpty()) {
+            privateIds.remove(chunk);
+        } else {
+            privateIds.put(chunk, known);
         }
     }
 

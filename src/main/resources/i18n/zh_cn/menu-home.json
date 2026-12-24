@@ -1,0 +1,15 @@
+{
+  "home.teaneko.title": "我的家",
+  "home.teaneko.intro": "选择已保存的家，跨世界也能回去。",
+  "home.teaneko.hint": "第一次设家请在目的地输入 /home set。",
+  "home.teaneko.open": "选择要回的家",
+  "home.teaneko.empty": "还没有家",
+  "home.teaneko.set": "在想回来的地方输入 /home set",
+  "home.teaneko.location": "{world} · {x}, {y}, {z}",
+  "home.teaneko.teleport": "左键 · 传送到这里",
+  "home.teaneko.invalid_name": "这个家的名称无法用于传送指令，请联系管理员。",
+  "home.teaneko.guide.first.title": "第一次设家",
+  "home.teaneko.guide.first.body": "站到想回来的地方，\n朝向要保留的方向。\n输入 /home set\n保存默认家。\n\n以后输入 /home\n或在主菜单点我的家，\n左键目的地即可回去。",
+  "home.teaneko.guide.more.title": "多个家",
+  "home.teaneko.guide.more.body": "在农田边输入\n/home set farm\n单独保存名为 farm\n的家。同名会覆盖。\n\n/home tp farm 回家\n/home list 查列表\n删除农田的家用\n/home remove farm"
+}

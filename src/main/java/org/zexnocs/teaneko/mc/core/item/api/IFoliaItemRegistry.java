@@ -14,9 +14,9 @@ import java.util.Set;
  * 库存中的物品只能在所属实体或区域执行域内借用，注册表不持有传入的物品。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.8.0
  */
 public interface IFoliaItemRegistry extends IFoliaInitializerDependency {
     /**
@@ -48,6 +48,18 @@ public interface IFoliaItemRegistry extends IFoliaInitializerDependency {
      * @throws IllegalStateException 服务尚未就绪或已经关闭时抛出
      */
     Optional<NamespacedKey> keyOf(@Nullable ItemStack stack);
+
+    /**
+     * 只读查询当前物品各变体共用的菜单回退模型。业务身份校验仍由 {@link #keyOf(ItemStack)} 负责。
+     *
+     * @param stack 当前执行域借用的物品
+     * @return 原版模型键，未声明、没有注册身份或标记损坏时为空
+     * @throws IllegalStateException 物品服务尚未就绪或已经关闭
+     * @since MC-1.8.0
+     */
+    default Optional<NamespacedKey> menuFallback(ItemStack stack) {
+        return Optional.empty();
+    }
 
     /** @return 已注册物品标识的不可变快照 */
     Set<NamespacedKey> keys();

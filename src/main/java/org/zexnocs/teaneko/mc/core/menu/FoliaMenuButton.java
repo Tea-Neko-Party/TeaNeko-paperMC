@@ -6,11 +6,13 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
+import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
 import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -26,7 +28,7 @@ import java.util.function.UnaryOperator;
  * @author zExNocs
  * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 public final class FoliaMenuButton {
     private final byte[] icon;
@@ -221,6 +223,11 @@ public final class FoliaMenuButton {
      */
     public FoliaMenuButton withIcon(UnaryOperator<ItemStack> transform) {
         return new FoliaMenuButton(snapshot(transform.apply(createIcon())), action, owned);
+    }
+
+    /** 仅比较展示快照，外观相同的按钮也可能指向不同业务实例。 */
+    boolean sameIcon(@Nullable FoliaMenuButton previous) {
+        return previous != null && Arrays.equals(icon, previous.icon);
     }
 
     /** @return 只属于本次渲染的新图标 */

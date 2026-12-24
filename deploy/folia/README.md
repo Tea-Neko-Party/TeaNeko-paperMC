@@ -1,5 +1,7 @@
 # Folia 稳定版启动与更新
 
+> 受保护世界的停服、升级和重启流程见[启动保护与开服前核账](guarded/README.md)。启用保护后只使用该入口，以下通用自动更新脚本不可覆盖它。
+
 项目按 [version.properties](../../version.properties) 中的 Folia 26.3 稳定版 #31 编译和测试。运行目录使用 [start.sh](start.sh) 启动，核心更新逻辑在 [update_folia.py](update_folia.py)。启动时查询 [PaperMC 下载服务](https://docs.papermc.io/misc/downloads-service/)，不会安排定时任务或重启运行中的服务端。
 
 这里的脚本使用普通 Folia 启动。配置同版资源包后，默认启用实体组合。要让世界中不再常驻这些展示实体，按[独立引导说明](../../docs/block-rendering.md#独立引导)使用锁定构建的启动入口，保留原脚本用于回退。切换前正常停服，不要让自动更新替换引导所需的构建。
@@ -43,7 +45,7 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 
 ## 同机分发资源包
 
-> [MC-1.7.0](../../docs/changelog/MC-1.7.0.md#升级与回退) 的虚拟展示沿用锁定 Folia 26.3 Build 31 的独立引导。需停用原脚本的自动更新并保留普通入口供回退。只有客户端需要安装可选的 [Fabric Mod](../../client-mod/README.md)。
+> MC-1.8.0 的虚拟展示仍锁定 Folia 26.3 Build 31。单品仓的[私有标牌](../../docs/block-rendering.md#私有标牌)需要支持缩放的新引导，ZIP 文件名未变，请停服后同步更新引导、插件和资源包。需停用原脚本的自动更新并保留普通入口供回退。普通入口只显示公开机身。客户端可选装 [Fabric Mod](../../client-mod/README.md)。
 >
 > [MC-1.4.0](../../docs/changelog/MC-1.4.0.md#升级与回退) 会更新田块与种子存档。正常停服后，先备份并验证全部世界、玩家与容器、插件目录、数据库、旧插件和分发配置。备份未通过校验时保留旧版。重新开启旧程序前须恢复同一时间点的完整数据。
 
