@@ -50,9 +50,9 @@ import java.util.function.BiConsumer;
  * 在方块和物品服务就绪后接入改土、农田保护、旧种子更新与拾种引导。关闭时一并注销所有事件。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.3.1
+ * @version MC-1.4.0
  */
 @TeaNekoInitializer(dependsOn = {FoliaBlockService.class, IFoliaItemRegistry.class, FoliaStationService.class})
 final class CropEvents implements ITeaNekoInitializer {
@@ -81,9 +81,9 @@ final class CropEvents implements ITeaNekoInitializer {
      * 在事件所属区域处理已登记的育种田，其他地块维持原版规则。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.3.1
+     * @version MC-1.4.0
      */
     record Handler(IFoliaItemRegistry items, FoliaBlockService blocks, BreedingField field, CropField plots,
                    FoliaExecutionService execution, ILogger logger, CropBreeding breeding) implements Listener {
@@ -103,6 +103,20 @@ final class CropEvents implements ITeaNekoInitializer {
             if (event.getAction() == Action.PHYSICAL) {
                 if (managed(block) != null) {
                     event.setCancelled(true);
+                }
+                return;
+            }
+            if (event.getAction() == Action.LEFT_CLICK_BLOCK && event.getHand() == EquipmentSlot.HAND
+                    && event.getItem() == null) {
+                var instance = managed(block);
+                if (instance != null) {
+                    var player = event.getPlayer();
+                    var ref = new FoliaOnlinePlayerRef(player.getUniqueId(), player.getName());
+                    execution.visitOwnedPlayer(ref, (ignored, owned) -> {
+                        if (field.pullWeed(owned, block, instance)) {
+                            event.setCancelled(true);
+                        }
+                    });
                 }
                 return;
             }
@@ -150,10 +164,10 @@ final class CropEvents implements ITeaNekoInitializer {
                 visitFieldsBelow(event, (soil, instance) -> {
                     var hand = event.getItemInHand();
                     if (items.hasIdentity(hand) && items.keyOf(hand).filter(NekoCrops.RACK::equals).isPresent()) {
-                        // 作物架已经由方块服务调用 CropRack.placementProblem 校验。
+                        // 杂交架已经由方块服务调用 CropRack.placementProblem 校验。
                         return;
                     }
-                    if (!field.buildingBlock(hand) || !plots.canCover(soil, instance, System.currentTimeMillis())) {
+                    if (!field.buildingBlock(hand) || !plots.canCover(soil, instance)) {
                         event.setCancelled(true);
                         event.getPlayer().sendMessage("这格育种田要留给作物，空手潜行右键可查看。");
                     }
@@ -165,19 +179,7 @@ final class CropEvents implements ITeaNekoInitializer {
             }
         }
 
-        /** @param event 只有建造获准、放置未被取消时才结束本轮接粉 */
-        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-        public void covered(BlockPlaceEvent event) {
-            if (event.canBuild()) {
-                visitFieldsBelow(event, (soil, instance) -> {
-                    if (field.buildingBlock(event.getItemInHand())) {
-                        plots.cover(soil, instance);
-                    }
-                });
-            }
-        }
-
-        /** 校验与确认使用同一组实际落点，床等多格方块的另一端也可能落在育种田上。 */
+        /** 校验所有实际落点，床等多格方块的另一端也可能落在育种田上。 */
         private void visitFieldsBelow(BlockPlaceEvent event, BiConsumer<Block, FoliaBlockInstance> visit) {
             var targets = event instanceof BlockMultiPlaceEvent multiple
                     ? multiple.getReplacedBlockStates().stream().map(BlockState::getBlock).toList()
@@ -197,31 +199,14 @@ final class CropEvents implements ITeaNekoInitializer {
             }
         }
 
-        /** @param event 拆除顺序从上到下，避免留下悬空的作物架 */
+        /** @param event 拆除顺序从上到下，避免留下悬空的杂交架 */
         @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
         public void breakSoil(BlockBreakEvent event) {
             var soil = event.getBlock();
             if (managed(soil) != null && blocks.find(soil.getRelative(BlockFace.UP))
                     .filter(instance -> instance.type().equals(NekoCrops.RACK)).isPresent()) {
                 event.setCancelled(true);
-                event.getPlayer().sendMessage("请先拆下作物架。");
-            }
-        }
-
-        /** @param event 玩家拆除普通覆盖物后，从本次拆除时刻重新接粉 */
-        @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-        public void uncovered(BlockBreakEvent event) {
-            var block = event.getBlock();
-            if (block.getY() <= block.getWorld().getMinHeight()) {
-                return;
-            }
-            var soil = block.getRelative(BlockFace.DOWN);
-            var instance = managed(soil);
-            if (instance != null) {
-                var plot = plots.read(soil, instance);
-                if (!plot.supported() && plot.plant() == null && plot.pollenSince() < 0) {
-                    plots.uncover(soil, instance, System.currentTimeMillis());
-                }
+                event.getPlayer().sendMessage("请先拆下杂交架。");
             }
         }
 
@@ -233,7 +218,7 @@ final class CropEvents implements ITeaNekoInitializer {
             return blocks.find(block).filter(value -> value.type().equals(NekoCrops.FIELD)).orElse(null);
         }
 
-        /** @param event 玩家进入实体执行域后，刷新背包中仍显示旧名称的品系种子 */
+        /** @param event 玩家进入实体执行域后，刷新背包中仍使用旧说明的品系种子 */
         @EventHandler(priority = EventPriority.HIGH)
         public void onJoin(PlayerJoinEvent event) {
             var inventory = event.getPlayer().getInventory();
@@ -256,16 +241,18 @@ final class CropEvents implements ITeaNekoInitializer {
             }
         }
 
-        /** 先核对真实槽位里的物品。新名称不会再次命中，损坏的旧种子保持原样。 */
+        /** 先核对真实槽位里的物品。刷新后的说明不会再次命中，损坏的旧种子保持原样。 */
         private void refreshSeed(PlayerInventory inventory, int slot, @Nullable ItemStack stack) {
             if (stack == null || stack.isEmpty() || !stack.getPersistentDataContainer().has(ICropSeedItem.STRAIN)
                     || !(stack.getItemMeta().itemName() instanceof TextComponent name)
-                    || !NekoCrops.OLD_SEED_NAMES.containsValue(name.content())) {
+                    || stack.getPersistentDataContainer().has(ICropSeedItem.DISPLAY)) {
                 return;
             }
             try {
                 var key = items.keyOf(stack).orElse(null);
-                if (key == null || !name.content().equals(NekoCrops.OLD_SEED_NAMES.get(key))) {
+                if (key == null || !breeding.seedKeys().contains(key)
+                        || !name.content().equals(NekoCrops.OLD_SEED_NAMES.get(key))
+                        && !name.content().equals(breeding.species(key).seedName())) {
                     return;
                 }
                 var changes = new FoliaInventoryChanges();
@@ -289,7 +276,8 @@ final class CropEvents implements ITeaNekoInitializer {
             var data = player.getPersistentDataContainer();
             if (!data.has(SHOWN)) {
                 player.discoverRecipe(NekoCrops.FERTILIZER);
-                player.sendActionBar(Component.text("火药和骨粉合成硝磷基肥。右键普通耕地，开三格，种两格。",
+                player.discoverRecipe(NekoCrops.RACK);
+                player.sendActionBar(Component.text("火药和骨粉合成硝磷基肥。" + NekoCrops.RACK_RECIPE,
                         NamedTextColor.GOLD));
                 data.set(SHOWN, PersistentDataType.BOOLEAN, true);
             }

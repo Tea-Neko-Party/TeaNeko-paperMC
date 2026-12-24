@@ -13,6 +13,7 @@ Core 仅定义通用能力。应用入口负责扫描范围和装配，平台与
 | `cache` | [cache/README.md](cache/README.md) | 通用缓存容器、TTL、自动清理和手动清理。 |
 | `command` | [command/README.md](command/README.md) | 命令注解扫描、参数解析、权限/作用域校验、命令事件。 |
 | `database` | [database/README.md](database/README.md) | 数据库事务任务、EasyData、ConfigData、ItemData。 |
+| `esc` | [esc/README.md](esc/README.md) | 实体、不可变组件快照、组件筛选和有序系统计算。 |
 | `event` | [event/README.md](event/README.md) | 事件模型、监听器扫描、同步/异步监听器、事件链。 |
 | `file_config` | [file_config/README.md](file_config/README.md) | 本地 JSON/YAML 配置加载、模板复制、写回和热重载。 |
 | `framework` | [framework/README.md](framework/README.md) | 基础数据结构、状态机、生命周期、函数式接口和描述注解。 |
@@ -28,6 +29,7 @@ flowchart TD
     subgraph BASE["基础层"]
         direction LR
         framework["framework 基础抽象"]
+        esc["esc 实体与组件系统"]
         logger["logger 日志"]
         utils["utils 通用工具"]
         scanner["scanner 类型与 Bean 发现"]

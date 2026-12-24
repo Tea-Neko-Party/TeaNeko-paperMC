@@ -8,7 +8,7 @@
 
 输入 `/menu` 打开六行主菜单，左键进入功能，右键阅读教程。主菜单和教程目录只收录玩家功能，管理员也一样。管理工具集中在独立的[管理员菜单](#管理员菜单)。
 
-输入 `/guide` 或点击主菜单顶部的书进入教程目录。各功能的位置与主菜单一致，左右键都打开教程书。点击章节可跳页，页脚的「章节」回到本章所在的目录页，「教程目录」回到选书界面。
+输入 `/guide` 或点击主菜单顶部的书进入教程目录。各功能的位置与主菜单一致，左右键都能阅读。单册直接开书，多册先选书。点章名可跳页，页脚的「章节」回到本章所在的目录页，「选手册」返回同一组手册，单册的「教程目录」返回总目录。
 
 | 槽位 | 入口 | 从主菜单进入后的操作 |
 |---|---|---|
@@ -16,7 +16,7 @@
 | 11 | 我的家 | 选一个已保存的家，左键传送。还没有家时提示用 `/home set` 设家 |
 | 13 | 随机传送 | 左键绿色染料确认，点箭头取消。直接执行 `/rtp` 仍立即开始搜索 |
 | 15 | 玩家传送 | 左键玩家申请前往，右键邀请对方。对方在聊天栏点击接受或拒绝 |
-| 21 | 杂交选育 | 两键都打开[八章田间手册](crop-breeding.md)，从施肥开田读到卷尾遗传。第一次收获页介绍保种和产物合堆 |
+| 21 | 杂交选育 | 两键都打开[三册目录](crop-breeding.md#杂交选育三册手册)，可选基础教程手册、属性图鉴或植物图鉴，也可用 `/guide breeding` 直达 |
 | 23 | 配方图鉴 | 在[图鉴](#物品浏览器)中左键物品看合成方式，右键看用途 |
 
 `teaneko.menu.use` 和 `teaneko.guide.use` 分别控制主菜单和教程目录，默认授予所有玩家。两者可分别授权，入口与其教程沿用所属功能的权限。只有教程权限时可以直接用 `/guide` 选书。撤销教程权限会隐藏书本、纯教程入口和右键阅读提示。主菜单不会授予传送、领取、管理等额外权限。
@@ -53,7 +53,8 @@ public final class RecipeShortcut implements IFoliaGuide {
 - `id` 全局唯一，`slot` 在所属菜单内唯一。左上角为 0，向右逐格递增，下一行从 9 开始。功能可使用 0 至 44，末行留给导航。玩家主菜单和教程目录保持六行，管理员菜单按最大声明槽位增加一行导航。启动时统一校验并发布完整目录，修改注解需重新构建并重启。
 - 简单入口使用 `command`，填写本插件指令名和固定参数，省略斜杠。点击以玩家身份调用插件命名空间下的指令。只访问指令时无需实现接口。
 - 需要选择目标或确认时，省略 `command`，实现 [`IFoliaMainMenuAction`](../src/main/java/org/zexnocs/teaneko/mc/feature/mainmenu/api/IFoliaMainMenuAction.java)。可参考[随机传送确认](../src/main/java/org/zexnocs/teaneko/mc/feature/rtp/RtpMenuEntry.java)与[在线玩家选择](../src/main/java/org/zexnocs/teaneko/mc/feature/tpa/TpaMenuEntry.java)。同时声明两种操作会使目录注册失败。
-- 实现 [`IFoliaGuide`](../src/main/java/org/zexnocs/teaneko/mc/feature/mainmenu/api/IFoliaGuide.java) 即可提供对应教程。若只提供书页，所属菜单左右键都打开这本书，见[杂交教程](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropTutorial.java)。一章一页，多章时每八章自动增加一页可点击目录，总计最多一百页。正文建议每页九行以内，每行约十个汉字，给标题和导航留空。只读书使用客户端翻页，不占用书本确认会话。
+- 实现 [`IFoliaGuide`](../src/main/java/org/zexnocs/teaneko/mc/feature/mainmenu/api/IFoliaGuide.java) 即可提供对应教程。只提供书页时，所属菜单左右键都打开这本书。一章一页，多章时每八章自动增加一页可点击目录，总计最多一百页。正文建议每页九行以内，每行约十个汉字，给标题和导航留空。只读书使用客户端翻页，不占用书本确认会话。
+- 多册入口实现 [`IFoliaGuideCollection`](../src/main/java/org/zexnocs/teaneko/mc/feature/mainmenu/api/IFoliaGuideCollection.java)，按展示顺序声明各册的图标、书名、摘要和章节。书名在组内唯一，每册独立编页，选书面板的末行用于导航。见[杂交教程](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropTutorial.java)。公共手册通过 `/guide <入口标识>` 返回选书页，只能访问已登记的公共多册入口。打开和点选时复核教程权限与入口权限。
 
 [`FoliaMenuService`](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaMenuService.java) 的 `openForViewer` 与 `updateForViewer` 在玩家实体域复核窗口权限和会话后生成布局。子页面可指定额外权限，普通更新和翻页沿用该权限。异步查询完成后使用原点击的玩家快照和会话标识更新，参见[家的选择页](../src/main/java/org/zexnocs/teaneko/mc/feature/home/HomeMenuEntry.java)。`withPlayerStage` 在回调期间借用玩家并返回可观察的工作阶段，按钮与后续阶段不得保留玩家对象。
 
@@ -81,7 +82,7 @@ public final class RecipeShortcut implements IFoliaGuide {
 
 只有 PNG 或仅有物品模型注解、尚未注册的工厂不会进入目录。声明方法和图标示例见[分类与图标](../resourcepack/README.md#分类与图标)。启用配套资源包后，在「模型测试」或「全部物品」可查看[猫猫抹茶](../resourcepack/README.md#猫猫抹茶)。该样品没有玩法配方。移除所有模型物品后，预览目录仍可打开「全部物品」。
 
-在「猫猫科技」中左键硝磷基肥可查看无序配方。火药和骨粉各放一份，得到三份硝磷基肥。并排的双尾麦种子和猫尾穗都标有[田间来源](crop-breeding.md#第一次收获)。种子袋可留种复种，单支猫尾穗用作材料，暂时没有工坊配方。自然杂交没有工作台产物条目，实际出苗机会在田间潜行右键空育种田查看。管理员领取的种子使用初始样品，双尾麦为三维和回弹均为 5 的直尾携带者。
+在「猫猫科技」中左键硝磷基肥可查看无序配方。火药和骨粉各放一份，得到三份硝磷基肥。右键基肥可以查用途，左键杂交架能看到任意原版栅栏门加一份基肥的无序配方。并排的双尾麦种子和猫尾穗都标有[田间来源](crop-breeding.md#第一次收获)。种子袋可留种复种，单支猫尾穗用作材料，暂时没有工坊配方。自然杂交没有工作台产物条目，潜行右键空架看下一次检测和出苗后的物种占比。管理员可在 `/models` 左键领取杂交架和初始品系。双尾麦样品为 1 阶、潜力 0 级、基础 180 秒、4 / 4 / 3、无特性的直尾。
 
 ## 管理权限与指令
 

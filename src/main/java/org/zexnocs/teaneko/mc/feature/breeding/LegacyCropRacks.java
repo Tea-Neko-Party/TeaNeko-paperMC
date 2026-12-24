@@ -25,9 +25,9 @@ import java.util.concurrent.CancellationException;
  * 只在已加载区块的所属区域内操作，不遍历其他区块，也不发放架子。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.2.0
- * @version MC-1.2.0
+ * @version MC-1.4.0
  */
 @Component
 final class LegacyCropRacks {
@@ -109,10 +109,10 @@ final class LegacyCropRacks {
 
         block.setType(Material.AIR, false);
         blocks.detach(block, FoliaBlockRemoval.PROGRAMMATIC);
-        // 同区块恢复顺序不固定。等周围旧架也完成迁移，再判断连续授粉，避免先加载空田时误清计时。
+        // 同区块恢复顺序不固定。等相邻旧架也完成迁移后，再结算植株和附近杂交架。
         execution.runAtBlockLater(soil, 1, current -> {
             if (current.getType() == target.carrier() && blocks.find(current).filter(target::equals).isPresent()) {
-                fields.settle(current, target, fields.read(current, target), System.currentTimeMillis(), false);
+                fields.settle(current, target, fields.read(current, target), System.currentTimeMillis(), CropField.Update.RESTORE);
             }
         }).whenComplete((ignored, failure) -> {
             if (failure != null && !(TaskFuture.unwrapException(failure) instanceof CancellationException)) {

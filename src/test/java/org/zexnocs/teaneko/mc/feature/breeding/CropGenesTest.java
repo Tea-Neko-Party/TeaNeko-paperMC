@@ -2,28 +2,30 @@ package org.zexnocs.teaneko.mc.feature.breeding;
 
 import org.bukkit.Material;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropGenes;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropForecast;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Random;
+import java.util.Set;
 import java.util.random.RandomGenerator;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /**
- * 用策划中的两代亲本和混种案例核对实际传递、联合概率、形态与基础数值隔离。
+ * 对照策划给出的精确案例，验证普通品系的起始潜力、三维补正、特性继承及实际出苗。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.2.0
+ * @version MC-1.4.0
  */
 class CropGenesTest {
     private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops()));
@@ -31,161 +33,202 @@ class CropGenesTest {
     private final CropStrain flower = breeding.starter(Material.DANDELION).orElseThrow();
     private final CropStrain twin = breeding.species(NekoCrops.CAT_TAIL).initial();
 
-    @Test
-    void allFourLociComeFromTheSameSelectedPairEvenAfterReturningToAParentSpecies() {
-        assertEquals("GG yy RR tt", wheat.genes().notation());
-        assertEquals("gg YY rr TT", flower.genes().notation());
-        var parents = List.of(new CropParent(0, wheat, 0), new CropParent(8, flower, 0), new CropParent(7, flower, 0));
-        var random = mock(RandomGenerator.class);
-        when(random.nextDouble()).thenReturn(0.5);
-        var child = breeding.breed(parents, random);
-        assertEquals("Gg Yy Rr Tt", child.strain().genes().notation());
-        var curled = new CropStrain(twin.species(), 5, 5, 5, twin.traits(), wheat.genes());
-        var backcross = List.of(new CropParent(1, flower, 0), new CropParent(3, curled, 0));
-        when(random.nextBoolean()).thenReturn(true);
-        var daughter = breeding.breed(backcross, random).strain();
-        assertEquals(flower.species(), daughter.species());
-        assertEquals("Gg Yy Rr Tt", daughter.genes().notation());
-        assertEquals(flower.traits(), daughter.traits());
-        var predicted = breeding.forecast(backcross).get(flower.species());
-        assertEquals(0.5, predicted.chance());
-        assertEquals(0.5, predicted.form().carrier());
-        assertEquals(1, predicted.form().carrier() / predicted.chance());
+    private CropForecast forecast(CropStrain a, CropStrain b) {
+        return breeding.forecast(List.of(new CropParent(0, a, 0), new CropParent(8, b, 0))).get(a.species());
     }
 
     @Test
-    void all256IndependentTransmissionsMatchTheSecondGenerationForecast() {
-        var pair = List.of(new CropParent(0, twin, 0), new CropParent(1, twin, 0));
-        var random = mock(RandomGenerator.class);
-        var bits = new AtomicInteger();
-        when(random.nextBoolean()).thenAnswer(call -> (bits.getAndUpdate(value -> value >>> 1) & 1) != 0);
-        when(random.nextDouble()).thenReturn(0.5);
-        var combinations = new HashMap<CropGenes, Integer>();
-        int curled = 0;
-        int carrier = 0;
-        int cumulativeAndCurled = 0;
-        for (int mask = 0; mask < 256; mask++) {
-            bits.set(mask);
-            var child = breeding.breed(pair, random).strain();
-            combinations.merge(child.genes(), 1, Integer::sum);
-            if (child.genes().form() == CropGenes.Pair.RECESSIVE) {
-                curled++;
-                if (child.genes().yield() == CropGenes.Pair.RECESSIVE) {
-                    cumulativeAndCurled++;
+    void firstWheatHasExactlyTheCalibratedBreakthroughAndCurledLeafChances() {
+        var first = forecast(wheat, wheat);
+        assertEquals(0.5, first.perCheck());
+        assertEquals(0.244, first.breakthrough(), 1e-12);
+        assertEquals(0.12784, first.special(), 1e-12);
+        assertEquals(Map.of(0, 1.0), first.levels());
+        var pair = List.of(new CropParent(0, wheat, 0), new CropParent(8, flower, 0));
+        var species = breeding.forecast(pair);
+        assertEquals(0.4, species.get(wheat.species()).chance(), 1e-12);
+        assertEquals(0.4, species.get(flower.species()).chance(), 1e-12);
+        var child = species.get(twin.species());
+        assertEquals(0.20, child.chance(), 1e-12);
+        assertEquals(0.10, child.perCheck(), 1e-12);
+        assertEquals(0.04, child.special(), 1e-12);
+        assertEquals(0, child.breakthrough());
+        assertEquals(5, child.growth().low());
+        assertEquals(3, child.yield().low());
+        assertEquals(3, child.resistance().low());
+        assertEquals(0.28733, child.growth().plusOne(), 0.00001);
+        assertEquals(0.27506, child.yield().minusOne(), 0.00001);
+        assertEquals(0.7834, 1 - (1 - child.growth().down()) * (1 - child.yield().down())
+                * (1 - child.resistance().down()), 0.0001);
+    }
+
+    @Test
+    void chanceOfSproutingWeightsEachPairBeforeNormalizingTheSpeciesAndItsPotential() {
+        var high = new CropStrain(twin.species(), 3, 189, 20, 20, 20, Map.of());
+        var parents = List.of(new CropParent(0, wheat, 0), new CropParent(3, flower, 0), new CropParent(8, high, 0));
+        var all = breeding.forecast(parents);
+        assertEquals(1.0 / 3, all.values().stream().mapToDouble(CropForecast::perCheck).sum(), 1e-12);
+        var tail = all.get(twin.species());
+        assertEquals(0.35, tail.chance(), 1e-12);
+        double equal = Math.pow(1 - 3.0 / 9, 2) * Math.pow(0.75, 9);
+        assertEquals(0.25 * equal / 0.35, tail.levels().get(3), 1e-12);
+        assertEquals(1, tail.levels().values().stream().mapToDouble(Double::doubleValue).sum(), 1e-12);
+    }
+
+    @Test
+    void allRealLevelCombinationsNormalizeWithoutRoundingAwayTheRareTails() {
+        for (int a = 0; a <= 21; a++) {
+            for (int b = a; b <= 21; b++) {
+                var first = new CropStrain(wheat.species(), a, 120, 4, 5, 2, Map.of());
+                var second = new CropStrain(wheat.species(), b, 120, 4, 5, 2, Map.of());
+                var forecast = forecast(first, second);
+                assertEquals(forecast, forecast(second, first));
+                assertEquals(1, forecast.levels().values().stream().mapToDouble(Double::doubleValue).sum(), 1e-12);
+                assertEquals(b - a < 9, forecast.levels().containsKey(b));
+                if (b - a >= 9 || b == 21) {
+                    assertEquals(0, forecast.breakthrough());
                 }
-            } else if (child.genes().form() == CropGenes.Pair.CARRIER) {
-                carrier++;
+                if (a == 0 && b == 9) {
+                    assertEquals(0.0000005, forecast.levels().get(8), 1e-16);
+                    assertEquals(0.9887895, forecast.levels().get(3) + forecast.levels().get(4), 1e-12);
+                }
             }
         }
-        assertEquals(81, combinations.size());
-        assertEquals(64, curled);
-        assertEquals(128, carrier);
-        assertEquals(16, cumulativeAndCurled);
-        var forecast = breeding.forecast(pair).get(twin.species());
-        assertEquals(1, forecast.chance());
-        assertEquals(new CropForecast.Distribution(0.25, 0.5, 0.25), forecast.form());
-        assertEquals(forecast.form(), forecast.growth());
-        assertEquals(forecast.form(), forecast.yield());
-        assertEquals(forecast.form(), forecast.resistance());
     }
 
     @Test
-    void previewWeightsEachPairBeforeCombiningSpeciesOrNormalizing() {
-        var pure = new CropStrain(twin.species(), 5, 5, 5, twin.traits(), CropGenes.parse("GG YY RR TT"));
-        var three = List.of(new CropParent(0, twin, 0), new CropParent(1, twin, 0), new CropParent(5, pure, 0));
-        var odds = breeding.forecast(three).get(twin.species());
-        assertEquals(1.0 / 12, odds.form().recessive(), 1e-12);
-        assertEquals(0.5, odds.form().carrier(), 1e-12);
-        assertEquals(5.0 / 12, odds.form().dominant(), 1e-12);
-        var mixed = List.of(three.get(0), three.get(1), new CropParent(5, flower, 0));
-        var partial = breeding.forecast(mixed).get(twin.species());
-        assertEquals(2.0 / 3, partial.chance(), 1e-12);
-        assertEquals(1.0 / 12, partial.form().recessive(), 1e-12);
-        assertEquals(0.125, partial.form().recessive() / partial.chance(), 1e-12);
+    void fullAndBalancedWheatShareOnlyTheirConditionalBreakthroughRate() {
+        var balanced = new CropStrain(wheat.species(), 11, 120, 100, 99, 97, Map.of());
+        var full = new CropStrain(wheat.species(), 11, 120, 100, 100, 100, Map.of());
+        var boosted = new CropStrain(wheat.species(), 11, 120, 100, 100, 100, Map.of("limit", 3));
+        var late = new CropStrain(wheat.species(), 20, 120, 190, 189, 187, Map.of());
+        assertEquals(0.01929375, forecast(balanced, balanced).breakthrough(), 1e-12);
+        assertEquals(589.0 / 124875, forecast(late, late).breakthrough(), 1e-12);
+        var same = forecast(full, full);
+        assertEquals(0.10, same.perCheck(), 1e-12);
+        assertEquals(0.04384, same.breakthrough(), 0.00001);
+        assertEquals(1.3 * same.breakthrough(), forecast(full, boosted).breakthrough(), 1e-12);
+        assertEquals(forecast(full, boosted).breakthrough(), forecast(boosted, boosted).breakthrough(), 1e-12);
+        var other = new CropStrain(flower.species(), 11, 100, 100, 100, 100, Map.of());
+        assertEquals(same.breakthrough() / 1.1, forecast(other, other).breakthrough(), 1e-12);
     }
 
     @Test
-    void selectedTailForecastCombinesRoundingFluctuationAndFormPerPair() {
-        var six = new CropStrain(twin.species(), 5, 5, 5, Map.of("spring", 6), twin.genes());
-        var first = new CropParent(0, six, 0);
-        var same = breeding.forecast(List.of(first, new CropParent(1, six, 0))).get(twin.species());
-        assertEquals(0.2171875, same.curledAtLeast(8), 1e-12);
-        assertEquals(0.25, same.curledAtLeast(0), 1e-12);
-        var half = breeding.forecast(List.of(first, new CropParent(1, twin, 0))).get(twin.species());
-        assertEquals(0.25 * (0.86875 + 0.21875) / 2, half.curledAtLeast(8), 1e-12);
-        var clamped = new CropStrain(twin.species(), 5, 5, 5, Map.of("spring", 10), wheat.genes());
-        var full = breeding.forecast(List.of(new CropParent(0, clamped, 0), new CropParent(3, clamped, 0)));
-        assertEquals(1.0, full.get(twin.species()).curledAtLeast(10), 1e-12);
-    }
-
-    @Test
-    void lowFluctuationOnlyHalvesBothTraitTailsOfTheChildAtBirth() {
-        var pair = List.of(new CropParent(0, twin, 0), new CropParent(8, twin, 0));
+    void mutationsResetPotentialEvenWhenBothParentsAreAtTheCeilingAndHaveExclusiveTraits() {
+        var a = new CropStrain(wheat.species(), 21, 120, 200, 200, 200, Map.of("tillers", 2, "mutable", 3));
+        var b = new CropStrain(flower.species(), 21, 100, 200, 200, 200, Map.of("fluff", 3, "mutable", 2));
+        var parents = List.of(new CropParent(0, a, 0), new CropParent(1, b, 0));
+        var child = breeding.forecast(parents).get(twin.species());
+        assertEquals(0.26, child.chance(), 1e-12);
+        assertEquals(Map.of(0, 1.0), child.levels());
+        assertEquals(0, child.breakthrough());
+        assertEquals(5, child.growth().high());
+        assertEquals(0.10, child.growth().down(), 1e-12);
         var random = mock(RandomGenerator.class);
-        when(random.nextBoolean()).thenReturn(false);
-        when(random.nextDouble()).thenReturn(0.075, 0.1, 0.8, 0.1);
-        var child = breeding.breed(pair, random).strain();
-        assertEquals("gg yy rr tt", child.genes().notation());
-        assertEquals(5, child.traits().get("spring"));
-        assertEquals(4, child.growth());
-        assertEquals(6, child.yield());
-        assertEquals(4, child.resistance());
-        when(random.nextDouble()).thenReturn(0.0749);
-        assertEquals(4, breeding.breed(pair, random).strain().traits().get("spring"));
-        when(random.nextDouble()).thenReturn(0.8749);
-        assertEquals(5, breeding.breed(pair, random).strain().traits().get("spring"));
-        when(random.nextDouble()).thenReturn(0.875);
-        assertEquals(6, breeding.breed(pair, random).strain().traits().get("spring"));
-        when(random.nextBoolean()).thenReturn(true);
-        when(random.nextDouble()).thenReturn(0.1);
-        assertEquals(4, breeding.breed(pair, random).strain().traits().get("spring"));
+        when(random.nextDouble()).thenReturn(0.0, 0.259, 0.9999);
+        var seed = breeding.detect(parents, 1, random).strain();
+        assertEquals(0, seed.potential());
+        assertEquals(Map.of("mutable", 3), seed.traits());
+        assertEquals(5, seed.growth());
+        assertEquals(5, seed.resistance());
+        assertEquals(171, seed.baseSeconds());
     }
 
     @Test
-    void curledLeafAndTailOnlyAdjustCurrentUseNotInheritedValues() {
-        var six = new CropStrain(wheat.species(), 4, 6, 4, Map.of("tillers", 6), wheat.genes());
-        var type = breeding.species(wheat.species());
-        assertEquals(4, type.seedCount(six));
+    void legacyProtectionTakesPriorityOverSharedTraitsAndOnlyAppliesWithinTheTargetFamily() {
+        var left = new CropStrain(twin.species(), 0, 189, 4, 4, 3, Map.of("legacy", 1, "spring", 2));
+        var right = new CropStrain(twin.species(), 0, 171, 4, 4, 3, Map.of("legacy", 1, "reserve", 1));
+        assertEquals(1, forecast(left, right).special());
+        var random = new Random(12);
+        var parents = List.of(new CropParent(0, left, 0), new CropParent(8, right, 0));
+        for (int i = 0; i < 128; i++) {
+            var child = breeding.detect(parents, 1000, random).strain();
+            assertEquals(2, child.traits().size());
+            assertTrue(child.level("spring") >= 2);
+            assertEquals(1, child.level("reserve"));
+            assertTrue(Set.of(171, 189).contains(child.baseSeconds()));
+        }
+        var locked = new CropStrain(wheat.species(), 0, 120, 1, 1, 1, Map.of("locked", 1, "mutable", 3));
+        var pair = List.of(new CropParent(0, locked, 0), new CropParent(5, flower, 0));
+        assertFalse(breeding.forecast(pair).containsKey(twin.species()));
+        assertEquals(0, forecast(locked, flower).special());
+    }
+
+    @Test
+    void singleSidedInheritanceAndSharedUpgradeUseTheSameSpecialAppearance() {
+        var marked = new CropStrain(twin.species(), 21, 180, 4, 4, 3, Map.of("spring", 1));
+        var plain = new CropStrain(twin.species(), 21, 180, 4, 4, 3, Map.of());
+        var type = breeding.species(twin.species());
+        assertEquals(0.52, forecast(marked, plain).special(), 1e-12);
+        var pair = List.of(new CropParent(0, marked, 0), new CropParent(1, marked, 0));
+        var upgraded = breeding.detect(pair, 1000, new Random(1)).strain();
+        assertEquals(2, upgraded.level("spring"));
+        assertEquals("直尾", type.appearance(plain));
+        assertEquals("卷尾", type.appearance(upgraded));
+        assertEquals(type.model(marked), type.model(upgraded));
+        assertNotEquals(type.model(plain), type.model(marked));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "0,0.10,2,1,0", "0,0.30,3,0,0", "0,0.60,2,0,1", "0,0.87,0,0,0", "0,0.97,2,0,-1",
+            "3,0.75,0,0,0", "3,0.87,2,0,-1", "11,0.60,0,0,0", "11,0.75,2,0,-1"
+    })
+    void breakthroughChoosesOneChangeUsingTheNewLevel(int level, double change, int tillers, int mutable, int delta) {
+        int limit = CropStrain.Cultivation.limit(level);
+        var seed = new CropStrain(wheat.species(), level, 120, limit, limit, limit, Map.of("tillers", 1));
+        var child = breakthrough(seed, seed, change, 0);
+        assertEquals(level + 1, child.potential());
+        assertEquals(tillers, child.level("tillers"));
+        assertEquals(mutable, child.level("mutable"));
+        assertEquals(limit + 4 + delta, child.growth());
+        assertEquals(limit + 4 + Math.min(0, delta), child.yield());
+        assertEquals(child.yield(), child.resistance());
+    }
+
+    @Test
+    void firstBreakthroughGuaranteeLockAndProtectedLossEachHaveOneOutcome() {
+        var plain = new CropStrain(wheat.species(), 0, 120, 5, 5, 5, Map.of());
+        var first = breakthrough(plain, plain, 0.99, 60);
+        assertEquals(Map.of("tillers", 1), first.traits());
+        assertEquals(9, first.growth());
+        var lock = new CropStrain(wheat.species(), 0, 120, 5, 5, 5, Map.of("locked", 1));
+        var child = breakthrough(lock, plain, 0.01, 60);
+        assertEquals(1, child.potential());
+        assertTrue(child.traits().isEmpty());
+        assertEquals(10, child.growth());
+        var left = new CropStrain(wheat.species(), 0, 120, 5, 5, 5, Map.of("legacy", 1, "tillers", 2));
+        var right = new CropStrain(wheat.species(), 0, 120, 5, 5, 5, Map.of("legacy", 1, "reserve", 1));
+        var protectedSeed = breakthrough(left, right, 0.88, 60);
+        assertEquals(Map.of("tillers", 2, "reserve", 1), protectedSeed.traits());
+        assertEquals(1, protectedSeed.potential());
+        assertEquals(new CropStrain.Stats(8, 8, 8), protectedSeed.components().require(CropStrain.STATS));
+    }
+
+    /** 固定为两株同族满点亲本，三项均补正四点并命中突破，单独控制突破变化。 */
+    private CropStrain breakthrough(CropStrain left, CropStrain right, double change, int choice) {
+        var parents = List.of(new CropParent(0, left, 0), new CropParent(8, right, 0));
         var random = mock(RandomGenerator.class);
-        when(random.nextDouble()).thenReturn(0.5);
-        var pair = List.of(new CropParent(1, six, 0), new CropParent(2, flower, 0));
-        assertEquals(6, breeding.breed(pair, random).strain().traits().get("spring"));
-        var curled = new CropStrain(twin.species(), 5, 5, 5, Map.of("spring", 9), wheat.genes());
-        var ears = breeding.species(twin.species());
-        assertEquals(10, ears.express(curled, 2).traits().get("spring"));
-        assertEquals(9, curled.traits().get("spring"));
-        assertNotEquals(ears.model(twin), ears.model(curled));
-        assertEquals("直尾 · 携带卷尾", ears.appearance(twin));
-        assertEquals("卷尾", ears.appearance(curled));
+        double plusFour = Math.nextDown(1.0);
+        when(random.nextDouble()).thenReturn(0.0, 0.0, plusFour, plusFour, plusFour, 0.0, 0.0, change);
+        when(random.nextInt(100)).thenReturn(choice);
+        var result = breeding.detect(parents, 1, random);
+        assertNotNull(result);
+        assertEquals(left.potential(), result.pedigree().baseline().potential());
+        return result.strain();
     }
 
     @Test
-    void tuftedFlowersRecalculateEveryContributionWhenAnotherPlantMatures() {
-        var tuft = new CropStrain(flower.species(), 6, 4, 6, Map.of("fluff", 6), CropGenes.parse("gg YY rr tt"));
-        assertEquals(114, tuft.growthSeconds());
-        var first = new CropParent(0, tuft, 0);
-        var second = new CropParent(1, wheat, 0);
-        var plot = new CropFieldState(false, 0, 0, null);
-        assertEquals(44_000, PollenWindow.calculate(plot, List.of(first, second), 0, breeding).due());
-        var third = new CropParent(2, twin, 40_000);
-        var mixed = List.of(first, second, third);
-        assertEquals(40_000, PollenWindow.calculate(plot, mixed, 0, breeding).next());
-        assertEquals(52_000, PollenWindow.calculate(plot, mixed, 70_000, breeding).due());
-        var late = new CropParent(2, twin, 45_000);
-        assertEquals(44_000, PollenWindow.calculate(plot, List.of(first, second, late), 70_000, breeding).due());
-        var normal = new CropParent(3, flower, 40_000);
-        assertEquals(48_000, PollenWindow.calculate(plot, List.of(first, second, normal), 50_000, breeding).due());
-    }
-
-    @Test
-    void seedIdentityIncludesHiddenGenesAndNormalizesEitherParentOrder() {
-        var swapped = new CropStrain(twin.species(), 5, 5, 5, twin.traits(), CropGenes.parse("gG yY rR tT"));
-        var pure = new CropStrain(twin.species(), 5, 5, 5, twin.traits(), CropGenes.parse("Gg Yy Rr TT"));
-        assertEquals(swapped, twin);
-        assertArrayEquals(CropData.seed(twin), CropData.seed(swapped));
-        assertNotEquals(twin, pure);
-        assertNotEquals(twin, CropData.seed(CropData.seed(pure), twin.species(), breeding));
-        assertThrows(IllegalArgumentException.class, () -> CropGenes.parse("Gg Rr Yy Tt"));
-        assertThrows(IllegalArgumentException.class, () -> CropGenes.parse("Gg Yy Rr"));
+    void oldNotationRemainsReadableButNoOrdinarySeedRequiresLoci() {
+        assertEquals("Gg Yy Rr Tt", CropGenes.parse("gG yY rR tT").notation());
+        assertThrows(IllegalArgumentException.class, () -> CropGenes.parse("invalid"));
+        assertFalse(wheat.components().has(CropStrain.HISTORY));
+        assertTrue(wheat.traits().isEmpty());
+        assertThrows(IllegalArgumentException.class, () ->
+                new CropStrain(wheat.species(), 0, 120, 6, 1, 1, Map.of()));
+        assertThrows(IllegalArgumentException.class, () ->
+                new CropStrain(wheat.species(), 21, 120, 201, 1, 1, Map.of()));
+        assertThrows(IllegalArgumentException.class, () ->
+                new CropStrain(wheat.species(), 1, 120, 1, 1, 1, Map.of("a", 1, "b", 1, "c", 1)));
     }
 }

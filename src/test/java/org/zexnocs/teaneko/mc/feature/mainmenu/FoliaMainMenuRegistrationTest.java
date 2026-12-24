@@ -11,6 +11,7 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaGuidePage;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMainMenuEntry;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.IFoliaGuide;
+import org.zexnocs.teaneko.mc.feature.mainmenu.api.IFoliaGuideCollection;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.IFoliaMainMenuAction;
 
 import java.util.List;
@@ -24,9 +25,9 @@ import static org.mockito.Mockito.*;
  * 从启动入口验证标识和位置冲突、声明约束及多页目录的页码规则。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.3.0
+ * @version MC-1.4.0
  */
 class FoliaMainMenuRegistrationTest {
     private final IBeanScanner scanner = mock(IBeanScanner.class);
@@ -102,10 +103,28 @@ class FoliaMainMenuRegistrationTest {
     }
 
     @Test
+    void rejectsDuplicateVolumesBeforePublishingTheShelf() {
+        var entry = declaration("books", 11).first();
+        var volume = new IFoliaGuideCollection.Volume(entry.icon(), "入门", "操作说明",
+                List.of(new FoliaGuidePage("开田", "锄一块地。")));
+        IFoliaGuideCollection repeated = () -> List.of(volume, volume);
+        when(scanner.getBeansWithAnnotation(FoliaMainMenuEntry.class))
+                .thenReturn(Map.of("书目", IndependentPair.of(entry, repeated)));
+        try {
+            var duplicate = assertThrows(IllegalArgumentException.class, () -> service.initialize(plugin));
+            assertTrue(duplicate.getMessage().contains("手册重名"));
+        } finally {
+            service.close();
+        }
+    }
+
+    @Test
     void linksChaptersBackToTheMatchingIndexPage() {
         var chapters = IntStream.rangeClosed(1, 9)
                 .mapToObj(index -> new FoliaGuidePage("第" + index + "章", "正文")).toList();
-        var pages = FoliaGuideBook.compile("分章教程", chapters, false).pages();
+        var entry = declaration("books", 0).first();
+        var destination = FoliaMenuDestination.bind(entry, (IFoliaGuide) () -> chapters);
+        var pages = destination.guides().getFirst().book().pages();
         assertEquals(11, pages.size());
         assertTrue(pages.getFirst().children().stream()
                 .anyMatch(link -> ClickEvent.changePage(3).equals(link.clickEvent())));

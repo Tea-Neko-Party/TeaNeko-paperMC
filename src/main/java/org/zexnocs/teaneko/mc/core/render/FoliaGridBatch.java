@@ -1,0 +1,301 @@
+package org.zexnocs.teaneko.mc.core.render;
+
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.BlockSupport;
+import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
+import org.zexnocs.teaneko.core.logger.ILogger;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
+import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+
+/**
+ * 同一区块的各高度、各网格共用一次 Region 调度。只提交发生更新的组，卸载和停服撤回待发任务。
+ *
+ * @author zExNocs
+ * @date 2026/12/24
+ * @since MC-1.3.2
+ * @version MC-1.4.0
+ */
+final class FoliaGridBatch implements AutoCloseable {
+    private final ConcurrentMap<FoliaViewChunk, Batch> chunks = new ConcurrentHashMap<>();
+    private final int width;
+    private final NamespacedKey model;
+    private final IFoliaDisplayOutput output;
+    private final FoliaExecutionService execution;
+    private final ILogger logger;
+    private volatile boolean closed;
+
+    FoliaGridBatch(int width, IFoliaDisplayOutput output, FoliaExecutionService execution, ILogger logger) {
+        if (!FoliaGridModel.WIDTHS.contains(width)) {
+            throw new IllegalArgumentException("未生成该尺寸的组合模型：" + width);
+        }
+        this.width = width;
+        this.model = FoliaGridModel.item(width);
+        this.output = output;
+        this.execution = execution;
+        this.logger = logger;
+    }
+
+    /** 按区块可整除的宽度对齐，负坐标也总是落在同一区块。 */
+    private FoliaDisplayKey key(FoliaBlockPosition position) {
+        int x = position.x() - Math.floorMod(position.x(), width);
+        int z = position.z() - Math.floorMod(position.z(), width);
+        return new FoliaDisplayKey(new FoliaBlockPosition(position.worldId(), x, position.y(), z), width, false);
+    }
+
+    /** 只更新基础层边界，不改变上层实例、动画或实物修订。 */
+    void border(Block block, FoliaBlockPosition position, FoliaDisplayAtlas.Entry base) {
+        var chunk = FoliaViewChunk.of(position);
+        var batch = chunks.get(chunk);
+        var key = key(position);
+        var group = batch == null ? null : batch.groups.get(key);
+        if (group == null) {
+            return;
+        }
+        int slot = key.slot(position, false);
+        if (!group.slots[slot].equals(FoliaGridModel.EMPTY) && !group.slots[slot].equals(base.code())) {
+            group.slots[slot] = base.code();
+            enqueue(block, chunk, batch, key, group);
+        }
+    }
+
+    /** 只合回仍在播放同一修订的上层。期间改变的边框保留最新值。 */
+    void finish(Block block, FoliaViewFrame frame, FoliaDisplayAtlas.Entry detail) {
+        var position = frame.position();
+        var chunk = FoliaViewChunk.of(position);
+        var batch = chunks.get(chunk);
+        var key = key(position);
+        var group = batch == null ? null : batch.groups.get(key);
+        if (group == null) {
+            return;
+        }
+        int slot = key.slot(position, false);
+        if (group.revisions[slot] == frame.revision() && group.moving[slot]) {
+            group.moving[slot] = false;
+            group.slots[key.slot(position, true)] = detail.code();
+            group.overlays.put(new FoliaDisplayKey(position, 1, true), null);
+            enqueue(block, chunk, batch, key, group);
+        }
+    }
+
+    /** 只记录本次修订。相同修订仍允许显式恢复意外丢失的展示。 */
+    void update(Block block, FoliaBlockPosition position, long revision, FoliaDisplayAtlas.@Nullable Entry base,
+                FoliaDisplayAtlas.@Nullable Entry detail, boolean swing) {
+        if (closed) {
+            return;
+        }
+        var key = key(position);
+        var chunk = FoliaViewChunk.of(position);
+        var batch = chunks.computeIfAbsent(chunk, ignored -> new Batch());
+        var group = batch.groups.computeIfAbsent(key, ignored -> new Group(width));
+        int slot = key.slot(position, false);
+        if (group.revisions[slot] > revision) {
+            return;
+        }
+        group.revisions[slot] = revision;
+        boolean wasEmpty = group.slots[slot].equals(FoliaGridModel.EMPTY);
+        if (wasEmpty != (base == null)) {
+            group.occupied += wasEmpty ? 1 : -1;
+            if (wasEmpty && width > 1 && batch.groups.size() > 1) {
+                var origin = key.origin();
+                var belowKey = new FoliaDisplayKey(new FoliaBlockPosition(position.worldId(),
+                        origin.x(), origin.y() - 1, origin.z()), width, false);
+                var below = batch.groups.get(belowKey);
+                if (below != null && below.published != null
+                        && Math.floor(below.published.x()) == position.x()
+                        && Math.floor(below.published.z()) == position.z() && occludes(block)) {
+                    // 堆叠后只重选被新放置的实心载体盖住的取光点。下层槽位和动画保持原样。
+                    batch.changed.put(belowKey, below);
+                }
+            }
+        }
+        group.slots[slot] = base == null ? FoliaGridModel.EMPTY : base.code();
+        int top = key.slot(position, true);
+        group.slots[top] = detail == null || swing ? FoliaGridModel.EMPTY : detail.code();
+        // 隐藏和恢复上层必须和独立展示在同一回调内提交，避免一格同时出现两株。
+        if (swing || group.moving[slot]) {
+            group.overlays.put(new FoliaDisplayKey(position, 1, true), swing && detail != null ? detail.image() : null);
+            group.moving[slot] = swing;
+        }
+        enqueue(block, chunk, batch, key, group);
+    }
+
+    /** 区块中第一个变化负责预约提交，之后更新只替换对应组。 */
+    private void enqueue(Block block, FoliaViewChunk chunk, Batch batch, FoliaDisplayKey key, Group group) {
+        batch.changed.put(key, group);
+        if (batch.pending != null && !batch.pending.isDone()) {
+            return;
+        }
+        var task = execution.runAtBlockLater(block, 1, current -> flush(current, chunk, batch));
+        batch.pending = task.toCompletableFuture();
+        if (closed) {
+            batch.cancel();
+        }
+        task.whenComplete((ignored, failure) -> {
+            if (failure != null && !(TaskFuture.unwrapException(failure) instanceof CancellationException)) {
+                logger.warn("方块渲染", "提交区块展示失败：" + chunk, TaskFuture.unwrapException(failure));
+            }
+        });
+    }
+
+    /** 先摘出本轮改动，实体生成事件中追加的变化属于下一轮，单组失败也不影响其他高度。 */
+    private void flush(Block block, FoliaViewChunk chunk, Batch batch) {
+        if (closed || chunks.get(chunk) != batch) {
+            return;
+        }
+        batch.pending = null;
+        var changes = batch.changed;
+        batch.changed = new HashMap<>();
+        changes.forEach((key, group) -> {
+            try {
+                publish(block, key, group);
+                if (group.occupied == 0 && !batch.changed.containsKey(key)) {
+                    batch.groups.remove(key);
+                }
+            } catch (RuntimeException failure) {
+                logger.warn("方块渲染", "发布组合展示失败：" + key.origin(), failure);
+            }
+        });
+        if (batch.groups.isEmpty()) {
+            chunks.remove(chunk, batch);
+        }
+    }
+
+    /** 输出端按图像内容去重，重复恢复可以补建意外消失的实体。 */
+    private void publish(Block block, FoliaDisplayKey key, Group group) {
+        var next = group.occupied == 0 ? null : anchor(block, key, group);
+        if (group.published != null && !group.published.equals(next)) {
+            output.remove(block, group.published);
+            group.published = null;
+        }
+        if (next != null) {
+            output.put(block, next, new FoliaDisplayImage(model, Material.PAPER, 0,
+                    FoliaViewRotation.NONE, 0, 0, Arrays.asList(group.slots)));
+            group.published = next;
+        }
+        group.overlays.forEach((target, image) -> {
+            if (image == null) {
+                output.remove(block, target);
+            } else {
+                output.put(block, target, image);
+            }
+        });
+        group.overlays.clear();
+    }
+
+    /**
+     * 原版客户端从展示所在方块取光。稀疏组优先在实际部件上方取光，避免空槽内的石柱遮黑整组。
+     * 所有候选都在本组上方同一区块，只有中心不可用才继续查询，保留客户端的自然昼夜和局部光照。
+     */
+    private FoliaDisplayKey anchor(Block block, FoliaDisplayKey key, Group group) {
+        if (width == 1 || key.y() >= block.getWorld().getMaxHeight()) {
+            return key;
+        }
+        var world = block.getWorld();
+        var origin = key.origin();
+        int y = (int) key.y();
+        int middle = width / 2;
+        if (!group.slots[middle * width + middle].equals(FoliaGridModel.EMPTY)
+                && !occludes(world.getBlockAt(origin.x() + middle, y, origin.z() + middle))) {
+            return key;
+        }
+        float distance = Float.POSITIVE_INFINITY;
+        float dx = 0;
+        float dz = 0;
+        for (int i = 0; i < width * width; i++) {
+            int x = i % width;
+            int z = i / width;
+            float ox = x + 0.5f - middle;
+            float oz = z + 0.5f - middle;
+            float score = ox * ox + oz * oz;
+            if (group.slots[i].equals(FoliaGridModel.EMPTY)) {
+                score += width * width;
+            }
+            if (score < distance && !occludes(world.getBlockAt(origin.x() + x, y, origin.z() + z))) {
+                distance = score;
+                dx = ox;
+                dz = oz;
+            }
+        }
+        return Float.isFinite(distance) ? new FoliaDisplayKey(origin, width, false, dx, dz) : key;
+    }
+
+    /** 栅栏门等镂空载体也可能标为遮挡，完整的上表面才会截断从上方进入的光。 */
+    private static boolean occludes(Block block) {
+        var data = block.getBlockData();
+        return data.isOccluding() && data.isFaceSturdy(BlockFace.UP, BlockSupport.FULL);
+    }
+
+    void unload(FoliaViewChunk chunk) {
+        var batch = chunks.remove(chunk);
+        if (batch != null) {
+            batch.cancel();
+        }
+    }
+
+    /** 停止提交新组，避免关闭后迟到的任务重建展示。 */
+    @Override
+    public void close() {
+        closed = true;
+        chunks.values().forEach(Batch::cancel);
+        chunks.clear();
+    }
+
+    /**
+     * 区块内单一高度的网格。槽位是可复用工作区，只有提交时复制为不可变图像。
+     *
+     * @author zExNocs
+     * @date 2026/12/24
+     * @since MC-1.3.2
+     * @version MC-1.4.0
+     */
+    private static final class Group {
+        private final String[] slots;
+        private final long[] revisions;
+        private final boolean[] moving;
+        private final Map<FoliaDisplayKey, @Nullable FoliaDisplayImage> overlays = new HashMap<>();
+        private @Nullable FoliaDisplayKey published;
+        private int occupied;
+
+        private Group(int width) {
+            slots = new String[width * width * 2];
+            Arrays.fill(slots, FoliaGridModel.EMPTY);
+            revisions = new long[width * width];
+            moving = new boolean[width * width];
+        }
+    }
+
+    /**
+     * 网格和变更只在区块所属 Region 读写，关闭线程只通过任务句柄撤销调度。
+     *
+     * @author zExNocs
+     * @date 2026/12/24
+     * @since MC-1.3.2
+     * @version MC-1.4.0
+     */
+    private static final class Batch {
+        private final Map<FoliaDisplayKey, Group> groups = new HashMap<>();
+        private Map<FoliaDisplayKey, Group> changed = new HashMap<>();
+        private volatile @Nullable CompletableFuture<Void> pending;
+
+        private void cancel() {
+            var task = pending;
+            if (task != null) {
+                task.cancel(false);
+            }
+        }
+    }
+}

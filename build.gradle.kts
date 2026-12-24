@@ -139,20 +139,20 @@ val resourcePackZip = tasks.register<Zip>("resourcePackZip") {
     }
 }
 
+val packChecksum = resourcePackZip.flatMap { it.archiveFile }.map { it.asFile.resolveSibling(it.asFile.name + ".sha1") }
 val resourcePack = tasks.register("resourcePack") {
     group = "构建"
     description = "生成客户端资源包并计算供服务器配置使用的 SHA-1。"
     val archive = resourcePackZip.flatMap { it.archiveFile }
-    val checksum = archive.map { it.asFile.resolveSibling(it.asFile.name + ".sha1") }
     inputs.file(archive)
-    outputs.file(checksum)
+    outputs.file(packChecksum)
     doLast {
         val digest = MessageDigest.getInstance("SHA-1")
         DigestInputStream(archive.get().asFile.inputStream(), digest).use {
             it.transferTo(OutputStream.nullOutputStream())
         }
         val sha1 = HexFormat.of().formatHex(digest.digest())
-        checksum.get().writeText("$sha1\n")
+        packChecksum.get().writeText("$sha1\n")
         logger.lifecycle("资源包 SHA-1 为 $sha1")
     }
 }
@@ -162,11 +162,17 @@ tasks.check {
 }
 
 tasks.processResources {
-    dependsOn(generatePluginYml)
+    dependsOn(generatePluginYml, resourcePack)
     inputs.property("version", project.version)
     // 本地开发数据库配置可能包含凭据，禁止将其写入可部署的插件包。
     exclude("application-dev.properties")
     from(generatedPluginResourcesDirectory)
+    from(generatedPackDirectory) {
+        include("teaneko-render.json")
+    }
+    from(packChecksum) {
+        rename { "teaneko-render.sha1" }
+    }
 }
 
 tasks.withType<ShadowJar>().configureEach {
@@ -317,3 +323,5 @@ tasks.register<Copy>("deployPlugin") {
 tasks.test {
     useJUnitPlatform()
 }
+
+apply(from = "gradle/folia-bootstrap.gradle.kts")

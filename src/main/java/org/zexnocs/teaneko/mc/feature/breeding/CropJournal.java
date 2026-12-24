@@ -24,7 +24,7 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.1
- * @version MC-1.3.2
+ * @version MC-1.4.0
  */
 record CropJournal(boolean textured) {
     static final TextColor JADE = TextColor.color(0x83E6BE);
@@ -38,7 +38,7 @@ record CropJournal(boolean textured) {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.1
-     * @version MC-1.3.2
+     * @version MC-1.4.0
      */
     enum Icon {
         COMPASS(Material.COMPASS),
@@ -120,22 +120,21 @@ record CropJournal(boolean textured) {
     }
 
     /**
-     * 用种子袋模型表示品系，图标不包含可播种的品系数据。数量角标只用于展示保底收成。
+     * 用种子袋模型表示品系，图标不包含可播种的品系数据。
      *
      * @param type 画面中的物种
      * @param model 与实际形态对应的种子袋
-     * @param count 图标数量
      * @param name 位置、物种或预览名称
      * @param lines 该格的观察信息
      * @return 只读图标
      */
-    FoliaMenuButton seed(CropSpecies type, NamespacedKey model, int count, Component name, List<Component> lines) {
+    FoliaMenuButton seed(CropSpecies type, NamespacedKey model, Component name, List<Component> lines) {
         var fallback = type.starter() == null ? Material.TORCHFLOWER_SEEDS : type.starter();
-        return picture(ItemStack.of(textured ? Material.PAPER : fallback, count), textured ? model : null, name, lines);
+        return picture(ItemStack.of(textured ? Material.PAPER : fallback), textured ? model : null, name, lines);
     }
 
     /**
-     * 保留原版产物的纹理。无包时为使用自定义模型的产物和作物架换上原版示意图。
+     * 保留原版产物的纹理。无包时为使用自定义模型的产物和杂交架换上原版示意图。
      *
      * @param item 此次预览独占的物品
      * @param fallback 自定义模型不可用时的替代材料

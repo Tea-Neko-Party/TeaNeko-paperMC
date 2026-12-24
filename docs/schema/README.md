@@ -20,12 +20,19 @@
 
 ## 策划目录
 
-2026/12/23 按 [MC-1.3.1](../changelog/MC-1.3.1.md) 核对。游戏内操作见[田间杂交与双尾麦](../crop-breeding.md)。
+2026/12/24，开发器核对首批三种作物并[归档已实现规则](old/selection/README.md)。[操作说明](../crop-breeding.md)和[验收记录](../crop-selection-validation.md)对应 [MC-1.4.0](../changelog/MC-1.4.0.md) 的选育规则。下列左栏保留后续提案和完整试算，涉及多批的示例沿用原设计。
 
-| 主题 | 当前策划 | 已实现归档 |
-| --- | --- | --- |
-| 开田与支撑 | [作物架获取建议](breeding-field.md#起步来源与引导)、[高级作物支撑](breeding-field.md#作物架与前中期高级种植) | [硝磷基肥、育种田与旧架迁移](old/breeding-field.md) |
-| 杂交选育 | [用作物架指定杂交点](breeding-field.md#用作物架指定杂交点)、[纺线花回交与捻度](crop-breeding.md) | [空田接粉、八邻格配对与性状继承](old/crop-breeding.md) |
-| 品系遗传 | [配对建议、栽培特性与紧捻](crop-genetics.md) | [四个位点、三种作物的形态与概率预览](old/crop-genetics.md) |
-| 田间收获 | [纺线花收线](crop-breeding.md#纺线花的收获与加工)、[工坊原料](neko-tech-origin.md#工坊原料与图鉴) | [种子与产物、独立增收和旧种苗兼容](old/crop-harvest.md) |
-| 猫猫科技入门 | [穗刷、猫尾栽培盆与批量生产](neko-tech-origin.md) | [第一株双尾麦、图鉴与手册](old/neko-tech-origin.md) |
+| 待继续策划 | 已实现的前置规则 |
+| --- | --- |
+| [在架上救草](breeding-field.md#在架上救草)、[作物架与高级种植](breeding-field.md#作物架与前中期高级种植) | [杂交架配方、扩建与旧架](old/selection/rack-recipe.md)、[开田、搭架与接粉](old/selection/breeding-field.md) |
+| [后续投入和育成时间](crop-balance-200.md) | [100 点安全、200 点封顶](old/selection/crop-balance-200.md) |
+| [纺线花配对、移架和加工](crop-breeding.md) | [三种作物杂交表与预览](old/selection/crop-breeding.md) |
+| [育种剂、物种难度与培养时间试算](crop-levels.md) | [潜力 0～21 级和突破率](old/selection/crop-levels.md) |
+| [后期高级种子与纺线花示例](crop-genetics.md) | [三维遗传、收益和留种](old/selection/crop-genetics.md) |
+| [回弹的后续效果、捻度与工具配合](crop-traits.md) | [共用和专属特性](old/selection/crop-traits.md) |
+| [特殊植物、救草工具与成本](crop-growth.md) | [时长、三级杂草与一般处理](old/selection/crop-growth.md) |
+| [穗刷、猫尾栽培盆、工坊与批量生产](neko-tech-origin.md) | [从麦田起步](old/selection/README.md#从麦田起步) |
+
+## 早期归档
+
+2026/12/23 按 [MC-1.3.1](../changelog/MC-1.3.1.md) 核对的记录包括[硝磷基肥与旧架迁移](old/breeding-field.md)、[空田接粉与配对](old/crop-breeding.md)、[四个位点与形态](old/crop-genetics.md)、[独立收种和产物](old/crop-harvest.md)、[第一株双尾麦与手册](old/neko-tech-origin.md)。这些文档保留当时的玩法。

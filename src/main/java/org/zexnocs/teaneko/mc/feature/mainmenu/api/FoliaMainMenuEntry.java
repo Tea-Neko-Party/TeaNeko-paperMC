@@ -11,12 +11,13 @@ import java.lang.annotation.Target;
 
 /**
  * 声明玩家或管理员菜单入口，并将所属类型注册为 Spring 组件。简单入口填写指令，交互入口实现
- * {@link IFoliaMainMenuAction}。实现 {@link IFoliaGuide} 后可右键阅读。仅玩家入口会加入公共教程目录。
+ * {@link IFoliaMainMenuAction}。单册实现 {@link IFoliaGuide}，多册实现 {@link IFoliaGuideCollection}。
+ * 仅玩家入口会加入公共教程目录。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.3.0
+ * @version MC-1.4.0
  */
 @Documented
 @Target(ElementType.TYPE)

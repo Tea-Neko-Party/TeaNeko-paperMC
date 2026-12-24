@@ -9,9 +9,7 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuClick;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
-import org.zexnocs.teaneko.mc.feature.breeding.api.CropGenes;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
-import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
 
@@ -40,41 +38,51 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropJournal.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.3.2
+ * @version MC-1.4.0
  */
 record CropInspection(CropBreeding breeding, IFoliaItemRegistry items, FoliaMenuService menus, CropJournal journal,
-                      CropFieldState plot, List<CropParent> neighbors, long now, Consumer<Player> modify) {
+                      CropFieldState plot, Map<Integer, CropPlant> neighbors, long now, Consumer<Player> modify) {
     private static final List<String> DIRECTIONS = List.of("西北", "北", "东北", "西", "中心", "东", "西南", "南", "东南");
 
-    /** 左页始终北朝上，右页根据田块状态展示接粉、收成或作物架提示。 */
+    /** 左页始终北朝上，右页根据田块状态展示接粉、收成或杂交架提示。 */
     FoliaMenu layout() {
         var buttons = journal.frame(true);
-        var mature = neighbors.stream().filter(parent -> parent.matureAt() <= now).toList();
+        var mature = new ArrayList<CropParent>();
+        neighbors.forEach((slot, neighbor) -> {
+            if (neighbor.matureAt() <= now) {
+                mature.add(new CropParent(slot, neighbor.strain(), neighbor.matureAt()));
+            }
+        });
         map(buttons, mature.size());
         var plant = plot.plant();
         String state;
-        if (plot.supported()) {
-            state = "支撑架";
-            buttons.put(20, journal.sample(items.create(NekoCrops.RACK, 1), Material.OAK_FENCE_GATE,
-                    text("中央 · 作物架", HONEY), text("占用一格育种田。", GRAY)));
-            buttons.put(15, journal.button(Icon.POLLEN, text("暂停接粉", HONEY),
-                    text("空架不接粉，叠架也不能杂交。", GRAY)));
-            buttons.put(24, journal.button(Icon.BED, text("保留育种田", JADE),
-                    text("拆下作物架，空田就能重新接粉。", CREAM)));
-            buttons.put(33, sowing());
-        } else if (plant == null) {
-            state = mature.size() >= 2 ? "正在接粉" : "等待花粉";
-            empty(buttons, mature);
-        } else {
+        if (plant != null) {
             var type = breeding.species(plant.strain().species());
             String progress = plant.matureAt() <= now ? "已成熟" : plant.stage(now) + "/" + (CropPlant.STAGES - 1);
-            state = type.name() + " · " + progress;
+            state = plant.weed(now) > 0 ? plant.weedName() : type.name() + " · " + progress;
+            if (plot.supported()) {
+                state = "杂交架 · " + state;
+            }
             occupied(buttons, type, plant);
+        } else if (plot.supported()) {
+            state = mature.size() >= 2 ? "杂交架 · 接粉" : "杂交架 · 等待亲本";
+            pollen(buttons, mature);
+        } else {
+            state = "空育种田";
+            buttons.put(20, journal.button(Icon.BED, text("中央 · 空育种田", JADE),
+                    text("可直接播种，留空不会自行出苗。", CREAM)));
+            buttons.put(15, journal.sample(items.create(NekoCrops.RACK, 1), Material.OAK_FENCE_GATE,
+                    text("搭设杂交架", HONEY), text(NekoCrops.RACK_RECIPE, JADE),
+                    text("合成后，持杂交架右键这格空田。", CREAM),
+                    text("架旁种一株小麦、一朵蒲公英。", GRAY)));
+            buttons.put(24, sowing());
+            buttons.put(42, journal.button(Icon.HOE, text("恢复普通耕地", CORAL),
+                    text("已用基肥不返还。", GRAY), text("左键执行", CORAL)).withPlayerAction(this::modifyOnLeft));
         }
         buttons.put(6, journal.button(Icon.PAW, text("育种田 · " + state, HONEY),
                 text("指向图标查看详情。", CREAM), text("重新打开可查看最新进度。", GRAY)));
         buttons.put(38, journal.button(Icon.JOURNAL, text("田间小抄", JADE),
-                text("持种右键空田播种，留空可接粉。", CREAM),
+                text("持种右键空田播种，搭架后接粉。", CREAM),
                 text("空手右键查看进度，成熟后收获。", CREAM),
                 text("/guide → 杂交选育", HONEY)));
         return new FoliaMenu(text("育种田  ·  " + state, DARK_GREEN), 5, buttons);
@@ -85,26 +93,34 @@ record CropInspection(CropBreeding breeding, IFoliaItemRegistry items, FoliaMenu
         buttons.put(2, journal.button(Icon.COMPASS, text("↑ 北方 · 周围八格", HONEY),
                 text("正中是正在查看的育种田。", CREAM),
                 text("相同高度的斜角也能传粉。", GRAY),
-                text("已成熟 " + mature + " 株  ·  生长中 " + (neighbors.size() - mature) + " 株", JADE)));
-        for (var parent : neighbors) {
-            var strain = parent.strain();
+                text("已成熟 " + mature + " 株 · 杂草不供粉", JADE)));
+        neighbors.forEach((slot, neighbor) -> {
+            var strain = neighbor.strain();
             var type = breeding.species(strain.species());
-            boolean ready = parent.matureAt() <= now;
+            boolean ready = neighbor.matureAt() <= now;
             var hints = new ArrayList<Component>();
-            hints.add(text(ready ? "已成熟 · 可供粉" : "还需 " + seconds(parent.matureAt()) + " 秒成熟",
-                    ready ? JADE : CREAM));
-            hints.add(text(type.appearance(strain), HONEY));
+            if (neighbor.weed(now) > 0) {
+                buttons.put(grid(slot), journal.button(Icon.SHEARS,
+                        text(DIRECTIONS.get(slot) + " · " + neighbor.weedName(), CORAL),
+                        text("原植株 " + type.name() + " · 不供粉", CREAM),
+                        text("邻株剩余速度 " + (4 - neighbor.weedLevel()) * 25 + "%", CORAL)));
+                return;
+            }
+            hints.add(text(ready ? "已成熟 · 可供粉" : neighbor.progress(now), ready ? JADE : CREAM));
+            hints.add(text(type.appearance(strain) + " · " + CropText.potential(strain), HONEY));
             hints.add(text("生长 " + strain.growth() + "  产量 " + strain.yield() + "  抗性 " + strain.resistance(), CREAM));
-            var current = type.express(strain, Math.max(2, mature));
-            strain.traits().forEach((key, value) -> {
-                int effective = current.traits().get(key);
-                String change = effective == value ? "" : " → " + effective;
-                hints.add(text(type.traits().get(key).name() + " " + value + change, CREAM));
-            });
-            hints.add(text(strain.genes().notation(), GRAY));
-            buttons.put(grid(parent.slot()), journal.seed(type, type.model(strain), 1,
-                    text(DIRECTIONS.get(parent.slot()) + " · " + type.name(), ready ? JADE : HONEY), hints));
-        }
+            strain.traits().forEach((key, value) -> hints.add(text(CropText.trait(type, key, value), CREAM)));
+            for (var attribute : strain.attributes()) {
+                hints.add(text(attribute.describe(strain.components()), JADE));
+            }
+            boolean locked = ready && strain.level("locked") > 0;
+            if (locked) {
+                hints.add(text("有这株参与的配对不会出现新物种。", CORAL));
+            }
+            buttons.put(grid(slot), journal.seed(type, type.model(strain),
+                    text(DIRECTIONS.get(slot) + " · " + type.name() + (locked ? " · 锁变" : ""),
+                            locked ? CORAL : ready ? JADE : HONEY), hints));
+        });
         for (int slot = 0; slot < DIRECTIONS.size(); slot++) {
             if (slot != 4 && !buttons.containsKey(grid(slot))) {
                 buttons.put(grid(slot), journal.button(Icon.PLOT, text(DIRECTIONS.get(slot) + " · 无植株", GRAY)));
@@ -113,88 +129,103 @@ record CropInspection(CropBreeding breeding, IFoliaItemRegistry items, FoliaMenu
     }
 
     /** 接粉时间与出苗预测都使用打开时的同一批亲本，不提前抽取子代。 */
-    private void empty(Map<Integer, FoliaMenuButton> buttons, List<CropParent> mature) {
-        buttons.put(20, journal.button(Icon.BED, text("中央 · 空育种田", JADE),
-                text("可以直接播种，也可以留空接粉。", CREAM)));
+    private void pollen(Map<Integer, FoliaMenuButton> buttons, List<CropParent> mature) {
+        buttons.put(20, journal.sample(items.create(NekoCrops.RACK, 1), Material.OAK_FENCE_GATE,
+                text("中央 · 杂交架", JADE), text("收获留架，单独拆架留苗。", CREAM)));
         buttons.put(23, journal.button(Icon.POLLEN, text("花粉来源 · " + mature.size() + " 株", HONEY),
-                text("同高八邻格内，成熟植株都能供粉。", CREAM),
-                text("实际配对只选两株，亲本会保留。", GRAY)));
+                text("同高八邻格内的成熟植株等权配对。", CREAM),
+                text("每次选两株，供粉不消耗亲本。", GRAY)));
         buttons.put(25, sowing());
-        buttons.put(42, journal.button(Icon.HOE, text("恢复普通耕地", CORAL),
-                text("结束本轮接粉，已用基肥不返还。", GRAY),
-                text("左键执行", CORAL)).withPlayerAction(this::modifyOnLeft));
         if (mature.size() < 2) {
             buttons.put(15, journal.button(Icon.HOURGLASS, text("还缺 " + (2 - mature.size()) + " 株成熟亲本", HONEY),
                     text("凑齐两株后开始计时。", CREAM)));
             buttons.put(24, journal.button(Icon.GENES, text("等待配对", CREAM),
                     text("开始接粉后，这里会列出可能的子代。", GRAY)));
             buttons.put(33, journal.sample(items.create(NekoCrops.FERTILIZER, 1), Material.BONE_MEAL,
-                    text("第一次杂交", JADE), text("开三格育种田，中间留空。", CREAM),
+                    text("第一次杂交", JADE), text("开三格育种田，在一格搭架。", CREAM),
                     text("两旁分别种小麦和蒲公英。", CREAM),
-                    text("只有这两株成熟时，必出双尾麦。", HONEY)));
+                    text("初始配对出苗后，双尾麦占 20%。", HONEY)));
             return;
         }
-        var window = PollenWindow.calculate(plot, neighbors, now, breeding);
-        buttons.put(15, journal.button(Icon.HOURGLASS, text("约 " + seconds(window.due()) + " 秒后出苗", JADE),
-                text("亲本变化时，等待时间会重算。", GRAY),
+        var forecasts = breeding.forecast(mature);
+        double chance = forecasts.values().stream().mapToDouble(value -> value.perCheck()).sum();
+        buttons.put(15, journal.button(Icon.HOURGLASS, text("下次检测 " + seconds(plot.pollenDue()) + " 秒", JADE),
+                text("本次出苗机会 " + CropText.percent(chance), HONEY),
+                text("到点按当时的成熟亲本重新选对。", GRAY),
                 text("少于两株成熟亲本时重新计时。", GRAY)));
         var prediction = new CropPrediction(breeding, menus, journal);
         var home = journal.button(Icon.BACK, text("返回田间", JADE))
                 .withAction(click -> menus.update(click.player(), click.sessionId(), layout().buttons()));
-        prediction.place(buttons, breeding.forecast(mature), home);
+        prediction.place(buttons, forecasts, home);
     }
 
     /** 空田和搭架状态共用播种说明，已架设的田块需要先拆架。 */
     private FoliaMenuButton sowing() {
         return journal.button(Icon.SPROUT, text("直接播种", JADE),
-                text(plot.supported() ? "先拆下作物架。" : "出苗前可改为手动播种。", CREAM),
-                text("用普通麦种、蒲公英或品系种子。", GRAY));
+                text(plot.supported() ? "先拆下杂交架。" : "不搭架时直接右键播种。", CREAM),
+                text("用普通麦种、蒲公英或品系种子。", GRAY),
+                text("/recipes 左键杂交架可看配方。", GRAY));
     }
 
-    /** 收成只展示保底与各自的增收概率。这里不计算本株的随机结果。 */
+    /** 收成只展示当前风险和正常收获概率。这里不计算本株的随机结果。 */
     private void occupied(Map<Integer, FoliaMenuButton> buttons, CropSpecies type, CropPlant plant) {
         var strain = plant.strain();
         var model = type.model(strain);
         var birth = plant.pedigree();
         boolean mature = plant.matureAt() <= now;
-        buttons.put(20, journal.seed(type, model, 1, text("中央 · " + type.name(), HONEY),
+        buttons.put(20, journal.seed(type, model, text("中央 · " + type.name(), HONEY),
                 List.of(text(type.appearance(strain), JADE), text(plant.progress(now), CREAM))));
+        buttons.put(34, traits(type, plant));
+        buttons.put(32, journal.button(Icon.GENES, text(type.name() + " · " + type.tier() + " 阶", HONEY),
+                text(CropText.potential(strain), JADE),
+                text(type.appearance(strain) + " · " + CropText.risk(strain), CREAM),
+                text(plot.supported() ? "拆下杂交架会留下本株。"
+                        : plant.weed(now) > 0 ? "拔除杂草后可以重新播种。" : "成熟后可为邻架供粉。", GRAY)));
+        if (plant.weed(now) > 0) {
+            buttons.put(15, journal.button(Icon.SHEARS, text(plant.weedName(), CORAL),
+                    text("原植株 " + type.name() + " · 不产出、不供粉", CREAM),
+                    text("相邻八格生长速度剩余 " + (4 - plant.weedLevel()) * 25 + "%", CORAL),
+                    text("空手左键或右键拔草，保留田地与架子。", JADE)));
+            buttons.put(24, journal.button(Icon.BASKET, text("徒手拔除 · 返一粒退化种", HONEY),
+                    text("潜力和三项保留 1/" + (plant.weedLevel() + 1) + "，按新上限截断。", CREAM),
+                    text("已有特性各有 " + plant.weedLevel() * 25 + "% 机会消失。", GRAY),
+                    text("救株需 " + plant.weedLevel() + " 份除草剂（暂未开放）。", GRAY)));
+            return;
+        }
         buttons.put(15, journal.button(Icon.HOURGLASS, text(mature ? "已成熟 · 可供粉" : "正在生长", JADE),
-                text(plant.progress(now), CREAM), text("成熟用时 " + strain.growthSeconds() + " 秒", GRAY)));
-        int seeds = type.seedCount(strain);
-        buttons.put(23, journal.seed(type, model, seeds, text(type.seedName() + " × " + seeds, HONEY), List.of(
-                text(type.appearance(strain), JADE), text(strain.extraYieldPercent() + "% 机会再得 1 粒", HONEY),
-                text("种子保留本株全部属性与基因。", GRAY))));
+                text(plant.progress(now), CREAM), text("基础 " + strain.baseSeconds() + " 秒 · 本轮无干扰 "
+                        + CropText.duration(plant.duration()), GRAY)));
+        buttons.put(23, journal.seed(type, model, text(type.seedName() + " · 独立两次", HONEY), List.of(
+                text("每次结籽 " + CropText.percent(strain.seedChance()), JADE), text(CropText.seeds(strain), HONEY),
+                text("保留物种、潜力、时长、三项和已有特性。", GRAY))));
         buttons.put(24, journal.button(Icon.BASKET, text("预计收获", HONEY),
                 text("左侧留种  ·  右侧产物", CREAM),
-                text("两项分别判定增收。", GRAY),
+                text("不结籽也照常收产物。", GRAY),
                 text(mature ? "关闭窗口，空手右键收获。" : "成熟后空手右键收获。", JADE)));
         var product = type.product();
         buttons.put(25, journal.sample(product.factory().apply(items, 1), Material.HAY_BLOCK,
                 text(product.name() + " × 1", HONEY),
-                text(strain.extraYieldPercent() + "% 机会再得 1 " + product.unit(), HONEY),
+                text(CropText.percent(strain.extraYield()) + " 机会再得 1 " + product.unit(), HONEY),
                 text("产物不带品系，可以合堆。", GRAY)));
 
-        buttons.put(32, genes(type, strain));
         if (birth == null) {
             buttons.put(33, journal.button(Icon.JOURNAL, text("手动播种", HONEY),
                     text("沿用播种时的品系。", CREAM), text("手动播种没有自然配对记录。", GRAY)));
         } else {
             buttons.put(33, journal.button(Icon.JOURNAL, text("自然出苗 · 亲本记录", HONEY),
                     text(parentName(birth.first()) + " × " + parentName(birth.second()), JADE),
-                    text("全部亲本均值 · 生长 / 产量 / 抗性", GRAY),
+                    text("出生记录 · 生长 / 产量 / 抗性均值", GRAY),
                     text(String.format(Locale.ROOT, "%.2f / %.2f / %.2f",
                             birth.growth(), birth.yield(), birth.resistance()), CREAM)));
             if (!mature) {
                 buttons.put(42, journal.button(Icon.SHEARS, text("清除幼苗", CORAL),
-                        text("不掉落种子和产物。", CORAL), text("保留育种田，重新等待花粉。", GRAY),
+                        text("不掉落种子和产物。", CORAL), text(plot.supported() ? "保留杂交架，重新等待花粉。" : "保留育种田。", GRAY),
                         text("左键执行", CORAL)).withPlayerAction(this::modifyOnLeft));
             }
         }
-        buttons.put(34, traits(type, plant));
     }
 
-    /** 手动播种不虚构性状变化，箭头只与自然出苗时的取整基准比较。 */
+    /** 自然出苗的箭头与本次起始潜力下的遗传基准比较。 */
     private FoliaMenuButton traits(CropSpecies type, CropPlant plant) {
         var strain = plant.strain();
         var birth = plant.pedigree();
@@ -203,40 +234,14 @@ record CropInspection(CropBreeding breeding, IFoliaItemRegistry items, FoliaMenu
         stats.add(stat("生长", strain.growth(), base.growth()));
         stats.add(stat("产量", strain.yield(), base.yield()));
         stats.add(stat("抗性", strain.resistance(), base.resistance()));
-        var pair = type.express(strain, 2);
-        var group = type.express(strain, 3);
-        strain.traits().forEach((name, value) -> {
-            var trait = type.traits().get(name);
-            stats.add(stat(trait.name(), value, base.traits().get(name)));
-            int two = pair.traits().get(name);
-            int many = group.traits().get(name);
-            if (two != many) {
-                stats.add(text("两株按 " + two + " 点，三株起按 " + many + " 点。", HONEY));
-            } else if (two != value) {
-                stats.add(text(type.form().curled() + " +" + (two - value) + "，有效值 " + two, HONEY));
-            }
-            stats.add(text(trait.effect().apply(two), JADE));
-        });
+        strain.traits().forEach((name, value) -> stats.add(text(CropText.trait(type, name, value), JADE)));
+        for (var attribute : strain.attributes()) {
+            stats.add(text(attribute.describe(strain.components()), JADE));
+        }
         if (birth != null) {
-            stats.add(text("箭头相对本次取整后的起算值。", GRAY));
+            stats.add(text("箭头相对本次遗传基准。", GRAY));
         }
         return journal.button(Icon.SPROUT, text(type.name() + " · 品系", HONEY), stats.toArray(Component[]::new));
-    }
-
-    /** 田间只用基础生长和产量，尚未开放的栽培效果单独列出。 */
-    private FoliaMenuButton genes(CropSpecies type, CropStrain strain) {
-        var genes = strain.genes();
-        return journal.button(Icon.GENES, text("遗传 · " + genes.notation(), HONEY),
-                text(type.appearance(strain), JADE),
-                text(genes.resistance() == CropGenes.Pair.RECESSIVE
-                        ? "低波动 · 专属性状升降概率减半" : "常规波动 · 取全体亲本平均抗性", CREAM),
-                text("田间按基础生长计时，每点产量增加 5% 增收机会。", GRAY),
-                text("后续栽培特性 · 田间不生效", HONEY),
-                text(genes.growth() == CropGenes.Pair.RECESSIVE
-                        ? "后期加速 · 首轮生长 −1，此后 +2" : "匀速生长 · 每轮按基础值", GRAY),
-                text(genes.yield() == CropGenes.Pair.RECESSIVE
-                        ? "累计增产 · 每次计 " + strain.yield() + " 点，满 20 点增产"
-                        : "独立增产 · 每株每轮 " + strain.extraYieldPercent() + "%", GRAY));
     }
 
     /** 两种田间操作共用左键限制。目标和权限仍由田块服务在执行时复核。 */

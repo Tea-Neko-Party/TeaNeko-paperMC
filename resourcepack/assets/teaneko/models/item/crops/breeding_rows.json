@@ -1,0 +1,126 @@
+{
+  "ambientocclusion": false,
+  "gui_light": "side",
+  "textures": {
+    "particle": "#layer0",
+    "layer0": "teaneko:item/crops/breeding_rows",
+    "rim": "teaneko:item/crops/breeding_field"
+  },
+  "elements": [
+    {
+      "name": "相连的土层",
+      "from": [0,15.015,0], "to": [16,15.12,16],
+      "faces": {
+        "up": {"uv":[0,0,16,16],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "田垄一",
+      "from": [0,15.12,1], "to": [16,15.33,3.82],
+      "faces": {
+        "up": {"uv":[0,1,16,4],"texture":"#layer0"},
+        "north": {"uv":[0,0,16,1],"texture":"#layer0"},
+        "south": {"uv":[0,0,16,1],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "田垄二",
+      "from": [0,15.12,5], "to": [16,15.35,7.82],
+      "faces": {
+        "up": {"uv":[0,5,16,8],"texture":"#layer0"},
+        "north": {"uv":[0,4,16,5],"texture":"#layer0"},
+        "south": {"uv":[0,4,16,5],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "田垄三",
+      "from": [0,15.12,9], "to": [16,15.34,11.82],
+      "faces": {
+        "up": {"uv":[0,9,16,12],"texture":"#layer0"},
+        "north": {"uv":[0,8,16,9],"texture":"#layer0"},
+        "south": {"uv":[0,8,16,9],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "田垄四",
+      "from": [0,15.12,13], "to": [16,15.36,15.82],
+      "faces": {
+        "up": {"uv":[0,13,16,16],"texture":"#layer0"},
+        "north": {"uv":[0,12,16,13],"texture":"#layer0"},
+        "south": {"uv":[0,12,16,13],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "北缘木条", "teaneko:edge": "north",
+      "from": [0,15.025,14.9], "to": [16,15.6,15.975],
+      "faces": {
+        "up": {"uv":[0,8,14,9],"texture":"#rim"},
+        "north": {"uv":[0,9,8,10],"texture":"#rim"},
+        "south": {"uv":[0,9,8,10],"texture":"#rim"}
+      }
+    },
+    {
+      "name": "北缘铜箍", "teaneko:edge": "north",
+      "from": [7,15.6,14.79], "to": [9,15.81,15.99],
+      "faces": {
+        "up": {"uv":[1,10,6,13],"texture":"#rim"},
+        "north": {"uv":[2,11,4,12],"texture":"#rim"},
+        "south": {"uv":[2,11,4,12],"texture":"#rim"}
+      }
+    },
+    {
+      "name": "南缘木条", "teaneko:edge": "south",
+      "from": [0,15.025,0.025], "to": [16,15.6,1.1],
+      "faces": {
+        "up": {"uv":[0,8,14,9],"texture":"#rim"},
+        "north": {"uv":[0,9,8,10],"texture":"#rim"},
+        "south": {"uv":[0,9,8,10],"texture":"#rim"}
+      }
+    },
+    {
+      "name": "南缘铜箍", "teaneko:edge": "south",
+      "from": [7,15.6,0.01], "to": [9,15.81,1.21],
+      "faces": {
+        "up": {"uv":[1,10,6,13],"texture":"#rim"},
+        "north": {"uv":[2,11,4,12],"texture":"#rim"},
+        "south": {"uv":[2,11,4,12],"texture":"#rim"}
+      }
+    },
+    {
+      "name": "东缘木条", "teaneko:edge": "east",
+      "from": [0.025,15.025,0], "to": [1.1,15.65,16],
+      "faces": {
+        "up": {"uv":[0,8,1,16],"texture":"#rim"},
+        "east": {"uv":[0,9,8,10],"texture":"#rim"},
+        "west": {"uv":[0,9,8,10],"texture":"#rim"}
+      }
+    },
+    {
+      "name": "东缘铜箍", "teaneko:edge": "east",
+      "from": [0.01,15.65,7], "to": [1.21,15.81,9],
+      "faces": {
+        "up": {"uv":[1,10,4,15],"texture":"#rim"},
+        "east": {"uv":[2,11,4,12],"texture":"#rim"},
+        "west": {"uv":[2,11,4,12],"texture":"#rim"}
+      }
+    },
+    {
+      "name": "西缘木条", "teaneko:edge": "west",
+      "from": [14.9,15.025,0], "to": [15.975,15.65,16],
+      "faces": {
+        "up": {"uv":[0,8,1,16],"texture":"#rim"},
+        "east": {"uv":[0,9,8,10],"texture":"#rim"},
+        "west": {"uv":[0,9,8,10],"texture":"#rim"}
+      }
+    },
+    {
+      "name": "西缘铜箍", "teaneko:edge": "west",
+      "from": [14.79,15.65,7], "to": [15.99,15.81,9],
+      "faces": {
+        "up": {"uv":[1,10,4,15],"texture":"#rim"},
+        "east": {"uv":[2,11,4,12],"texture":"#rim"},
+        "west": {"uv":[2,11,4,12],"texture":"#rim"}
+      }
+    }
+  ]
+}

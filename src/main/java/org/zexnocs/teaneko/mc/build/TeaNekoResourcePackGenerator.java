@@ -18,9 +18,9 @@ import java.util.TreeMap;
  * 生成客户端资源包的描述、模型与最终贴图。所有源素材都只读，Gradle 只打包生成目录。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.3.1
+ * @version MC-1.4.0
  */
 public final class TeaNekoResourcePackGenerator {
     private static final JsonMapper JSON = JsonMapper.builder()
@@ -45,17 +45,19 @@ public final class TeaNekoResourcePackGenerator {
         }
         var format = Arrays.stream(args[2].split("\\.")).map(Integer::valueOf).toList();
         var models = ItemModelResources.read(JSON, Path.of(args[0]));
+        var grids = new GridModelResources();
         var stages = new LinkedHashMap<NamespacedKey, Path>();
         var prints = new LinkedHashMap<NamespacedKey, ItemIconTemplate>();
         for (int index = 3; index < args.length; index++) {
             var classes = TeaNekoClassScanner.scan(Path.of(args[index]), true);
-            models.validateBindings(classes, stages, prints);
+            models.validateBindings(classes, stages, prints, grids);
         }
 
         Map<String, Object> documents = new TreeMap<>();
         documents.put("pack.mcmeta", Map.of("pack", Map.of(
                 "description", "TeaNeko MC 服务器资源包", "min_format", format, "max_format", format)));
         models.addModels(JSON, documents, stages);
+        grids.addModels(documents);
         var files = new TreeMap<String, byte[]>();
         models.addTextures(files, prints, stages);
         for (var entry : documents.entrySet()) {

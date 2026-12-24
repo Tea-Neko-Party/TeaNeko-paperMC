@@ -1,5 +1,7 @@
 package org.zexnocs.teaneko.mc.feature.breeding.api;
 
+import org.zexnocs.teaneko.core.esc.EscSystem;
+
 import java.util.Collection;
 import java.util.List;
 
@@ -7,9 +9,9 @@ import java.util.List;
  * 通过 Spring 贡献作物与配对。所有物种收集完毕后统一验证跨模块引用。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.1.0
+ * @version MC-1.4.0
  */
 public interface ICropFamily {
     /** @return 当前模块拥有的物种，种苗须同时登记为同键的内容物品 */
@@ -17,6 +19,26 @@ public interface ICropFamily {
 
     /** @return 当前模块新增的无序配对，每对只能声明一次 */
     default Collection<CropCross> crosses() {
+        return List.of();
+    }
+
+    /** @return 需要跨种子、田块及亲本记录保存的附加组件声明 */
+    default Collection<CropAttribute<?>> attributes() {
+        return List.of();
+    }
+
+    /** @return 异种配对中按亲本分别计算的杂交与回交修正，仅允许确定性计算 */
+    default Collection<EscSystem<CropStrain, CropCross.Partner, CropCross.Chances>> chanceSystems() {
+        return List.of();
+    }
+
+    /** @return 子代物种确定后运行一次的附加遗传系统，实体为待继承的子代品系 */
+    default Collection<EscSystem<CropStrain, CropCross.Parents, CropStrain>> inheritanceSystems() {
+        return List.of();
+    }
+
+    /** @return 成熟后逐粒执行的直属繁育系统，实体为原植株 */
+    default Collection<EscSystem<ICropPlant, ICropPlant.Seed, CropStrain>> seedSystems() {
         return List.of();
     }
 }

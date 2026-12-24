@@ -30,9 +30,9 @@ import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
-import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
@@ -46,7 +46,7 @@ import static net.kyori.adventure.text.format.NamedTextColor.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.2.0
- * @version MC-1.3.2
+ * @version MC-1.4.0
  */
 @Component
 final class BreedingField implements IFoliaBlockDefinition {
@@ -157,13 +157,13 @@ final class BreedingField implements IFoliaBlockDefinition {
     /** 恢复时结算已过去的生长时间，不补播玩家离开期间的成熟音效。 */
     @Override
     public void onLoaded(Block block, FoliaBlockInstance instance) {
-        field.settle(block, instance, field.read(block, instance), System.currentTimeMillis(), false);
+        field.settle(block, instance, field.read(block, instance), System.currentTimeMillis(), CropField.Update.RESTORE);
     }
 
     /** {@inheritDoc} */
     @Override
     public void onWake(Block block, FoliaBlockInstance instance) {
-        field.settle(block, instance, field.read(block, instance), System.currentTimeMillis(), true);
+        field.settle(block, instance, field.read(block, instance), System.currentTimeMillis(), CropField.Update.WAKE);
     }
 
     /** {@inheritDoc} */
@@ -172,14 +172,17 @@ final class BreedingField implements IFoliaBlockDefinition {
         field.remove(block, instance, System.currentTimeMillis());
     }
 
-    /** 破坏育种田时成熟株掉落与空手收获相同的种子和产物，未成熟时只掉泥土。 */
+    /** 破坏育种田时成熟株掉落与空手收获相同的种子和产物，杂草按拔除规则返种。 */
     @Override
     public List<ItemStack> drops(Block block, FoliaBlockInstance instance, Supplier<ItemStack> defaultItem) {
-        var plant = field.read(block, instance).plant();
+        long now = System.currentTimeMillis();
+        var plant = field.current(block, instance, now).plant();
         var dirt = ItemStack.of(Material.DIRT);
-        if (plant != null && plant.matureAt() <= System.currentTimeMillis()) {
-            var harvest = harvest(plant);
-            return List.of(dirt, harvest.seeds(), harvest.product());
+        if (plant != null && (plant.matureAt() <= now || plant.weed(now) > 0)) {
+            var drops = new ArrayList<ItemStack>();
+            drops.add(dirt);
+            drops.addAll(harvest(plant, now).stacks());
+            return List.copyOf(drops);
         }
         return List.of(dirt);
     }
@@ -204,7 +207,7 @@ final class BreedingField implements IFoliaBlockDefinition {
             long now = System.currentTimeMillis();
             var plot = field.current(block, instance, now);
             if (plot.plant() == null && !plot.supported() && CropField.covered(block)) {
-                player.sendActionBar(text("请先移开育种田上方的方块，再播种或等待花粉。", YELLOW));
+                player.sendActionBar(text("请先移开育种田上方的方块，再播种或搭架。", YELLOW));
                 return;
             }
             if (interaction.sneaking()) {
@@ -214,16 +217,16 @@ final class BreedingField implements IFoliaBlockDefinition {
             if (!mayUse) {
                 return;
             }
-            if (plot.supported()) {
-                player.sendActionBar(text("作物架占用这格田，拆架后可以播种或等待花粉。", YELLOW));
-            } else if (plot.plant() != null) {
+            if (plot.plant() != null) {
                 if (hand.isEmpty()) {
                     collect(player, block, instance, plot, plot.plant(), now);
                 } else {
                     player.sendActionBar(text("田里已有作物，潜行右键查看，空手右键收获。", YELLOW));
                 }
+            } else if (plot.supported()) {
+                player.sendActionBar(text("空架等待两株成熟亲本，潜行右键查看。手动播种请先拆架。", YELLOW));
             } else if (hand.isEmpty()) {
-                player.sendActionBar(text("这里是育种田。右键播种，或留空接收周围八格的花粉。", GREEN));
+                player.sendActionBar(text("这里是育种田。持种右键播种，放置杂交架后可杂交。", GREEN));
             } else {
                 placeBlock.set(sowOrPlaceSupport(player, block, instance, plot, hand, now));
             }
@@ -253,34 +256,51 @@ final class BreedingField implements IFoliaBlockDefinition {
             return false;
         }
         if (seed == null) {
-            player.sendActionBar(text("请使用育种种子、原版小麦种子或蒲公英播种，留空也能杂交。", YELLOW));
+            player.sendActionBar(text("请使用育种种子、原版小麦种子或蒲公英播种，搭架后可杂交。", YELLOW));
             return false;
         }
-        var plant = new CropPlant(UUID.randomUUID(), seed, now, null);
-        var after = new CropFieldState(false, plot.emptySince(), -1, plant);
+        var type = breeding.species(seed.species());
+        var plant = CropPlant.start(type, seed, now, null);
+        var after = plot.planted(plant);
         field.change(block, instance, plot, after, consumeOne(player, hand), now);
         playSound(block, Sound.ITEM_CROP_PLANT, 1.0f);
-        String name = breeding.species(seed.species()).name();
-        player.sendActionBar(text("已种下" + name + "，" + seed.growthSeconds() + " 秒后成熟。", GREEN));
+        player.sendActionBar(text("已种下" + type.name() + " · " + CropText.risk(seed)
+                + " · 无干扰约 " + CropText.duration(seed.growthMillis()), GREEN));
         return false;
     }
 
-    /** 两类收成共用一份槽位计划。任意一类放不下时，背包和原植株都保持不变。 */
+    /** 空手左键只处理已经变草的田地，点木架本体仍走正常拆架流程。 */
+    boolean pullWeed(Player player, Block block, FoliaBlockInstance instance) {
+        if (!canFarm(player) || !player.getInventory().getItemInMainHand().isEmpty()) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        var plot = field.current(block, instance, now);
+        var plant = plot.plant();
+        if (plant == null || plant.weed(now) == 0) {
+            return false;
+        }
+        collect(player, block, instance, plot, plant, now);
+        return true;
+    }
+
+    /** 所有品系和产物共用一份槽位计划。任意一堆放不下时，背包和原植株都保持不变。 */
     private void collect(Player player, Block block, FoliaBlockInstance instance, CropFieldState plot,
                          CropPlant plant, long now) {
-        if (plant.matureAt() > now) {
+        if (plant.matureAt() > now && plant.weed(now) == 0) {
             var name = breeding.species(plant.strain().species()).name();
             player.sendActionBar(text(name + " · " + plant.progress(now), GREEN));
             return;
         }
-        var harvest = harvest(plant);
+        var harvest = harvest(plant, now);
         var inventory = player.getInventory();
         var original = inventory.getStorageContents();
         var planned = original.clone();
         int limit = inventory.getMaxStackSize();
-        for (var stack : List.of(harvest.seeds(), harvest.product())) {
+        for (var stack : harvest.stacks()) {
             if (FoliaInventoryPacking.fitBatches(planned, stack, limit, stack.getAmount(), 1) != 1) {
-                player.sendMessage("背包放不下全部种子和产物，作物已保留在田里。");
+                player.sendMessage(plant.weed(now) > 0 ? "背包装不下退化种，杂草留在原处。"
+                        : "背包放不下全部种子和产物，作物已保留在田里。");
                 return;
             }
         }
@@ -290,47 +310,71 @@ final class BreedingField implements IFoliaBlockDefinition {
                 changes.add(inventory, i, original[i], planned[i]);
             }
         }
-        field.change(block, instance, plot, CropFieldState.empty(now), changes, now);
+        field.change(block, instance, plot, plot.cleared(now), changes, now);
         var type = breeding.species(plant.strain().species());
-        player.sendActionBar(text("收获 " + type.seedName() + " × " + harvest.seeds().getAmount()
-                + " · " + type.product().name() + " × " + harvest.product().getAmount(), GOLD));
+        if (plant.weed(now) > 0) {
+            player.sendActionBar(text("已拔除" + plant.weedName() + "，取回一粒退化的" + type.seedName(), GOLD));
+            return;
+        }
+        player.sendActionBar(text("收获 " + type.seedName() + " × " + harvest.seeds()
+                + " · " + type.product().name() + " × " + harvest.products(), GOLD));
     }
 
     /**
-     * 每株播种时分配的标识随田块保存。按同一顺序独立判定两次增产，满包、重载或改用挖掘都不会重抽。
+     * 每株播种时分配的标识随田块保存。按固定顺序判定产物、结籽和附加特性，满包、重载或挖掘不重抽。
      *
-     * @param plant 已成熟的实际植株
-     * @return 保留完整品系的种子与仅由物种决定的可合堆产物
+     * @param plant 成熟植株或已变草的原株
+     * @param now 当前结算时刻
+     * @return 按品系分别合堆的种子与仅由物种决定的产物
      */
-    private Harvest harvest(CropPlant plant) {
+    private Harvest harvest(CropPlant plant, long now) {
         var strain = plant.strain();
         var type = breeding.species(strain.species());
+        if (plant.weed(now) > 0) {
+            var seed = ICropSeedItem.create(items, type, plant.degraded(), 1);
+            return new Harvest(List.of(seed), 1, 0);
+        }
         var rolls = new Random(plant.id().getMostSignificantBits() ^ plant.id().getLeastSignificantBits());
-        int chance = strain.extraYieldPercent();
-        int seeds = type.seedCount(strain) + (rolls.nextInt(100) < chance ? 1 : 0);
-        int products = rolls.nextInt(100) < chance ? 2 : 1;
-        return new Harvest(ICropSeedItem.create(items, type, strain, seeds),
-                type.product().factory().apply(items, products));
+        int products = rolls.nextDouble() < strain.extraYield() ? 2 : 1;
+        int seeds = 0;
+        double chance = strain.seedChance();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (rolls.nextDouble() < chance) {
+                seeds++;
+            }
+        }
+        if (seeds == 0 && strain.level("reserve") > 0) {
+            seeds = 1;
+        }
+        if (seeds > 0 && rolls.nextInt(100) < type.bonusSeedPercent().applyAsInt(strain)) {
+            seeds++;
+        }
+        var groups = breeding.systems().seeds(plant, seeds, rolls);
+        var stacks = new ArrayList<ItemStack>(groups.size() + 1);
+        groups.forEach((child, count) -> stacks.add(ICropSeedItem.create(items, type, child, count)));
+        stacks.add(type.product().factory().apply(items, products));
+        return new Harvest(List.copyOf(stacks), seeds, products);
     }
 
     /**
-     * 本次区域交互独占的两堆收成，不随植株持久化。
+     * 本次区域交互独占的收成，不随植株持久化。
      *
-     * @param seeds 可复种的品系种子
-     * @param product 不携带基因的收获物
+     * @param stacks 按品系排列的种子及末尾不携带基因的产物
+     * @param seeds 各品系种子总数
+     * @param products 产物总数
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/24
      * @since MC-1.3.1
-     * @version MC-1.3.1
+     * @version MC-1.4.0
      */
-    private record Harvest(ItemStack seeds, ItemStack product) {
+    private record Harvest(List<ItemStack> stacks, int seeds, int products) {
     }
 
     /** 观察界面只保留不可变值。执行清苗或恢复耕地前重新核对目标。 */
     private void inspect(FoliaOnlinePlayerRef player, Block block, FoliaBlockInstance instance,
                          CropFieldState plot, long now) {
         var position = FoliaBlockPosition.capture(block);
-        var neighbors = field.neighbors(block);
+        var neighbors = field.neighbors(block, now);
         menus.openForViewer(player, "", viewer -> {
             var journal = new CropJournal(viewer.hasResourcePack());
             return new CropInspection(breeding, items, menus, journal, plot, neighbors, now,
@@ -364,8 +408,8 @@ final class BreedingField implements IFoliaBlockDefinition {
             }
             long now = System.currentTimeMillis();
             var current = field.current(block, expected, now);
-            if (current.supported()) {
-                player.sendMessage("请先拆下作物架。");
+            if (shown.supported() != current.supported() || shown.plant() == null && current.supported()) {
+                player.sendMessage("杂交架状态已改变，请重新查看。");
                 return;
             }
             if (current.plant() == null && CropField.covered(block)) {
@@ -387,12 +431,12 @@ final class BreedingField implements IFoliaBlockDefinition {
                 return;
             }
             if (plant == null || !plant.id().equals(shown.plant().id())
-                    || plant.pedigree() == null || plant.matureAt() <= now) {
+                    || plant.pedigree() == null || plant.matureAt() <= now || plant.weed(now) > 0) {
                 player.sendMessage("原来的幼苗已变动或成熟，请重新查看。");
                 return;
             }
-            field.change(block, expected, current, CropFieldState.empty(now), new FoliaInventoryChanges(), now);
-            player.sendActionBar(text("已清苗，育种田重新等待花粉。", GREEN));
+            field.change(block, expected, current, current.cleared(now), new FoliaInventoryChanges(), now);
+            player.sendActionBar(text(current.supported() ? "已清苗，空架重新等待花粉。" : "已清苗，育种田可重新播种。", GREEN));
         })) {
             player.sendMessage("育种田所在区块已卸载。");
         }

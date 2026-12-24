@@ -5,16 +5,16 @@ import java.util.random.RandomGenerator;
 import java.util.regex.Pattern;
 
 /**
- * 一株作物的四个位点。每对只存显隐组合，不区分两份基因的书写顺序和亲本方向。
+ * 旧品系的四个位点及可选扩展的遗传算法。新一代普通种子只按三项点数和特性选育。
  *
  * @param growth 生长方式
  * @param yield 增产方式
  * @param resistance 专属性状波动
  * @param form 由物种解释的形态
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.1.0
+ * @version MC-1.4.0
  */
 public record CropGenes(Pair growth, Pair yield, Pair resistance, Pair form) {
     private static final Pattern FORMAT = Pattern.compile("[Gg]{2} [Yy]{2} [Rr]{2} [Tt]{2}");
@@ -42,7 +42,7 @@ public record CropGenes(Pair growth, Pair yield, Pair resistance, Pair form) {
         return Pair.of(Character.isUpperCase(text.charAt(offset)), Character.isUpperCase(text.charAt(offset + 1)));
     }
 
-    /** @return 存档与玩家详情共用的固定格式，杂合位点统一大写在前 */
+    /** @return 历史品系存档使用的固定格式，杂合位点统一大写在前 */
     public String notation() {
         return growth.symbol('G') + " " + this.yield.symbol('Y') + " " + resistance.symbol('R')
                 + " " + form.symbol('T');
@@ -64,9 +64,9 @@ public record CropGenes(Pair growth, Pair yield, Pair resistance, Pair form) {
      * 三种可传递的状态。大写与小写各一份时，显示显性外形并保留隐性信息。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.1.0
+     * @version MC-1.4.0
      */
     public enum Pair {
         DOMINANT(0), CARRIER(0.5), RECESSIVE(1);
@@ -93,7 +93,14 @@ public record CropGenes(Pair growth, Pair yield, Pair resistance, Pair form) {
             return this == DOMINANT || this == CARRIER && random.nextBoolean();
         }
 
-        private Pair combine(Pair other, RandomGenerator random) {
+        /**
+         * 附加位点可以复用与基础基因相同的传递方式。
+         *
+         * @param other 另一亲本同一位点的基因
+         * @param random 本次出苗的随机源
+         * @return 规范化的子代基因
+         */
+        public Pair combine(Pair other, RandomGenerator random) {
             return of(transmit(random), other.transmit(random));
         }
 

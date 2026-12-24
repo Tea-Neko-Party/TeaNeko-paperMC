@@ -1,0 +1,104 @@
+package org.zexnocs.teaneko.mc.core.render;
+
+import org.bukkit.block.Block;
+import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.core.logger.ILogger;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaViewSwing;
+
+/**
+ * 原版客户端的外观投影。区域负责计算模型，输出端负责世界或观看者生命周期。
+ * 动画只临时借用当前单格，上层实例或修订变化时立即失效。
+ *
+ * @author zExNocs
+ * @date 2026/12/24
+ * @since MC-1.3.2
+ * @version MC-1.4.0
+ */
+final class FoliaVanillaRenderer implements IFoliaViewRenderer {
+    private final FoliaDisplayAtlas atlas;
+    private final @Nullable FoliaGridBatch grids;
+    private final IFoliaDisplayOutput output;
+    private final FoliaSwingBatch motions;
+    private final FoliaTileLinks links;
+    private volatile boolean closed;
+
+    FoliaVanillaRenderer(FoliaDisplayAtlas atlas, int width, IFoliaDisplayOutput output,
+                         FoliaExecutionService execution, ILogger logger) {
+        this.atlas = atlas;
+        this.grids = width == 0 ? null : new FoliaGridBatch(width, output, execution, logger);
+        this.output = output;
+        this.motions = new FoliaSwingBatch(grids, output, execution, logger);
+        this.links = new FoliaTileLinks(grids, output, execution, logger);
+    }
+
+    /** 把快照解析为独立部件或组合短码，重复快照不打断动画。 */
+    @Override
+    public void show(Block block, FoliaViewFrame frame, @Nullable FoliaViewSwing swing) {
+        if (closed) {
+            return;
+        }
+        var position = frame.position();
+        var view = frame.view();
+        if (!motions.interrupt(position, frame)) {
+            return;
+        }
+        var base = atlas.resolve(view.base(), false, view.rotation());
+        var part = view.detail();
+        FoliaDisplayAtlas.Entry detail = null;
+        if (part != null) {
+            var model = part.stage() == null ? part.form() : FoliaItemModelUtils.stage(part.form(), part.stage());
+            detail = atlas.resolve(model, true, part.rotation());
+        }
+        base = links.update(block, position, base, atlas.connections(base));
+        if (grids != null) {
+            grids.update(block, position, frame.revision(), base, detail, swing != null);
+        } else {
+            output.put(block, new FoliaDisplayKey(position, 1, false), base.image());
+            var top = new FoliaDisplayKey(position, 1, true);
+            if (detail == null) {
+                output.remove(block, top);
+            } else {
+                output.put(block, top, detail.image());
+            }
+        }
+        if (swing != null && detail != null) {
+            motions.start(block, frame, detail, swing);
+        }
+    }
+
+    @Override
+    public void remove(Block block, FoliaViewFrame previous, long revision) {
+        var position = previous.position();
+        motions.interrupt(position, null);
+        links.remove(block, position);
+        if (grids != null) {
+            grids.update(block, position, revision, null, null, false);
+            return;
+        }
+        output.remove(block, new FoliaDisplayKey(position, 1, true));
+        output.remove(block, new FoliaDisplayKey(position, 1, false));
+    }
+
+    @Override
+    public void unload(FoliaViewChunk chunk) {
+        motions.unload(chunk);
+        links.unload(chunk);
+        if (grids != null) {
+            grids.unload(chunk);
+        }
+        output.unload(chunk);
+    }
+
+    @Override
+    public void close() {
+        closed = true;
+        motions.close();
+        links.close();
+        if (grids != null) {
+            grids.close();
+        }
+        output.close();
+    }
+}

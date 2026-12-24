@@ -7,7 +7,7 @@
 | 模块 | 主要职责 | 阅读入口 |
 |---|---|---|
 | `mainmenu` | 按注解区分玩家与管理员菜单，按权限展示操作与教程。 | [入口声明](mainmenu/api/FoliaMainMenuEntry.java)、[目录服务](mainmenu/FoliaMainMenuService.java)、[扩展示例](../../../../../../../../docs/menu.md#注册主菜单入口) |
-| `breeding` | 硝磷基肥、育种田、支撑架、田间计时、品系遗传、概率预览与双尾麦。 | [玩法和扩展说明](../../../../../../../../docs/crop-breeding.md)、[物种声明](breeding/NekoCrops.java)、[遗传规则](breeding/genetics/CropBreeding.java)、[田间交互](breeding/BreedingField.java)、[旧架迁移](breeding/LegacyCropRacks.java) |
+| `breeding` | 硝磷基肥、育种田、架上接粉、潜力与特性、杂草、留种和双尾麦。 | [玩法和扩展说明](../../../../../../../../docs/crop-breeding.md)、[作物 ESC](../../../../../../../../docs/crop-esc.md)、[物种声明](breeding/NekoCrops.java)、[遗传规则](breeding/genetics/CropBreeding.java)、[田间交互](breeding/BreedingField.java)、[旧架迁移](breeding/LegacyCropRacks.java) |
 | `menueditor` | 维护模板草稿、管理员窗口、指令与 ID 补全。 | [模板编辑器](menueditor/README.md) |
 | `itembrowser` | 共用分类和分页，玩家只读查询合成方式与用途，管理员可在模型预览中领取物品。 | [物品浏览器](itembrowser/FoliaItemBrowser.java)、[图鉴指令](itembrowser/command/FoliaRecipeBrowserCommand.java)、[预览指令](itembrowser/command/FoliaItemBrowserCommand.java) |
 | `modeltest` | 用猫猫抹茶检查资源包、分类和物品展示。 | [样品定义](modeltest/MatchaKittenItem.java)、[验证步骤](../../../../../../../../resourcepack/README.md#猫猫抹茶) |

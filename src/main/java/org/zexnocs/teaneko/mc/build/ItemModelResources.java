@@ -5,6 +5,8 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModels;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -17,6 +19,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -29,12 +33,12 @@ import java.util.regex.Pattern;
  *
  * @param textures 已校验的物品贴图路径
  * @param geometry 与贴图一一对应的独立立体模型
- * @param templates 由同一组阶段贴图共用的几何模板
+ * @param templates 阶段及静态外观可共享的几何模板
  * @param icons 可由多个主图和变体共用的图标模板
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.3.1
+ * @version MC-1.4.0
  */
 record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, Path> geometry,
                           Map<NamespacedKey, Path> templates, Map<NamespacedKey, ItemIconTemplate> icons) {
@@ -132,17 +136,29 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
      * @param classes 生产源集中的候选类型，包含模块内定义的嵌套类型
      * @param stages 各生产目录共同登记的阶段模型与模板来源
      * @param prints 需要在原图路径输出合成图标的模型与底图
+     * @param grids 同步生成组合物品入口与服务端短码表
      * @throws IllegalArgumentException 模型声明无效、缺少贴图或模板、几何来源冲突
      */
     void validateBindings(Iterable<Class<?>> classes, Map<NamespacedKey, Path> stages,
-                          Map<NamespacedKey, ItemIconTemplate> prints) {
+                          Map<NamespacedKey, ItemIconTemplate> prints, GridModelResources grids) {
         for (var type : classes) {
             var item = type.getDeclaredAnnotation(FoliaItemModel.class);
+            var single = type.getDeclaredAnnotation(FoliaViewModel.class);
+            var group = type.getDeclaredAnnotation(FoliaViewModels.class);
+            var category = type.getDeclaredAnnotation(FoliaItemCategory.class);
+            if (category != null) {
+                checkTexture(type, FoliaItemModelUtils.categoryModel(type, category));
+            }
+            if (item == null && single == null && group == null) {
+                continue;
+            }
+            var bases = new LinkedHashSet<NamespacedKey>();
             if (item != null) {
-                var bases = new LinkedHashSet<NamespacedKey>();
                 bases.add(FoliaItemModelUtils.itemModel(type, item));
                 for (String variant : item.variants()) {
-                    bases.add(FoliaItemModelUtils.parse(variant, type.getName()));
+                    if (!bases.add(FoliaItemModelUtils.parse(variant, type.getName()))) {
+                        throw new IllegalArgumentException(type.getName() + " 的物品模型变体重复：" + variant);
+                    }
                 }
                 bases.forEach(base -> checkTexture(type, base));
                 if (!item.iconTemplate().isEmpty()) {
@@ -162,30 +178,49 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
                     bindStages(type, item, bases, stages);
                 }
             }
-            var category = type.getDeclaredAnnotation(FoliaItemCategory.class);
-            if (category != null) {
-                checkTexture(type, FoliaItemModelUtils.categoryModel(type, category));
+            var views = new ArrayList<FoliaViewModel>();
+            if (single != null) {
+                views.add(single);
+            }
+            if (group != null) {
+                Collections.addAll(views, group.value());
+            }
+            int count = item == null ? 0 : item.stages();
+            for (var view : views) {
+                grids.bind(type, view, bases, count, textures.keySet());
+                if (!view.template().isEmpty()) {
+                    if (view.value().isEmpty()) {
+                        throw new IllegalArgumentException(type.getName() + " 的阶段几何须通过物品模型声明。");
+                    }
+                    var key = FoliaItemModelUtils.parse(view.value(), type.getName());
+                    bindTemplate(type, view.template(), key, stages);
+                }
             }
         }
     }
 
-    /** 每个阶段必须具有独立贴图，同一模型标识只能由一个模板或独立几何文件定义。 */
+    /** 每个生长阶段都需要独立贴图。 */
     private void bindStages(Class<?> type, FoliaItemModel item, Set<NamespacedKey> bases,
                             Map<NamespacedKey, Path> stages) {
-        var name = FoliaItemModelUtils.parse(item.stageTemplate(), type.getName());
-        var source = templates.get(name);
-        if (source == null) {
-            throw new IllegalArgumentException(type.getName() + " 缺少阶段模型模板：" + name);
-        }
         for (var base : bases) {
             for (int index = 0; index < item.stages(); index++) {
                 var key = FoliaItemModelUtils.stage(base, index);
                 checkTexture(type, key);
-                var previous = stages.putIfAbsent(key, source);
-                if (geometry.containsKey(key) || previous != null && !previous.equals(source)) {
-                    throw new IllegalArgumentException("阶段模型存在多个几何来源：" + key);
-                }
+                bindTemplate(type, item.stageTemplate(), key, stages);
             }
+        }
+    }
+
+    /** 阶段和静态部件共用纹理替换流程，同一模型不得绑定两套几何。 */
+    private void bindTemplate(Class<?> type, String template, NamespacedKey key, Map<NamespacedKey, Path> stages) {
+        var name = FoliaItemModelUtils.parse(template, type.getName());
+        var source = templates.get(name);
+        if (source == null) {
+            throw new IllegalArgumentException(type.getName() + " 缺少模型模板：" + name);
+        }
+        var previous = stages.putIfAbsent(key, source);
+        if (geometry.containsKey(key) || previous != null && !previous.equals(source)) {
+            throw new IllegalArgumentException("模型存在多个几何来源：" + key);
         }
     }
 
@@ -246,8 +281,8 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
         }
     }
 
-    /** 独立几何只引用同名图集，阶段模板的 layer0 由构建器按贴图逐份绑定。 */
-    private static JsonNode readGeometry(JsonMapper json, Path source, @Nullable String texture) throws IOException {
+    /** 独立几何的主图与模型同名，阶段模板逐份绑定主图。额外的面可以复用资源包中已验证的贴图。 */
+    private JsonNode readGeometry(JsonMapper json, Path source, @Nullable String texture) throws IOException {
         JsonNode model;
         try {
             model = json.readTree(Files.readString(source));
@@ -265,6 +300,20 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
         } else if (!texture.equals(model.at("/textures/layer0").asString(""))) {
             throw new IllegalArgumentException("立体模型须有元素且 layer0 必须引用 " + texture + "：" + source);
         }
+        var layers = new LinkedHashSet<String>();
+        layers.add("#layer0");
+        for (var alias : model.path("textures").properties()) {
+            if (alias.getKey().equals("layer0") || alias.getKey().equals("particle")) {
+                continue;
+            }
+            var path = alias.getValue().asString("");
+            var reference = FoliaItemModelUtils.parse(path, source.toString());
+            if (!reference.value().startsWith("item/") || !textures.containsKey(
+                    new NamespacedKey(reference.namespace(), reference.value().substring("item/".length())))) {
+                throw new IllegalArgumentException("立体模型引用了不存在的物品纹理：" + path + "，来源：" + source);
+            }
+            layers.add("#" + alias.getKey());
+        }
         for (int index = 0; index < elements.size(); index++) {
             var element = elements.get(index);
             var faces = element.path("faces");
@@ -281,7 +330,7 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
             }
             for (var face : faces.properties()) {
                 var value = face.getValue();
-                if (!FACES.contains(face.getKey()) || !"#layer0".equals(value.path("texture").asString(""))
+                if (!FACES.contains(face.getKey()) || !layers.contains(value.path("texture").asString(""))
                         || !vector(value.path("uv"), 4, 0, 16)) {
                     throw new IllegalArgumentException(part + " 的面、纹理或 UV 无效：" + face.getKey());
                 }

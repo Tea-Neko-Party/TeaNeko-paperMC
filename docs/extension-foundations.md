@@ -1,6 +1,6 @@
 # 扩展基础 API
 
-当前提供物品身份、单格方块生命周期、工作站与机器配方、响应式菜单和按需唤醒等基础能力。扩展通过声明和生命周期回调组合这些入口。[田间杂交与双尾麦](crop-breeding.md#扩展与存档)展示了如何在业务模块中登记物品、方块与配方，并用同一品系生成种苗、外观与观察菜单。
+当前提供物品身份、单格方块生命周期、工作站与机器配方、响应式菜单和按需唤醒等基础能力。扩展通过声明和生命周期回调组合这些入口。[田间杂交与双尾麦](crop-breeding.md#扩展与存档)展示了如何在业务模块中登记物品、方块与配方，并用同一品系生成种苗、外观与观察菜单。杂交架由统一配方声明同时提供工作站匹配、图鉴做法和基肥用途，选育入口用[多册教程](menu.md#主菜单与教程)组织基础教程与两本图鉴。为已有品系增加属性、基因或繁育规则时，使用[作物 ESC 接入指南](crop-esc.md)中的组件和系统声明。
 
 ## 源码与包导航
 
@@ -13,6 +13,7 @@
 | 内容模块声明 | `core.content.api` | [IFoliaContentModule](../src/main/java/org/zexnocs/teaneko/mc/core/content/api/IFoliaContentModule.java)。 |
 | 物品声明 | `core.item.api` | [IFoliaItemDefinition](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/IFoliaItemDefinition.java)、[IFoliaItemRegistry](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/IFoliaItemRegistry.java)、[FoliaItemModel](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaItemModel.java)。 |
 | 方块声明与回调数据 | `core.block.api` | [IFoliaBlockDefinition](../src/main/java/org/zexnocs/teaneko/mc/core/block/api/IFoliaBlockDefinition.java)、实例身份、交互及移除数据。 |
+| 世界展示 | `core.render`、`core.render.api` | [FoliaRenderService](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaRenderService.java)、`@FoliaViewModel`、`FoliaBlockView` 和 `FoliaViewSwing`。 |
 | 坐标持久字段 | `core.block.storage` | [FoliaBlockField](../src/main/java/org/zexnocs/teaneko/mc/core/block/storage/FoliaBlockField.java) 按世界和方块坐标访问区块字段。 |
 | 放置实例状态 | `core.block.state` | [FoliaBlockState](../src/main/java/org/zexnocs/teaneko/mc/core/block/state/FoliaBlockState.java) 增加实例隔离与写前校验。 |
 | 配方声明及库存视图 | `core.recipe.api` | [IFoliaRecipeProvider](../src/main/java/org/zexnocs/teaneko/mc/core/recipe/api/IFoliaRecipeProvider.java)、工作站与加工配方、原料条件、检索项和库存槽位。 |
@@ -132,6 +133,12 @@ Optional<NamespacedKey> identified = items.keyOf(created);
 身份变更期间，`onPlaced` 或 `onRemoved` 不能在同一位置再次挂接或解除身份。需要替换时，在回调退出后通过正确的 Region 执行域重新校验再处理。字段读写与调度唤醒仍遵循各自契约。
 
 `onPlaced` 失败时平台撤销身份，扩展已经写入的业务字段和已创建的资源须自行回滚。方块身份、业务字段、物品消费和世界存档之间没有跨系统原子事务。定义可能同时处理多个 Region 的回调，关闭也可能与已进入的回调重叠，扩展必须协调其共享资源；`close` 不能直接访问区域世界对象。
+
+## 为方块提供外观
+
+在所属 Region 内完成状态写入后，调用 `FoliaRenderService.show` 提交基础模型和可选部件。拆除时用 `remove` 传入原实例 UUID，区块恢复时重新发布当前外观。把效果参数留空即可避免补播动画。上方另有独立方块时，使用该方块自己的坐标和实例。
+
+[方块展示接入指南](block-rendering.md#扩展接入)给出独立模型、拼接边框、分层堆叠和阶段部件的写法。业务模块持有实物身份，网格编号和展示编号由渲染模块管理。
 
 ## 给普通方块保存状态
 

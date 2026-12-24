@@ -17,7 +17,7 @@ TeaNeko MC 当前交付一个 Folia 插件。代码按通用能力、应用装�
 | `mc.core.item/block/menu/machine` | 身份、实例状态、菜单会话与批量转换 | 各服务维护自己的校验和运行规则 |
 | `mc.core.recipe` | [统一配方声明与原料保护](extension-foundations.md#配方声明与原料保护) | 注册表编译产物和用途索引，机器按范围提交库存计划，`station` 负责工作站的注册和事件校验 |
 | `mc.feature.itembrowser` | [配方图鉴与管理员模型预览](menu.md#物品浏览器) | 合并物品分类、图标与配方检索项。通用菜单负责分页与窗口权限，领取动作单独复核权限 |
-| `mc.feature.breeding` | [田间杂交与双尾麦](crop-breeding.md) | `api` 定义物种、配对与品系，`genetics` 只读取快照计算遗传与概率。`BreedingField` 负责改土和田间交互，`CropField` 用区块字段和到期唤醒管理种植与授粉，`LegacyCropRacks` 随区块加载迁移旧架 |
+| `mc.feature.breeding` | [田间杂交与双尾麦](crop-breeding.md) | `api` 定义物种、品系和[作物 ESC](crop-esc.md) 扩展契约，`genetics` 从配对快照计算潜力、三项补正、特性、留种和概率。`CropTutorial` 用已登记的物种与特性编排[三册手册](crop-breeding.md#杂交选育三册手册)。`CropField` 用区块字段和到期唤醒管理接粉、生长和减速。`BreedingField` 统一田块与架上的交互，`LegacyCropRacks` 迁移历史架，`CropVisuals` 按实物状态提供土面、作物和杂草快照 |
 | `mc.feature` | 具体扩展的定义、业务状态及行为 | 组合平台契约，平台不反向引用扩展 |
 | `mc.build` | 扫描生产类，生成插件描述与[物品模型资源包](../resourcepack/README.md) | 仅构建期运行，与物品注册共用模型标识规则，生成器和客户端资源均不进入插件 JAR |
 
@@ -51,10 +51,13 @@ flowchart TD
 | `core.actuator.task.api`、`core.actuator.task.result` | [任务](../src/main/java/org/zexnocs/teaneko/core/actuator/README.md)的声明和阶段接口与结果链分开。执行器独占每次尝试的游标。 |
 | `core.command.api`、`core.command.metadata` | [指令](../src/main/java/org/zexnocs/teaneko/core/command/README.md)分别保存客户端输入契约和注册期编译的参数声明。分发事件只接收后续操作。 |
 | `core.database.easydata.api`、`core.database.itemdata.interfaces` | [数据库](../src/main/java/org/zexnocs/teaneko/core/database/README.md)向调用方提供数据视图和写任务，持久化及提交后的缓存更新由实现负责。 |
+| [core.esc](../src/main/java/org/zexnocs/teaneko/core/esc/README.md) | 提供有类型的组件快照和按事件执行的系统。业务模块负责实体身份、事件时机和存档。 |
 | `core.scanner`、`core.reload` | 在通用 Core 中分别负责发现类型与 Bean、管理索引的初始化和重载。 |
 | `mc.core.content.api`、`mc.core.item.api` | 声明内容与物品，向配方和方块提供 `IFoliaItemRegistry`。 |
 | `mc.core.block.api` | 方块定义、实例身份及交互和移除回调数据。 |
 | `mc.core.block.storage`、`mc.core.block.state` | 坐标存储只访问目标区块。实例状态写入时通过方块服务复核身份，与服务共用坐标存储。 |
+| [mc.core.render](block-rendering.md) | `api` 声明稳定外观与瞬时效果。场景按区块维护快照，原版实现按高度和水平位置分组。`bridge` 只对接可选引导的网络通知和展示传输。 |
+| [src/foliaBootstrap](../src/foliaBootstrap/) | 独立启动层在 Folia 加载连接类前注入区块观察器。Mixin、协议字段及服务端实现依赖留在该源集。 |
 | `mc.core.recipe.api` | `IFoliaRecipe` 统一工作站和机器声明。`IFoliaIngredientMatcher` 约定条件与样品，`IFoliaRecipeItem` 区分注册物品与普通材料。 |
 | `mc.core.command.api`、`mc.core.command.completion.api` | [指令接入](../src/main/java/org/zexnocs/teaneko/mc/core/command/README.md)和补全扩展分别使用自己的上下文。编译后的补全定义留在 `completion.model`。 |
 | `mc.core.menu`、`mc.core.menu.api` | [库存布局](menu.md)与会话和按钮同包。模板注解和定制接口依赖公开构建器。 |

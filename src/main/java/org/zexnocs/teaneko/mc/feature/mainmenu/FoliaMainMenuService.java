@@ -17,25 +17,26 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMainMenuEntry;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMenuLinks;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.Function;
 
 /**
  * 一次登记玩家与管理员入口。教程目录复用玩家布局，管理员的操作和教程只在独立窗口中展示。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.3.0
+ * @version MC-1.4.0
  */
 @TeaNekoInitializer(priority = 100, dependsOn = FoliaMenuService.class)
 public final class FoliaMainMenuService implements ITeaNekoInitializer {
     private final IBeanScanner scanner;
     private final FoliaMenuService menus;
-    private final RegistrationSlot<List<FoliaMenuDestination>> directory = new RegistrationSlot<>("功能菜单目录");
+    private final RegistrationSlot<Map<String, FoliaMenuDestination>> directory =
+            new RegistrationSlot<>("功能菜单目录");
 
     /**
      * @param scanner 仅在初始化时查找声明入口的组件
@@ -57,7 +58,7 @@ public final class FoliaMainMenuService implements ITeaNekoInitializer {
             var ids = new HashMap<String, String>();
             var playerSlots = new HashMap<Integer, String>();
             var adminSlots = new HashMap<Integer, String>();
-            var entries = new ArrayList<FoliaMenuDestination>();
+            var entries = new HashMap<String, FoliaMenuDestination>();
             scanner.getBeansWithAnnotation(FoliaMainMenuEntry.class).forEach((name, pair) -> {
                 var entry = pair.first();
                 if (entry.id().isBlank() || !entry.id().equals(entry.id().strip())) {
@@ -76,9 +77,9 @@ public final class FoliaMainMenuService implements ITeaNekoInitializer {
                     String menu = entry.adminOnly() ? "管理员菜单" : "主菜单";
                     throw new IllegalArgumentException(menu + "槽位冲突：" + entry.slot() + "，来自 " + previous + " 和 " + name);
                 }
-                entries.add(FoliaMenuDestination.bind(entry, pair.second()));
+                entries.put(entry.id(), FoliaMenuDestination.bind(entry, pair.second()));
             });
-            return List.copyOf(entries);
+            return Map.copyOf(entries);
         });
     }
 
@@ -90,7 +91,23 @@ public final class FoliaMainMenuService implements ITeaNekoInitializer {
      * @return 打开界面或反馈完成的阶段
      */
     public CompletionStage<Void> open(FoliaCommandActor actor, boolean tutorials) {
-        return open(actor, tutorials ? Panel.GUIDE : Panel.PLAYER);
+        var panel = tutorials ? Panel.GUIDE : Panel.PLAYER;
+        return open(actor, panel, viewer -> layout(viewer, panel));
+    }
+
+    /**
+     * 从书页返回已登记的公开选书目录，只允许阅读，无法借此触发业务操作或打开管理入口。
+     *
+     * @param actor 指令发送者快照
+     * @param id 教程所属入口的标识
+     * @return 打开选书目录或发送反馈的阶段
+     */
+    public CompletionStage<Void> openGuide(FoliaCommandActor actor, String id) {
+        var entry = directory.requireReady().get(id);
+        if (entry == null || entry.adminOnly() || entry.guides().size() < 2) {
+            return actor.sendMessage("用法：/guide [手册组]");
+        }
+        return open(actor, Panel.GUIDE, entry::shelf);
     }
 
     /**
@@ -101,16 +118,16 @@ public final class FoliaMainMenuService implements ITeaNekoInitializer {
      * @since MC-1.3.0
      */
     public CompletionStage<Void> openAdmin(FoliaCommandActor actor) {
-        return open(actor, Panel.ADMIN);
+        return open(actor, Panel.ADMIN, viewer -> layout(viewer, Panel.ADMIN));
     }
 
     /** 指令和窗口使用同一权限节点，切换到实体域后撤权也会拒绝打开。 */
-    private CompletionStage<Void> open(FoliaCommandActor actor, Panel panel) {
+    private CompletionStage<Void> open(FoliaCommandActor actor, Panel panel, Function<Player, FoliaMenu> layout) {
         var player = actor.player();
         if (player.isEmpty()) {
             return actor.sendMessage("请在游戏内打开" + panel.label + "。");
         }
-        return menus.openForViewer(player.get(), panel.permission, viewer -> layout(viewer, panel))
+        return menus.openForViewer(player.get(), panel.permission, layout)
                 .exceptionallyCompose(failure -> {
                     var cause = TaskFuture.unwrapException(failure);
                     if (cause instanceof SecurityException) {
@@ -126,7 +143,7 @@ public final class FoliaMainMenuService implements ITeaNekoInitializer {
         boolean tutorials = panel == Panel.GUIDE;
         boolean canRead = tutorials || viewer.hasPermission(FoliaMenuLinks.GUIDE_PERMISSION);
         int lastSlot = 0;
-        for (var entry : directory.requireReady()) {
+        for (var entry : directory.requireReady().values()) {
             if (entry.adminOnly() != (panel == Panel.ADMIN)) {
                 continue;
             }
@@ -134,7 +151,7 @@ public final class FoliaMainMenuService implements ITeaNekoInitializer {
             if (!entry.allowed(viewer)) {
                 continue;
             }
-            var button = entry.button(tutorials, canRead);
+            var button = entry.button(tutorials, canRead, menus);
             if (button != null) {
                 buttons.put(entry.slot(), button);
             }
@@ -161,9 +178,9 @@ public final class FoliaMainMenuService implements ITeaNekoInitializer {
      * 将每个窗口的名称和权限绑定在一起，避免管理入口误用玩家窗口权限。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/24
      * @since MC-1.3.0
-     * @version MC-1.3.0
+     * @version MC-1.4.0
      */
     private enum Panel {
         PLAYER("主菜单", FoliaMenuLinks.MENU_PERMISSION),

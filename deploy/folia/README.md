@@ -2,6 +2,8 @@
 
 项目按 [version.properties](../../version.properties) 中的 Folia 26.3 稳定版 #31 编译和测试。运行目录使用 [start.sh](start.sh) 启动，核心更新逻辑在 [update_folia.py](update_folia.py)。启动时查询 [PaperMC 下载服务](https://docs.papermc.io/misc/downloads-service/)，不会安排定时任务或重启运行中的服务端。
 
+这里的脚本使用普通 Folia 启动。配置同版资源包后，默认启用实体组合。要让世界中不再常驻这些展示实体，按[独立引导说明](../../docs/block-rendering.md#独立引导)使用锁定构建的启动入口，保留原脚本用于回退。切换前正常停服，不要让自动更新替换引导所需的构建。
+
 ## 安装
 
 在已接受 Minecraft EULA 的 Linux 服务器目录中，保留现有 `eula.txt`、`server.properties`、`jvm_args.txt`、插件配置及世界。以运行服务端的普通用户安装两个脚本，准备 Java 25、Bash、Python 3.11 或更高版本、curl 和 flock。Java 内存参数从 `jvm_args.txt` 读取。
@@ -41,14 +43,16 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 
 ## 同机分发资源包
 
+> [MC-1.4.0](../../docs/changelog/MC-1.4.0.md#升级与回退) 会更新田块与种子存档。正常停服后，先备份并验证全部世界、玩家与容器、插件目录、数据库、旧插件和分发配置。备份未通过校验时保留旧版。重新开启旧程序前须恢复同一时间点的完整数据。
+
 > 从 MC-1.2.0 升级到 [MC-1.3.0](../../docs/changelog/MC-1.3.0.md#升级与回退) 会迁移旧田。下列停服备份和回退步骤还须包括全部世界和 `plugins/TeaNekoMC/` 数据目录。
 
 可用独立的静态站点分发[客户端资源包](../../resourcepack/README.md#客户端验证与发布)。只提供指定 ZIP 的下载，避免暴露服务器目录、日志或配置。
 
 1. 先验证停服备份，再从同一次构建取出 Shadow JAR、ZIP 和 `.zip.sha1`。只把资源包 ZIP 放入下载目录，每个版本使用独立地址。
 2. 保留旧地址供回退。更新站点后从外部实际下载新文件，比对 ZIP 内容和 SHA-1，通过后再切换游戏配置。
-3. 正常停服并备份旧 JAR 和 `server.properties`。替换插件，将完整下载地址和 SHA-1 写入 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。保持 `require-resource-pack=false`，玩家可以拒绝下载。
-4. 启动后用 `/teaneko` 核对版本。客户端将服务器资源包设为「提示」或「启用」后重新连接，按[猫猫抹茶的验证步骤](../../resourcepack/README.md#猫猫抹茶)查看图标。回退时同时恢复旧插件和下载配置。
+3. 确认已备份旧 JAR 和 `server.properties`，保持停服。替换插件，将完整下载地址和 SHA-1 写入 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。保持 `require-resource-pack=false`，玩家可以拒绝下载。
+4. 启动后用 `/teaneko` 核对版本和 Core 就绪状态，检查日志中已启用预期的[方块渲染模式](../../docs/block-rendering.md#部署和回退)。客户端将服务器资源包设为「提示」或「启用」后重新连接，按[猫猫抹茶的验证步骤](../../resourcepack/README.md#猫猫抹茶)查看图标。回退时正常停服，成套恢复数据备份、旧插件和下载配置。
 
 ## 后台控制台与日志
 

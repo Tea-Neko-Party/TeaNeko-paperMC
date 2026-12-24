@@ -17,6 +17,7 @@
 | [inventory](inventory/) | 共用库存容量计算、顺序写入及失败回滚。 | `FoliaInventoryPacking` 和 `FoliaInventoryChanges`。 |
 | [recipe](recipe/) | 编译配方与产物、用途索引，生成并提交机器库存变更计划。 | [api](recipe/api/) 放配方、检索项与原料声明，[interfaces](recipe/interfaces/) 提供声明来源。[station](recipe/station/FoliaStationService.java) 注册工作站配方与原料保护。 |
 | [menu](menu/README.md) | 管理响应式菜单、输入确认与本地前端模板。 | 库存布局契约、会话和按钮位于根包，`api` 声明模板契约，`anvil`、`book` 管理原生交互，`template` 管理外观文件与代码绑定。 |
+| [render](render/) | 将实物提交后的可见状态转换为分层组合或逐格展示。 | [接入指南](../../../../../../../../docs/block-rendering.md)、[对外声明](render/api/)、[展示服务](render/FoliaRenderService.java)和[可选传输接口](render/bridge/)。 |
 | [machine](machine/) | 在普通容器间按配方份数批量转换物品。 | `FoliaBatchProcessor` 与 `FoliaBatchRecipe`。 |
 | [logger](logger/) | 将 Core 日志接口接入插件日志。 | `JavaLogger`。 |
 

@@ -6,21 +6,22 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.menu.FoliaPagedMenu;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropForecast;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 import static net.kyori.adventure.text.Component.text;
 import static net.kyori.adventure.text.format.NamedTextColor.GRAY;
 import static org.zexnocs.teaneko.mc.feature.breeding.CropJournal.*;
+import static org.zexnocs.teaneko.mc.feature.breeding.CropText.percent;
 
 /**
- * 在观察手册中选择子代，展示物种与四个位点的联合概率和条件概率。翻页只使用本次预测结果。
+ * 在观察手册中选择子代，展示出苗后物种占比与该物种内的选育机会。翻页只使用本次预测结果。
  *
  * @param breeding 获取物种及形态声明
  * @param menus 保持同一观察会话的菜单服务
@@ -28,7 +29,7 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropJournal.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.1
- * @version MC-1.3.2
+ * @version MC-1.4.0
  */
 record CropPrediction(CropBreeding breeding, FoliaMenuService menus, CropJournal journal) {
     /**
@@ -58,8 +59,8 @@ record CropPrediction(CropBreeding breeding, FoliaMenuService menus, CropJournal
             buttons.put(slot, species(entry, home, null));
             slot += entries.size() == 2 ? 2 : 1;
         }
-        lines.add(text("点击下方种子，查看四个位点。", CREAM));
-        buttons.put(24, journal.button(Icon.GENES, text("出苗预测", HONEY), lines.toArray(Component[]::new)));
+        lines.add(text("点击种子查看潜力、点数与特殊外观。", CREAM));
+        buttons.put(24, journal.button(Icon.GENES, text("出苗后各族占比", HONEY), lines.toArray(Component[]::new)));
     }
 
     /** 从详情回到原来的目录页，保留同一个会话和亲本快照。 */
@@ -77,57 +78,55 @@ record CropPrediction(CropBreeding breeding, FoliaMenuService menus, CropJournal
                                     @Nullable FoliaMenuButton previous) {
         var type = breeding.species(entry.getKey());
         var odds = entry.getValue();
-        return journal.seed(type, type.form().normalModel(), 1,
+        return journal.seed(type, type.form().normalModel(),
                 text(type.name() + " · " + percent(odds.chance()), HONEY),
-                List.of(text("每次出苗得到" + type.form().curled() + " · " + percent(odds.form().recessive()), JADE),
-                        text("点击查看遗传机会", CREAM)))
+                List.of(text("单次检测得到该物种 " + percent(odds.perCheck()), JADE),
+                        text("点击查看起始潜力、突破和外观", CREAM)))
                 .withAction(click -> menus.update(click.player(), click.sessionId(), details(entry, home, previous)));
     }
 
-    /** 联合概率直接展示，只有已知物种一列才除以该物种的总概率。 */
+    /** 展开后每项都注明分母，避免把检测和出苗后的比例混淆。 */
     private Map<Integer, FoliaMenuButton> details(Map.Entry<NamespacedKey, CropForecast> entry,
                                                   FoliaMenuButton home, @Nullable FoliaMenuButton previous) {
         var buttons = journal.frame(false);
         var type = breeding.species(entry.getKey());
         var odds = entry.getValue();
-        double chance = odds.chance();
-        buttons.put(2, journal.button(Icon.GENES, text("每次出苗", JADE),
-                text("左列包含抽中该物种的机会。", CREAM)));
+        buttons.put(2, journal.button(Icon.POLLEN, text("每次检测", JADE),
+                text("获得" + type.name() + " " + percent(odds.perCheck()), CREAM),
+                text("获得该物种突破苗 " + percent(odds.perCheck() * odds.breakthrough()), JADE)));
         buttons.put(6, journal.button(Icon.PAW, text("已出该物种", HONEY),
-                text("右列只比较同种子代。", CREAM)));
-        buttons.put(13, journal.seed(type, type.form().normalModel(), 1,
-                text(type.name() + " · " + percent(chance), HONEY),
-                List.of(text("下方依次是生长、产量、抗性和形态。", CREAM))));
-        buttons.put(19, locus(Icon.HOURGLASS, "生长", "匀速", "后期加速", odds.growth(), chance));
-        buttons.put(21, locus(Icon.BASKET, "产量", "独立增产", "累计增产", odds.yield(), chance));
-        buttons.put(23, locus(Icon.SHIELD, "抗性", "常规波动", "低波动", odds.resistance(), chance));
-        buttons.put(25, locus(Icon.SPROUT, "形态", type.form().normal(), type.form().curled(), odds.form(), chance));
-        String trait = type.traits().get(type.form().trait()).name();
-        double target = odds.curledAtLeast(8);
-        buttons.put(31, journal.seed(type, type.form().curledModel(), 1,
-                text(type.form().curled() + "且有效" + trait + " ≥ 8", HONEY), List.of(
-                        text("每次出苗  " + percent(target), JADE),
-                        text("已出该物种  " + percent(target / chance), HONEY),
-                        text("计入取整、低波动和升降。", GRAY),
-                        text("按将来只有两株配对估算。", GRAY))));
-        buttons.put(38, previous == null ? home : previous);
+                text("每株实际突破 " + percent(odds.breakthrough()), CREAM),
+                text("越界后的难度系数 " + type.difficulty(), GRAY)));
+        var levels = new ArrayList<Component>();
+        odds.levels().forEach((level, weight) -> levels.add(text("潜力 " + level + " 级 · 上限 "
+                + CropStrain.Cultivation.limit(level)
+                + "  " + percent(weight), CREAM)));
+        buttons.put(13, journal.seed(type, type.form().normalModel(),
+                text(type.name() + " · " + type.tier() + " 阶 · 起始潜力", HONEY), levels));
+        buttons.put(19, axis(Icon.HOURGLASS, "生长", odds.growth()));
+        buttons.put(21, axis(Icon.BASKET, "产量", odds.yield()));
+        buttons.put(23, axis(Icon.SHIELD, "抗性", odds.resistance()));
+        buttons.put(25, journal.button(Icon.GENES, text("每株独立补正", HONEY),
+                text("先按起始潜力限制双亲点数，再算基准。", CREAM),
+                text("三项各抽一次，幅度为 −4 至 +4。", CREAM),
+                text("升降概率尚未合并触底、封顶与突破变化。", GRAY)));
+        buttons.put(31, journal.seed(type, type.form().curledModel(),
+                text(type.form().curled() + " · " + type.exclusive().name(), HONEY), List.of(
+                        text("该物种内 " + percent(odds.special()), JADE),
+                        text("所有出苗中 " + percent(odds.chance() * odds.special()), CREAM),
+                        text("已计入继承、首破、新增和脱落。", GRAY))));
+        buttons.put(38, home);
         if (previous != null) {
-            buttons.put(40, home);
+            buttons.put(42, previous);
         }
         return buttons;
     }
 
-    /** @return 同一位点中显性不携带、显性携带与隐性表现的两列机会 */
-    private FoliaMenuButton locus(Icon icon, String name, String normal, String special,
-                                  CropForecast.Distribution odds, double chance) {
-        return journal.button(icon, text(name + " · " + normal + " / " + special, HONEY),
-                text("每次出苗  /  已出该物种", GRAY),
-                text(normal + "不携带  " + percent(odds.dominant()) + "  /  " + percent(odds.dominant() / chance), JADE),
-                text(normal + "携带  " + percent(odds.carrier()) + "  /  " + percent(odds.carrier() / chance), HONEY),
-                text(special + "  " + percent(odds.recessive()) + "  /  " + percent(odds.recessive() / chance), CREAM));
-    }
-
-    private static String percent(double probability) {
-        return String.format(Locale.ROOT, "%.2f%%", probability * 100);
+    private FoliaMenuButton axis(Icon icon, String name, CropForecast.Axis odds) {
+        String center = odds.low() == odds.high() ? String.valueOf(odds.low()) : odds.low() + "～" + odds.high();
+        return journal.button(icon, text(name + " · 基准 " + center, HONEY),
+                text("上调 " + percent(odds.up()) + "  最常见 +1 " + percent(odds.plusOne()), JADE),
+                text("下调 " + percent(odds.down()) + "  最常见 −1 " + percent(odds.minusOne()), CORAL),
+                text("不变 " + percent(1 - odds.up() - odds.down()), GRAY));
     }
 }

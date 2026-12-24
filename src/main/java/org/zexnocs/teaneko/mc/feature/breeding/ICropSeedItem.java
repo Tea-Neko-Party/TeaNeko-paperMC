@@ -21,12 +21,14 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  * 育种种子以纸为载体，由育种田入口校验品系后播种。普通收获物不使用这份品系数据。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.3.1
+ * @version MC-1.4.0
  */
 public interface ICropSeedItem extends IFoliaItemDefinition {
     NamespacedKey STRAIN = new NamespacedKey("teaneko", "crop/strain");
+
+    NamespacedKey DISPLAY = new NamespacedKey("teaneko", "crop/selection_lore");
 
     /** @return 此种子声明的物种 */
     CropSpecies species();
@@ -57,10 +59,7 @@ public interface ICropSeedItem extends IFoliaItemDefinition {
      * @throws IllegalStateException 无法写入物品数据
      */
     static ItemStack create(IFoliaItemRegistry items, CropSpecies species, CropStrain strain, int amount) {
-        if (!species.initial().species().equals(strain.species())
-                || !species.traits().keySet().equals(strain.traits().keySet())) {
-            throw new IllegalArgumentException("种苗和品系不属于同一物种：" + strain.species());
-        }
+        species.validate(strain);
         var stack = items.create(strain.species(), amount);
         if (!species.initial().equals(strain)) {
             write(stack, species, strain);
@@ -73,7 +72,7 @@ public interface ICropSeedItem extends IFoliaItemDefinition {
      *
      * @param stack 已核对平台身份的种子
      * @param key 物品注册表确认的物种标识
-     * @param breeding 已注册的物种及性状
+     * @param breeding 已注册的物种及特性
      * @return 保存的完整品系
      * @throws IllegalArgumentException 品系缺失、损坏或与物种不符
      */
@@ -90,7 +89,7 @@ public interface ICropSeedItem extends IFoliaItemDefinition {
      *
      * @param stack 已确定需要更新说明的旧种子
      * @param key 物品注册表确认的物种标识
-     * @param breeding 已注册的物种及性状
+     * @param breeding 已注册的物种及特性
      * @return 可以与当前同品系收获合堆的副本
      * @throws IllegalArgumentException 原品系无效
      * @throws IllegalStateException 无法更新物品说明
@@ -105,31 +104,27 @@ public interface ICropSeedItem extends IFoliaItemDefinition {
     /** 完整替换品系说明，避免初始数值和真实数值并存。 */
     private static void write(ItemStack stack, CropSpecies species, CropStrain strain) {
         var lore = new ArrayList<Component>();
-        lore.add(text(species.name() + " · " + species.appearance(strain), GREEN));
+        lore.add(text(species.name() + " · " + species.tier() + " 阶 · " + species.appearance(strain), GREEN));
+        lore.add(text(CropText.potential(strain), GOLD));
         lore.add(text("生长 " + strain.growth() + "   产量 " + strain.yield() + "   抗性 " + strain.resistance(), AQUA));
-        var pair = species.express(strain, 2);
-        var group = species.express(strain, 3);
-        strain.traits().forEach((key, value) -> {
-            var trait = species.traits().get(key);
-            int effective = pair.traits().get(key);
-            int mixed = group.traits().get(key);
-            if (effective != mixed) {
-                lore.add(text(trait.name() + " " + value + " · 两株按 " + effective + "，三株起按 " + mixed, YELLOW));
-                lore.add(text("两株时" + trait.effect().apply(effective), GRAY));
-            } else {
-                String bonus = effective == value ? "" : " → " + effective;
-                lore.add(text(trait.name() + " " + value + bonus + " · " + trait.effect().apply(effective), YELLOW));
-            }
-        });
-        lore.add(text(strain.genes().notation() + "   " + strain.growthSeconds() + " 秒成熟", LIGHT_PURPLE));
+        lore.add(text("基础 " + strain.baseSeconds() + " 秒 · " + CropText.duration(strain.growthMillis())
+                + "成熟", LIGHT_PURPLE));
+        lore.add(text(CropText.risk(strain), strain.weedChance() == 0 ? GREEN : RED));
+        strain.traits().forEach((key, value) -> lore.add(text(CropText.trait(species, key, value), YELLOW)));
+        for (var attribute : strain.attributes()) {
+            lore.add(text(attribute.describe(strain.components()), LIGHT_PURPLE));
+        }
         var product = species.product();
-        lore.add(text("保底收获 " + species.seedCount(strain) + " 粒种子和 1 " + product.unit() + product.name() + "。", AQUA));
-        lore.add(text("种子和产物各有 " + strain.extraYieldPercent() + "% 机会增收，独立判定。", YELLOW));
+        lore.add(text("收 1 " + product.unit() + product.name() + "，" + CropText.percent(strain.extraYield())
+                + " 多收一份。", AQUA));
+        lore.add(text("结籽两次，每次 " + CropText.percent(strain.seedChance())
+                + " · " + CropText.seeds(strain), YELLOW));
         species.hints().forEach(hint -> lore.add(text(hint, GRAY)));
         if (!stack.editMeta(meta -> {
             meta.setItemModel(species.model(strain));
             meta.itemName(text(species.seedName(), GOLD));
             meta.lore(lore.stream().map(line -> line.decoration(ITALIC, false)).toList());
+            meta.getPersistentDataContainer().set(DISPLAY, PersistentDataType.BOOLEAN, true);
             meta.getPersistentDataContainer().set(STRAIN, PersistentDataType.BYTE_ARRAY, CropData.seed(strain));
         })) {
             throw new IllegalStateException("无法保存种苗品系：" + strain.species());

@@ -6,11 +6,14 @@ import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Material;
+import org.bukkit.Registry;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.ItemType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -18,6 +21,7 @@ import org.mockito.MockedStatic;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
 import org.springframework.core.type.filter.AnnotationTypeFilter;
+import org.springframework.core.type.filter.AssignableTypeFilter;
 import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.framework.pair.IndependentPair;
 import org.zexnocs.teaneko.core.framework.pair.Pair;
@@ -31,7 +35,10 @@ import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuActionFixture;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
 import org.zexnocs.teaneko.mc.core.menu.IFoliaInventoryMenu;
+import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
+import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.home.HomeService;
 import org.zexnocs.teaneko.mc.feature.itembrowser.FoliaItemBrowser;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMainMenuEntry;
@@ -47,6 +54,7 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -57,9 +65,9 @@ import static org.mockito.Mockito.*;
  * 通过 Spring 发现实际功能入口，验证玩家和管理员目录隔离、权限过滤、书页跳转与子菜单操作。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.3.1
+ * @version MC-1.4.0
  */
 class FoliaMainMenuTest {
     private final Player player = mock(Player.class);
@@ -80,6 +88,15 @@ class FoliaMainMenuTest {
     private Map<Integer, FoliaMenuButton> buttons;
     private MockedStatic<ItemStack> factory;
 
+    @BeforeAll
+    static void handbookIcons() {
+        FoliaMenuTypeFixture.initialize();
+        var item = mock(ItemType.class);
+        for (var icon : List.of(Material.WRITABLE_BOOK, Material.ENCHANTED_BOOK, Material.WHEAT_SEEDS)) {
+            doReturn(item).when(Registry.ITEM).get(icon.getKey());
+        }
+    }
+
     /** 保留真实注解、Bean 和作用域，只有材料注册表查询及库存展示由夹具接管。 */
     @BeforeEach
     void prepare() {
@@ -90,6 +107,8 @@ class FoliaMainMenuTest {
         beans.registerSingleton("homes", homes);
         var discovery = new ClassPathBeanDefinitionScanner(context, false);
         discovery.addIncludeFilter(new AnnotationTypeFilter(FoliaMainMenuEntry.class));
+        discovery.addIncludeFilter(new AssignableTypeFilter(ICropFamily.class));
+        context.register(CropBreeding.class);
         discovery.scan("org.zexnocs.teaneko.mc.feature");
         context.refresh();
         var entries = new HashMap<String, Pair<FoliaMainMenuEntry, Object>>();
@@ -225,40 +244,125 @@ class FoliaMainMenuTest {
     }
 
     @Test
-    void exposesOnlyReadingFromGuideAndOpensTheCropBookWithWorkingChapters() throws Exception {
+    void mainAndGuideOpenTheSameShelfAndKeepSingleBooksDirectlyReadable() throws Exception {
         openMain();
         window.click(buttons, 23, ClickType.RIGHT);
         window.click(buttons, 21, ClickType.LEFT);
+        assertEquals(Component.text("杂交选育 · 选择手册"), panel.title());
+        assertEquals(Set.of(11, 13, 15, 18, 22), buttons.keySet());
+        window.click(buttons, 11, ClickType.LEFT);
         var guide = context.getBean(FoliaGuideCommand.class);
         guide.open(data(), List.of()).toCompletableFuture().get(1, TimeUnit.SECONDS);
         assertEquals(Set.of(11, 13, 15, 21, 23, 45, 49), buttons.keySet());
         window.click(buttons, 13, ClickType.LEFT);
         window.click(buttons, 21, ClickType.RIGHT);
+        assertEquals(Component.text("杂交选育 · 选择手册"), panel.title());
+        window.click(buttons, 11, ClickType.RIGHT);
         var opened = ArgumentCaptor.forClass(Book.class);
         verify(player, times(4)).openBook(opened.capture());
         assertEquals(Component.text("配方图鉴"), opened.getAllValues().getFirst().title());
         assertEquals(Component.text("随机传送"), opened.getAllValues().get(2).title());
         Book crop = opened.getValue();
         assertEquals(opened.getAllValues().get(1), crop);
-        assertEquals(Component.text("杂交选育"), crop.title());
+        assertEquals(Component.text("基础教程手册"), crop.title());
         var pages = crop.pages();
         assertEquals(9, pages.size());
+        assertTrue(text(pages.get(1)).contains("做两次，共得六份"));
+        assertTrue(text(pages.get(2)).replace("\n", "").contains("任意栅栏门加一份硝磷基肥，合成杂交架"));
+        assertTrue(text(pages.get(2)).contains("/recipes"));
         assertTrue(text(pages.get(3)).contains("花  麦"));
-        assertTrue(text(pages.get(5)).contains("48 秒出苗"));
-        assertTrue(text(pages.get(7)).contains("双尾麦种子 ×2 粒"));
-        assertTrue(text(pages.get(7)).contains("猫尾穗 ×1 支"));
-        assertTrue(text(pages.getLast()).contains("25% 卷尾 tt"));
+        assertTrue(text(pages.get(3)).contains("第二副架"));
+        assertTrue(text(pages.get(3)).contains("第三格放杂交架"));
+        assertTrue(text(pages.get(4)).contains("50% 出苗"));
+        assertTrue(text(pages.get(4)).contains("双尾麦占 20%"));
+        assertTrue(text(pages.get(6)).contains("可能一粒都没有"));
+        assertTrue(text(pages.get(7)).contains("属性图鉴"));
+        assertTrue(text(pages.getLast()).contains("取回一粒退化种"));
         for (int i = 1; i < pages.size(); i++) {
             int destination = i + 1;
             assertTrue(pages.getFirst().children().stream()
                     .anyMatch(link -> ClickEvent.changePage(destination).equals(link.clickEvent())));
             var page = pages.get(i);
             assertTrue(page.children().stream().anyMatch(link -> ClickEvent.changePage(1).equals(link.clickEvent())));
-            assertEquals(ClickEvent.runCommand("/teanekomc:guide"), page.children().getLast().clickEvent());
+            assertEquals(ClickEvent.runCommand("/teanekomc:guide breeding"), page.children().getLast().clickEvent());
         }
         verify(player, never()).performCommand(anyString());
+        window.click(buttons, 18, ClickType.LEFT);
+        verify(player).performCommand("teanekomc:guide");
+        guide.open(data(), List.of()).toCompletableFuture().get(1, TimeUnit.SECONDS);
         window.click(buttons, 45, ClickType.LEFT);
         verify(player).performCommand("teanekomc:menu");
+    }
+
+    @Test
+    void readsTraitsAcrossTwoIndexesAndEveryRegisteredPlant() throws Exception {
+        var guide = context.getBean(FoliaGuideCommand.class);
+        guide.open(data(), List.of("breeding")).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        window.click(buttons, 13, ClickType.LEFT);
+        guide.open(data(), List.of("breeding")).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        window.click(buttons, 15, ClickType.LEFT);
+        var books = ArgumentCaptor.forClass(Book.class);
+        verify(player, times(2)).openBook(books.capture());
+        var attributes = books.getAllValues().getFirst();
+        assertEquals(Component.text("属性图鉴"), attributes.title());
+        var pages = attributes.pages();
+        assertEquals(18, pages.size());
+        assertTrue(pages.getFirst().children().stream()
+                .anyMatch(link -> ClickEvent.changePage(2).equals(link.clickEvent())));
+        assertTrue(pages.get(1).children().stream()
+                .anyMatch(link -> ClickEvent.changePage(1).equals(link.clickEvent())));
+        for (int i = 2; i < pages.size(); i++) {
+            int index = (i - 2) / 8 + 1;
+            int chapter = i + 1;
+            assertTrue(pages.get(index - 1).children().stream()
+                    .anyMatch(link -> ClickEvent.changePage(chapter).equals(link.clickEvent())));
+            assertTrue(pages.get(i).children().stream()
+                    .anyMatch(link -> ClickEvent.changePage(index).equals(link.clickEvent())));
+        }
+        String traits = pages.subList(2, pages.size()).stream().map(FoliaMainMenuTest::text)
+                .collect(Collectors.joining());
+        for (var name : List.of("阶位", "潜力", "生长", "产量", "抗性", "易变", "破限", "灵性", "结实", "保种",
+                "传承", "锁变", "净苗", "瘪籽", "分蘖", "绒长", "回弹")) {
+            assertTrue(traits.contains(name), name);
+        }
+        assertTrue(traits.contains("结籽减少 10 个百分点"));
+        assertTrue(traits.contains("2 级  有种时 40% 加一粒"));
+        assertTrue(traits.contains("3 级  有种时 60% 加一粒"));
+        assertTrue(traits.contains("邻架等待减 3 秒"));
+        assertTrue(traits.contains("卷尾外观"));
+        var atlas = books.getValue();
+        assertEquals(Component.text("植物图鉴"), atlas.title());
+        assertEquals(4, atlas.pages().size());
+        var breeding = context.getBean(CropBreeding.class);
+        for (var key : breeding.seedKeys()) {
+            var species = breeding.species(key);
+            var page = atlas.pages().stream().skip(1).map(FoliaMainMenuTest::text)
+                    .filter(body -> body.startsWith(species.name())).findFirst().orElseThrow();
+            assertTrue(page.contains(species.seedName()));
+            assertTrue(page.contains(species.product().name()));
+            assertTrue(page.contains(species.exclusive().name()));
+            assertTrue(page.contains(species.form().curled()));
+        }
+        assertTrue(text(atlas.pages().getLast()).contains("小麦和蒲公英"));
+        assertTrue(text(atlas.pages().getLast()).contains("三项由亲本决定"));
+        verify(player, never()).performCommand(anyString());
+    }
+
+    @Test
+    void reopeningACollectionChecksPermissionsAndNeverExecutesOtherEntries() throws Exception {
+        var guide = context.getBean(FoliaGuideCommand.class);
+        guide.open(data(), List.of("breeding")).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        permissions.remove(FoliaMenuLinks.GUIDE_PERMISSION);
+        window.click(buttons, 13, ClickType.LEFT);
+        guide.open(data(), List.of("breeding")).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        verify(actor).sendMessage("你没有打开此菜单的权限。");
+        permissions.add(FoliaMenuLinks.GUIDE_PERMISSION);
+        for (var id : List.of("recipes", "models", "adminmenu")) {
+            guide.open(data(), List.of(id)).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        }
+        verify(actor, times(3)).sendMessage("用法：/guide [手册组]");
+        verify(player, never()).openBook(any(Book.class));
+        verify(player, never()).performCommand(anyString());
     }
 
     @Test
@@ -300,7 +404,7 @@ class FoliaMainMenuTest {
         verify(actor).sendMessage("用法：/menu");
         verify(actor).sendMessage("用法：/adminmenu");
         verify(actor).sendMessage("请在游戏内打开管理员菜单。");
-        verify(actor).sendMessage("用法：/guide");
+        verify(actor).sendMessage("用法：/guide [手册组]");
         verify(actor).sendMessage("请在游戏内打开主菜单。");
         verify(actor).sendMessage("请在游戏内打开教程目录。");
         verifyNoInteractions(menus);

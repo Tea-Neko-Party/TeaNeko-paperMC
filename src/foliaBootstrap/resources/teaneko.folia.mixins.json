@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8.7",
+  "compatibilityLevel": "JAVA_25",
+  "package": "org.zexnocs.folia.mixin",
+  "target": "@env(PREINIT)",
+  "mixins": ["FoliaConnectionMixin"],
+  "injectors": {"defaultRequire": 1}
+}

@@ -11,7 +11,13 @@ import org.zexnocs.teaneko.core.scanner.ClassScanner;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModels;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -26,9 +32,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * 在临时源目录中执行构建入口，检查生产类发现、资源路径、生成文档和重复构建结果。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.3.1
+ * @version MC-1.4.0
  */
 class TeaNekoResourcePackGeneratorTest {
     private static final JsonMapper JSON = new JsonMapper();
@@ -261,6 +267,36 @@ class TeaNekoResourcePackGeneratorTest {
         Files.writeString(template, FRAME.replace("\"layer0\": \"icons:item/rack\"", "\"particle\": \"#layer0\""));
         generate();
 
+        var table = JSON.readValue(root.resolve("output/teaneko-render.json").toFile(), FoliaGridModel[].class);
+        assertEquals(4, table.length);
+        for (int width : List.of(1, 2, 4)) {
+            var entry = root.resolve("output/assets/teaneko/items/render/grid_" + width + ".json");
+            var composite = JSON.readTree(entry.toFile()).get("model");
+            assertEquals("minecraft:composite", composite.get("type").asString());
+            var parts = composite.get("models");
+            int size = width * width;
+            assertEquals(size * 2, parts.size());
+            for (int i = 0; i < parts.size(); i++) {
+                var part = parts.get(i);
+                assertEquals("minecraft:select", part.get("type").asString());
+                assertEquals("minecraft:custom_model_data", part.get("property").asString());
+                assertEquals(i, part.get("index").asInt());
+                assertEquals((width - 1) / 2.0 - i % width, part.at("/transformation/3").asDouble());
+                assertEquals((width - 1) / 2.0 - i / width % width, part.at("/transformation/11").asDouble());
+                assertFalse(part.has("fallback"));
+                var cases = part.get("cases");
+                assertEquals(i < size ? 1 : 5, cases.size());
+                assertEquals("_", cases.at("/0/when").asString());
+                assertEquals("minecraft:empty", cases.at("/0/model/type").asString());
+                for (int j = 1; j < cases.size(); j++) {
+                    var row = table[j - 1];
+                    assertEquals(row.code(), cases.get(j).get("when").asString());
+                    assertEquals(row.model().replace(":", ":item/"), cases.get(j).at("/model/model").asString());
+                    assertEquals(15.0 / 16, cases.get(j).at("/model/transformation/7").asDouble());
+                }
+            }
+        }
+
         var output = root.resolve("output/assets/icons/models");
         assertFalse(Files.exists(output.resolve("templates")));
         for (String shape : List.of("a", "b")) {
@@ -317,6 +353,182 @@ class TeaNekoResourcePackGeneratorTest {
         includeDefinition(WrongTarget.class);
         var failure = assertThrows(IllegalArgumentException.class, this::generate);
         assertTrue(failure.getMessage().contains(WrongTarget.class.getName()));
+    }
+
+    @Test
+    void standaloneBodiesAndIndicatorsNeedNoInventoryDefinition() throws Exception {
+        includeDefinition(StackModels.class);
+        writeTexture("icons/textures/item/body.png");
+        var missing = assertThrows(IllegalArgumentException.class, this::generate);
+        assertTrue(missing.getMessage().contains("icons:indicator"));
+        writeTexture("icons/textures/item/indicator.png");
+        generate();
+        var table = JSON.readValue(root.resolve("output/teaneko-render.json").toFile(), FoliaGridModel[].class);
+        assertEquals(5, table.length);
+        var parts = JSON.readTree(root.resolve("output/assets/teaneko/items/render/grid_1.json").toFile())
+                .at("/model/models");
+        for (int i = 0; i < 4; i++) {
+            var choice = parts.get(0).get("cases").get(i + 1);
+            assertEquals(table[i].code(), choice.get("when").asString());
+            assertEquals("icons:item/body", choice.at("/model/model").asString());
+            assertEquals(new int[]{1, 0, -1, 0}[i], choice.at("/model/transformation/0").asInt());
+            assertEquals(new int[]{0, 1, 0, -1}[i], choice.at("/model/transformation/2").asInt());
+        }
+        assertTrue(table[4].detail());
+        assertEquals("icons:item/indicator", parts.at("/1/cases/1/model/model").asString());
+        assertEquals(0.25, parts.at("/1/cases/1/model/transformation/7").asDouble());
+    }
+
+    /**
+     * 只声明世界模型的扩展夹具，不注册物品、方块和机器玩法。
+     *
+     * @author zExNocs
+     * @date 2026/12/24
+     * @since MC-1.3.2
+     * @version MC-1.4.0
+     */
+    @FoliaViewModels({
+            @FoliaViewModel(value = "icons:body", rotations = {FoliaViewRotation.NONE, FoliaViewRotation.LEFT,
+                    FoliaViewRotation.BACK, FoliaViewRotation.RIGHT}),
+            @FoliaViewModel(value = "icons:indicator", detail = true, lift = 0.25f)
+    })
+    private static final class StackModels {
+    }
+
+    @Test
+    void connectedSurfacesHideOnlySharedEdgesAndKeepTheirTextureReferences() throws Exception {
+        includeDefinition(ConnectedView.class);
+        writeTexture("icons/textures/item/panel.png");
+        var absent = assertThrows(IllegalArgumentException.class, this::generate);
+        assertTrue(absent.getMessage().contains("icons:rack"));
+        writeTexture("icons/textures/item/rack.png");
+        assertTrue(assertThrows(IllegalArgumentException.class, this::generate).getMessage().contains("立体几何"));
+
+        var source = root.resolve("assets/icons/models/item/rack.json");
+        Files.createDirectories(source.getParent());
+        var model = JSON.readTree(FRAME);
+        var edges = List.of("north", "east", "south", "west");
+        var elements = (ArrayNode) model.get("elements");
+        var textures = (ObjectNode) model.get("textures");
+        textures.put("rim", "icons:item/panel");
+        for (String direction : edges) {
+            var edge = (ObjectNode) JSON.readTree(FRAME.replace("#layer0", "#rim")).at("/elements/0");
+            edge.put("name", direction);
+            edge.put("teaneko:edge", direction);
+            elements.add(edge);
+        }
+        Files.writeString(source, model.toString());
+        generate();
+
+        var assets = root.resolve("output/assets/icons");
+        var table = JSON.readValue(root.resolve("output/teaneko-render.json").toFile(), FoliaGridModel[].class);
+        assertEquals(17, table.length);
+        assertEquals("icons:panel", table[0].model());
+        for (int mask = 1; mask <= 16; mask++) {
+            String path = mask == 16 ? "rack" : "rack/joined_" + mask;
+            assertEquals(mask, table[mask].links());
+            assertEquals("icons:panel", table[mask].source());
+            assertEquals("icons:" + path, table[mask].model());
+            var entry = JSON.readTree(assets.resolve("items/" + path + ".json").toFile());
+            assertEquals("icons:item/" + path, entry.at("/model/model").asString());
+            var geometry = JSON.readTree(assets.resolve("models/item/" + path + ".json").toFile());
+            assertEquals("icons:item/panel", geometry.at("/textures/rim").asString());
+            assertFalse(geometry.toString().contains("teaneko:edge"));
+            var parts = geometry.get("elements");
+            assertEquals(elements.get(0), parts.get(0));
+            int visible = 1;
+            for (int bit = 0; bit < edges.size(); bit++) {
+                if ((mask & (1 << bit)) == 0) {
+                    var part = parts.get(visible++);
+                    assertEquals(edges.get(bit), part.get("name").asString());
+                    assertEquals("#rim", part.at("/faces/south/texture").asString());
+                }
+            }
+            assertEquals(visible, parts.size());
+        }
+        assertEquals(model, JSON.readTree(source.toFile()));
+    }
+
+    @Test
+    void invalidEdgeOrMissingExtraTextureCannotReplaceTheLastValidView() throws Exception {
+        includeDefinition(ConnectedView.class);
+        writeTexture("icons/textures/item/panel.png");
+        writeTexture("icons/textures/item/rack.png");
+        var source = root.resolve("assets/icons/models/item/rack.json");
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, FRAME);
+        generate();
+        var result = root.resolve("output/assets/icons/models/item/rack/joined_15.json");
+        String valid = Files.readString(result);
+        String edge = FRAME.replace("\"from\"", "\"teaneko:edge\": \"north\", \"from\"");
+        Files.writeString(source, edge.replace("north", "top"));
+        assertTrue(assertThrows(IllegalArgumentException.class, this::generate).getMessage().contains("边缘方向"));
+        Files.writeString(source, edge);
+        assertTrue(assertThrows(IllegalArgumentException.class, this::generate).getMessage().contains("主体"));
+        Files.writeString(source, FRAME.replace("\"layer0\"", "\"rim\": \"icons:item/lost\", \"layer0\""));
+        assertTrue(assertThrows(IllegalArgumentException.class, this::generate).getMessage().contains("icons:item/lost"));
+        assertEquals(valid, Files.readString(result));
+    }
+
+    /**
+     * 无背包物品的面板。单格保留标志，拼接时只显示外侧边框。
+     *
+     * @author zExNocs
+     * @date 2026/12/24
+     * @since MC-1.3.2
+     * @version MC-1.4.0
+     */
+    @FoliaViewModel(value = "icons:panel", connected = "icons:rack")
+    private static final class ConnectedView {
+    }
+
+    @Test
+    void duplicatedViewOrConflictingGridIdentifierCannotOverwriteTheBundle() throws Exception {
+        includeDefinition(BaseView.class);
+        writeTexture("icons/textures/item/base.png");
+        generate();
+        var grid = root.resolve("output/assets/teaneko/items/render/grid_2.json");
+        String valid = Files.readString(grid);
+        var conflict = writeTexture("teaneko/textures/item/render/grid_2.png");
+        assertTrue(assertThrows(IllegalArgumentException.class, this::generate).getMessage().contains("组合入口"));
+        Files.delete(conflict);
+        includeDefinition(RepeatedView.class);
+        assertTrue(assertThrows(IllegalArgumentException.class, this::generate).getMessage().contains("展示模型重复"));
+        assertEquals(valid, Files.readString(grid));
+    }
+
+    /**
+     * 同一基础模型允许声明两个方向。
+     *
+     * @author zExNocs
+     * @date 2026/12/24
+     * @since MC-1.3.2
+     * @version MC-1.4.0
+     */
+    @FoliaItemModel("icons:base")
+    @FoliaViewModel(value = "icons:base", rotations = {FoliaViewRotation.NONE, FoliaViewRotation.LEFT})
+    private record BaseView(NamespacedKey key) implements IFoliaItemDefinition {
+        @Override
+        public ItemStack createStack() {
+            throw new AssertionError("构建期间不得调用运行时物品工厂。");
+        }
+    }
+
+    /**
+     * 不同定义不能为同一世界外观分配两个短码。
+     *
+     * @author zExNocs
+     * @date 2026/12/24
+     * @since MC-1.3.2
+     * @version MC-1.4.0
+     */
+    @FoliaItemModel("icons:base")
+    @FoliaViewModel("icons:base")
+    private record RepeatedView(NamespacedKey key) implements IFoliaItemDefinition {
+        @Override
+        public ItemStack createStack() {
+            throw new AssertionError("构建期间不得调用运行时物品工厂。");
+        }
     }
 
     private void generate() throws IOException, ClassNotFoundException {
@@ -381,11 +593,12 @@ class TeaNekoResourcePackGeneratorTest {
      * 主图和变体各有两个田间阶段，共用一份立体模板。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/24
      * @since MC-1.3.1
-     * @version MC-1.3.1
+     * @version MC-1.4.0
      */
     @FoliaItemModel(value = "icons:a", variants = "icons:b", stages = 2, stageTemplate = "icons:rows")
+    @FoliaViewModel(lift = 15f / 16)
     private record StagedDefinition(NamespacedKey key) implements IFoliaItemDefinition {
         @Override
         public ItemStack createStack() {

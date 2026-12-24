@@ -8,6 +8,7 @@ import org.bukkit.Server;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockType;
+import org.bukkit.block.data.type.Gate;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.PluginManager;
@@ -29,6 +30,7 @@ import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 
 import java.util.ArrayList;
@@ -47,9 +49,9 @@ import static org.mockito.Mockito.*;
  * 使用真实方块服务验证按区块恢复、放置实例切换、下一刻结算与再次启动。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.2.0
- * @version MC-1.3.1
+ * @version MC-1.4.0
  */
 class LegacyCropRacksTest {
     private static final String EMPTY =
@@ -78,9 +80,9 @@ class LegacyCropRacksTest {
     private final CropVisuals visuals = mock(CropVisuals.class);
     private final CropField fields = new CropField(blocks, breeding, visuals, logger);
     private final LegacyCropRacks legacy = new LegacyCropRacks(blocks, breeding, fields, execution, logger);
-    private final CropRack rack = new CropRack(blocks, fields, legacy, visuals, execution);
     private final BreedingField bed = new BreedingField(fields, breeding, items,
             blocks, execution, mock(FoliaMenuService.class), logger, legacy);
+    private final CropRack rack = new CropRack(blocks, fields, legacy, visuals, execution, bed);
     private final FoliaBlockField<String> identities = new FoliaBlockField<>(
             new NamespacedKey("teanekomc", "content/block"), PersistentDataType.STRING);
     private Consumer<Chunk> recover;
@@ -172,7 +174,7 @@ class LegacyCropRacksTest {
     }
 
     @Test
-    void emptyDoubleRackLoadedFirstKeepsPollenAndTheOldParentsUntilTheirOriginalDeadline() {
+    void emptyDoubleRackRetainsItsArchiveAndParentsWithoutContinuingUnrackedPollination() {
         var center = old(6, 6, POLLINATING);
         var flower = old(5, 5, FLOWER);
         var wheat = old(6, 5, WHEAT);
@@ -190,18 +192,15 @@ class LegacyCropRacksTest {
         }
         var soil = center.getRelative(BlockFace.DOWN);
         var target = blocks.find(soil).orElseThrow();
-        assertEquals(126_000, fields.read(soil, target).pollenSince());
+        assertEquals(-1, fields.read(soil, target).pollenSince());
         pending.forEach(Runnable::run);
-        var plant = fields.read(soil, target).plant();
-        assertNotNull(plant);
-        assertEquals(174_000, plant.plantedAt());
-        assertEquals(NekoCrops.CAT_TAIL, plant.strain().species());
-        assertNotNull(plant.pedigree());
+        assertNull(fields.read(soil, target).plant());
+        assertEquals(2, fields.neighbors(soil, System.currentTimeMillis()).size());
         blocks.close();
         blocks.initialize(plugin);
         recover.accept(region.chunk);
         assertEquals(target, blocks.find(soil).orElseThrow());
-        assertEquals(plant, fields.read(soil, target).plant());
+        assertNull(fields.read(soil, target).plant());
         verifyNoInteractions(logger);
     }
 
@@ -217,8 +216,9 @@ class LegacyCropRacksTest {
         assertNotNull(plant);
         assertEquals(new UUID(0, 3), plant.id());
         assertEquals(174_000, plant.plantedAt());
-        assertEquals("Gg Yy Rr Tt", plant.strain().genes().notation());
-        assertEquals(6, plant.strain().traits().get("spring"));
+        assertEquals("Gg Yy Rr Tt", plant.strain().components().require(CropStrain.HISTORY).genes().notation());
+        assertEquals(6, plant.strain().components().require(CropStrain.HISTORY).value());
+        assertEquals(0, plant.strain().level("spring"));
         assertEquals(114_000, plant.pedigree().first().matureAt());
         assertEquals(126_000, plant.pedigree().second().matureAt());
         assertEquals(5, plant.pedigree().baseline().growth());
@@ -264,6 +264,9 @@ class LegacyCropRacksTest {
         pending.forEach(Runnable::run);
         var target = blocks.find(soil).orElseThrow();
         when(gate.getType()).thenReturn(Material.OAK_FENCE_GATE);
+        var gateData = mock(Gate.class);
+        when(gate.getBlockData()).thenReturn(gateData);
+        when(gateData.getFacing()).thenReturn(BlockFace.SOUTH);
         var mounted = blocks.attach(gate, NekoCrops.RACK, null);
         assertNotEquals(original, mounted);
         assertTrue(fields.read(soil, target).supported());
