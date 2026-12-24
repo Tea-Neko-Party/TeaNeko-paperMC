@@ -2,6 +2,7 @@ package org.zexnocs.teaneko.mc.core.menu;
 
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
+import org.bukkit.inventory.ItemStack;
 import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 
@@ -16,11 +17,16 @@ import java.util.concurrent.TimeUnit;
  * @param reference 当前连接身份
  * @param session 观察窗口会话
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.1.0
+ * @version MC-1.6.0
  */
 public record FoliaMenuActionFixture(Player player, FoliaOnlinePlayerRef reference, UUID session) {
+    /** @return 可供检查标题、提示、材料和模型的图标副本 */
+    public ItemStack icon(Map<Integer, FoliaMenuButton> buttons, int slot) {
+        return buttons.get(slot).createIcon();
+    }
+
     /**
      * @param buttons 当前布局
      * @param slot 点击的格子

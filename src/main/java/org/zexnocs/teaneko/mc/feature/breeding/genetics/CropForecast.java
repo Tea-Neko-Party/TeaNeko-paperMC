@@ -15,7 +15,7 @@ import java.util.TreeMap;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 public record CropForecast(double chance, double perCheck, Map<Integer, Double> levels, double breakthrough,
                            double special, Axis growth, Axis yield, Axis resistance) {
@@ -29,9 +29,36 @@ public record CropForecast(double chance, double perCheck, Map<Integer, Double> 
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.6.0
      */
-    public record Axis(int low, int high, double up, double down, double plusOne, double minusOne) {
+    public record Axis(Map<Integer, Baseline> baselines, double up, double down, double plusOne, double minusOne) {
+        public Axis {
+            baselines = Collections.unmodifiableMap(new TreeMap<>(baselines));
+        }
+
+        /** @return 所有起始潜力中可能出现的最小基准 */
+        public int low() {
+            return baselines.values().stream().mapToInt(Baseline::low).min().orElseThrow();
+        }
+
+        /** @return 所有起始潜力中可能出现的最大基准 */
+        public int high() {
+            return baselines.values().stream().mapToInt(Baseline::high).max().orElseThrow();
+        }
+    }
+
+    /**
+     * 同一物种、同一潜力下所有有效配对的单项基准范围，不含后续补正。
+     *
+     * @author zExNocs
+     * @date 2026/12/24
+     * @since MC-1.6.0
+     * @version MC-1.6.0
+     */
+    public record Baseline(int low, int high) {
+        private Baseline combine(Baseline other) {
+            return new Baseline(Math.min(low, other.low), Math.max(high, other.high));
+        }
     }
 
     /**
@@ -40,7 +67,7 @@ public record CropForecast(double chance, double perCheck, Map<Integer, Double> 
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.6.0
      */
     static final class Builder {
         private final Map<Integer, Double> levels = new TreeMap<>();
@@ -55,14 +82,14 @@ public record CropForecast(double chance, double perCheck, Map<Integer, Double> 
             specials += share * special;
             levels.merge(level, share, Double::sum);
             for (int i = 0; i < axes.length; i++) {
-                axes[i].add(variations[i], share);
+                axes[i].add(variations[i], level, share / weight);
             }
         }
 
         CropForecast finish(double all, int pairs) {
             levels.replaceAll((key, value) -> value / weight);
             return new CropForecast(weight / all, weight / pairs, levels, advances / weight, specials / weight,
-                    axes[0].finish(weight), axes[1].finish(weight), axes[2].finish(weight));
+                    axes[0].finish(), axes[1].finish(), axes[2].finish());
         }
     }
 
@@ -72,29 +99,32 @@ public record CropForecast(double chance, double perCheck, Map<Integer, Double> 
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.6.0
      */
     private static final class AxisTotals {
-        private int low = Integer.MAX_VALUE;
-        private int high;
+        private final Map<Integer, Baseline> baselines = new TreeMap<>();
         private double up;
         private double down;
         private double plus;
         private double minus;
 
-        void add(CropVariation axis, double weight) {
-            low = Math.min(low, axis.center());
-            high = Math.max(high, axis.center());
+        /** 用当前分支在累计权重中的占比更新均值，使相同分布不因物种权重不同而产生舍入差。 */
+        void add(CropVariation axis, int level, double fraction) {
+            baselines.merge(level, new Baseline(axis.center(), axis.center()), Baseline::combine);
+            double branchUp = 0;
+            double branchDown = 0;
             for (int i = 1; i <= 4; i++) {
-                up += axis.probability(i) * weight;
-                down += axis.probability(-i) * weight;
+                branchUp += axis.probability(i);
+                branchDown += axis.probability(-i);
             }
-            plus += axis.probability(1) * weight;
-            minus += axis.probability(-1) * weight;
+            up += (branchUp - up) * fraction;
+            down += (branchDown - down) * fraction;
+            plus += (axis.probability(1) - plus) * fraction;
+            minus += (axis.probability(-1) - minus) * fraction;
         }
 
-        Axis finish(double weight) {
-            return new Axis(low, high, up / weight, down / weight, plus / weight, minus / weight);
+        Axis finish() {
+            return new Axis(baselines, up, down, plus, minus);
         }
     }
 }

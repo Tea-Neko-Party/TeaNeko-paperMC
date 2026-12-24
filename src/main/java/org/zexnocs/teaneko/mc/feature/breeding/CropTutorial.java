@@ -1,6 +1,7 @@
 package org.zexnocs.teaneko.mc.feature.breeding;
 
 import org.bukkit.Material;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaGuidePage;
@@ -12,22 +13,32 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.stream.IntStream;
 
+import static java.util.Map.of;
+
 /**
  * 杂交选育的三册手册。图鉴从选育使用的物种和特性声明编排，新增作物会同时出现在两本图鉴中。
  *
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
-@FoliaMainMenuEntry(id = "breeding", slot = 21, icon = Material.WHEAT, title = "杂交选育",
-        description = {"用小麦和蒲公英育出双尾麦。", "基础教程手册 · 属性图鉴 · 植物图鉴"})
+@FoliaMainMenuEntry(id = "breeding", slot = 21, icon = Material.WHEAT,
+        title = "i18n:breeding-guide:guide.teaneko.entry",
+        description = {"i18n:breeding-guide:guide.teaneko.intro", "i18n:breeding-guide:guide.teaneko.volumes"})
 public final class CropTutorial implements IFoliaGuideCollection {
     private final CropBreeding breeding;
+    private final CropLabels labels;
+    private final FoliaMessages messages;
 
-    /** @param breeding 已完成物种与配对校验的选育服务 */
-    public CropTutorial(CropBreeding breeding) {
+    /**
+     * @param breeding 已完成物种与配对校验的选育服务
+     * @param labels 与种袋和观察面板共用的文案
+     */
+    public CropTutorial(CropBreeding breeding, CropLabels labels) {
         this.breeding = breeding;
+        this.labels = labels;
+        this.messages = labels.messages;
     }
 
     /** {@inheritDoc} */
@@ -35,93 +46,70 @@ public final class CropTutorial implements IFoliaGuideCollection {
     public List<Volume> volumes() {
         var plants = breeding.seedKeys().stream().map(breeding::species)
                 .sorted(Comparator.comparingInt(CropSpecies::tier).thenComparing(CropSpecies::name)).toList();
+        var basics = List.of("prepare", "recipe", "layout", "timing", "inspect", "harvest", "improve", "weed")
+                .stream().map(this::chapter).toList();
         return List.of(
-                new Volume(Material.WRITABLE_BOOK, "基础教程手册", "从第一块育种田到第一株双尾麦。", basics()),
-                new Volume(Material.ENCHANTED_BOOK, "属性图鉴", "查三项点数、潜力、通用与专属特性。", attributes(plants)),
-                new Volume(Material.WHEAT_SEEDS, "植物图鉴", "查植物来源、种子、产物和外观。",
-                        plants.stream().map(CropTutorial::plant).toList()));
+                new Volume(Material.WRITABLE_BOOK, messages.text("guide.teaneko.basics"),
+                        messages.text("guide.teaneko.basics.summary"), basics),
+                new Volume(Material.ENCHANTED_BOOK, messages.text("guide.teaneko.traits"),
+                        messages.text("guide.teaneko.traits.summary"), attributes(plants)),
+                new Volume(Material.WHEAT_SEEDS, messages.text("guide.teaneko.plants"),
+                        messages.text("guide.teaneko.plants.summary"), plants.stream().map(this::plant).toList()));
     }
 
-    /** 沿着首次选育的实际操作编排，配方和摆法可单独从目录跳转。 */
-    private static List<FoliaGuidePage> basics() {
-        return List.of(
-                new FoliaGuidePage("备齐材料",
-                        "锄头、小麦种子、\n蒲公英、任意栅栏门。\n火药和骨粉各备两份。\n\n"
-                                + "背包或工作台里，\n火药加骨粉各一份，\n合成三份硝磷基肥。\n做两次，共得六份。"),
-                new FoliaGuidePage("合成杂交架",
-                        "任意栅栏门加一份\n硝磷基肥，合成杂交架。\n背包或工作台都行，\n摆放顺序不限。\n\n"
-                                + "在 /recipes 里，\n左键杂交架看配方，\n右键基肥查用途。\n背包里的旧架也能用。"),
-                new FoliaGuidePage("田地怎么摆",
-                        "锄三格同高的耕地，\n用基肥各右键一次。\n种下蒲公英和小麦，\n第三格放杂交架。\n"
-                                + "花  麦\n空  架\n剩两份基肥可扩建，\n一份开左下格的田，\n一份配门做第二副架。"),
-                new FoliaGuidePage("等亲本成熟",
-                        "原版蒲公英约 97 秒，\n小麦约 117 秒成熟。\n两株都成熟才计时。\n同高周围八格都算。\n"
-                                + "起始配对每 10 秒检测，\n每次有 50% 出苗。\n出了苗才看物种，\n其中双尾麦占 20%。\n合计每次有 10% 机会。"),
-                new FoliaGuidePage("看苗与选苗",
-                        "空手潜行右键看手册。\n点种袋看出苗预测。\n没选中的自然幼苗，\n点剪刀清掉，不返种。\n\n"
-                                + "空架只长一株。\n收获后留架再等，\n拆架则保留植株。\n手动播种要先拆架。"),
-                new FoliaGuidePage("收获与留种",
-                        "成熟时空手右键。\n双尾麦至少给一支\n猫尾穗，能合堆。\n另判两次结籽，\n可能一粒都没有。\n\n"
-                                + "袋装种子保留品系。\n复种用种子，别用穗。"),
-                new FoliaGuidePage("改良品系",
-                        "让同种亲本反复供粉。\n潜力决定三项上限，\n突破后上限才提高。\n生长缩短成熟时间，\n产量提高增收机会，\n高抗更利于杂交，\n但会减少结籽。\n\n"
-                                + "更多效果见属性图鉴。"),
-                new FoliaGuidePage("半程看草",
-                        "生长、产量都不超\n100 点就安全。\n任一超过才可能\n长到一半变成草。\n\n"
-                                + "草会拖慢周围八格。\n空手左键或右键拔，\n取回一粒退化种。\n草越强，损失越大。"));
+    private FoliaGuidePage chapter(String key) {
+        var prefix = "guide.teaneko." + key;
+        return new FoliaGuidePage(messages.text(prefix + ".title"), messages.text(prefix + ".body"));
     }
 
     /** 共用特性按声明顺序排列，专属特性与植物图鉴顺序一致。 */
-    private static List<FoliaGuidePage> attributes(List<CropSpecies> plants) {
+    private List<FoliaGuidePage> attributes(List<CropSpecies> plants) {
         var pages = new ArrayList<FoliaGuidePage>();
-        pages.add(new FoliaGuidePage("阶位与潜力",
-                "阶位跟物种走，\n会影响杂草的等级。\n潜力决定单项上限。\n0 级上限 5 点，\n11 级开放 100 点，\n21 级封顶 200 点。\n\n"
-                        + "子代追平较高的潜力，\n且有一项越过上限，\n才有机会突破。"));
-        pages.add(new FoliaGuidePage("生长与产量",
-                "生长缩短基础时长。\n100 点可缩短 30%。\n产量决定多收一份\n产物的机会，\n100 点时为 50%。\n\n"
-                        + "两项都在 100 点内\n就安全。任一超出，\n半程有变草风险。"));
-        pages.add(new FoliaGuidePage("抗性与结籽",
-                "两亲本的平均抗性\n越高，子代的三项\n越容易上升。\n单靠高抗不会变草。\n\n"
-                        + "代价是收种更难。\n每株独立结籽两次，\n抗性 100 且无特性，\n每次成功率为 80%。"));
-        pages.add(new FoliaGuidePage("特殊属性",
-                "每株最多两项特性。\n通用特性各族可得，\n专属特性只传本族，\n有它就能改变外观。\n\n"
-                        + "双亲都有的特性，\n同级可升一级，\n异级取较高一级。\n收种也可能添特性。"));
-        for (var trait : CropSpecies.COMMON) {
-            pages.add(traitPage(trait, trait.name(), "通用特性"));
+        for (var id : List.of("potential", "growth", "resistance", "special")) {
+            pages.add(chapter(id));
         }
-        for (var plant : plants) {
-            var trait = plant.exclusive();
-            pages.add(traitPage(trait, plant.name() + " · " + trait.name(),
-                    plant.name() + "专属\n" + plant.form().normal() + " → " + plant.form().curled()));
+        for (var trait : CropSpecies.COMMON) {
+            pages.add(traitPage(trait, labels.traitName(trait.id()), messages.text("guide.teaneko.trait.common")));
+        }
+        for (var species : plants) {
+            var trait = species.exclusive();
+            String title = messages.format("guide.teaneko.trait.title",
+                    of("species", species.name(), "trait", labels.traitName(trait.id())));
+            String scope = messages.format("guide.teaneko.trait.exclusive", of("species", species.name(),
+                    "normal", species.form().normal(), "curled", species.form().curled()));
+            pages.add(traitPage(trait, title, scope));
         }
         return pages;
     }
 
-    /** 相同效果只列一次，避免外观类特性因等级不同而显得有额外收益。 */
-    private static FoliaGuidePage traitPage(CropSpecies.Trait trait, String title, String scope) {
-        var body = new StringBuilder(scope).append(" · 最高 ").append(trait.max()).append(" 级\n\n");
-        body.append(trait.advice()).append('\n');
-        var levels = IntStream.rangeClosed(1, trait.max()).mapToObj(trait.effect()).toList();
-        if (levels.stream().allMatch(levels.getFirst()::equals)) {
-            body.append('\n').append(levels.getFirst());
-        } else {
+    /** 同级效果只显示一次。每级数值从注册的特性读取，正文和单位由语言文件维护。 */
+    private FoliaGuidePage traitPage(CropSpecies.Trait trait, String title, String scope) {
+        String prefix = "guide.teaneko.trait." + trait.id();
+        var levels = IntStream.rangeClosed(1, trait.max()).mapToObj(level ->
+                messages.format(prefix + ".effect", trait.parameters().apply(level))).toList();
+        String effects = levels.getFirst();
+        if (!levels.stream().allMatch(levels.getFirst()::equals)) {
+            var rows = new ArrayList<String>();
             for (int i = 0; i < levels.size(); i++) {
-                body.append('\n').append(i + 1).append(" 级  ").append(levels.get(i).replace("，", "\n      "));
+                rows.add(messages.format("guide.teaneko.trait.rank", of("level", i + 1, "effect", levels.get(i))));
             }
+            effects = String.join("\n", rows);
         }
-        return new FoliaGuidePage(title, body.toString());
+        return new FoliaGuidePage(title, messages.format("guide.teaneko.trait.page", of("scope", scope,
+                "max", trait.max(), "advice", messages.text(prefix + ".advice"), "effects", effects)));
     }
 
     /** 杂交新品种的三项由亲本决定，不能把展示样品的点数当成固定初值。 */
-    private static FoliaGuidePage plant(CropSpecies type) {
+    private FoliaGuidePage plant(CropSpecies type) {
         var initial = type.initial();
-        String stats = type.starter() == null
-                ? "基础 " + initial.baseSeconds() + " 秒，可浮动\n三项由亲本决定"
-                : "基础 " + initial.baseSeconds() + " 秒\n生长 " + initial.growth() + " 产量 " + initial.yield()
-                        + " 抗性 " + initial.resistance();
-        return new FoliaGuidePage(type.name() + " · " + type.tier() + " 阶",
-                String.join("\n", type.hints()) + "\n\n" + stats + "\n\n复种用" + type.seedName()
-                        + "\n产物为" + type.product().name() + "\n" + type.form().normal() + " → "
-                        + type.form().curled() + "（" + type.exclusive().name() + "）");
+        String key = type.starter() == null ? "guide.teaneko.plant.hybrid" : "guide.teaneko.plant.stats";
+        String stats = messages.format(key, of("seconds", initial.baseSeconds(), "growth", initial.growth(),
+                "yield", initial.yield(), "resistance", initial.resistance()));
+        String title = messages.format("guide.teaneko.plant.title", of("species", type.name(), "tier", type.tier()));
+        String page = messages.format("guide.teaneko.plant.page", of("hints", String.join("\n", type.hints()),
+                "stats", stats, "seed", type.seedName(), "product", type.product().name(),
+                "normal", type.form().normal(), "curled", type.form().curled(),
+                "trait", labels.traitName(type.exclusive().id())));
+        return new FoliaGuidePage(title, page);
     }
 }

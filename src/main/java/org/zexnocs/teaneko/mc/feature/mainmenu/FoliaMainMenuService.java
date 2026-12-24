@@ -9,6 +9,7 @@ import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
 import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
@@ -29,7 +30,7 @@ import java.util.function.Function;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 @TeaNekoInitializer(priority = 100, dependsOn = FoliaMenuService.class)
 public final class FoliaMainMenuService implements ITeaNekoInitializer {
@@ -55,6 +56,7 @@ public final class FoliaMainMenuService implements ITeaNekoInitializer {
     @Override
     public void initialize(JavaPlugin plugin) {
         directory.register(() -> {
+            var resolve = FoliaMessages.references(() -> plugin.getDataFolder().toPath());
             var ids = new HashMap<String, String>();
             var playerSlots = new HashMap<Integer, String>();
             var adminSlots = new HashMap<Integer, String>();
@@ -77,7 +79,7 @@ public final class FoliaMainMenuService implements ITeaNekoInitializer {
                     String menu = entry.adminOnly() ? "管理员菜单" : "主菜单";
                     throw new IllegalArgumentException(menu + "槽位冲突：" + entry.slot() + "，来自 " + previous + " 和 " + name);
                 }
-                entries.put(entry.id(), FoliaMenuDestination.bind(entry, pair.second()));
+                entries.put(entry.id(), FoliaMenuDestination.bind(entry, pair.second(), resolve));
             });
             return Map.copyOf(entries);
         });
@@ -180,7 +182,7 @@ public final class FoliaMainMenuService implements ITeaNekoInitializer {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.0
-     * @version MC-1.4.0
+     * @version MC-1.6.0
      */
     private enum Panel {
         PLAYER("主菜单", FoliaMenuLinks.MENU_PERMISSION),

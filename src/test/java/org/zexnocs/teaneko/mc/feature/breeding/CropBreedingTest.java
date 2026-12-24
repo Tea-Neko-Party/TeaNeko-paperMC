@@ -25,10 +25,10 @@ import static org.mockito.Mockito.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 class CropBreedingTest {
-    private final NekoCrops crops = new NekoCrops();
+    private final NekoCrops crops = new NekoCrops(CropTestData.LABELS);
     private final CropBreeding breeding = new CropBreeding(List.of(crops));
     private final CropStrain wheat = breeding.starter(Material.WHEAT_SEEDS).orElseThrow();
     private final CropStrain flower = breeding.starter(Material.DANDELION).orElseThrow();

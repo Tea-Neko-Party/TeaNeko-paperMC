@@ -11,6 +11,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,7 +23,7 @@ import java.util.TreeMap;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.5.0
+ * @version MC-1.6.0
  */
 final class GridModelResources {
     private final Map<String, Binding> bases = new TreeMap<>();
@@ -34,7 +35,7 @@ final class GridModelResources {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.4.0
-     * @version MC-1.5.0
+     * @version MC-1.6.0
      */
     private record Binding(Class<?> source, FoliaViewModel view, String form, int stage) {
     }
@@ -97,14 +98,23 @@ final class GridModelResources {
                 var view = binding.view();
                 List<String> joined = view.connected().isEmpty() ? List.of()
                         : connections.computeIfAbsent(view.connected(), name -> connectedModels(name, documents));
+                boolean frame = joined.size() == FoliaGridModel.EIGHT_WAY_VARIANTS - 1;
+                var masks = new LinkedHashMap<String, List<Integer>>();
+                for (int mask = 0; mask <= joined.size(); mask++) {
+                    String model = mask == 0 ? key : joined.get(mask - 1);
+                    masks.computeIfAbsent(model, ignored -> new ArrayList<>()).add(mask);
+                }
                 for (var rotation : view.rotations()) {
-                    for (int mask = 0; mask <= joined.size(); mask++) {
-                        String model = mask == 0 ? key : joined.get(mask - 1);
+                    masks.forEach((model, names) -> {
+                        int mask = names.getFirst();
+                        var aliases = names.subList(1, names.size());
                         table.add(new FoliaGridModel(Integer.toString(table.size(), 36), model, detail, rotation,
-                                view.lift(), view.carrier(), key, mask));
-                        var id = new ViewCatalog.Key(binding.form(), binding.stage(), detail, rotation.ordinal(), mask);
+                                view.lift(), view.carrier(), key, mask, aliases));
+                        // 已发布的客户端只认识四边编号。八邻框架的不同几何各自作为静态物品登记。
+                        var id = new ViewCatalog.Key(frame ? model : binding.form(), binding.stage(), detail,
+                                rotation.ordinal(), frame ? 0 : mask);
                         catalog.add(new ViewCatalog.Model(id, model, view.lift(), view.capability()));
-                    }
+                    });
                 }
             });
         }
@@ -144,7 +154,7 @@ final class GridModelResources {
     }
 
     /**
-     * 只展开单格的四条边，不枚举整组排列。对角相接时使用带全部边框的连片原型。
+     * 按单格邻接关系展开变体。普通边框按四边裁去共边，框架还根据四个对角调整柱、绳位置。
      * 编译时移除边缘标注，客户端只读取原版几何和物品入口。
      */
     private static List<String> connectedModels(String name, Map<String, Object> documents) {
@@ -153,6 +163,9 @@ final class GridModelResources {
         String source = root + "models/item/" + key.value() + ".json";
         if (!(documents.get(source) instanceof ObjectNode model)) {
             throw new IllegalArgumentException("连片模型缺少同名的立体几何：" + source);
+        }
+        if (model.has("teaneko:frame")) {
+            return new FrameModelResources(key, model).generate(documents);
         }
         var elements = model.path("elements");
         var edges = new int[elements.size()];

@@ -17,7 +17,7 @@ Java 版 26.3 的可选客户端 Mod。密集田地可在本机绘制方块、�
 - 可选通道默认开启。未安装、未应答、协议或外观目录不匹配、缺少绘制能力时，该连接保留原版展示。资源包拒绝、撤销或摘要错误遵循[运行模式](../docs/block-rendering.md#运行模式)。手动选包用 `grid`，普通实体组合和逐格实体均由原版追踪。关闭展示时 Mod 也不会自行开启。
 - 启用可选通道时，首次世界加载成功后只给未登记 `teaneko:view` 的玩家发送一次安装建议。客户端主动停用本地绘制仍会登记通道，拒绝资源包也不会触发重复提醒。未安装与网络中间层拦截通道登记无法完全区分。安装状态仅用于提示，不参与握手授权。
 - 按[选装下载页](../deploy/folia/README.md#选装下载页)核对独立仓库及配置地址后再开服。提示取自[简体中文文案](../src/main/resources/i18n/zh_cn/render.json)。要调整措辞，可把要覆盖的键单独写入 `plugins/TeaNekoMC/i18n/zh_cn/render.json`，保留对应的 `{mod}` 和 `{version}` 参数，正常重启生效。语言文件错误只会停用提示。
-- 全服停用本地绘制时，正常停服，在 **服务端** `-jar` 前增加 `-Dteaneko.render.client=false` 后重启。需要同时固定原版布局时，使用 `-Dteaneko.render.merge=fixed -Dteaneko.render.width=4`。单独切换渲染无需改动存档。插件整体降级仍按[备份与回退](../docs/changelog/MC-1.5.0.md#升级与回退)处理。
+- 全服停用本地绘制时，正常停服，在 **服务端** `-jar` 前增加 `-Dteaneko.render.client=false` 后重启。需要同时固定原版布局时，使用 `-Dteaneko.render.merge=fixed -Dteaneko.render.width=4`。单独切换渲染无需改动存档。插件整体降级仍按[备份与回退](../docs/changelog/MC-1.6.0.md#升级与回退)处理。
 - 先用两名玩家观察同一片田。甲用原版，乙开关本地绘制并重连。检查同一株的阶段、边界、收播和离场后的恢复。见[联机验收](../docs/client-rendering-validation.md)与[帧时间和流量](../docs/client-rendering-performance.md)。密集田地可改善帧时间，但首次发送实例、客户端缓存和显存均有成本。
 
 ## 独立构建

@@ -36,10 +36,10 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropExtensionFixture.LOCUS
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 class CropSystemsTest {
-    private final NekoCrops crops = new NekoCrops();
+    private final NekoCrops crops = new NekoCrops(CropTestData.LABELS);
     private final CropExtensionFixture extension = new CropExtensionFixture();
     private final CropBreeding rules = new CropBreeding(List.of(extension, crops));
     private final CropStrain wheat = rules.starter(Material.WHEAT_SEEDS).orElseThrow();
@@ -157,7 +157,7 @@ class CropSystemsTest {
         var encoded = CropData.seed(strain);
         assertEquals(3, encoded[0]);
         assertArrayEquals(encoded, CropData.seed(reversed));
-        var reloaded = new CropBreeding(List.of(new NekoCrops(), new CropExtensionFixture()));
+        var reloaded = new CropBreeding(List.of(new NekoCrops(CropTestData.LABELS), new CropExtensionFixture()));
         var stored = CropData.seed(encoded, wheat.species(), reloaded);
         assertEquals(strain, stored);
         assertEquals("测试等级 7", LEVEL.describe(stored.components()));

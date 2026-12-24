@@ -3,6 +3,7 @@ package org.zexnocs.teaneko.mc.core.block.api;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
@@ -15,19 +16,19 @@ import java.util.function.Supplier;
  * 同键物品定义提供放置物与默认掉落。对已有地形的原地登记可以不提供放置物。
  * 回调中借用的方块只在当前调用期间有效。
  * 放置和移除期间可读写实例业务字段，不能在回调中再次变更同一位置的身份。
- * 标识与载体在服务运行期间保持不变。不同区域可以同时进入同一个定义，
+ * 标识与放置载体在服务运行期间保持不变。不同区域可以同时进入同一个定义，
  * 因此共享状态及关闭逻辑必须支持并发，不能依赖全服单线程。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.2.0
+ * @version MC-1.6.0
  */
 public interface IFoliaBlockDefinition extends AutoCloseable {
     /** @return 唯一的方块类型标识，允许物品放置时与物品标识相同 */
     NamespacedKey key();
 
-    /** @return 占据此位置的原版方块材质，允许物品放置时须与物品载体一致 */
+    /** @return 登记前的放置载体材质，允许物品放置时须与物品载体一致 */
     Material carrier();
 
     /**
@@ -45,6 +46,19 @@ public interface IFoliaBlockDefinition extends AutoCloseable {
      * @return 拒绝放置时给玩家的提示，允许放置时返回 null
      */
     default @Nullable String placementProblem(Block block) {
+        return null;
+    }
+
+    /**
+     * 确认放置后，允许用不同的原版材质承担碰撞与占位。只在新登记或恢复仍使用放置载体的旧实例时调用。
+     * 实现只读区域状态，返回独立方块数据。平台在原位置更换载体，保留实例标识和业务字段。
+     *
+     * @param block 已通过放置载体校验的方块
+     * @param previous 恢复时的原实例，新登记时为空
+     * @return 新载体的数据，保留原载体时为空
+     * @since MC-1.6.0
+     */
+    default @Nullable BlockData installedData(Block block, @Nullable FoliaBlockInstance previous) {
         return null;
     }
 

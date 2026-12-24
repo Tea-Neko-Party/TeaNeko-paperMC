@@ -158,26 +158,6 @@
         "west": {"uv":[14,0,16,3],"texture":"#layer0"},
         "east": {"uv":[14,0,16,3],"texture":"#layer0"}
       }
-    },
-    {
-      "name": "猫爪牌底托", "from": [5.44,15.1,12.2], "to": [10.56,15.82,15.99],
-      "faces": {
-        "up": {"uv":[14,0,15,1],"texture":"#layer0"},
-        "north": {"uv":[14,0,16,2],"texture":"#layer0"},
-        "south": {"uv":[14,0,16,2],"texture":"#layer0"},
-        "west": {"uv":[14,0,16,2],"texture":"#layer0"},
-        "east": {"uv":[14,0,16,2],"texture":"#layer0"}
-      }
-    },
-    {
-      "name": "青釉猫爪牌", "from": [5.72,15.82,12.47], "to": [10.28,15.94,15.77],
-      "faces": {
-        "up": {"uv":[8,9,16,16],"texture":"#layer0"},
-        "north": {"uv":[14,2,16,3],"texture":"#layer0"},
-        "south": {"uv":[14,2,16,3],"texture":"#layer0"},
-        "west": {"uv":[14,2,16,3],"texture":"#layer0"},
-        "east": {"uv":[14,2,16,3],"texture":"#layer0"}
-      }
     }
   ]
 }

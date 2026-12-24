@@ -25,10 +25,10 @@ import static org.mockito.Mockito.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 class CropGenesTest {
-    private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops()));
+    private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops(CropTestData.LABELS)));
     private final CropStrain wheat = breeding.starter(Material.WHEAT_SEEDS).orElseThrow();
     private final CropStrain flower = breeding.starter(Material.DANDELION).orElseThrow();
     private final CropStrain twin = breeding.species(NekoCrops.CAT_TAIL).initial();
@@ -49,6 +49,8 @@ class CropGenesTest {
         assertEquals(0.4, species.get(wheat.species()).chance(), 1e-12);
         assertEquals(0.4, species.get(flower.species()).chance(), 1e-12);
         var child = species.get(twin.species());
+        assertEquals(child.growth(), species.get(wheat.species()).growth());
+        assertEquals(child.yield(), species.get(flower.species()).yield());
         assertEquals(0.20, child.chance(), 1e-12);
         assertEquals(0.10, child.perCheck(), 1e-12);
         assertEquals(0.04, child.special(), 1e-12);
@@ -94,6 +96,33 @@ class CropGenesTest {
                 }
             }
         }
+    }
+
+    @Test
+    void previewKeepsEachLevelIncludingTheOneInTwoMillionBranch() {
+        var high = new CropStrain(wheat.species(), 9, 120, 80, 80, 80, Map.of());
+        var result = forecast(wheat, high);
+        var points = result.growth().baselines();
+        assertEquals(result.levels().keySet(), points.keySet());
+        assertEquals(new CropForecast.Baseline(5, 5), points.get(0));
+        assertEquals(new CropForecast.Baseline(11, 11), points.get(3));
+        assertEquals(new CropForecast.Baseline(15, 15), points.get(4));
+        assertEquals(new CropForecast.Baseline(31, 31), points.get(8));
+        assertEquals(5, result.growth().low());
+        assertEquals(31, result.growth().high());
+        assertThrows(UnsupportedOperationException.class, points::clear);
+    }
+
+    @Test
+    void previewCombinesOnlyActualBaselinesOfTheSameLevelAndWeightsEveryPair() {
+        var slow = new CropStrain(wheat.species(), 0, 120, 1, 5, 2, Map.of());
+        var fast = new CropStrain(wheat.species(), 0, 120, 5, 5, 2, Map.of());
+        var all = breeding.forecast(List.of(new CropParent(0, slow, 0), new CropParent(1, slow, 0),
+                new CropParent(8, fast, 0))).get(wheat.species());
+        assertEquals(Map.of(0, new CropForecast.Baseline(1, 3)), all.growth().baselines());
+        assertEquals(Map.of(0, new CropForecast.Baseline(5, 5)), all.yield().baselines());
+        double odds = (forecast(slow, slow).growth().up() + 2 * forecast(slow, fast).growth().up()) / 3;
+        assertEquals(odds, all.growth().up(), 1e-14);
     }
 
     @Test

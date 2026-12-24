@@ -10,6 +10,7 @@ import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -26,7 +27,7 @@ import java.util.random.RandomGenerator;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 @Component
 public final class CropBreeding {
@@ -40,7 +41,7 @@ public final class CropBreeding {
      * @throws IllegalArgumentException 物种、原版入口或配对重复，或配对引用未知物种
      */
     public CropBreeding(List<ICropFamily> families) {
-        var types = new HashMap<NamespacedKey, CropSpecies>();
+        var types = new LinkedHashMap<NamespacedKey, CropSpecies>();
         var ordinary = new HashMap<Material, CropStrain>();
         for (var family : families) {
             for (var type : family.species()) {
@@ -53,7 +54,7 @@ public final class CropBreeding {
                 }
             }
         }
-        species = Map.copyOf(types);
+        species = Collections.unmodifiableMap(types);
         starters = Map.copyOf(ordinary);
         var rules = new HashMap<Set<NamespacedKey>, CropCross>();
         for (var family : families) {
@@ -88,7 +89,7 @@ public final class CropBreeding {
         return type;
     }
 
-    /** @return 全部种苗身份，用于区分普通材料、其他特殊物品与可播种的品系 */
+    /** @return 按物种声明顺序排列的种苗身份，用于区分普通材料、其他特殊物品与可播种的品系 */
     public Set<NamespacedKey> seedKeys() {
         return species.keySet();
     }
@@ -211,7 +212,7 @@ public final class CropBreeding {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.4.0
+     * @version MC-1.6.0
      */
     private record Pair(CropParent first, CropParent second, @Nullable CropCross rule, CropCross.Chances chances,
                         double sprout) {
@@ -257,7 +258,7 @@ public final class CropBreeding {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.4.0
+     * @version MC-1.6.0
      */
     public record Offspring(CropStrain strain, CropPedigree pedigree, long attempt) {
     }

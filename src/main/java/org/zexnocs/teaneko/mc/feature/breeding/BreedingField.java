@@ -11,6 +11,7 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
@@ -27,16 +28,19 @@ import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryPacking;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.breeding.CropInspection.Action;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Random;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
+import static java.util.Map.of;
 import static net.kyori.adventure.text.Component.text;
 import static net.kyori.adventure.text.format.NamedTextColor.*;
 
@@ -46,10 +50,11 @@ import static net.kyori.adventure.text.format.NamedTextColor.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.2.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 @Component
 final class BreedingField implements IFoliaBlockDefinition {
+    private static final NamespacedKey FIRST_PLANT = new NamespacedKey("teaneko", "crop/first_plant");
     private final CropField field;
     private final LegacyCropRacks legacy;
     private final CropBreeding breeding;
@@ -58,11 +63,14 @@ final class BreedingField implements IFoliaBlockDefinition {
     private final FoliaExecutionService execution;
     private final FoliaMenuService menus;
     private final ILogger logger;
+    private final CropLabels labels;
 
     BreedingField(CropField field, CropBreeding breeding, IFoliaItemRegistry items, FoliaBlockService blocks,
-                  FoliaExecutionService execution, FoliaMenuService menus, ILogger logger, LegacyCropRacks legacy) {
+                  FoliaExecutionService execution, FoliaMenuService menus, ILogger logger, LegacyCropRacks legacy,
+                  CropLabels labels) {
         this.field = field;
         this.legacy = legacy;
+        this.labels = labels;
         this.breeding = breeding;
         this.items = items;
         this.blocks = blocks;
@@ -100,7 +108,7 @@ final class BreedingField implements IFoliaBlockDefinition {
         }
         if (blocks.find(soil).isPresent() || soil.getY() >= soil.getWorld().getMaxHeight() - 1
                 || !soil.getRelative(BlockFace.UP).getType().isAir()) {
-            player.sendActionBar(text("请选择上方没有作物或架子的普通耕地。", YELLOW));
+            player.sendActionBar(text(labels.field("guide.fertilize"), YELLOW));
             return;
         }
         var changes = consumeOne(player, hand);
@@ -118,7 +126,7 @@ final class BreedingField implements IFoliaBlockDefinition {
             throw failure;
         }
         playSound(soil, Sound.ITEM_BONE_MEAL_USE, 0.9f);
-        player.sendActionBar(text("已开辟育种田", GREEN));
+        player.sendActionBar(text(labels.field("guide.opened"), GREEN));
     }
 
     /** 只在玩家操作提交后从田面播放。声音故障不影响已完成的背包扣除与田块变更。 */
@@ -172,7 +180,7 @@ final class BreedingField implements IFoliaBlockDefinition {
         field.remove(block, instance, System.currentTimeMillis());
     }
 
-    /** 破坏育种田时成熟株掉落与空手收获相同的种子和产物，杂草按拔除规则返种。 */
+    /** 破坏育种田时成熟株掉落与左键收获相同的种子和产物，杂草按拔除规则返种。 */
     @Override
     public List<ItemStack> drops(Block block, FoliaBlockInstance instance, Supplier<ItemStack> defaultItem) {
         long now = System.currentTimeMillis();
@@ -206,102 +214,128 @@ final class BreedingField implements IFoliaBlockDefinition {
             }
             long now = System.currentTimeMillis();
             var plot = field.current(block, instance, now);
-            if (plot.plant() == null && !plot.supported() && CropField.covered(block)) {
-                player.sendActionBar(text("请先移开育种田上方的方块，再播种或搭架。", YELLOW));
+            if (!interaction.itemAllowed()) {
                 return;
             }
-            if (interaction.sneaking()) {
-                inspect(reference, block, instance, plot, now);
-                return;
-            }
-            if (!mayUse) {
-                return;
-            }
-            if (plot.plant() != null) {
-                if (hand.isEmpty()) {
-                    collect(player, block, instance, plot, plot.plant(), now);
-                } else {
-                    player.sendActionBar(text("田里已有作物，潜行右键查看，空手右键收获。", YELLOW));
+            if (!interaction.sneaking() && mayUse && plot.plant() == null && !plot.supported() && !hand.isEmpty()) {
+                if (CropField.covered(block)) {
+                    player.sendActionBar(text(labels.field("guide.covered"), YELLOW));
+                    return;
                 }
-            } else if (plot.supported()) {
-                player.sendActionBar(text("空架等待两株成熟亲本，潜行右键查看。手动播种请先拆架。", YELLOW));
-            } else if (hand.isEmpty()) {
-                player.sendActionBar(text("这里是育种田。持种右键播种，放置杂交架后可杂交。", GREEN));
-            } else {
-                placeBlock.set(sowOrPlaceSupport(player, block, instance, plot, hand, now));
+                var result = sowOrPlaceSupport(player, block, instance, plot, hand, now);
+                if (result != Use.INSPECT) {
+                    placeBlock.set(result == Use.PLACE);
+                    return;
+                }
             }
+            inspect(reference, block, instance, plot, now);
         });
         return !placeBlock.get();
     }
 
     /**
-     * 按主手的真实物品身份决定空田操作，不按模型和展示名称推断品系。
+     * 普通查看、已处理的播种与需要原版继续放置的作物架。
      *
-     * @return 是否应交给原版放置流程搭架，其他情况都已就地处理
+     * @author zExNocs
+     * @date 2026/12/24
+     * @since MC-1.6.0
+     * @version MC-1.6.0
      */
-    private boolean sowOrPlaceSupport(Player player, Block block, FoliaBlockInstance instance, CropFieldState plot,
-                                      ItemStack hand, long now) {
-        CropStrain seed = null;
+    private enum Use {
+        INSPECT, HANDLED, PLACE
+    }
+
+    /** 只按真实物品身份决定空田操作，不按模型和展示名称推断品系。 */
+    private Use sowOrPlaceSupport(Player player, Block block, FoliaBlockInstance instance, CropFieldState plot,
+                                  ItemStack hand, long now) {
+        CropStrain seed;
         try {
             var identity = items.keyOf(hand);
             if (identity.isEmpty()) {
                 seed = breeding.starter(hand.getType()).orElse(null);
             } else if (identity.get().equals(NekoCrops.RACK)) {
-                return true;
+                return Use.PLACE;
             } else if (breeding.seedKeys().contains(identity.get())) {
                 seed = ICropSeedItem.read(hand, identity.get(), breeding);
+            } else {
+                return Use.INSPECT;
             }
         } catch (IllegalArgumentException failure) {
-            player.sendMessage("种子身份或品系数据无法识别，已保留原物品。");
-            return false;
+            player.sendMessage(labels.field("guide.invalid"));
+            return Use.HANDLED;
         }
         if (seed == null) {
-            player.sendActionBar(text("请使用育种种子、原版小麦种子或蒲公英播种，搭架后可杂交。", YELLOW));
-            return false;
+            return Use.INSPECT;
         }
         var type = breeding.species(seed.species());
         var plant = CropPlant.start(type, seed, now, null);
         var after = plot.planted(plant);
         field.change(block, instance, plot, after, consumeOne(player, hand), now);
         playSound(block, Sound.ITEM_CROP_PLANT, 1.0f);
-        player.sendActionBar(text("已种下" + type.name() + " · " + CropText.risk(seed)
-                + " · 无干扰约 " + CropText.duration(seed.growthMillis()), GREEN));
-        return false;
+        var data = player.getPersistentDataContainer();
+        if (!data.has(FIRST_PLANT)) {
+            player.sendActionBar(text(labels.field("guide.harvest"), labels.action));
+            data.set(FIRST_PLANT, PersistentDataType.BOOLEAN, true);
+        } else {
+            player.sendActionBar(text(labels.field("guide.planted", of("species", type.name(),
+                    "seconds", Math.ceilDiv(seed.growthMillis(), 1000L))), labels.action));
+        }
+        return Use.HANDLED;
     }
 
-    /** 空手左键只处理已经变草的田地，点木架本体仍走正常拆架流程。 */
-    boolean pullWeed(Player player, Block block, FoliaBlockInstance instance) {
-        if (!canFarm(player) || !player.getInventory().getItemInMainHand().isEmpty()) {
-            return false;
+    /** 左键不挖田也不拆架。未熟只报告剩余时间，杂草需要空手或使用面板拔除。 */
+    void leftClick(Player player, Block block, FoliaBlockInstance instance) {
+        if (!canFarm(player)) {
+            return;
         }
         long now = System.currentTimeMillis();
         var plot = field.current(block, instance, now);
         var plant = plot.plant();
-        if (plant == null || plant.weed(now) == 0) {
-            return false;
-        }
-        collect(player, block, instance, plot, plant, now);
-        return true;
-    }
-
-    /** 所有品系和产物共用一份槽位计划。任意一堆放不下时，背包和原植株都保持不变。 */
-    private void collect(Player player, Block block, FoliaBlockInstance instance, CropFieldState plot,
-                         CropPlant plant, long now) {
-        if (plant.matureAt() > now && plant.weed(now) == 0) {
-            var name = breeding.species(plant.strain().species()).name();
-            player.sendActionBar(text(name + " · " + plant.progress(now), GREEN));
+        if (plant == null) {
             return;
         }
+        if (plant.weed(now) > 0 && !player.getInventory().getItemInMainHand().isEmpty()) {
+            player.sendActionBar(text(labels.field("guide.weed"), labels.warning));
+            return;
+        }
+        if (plant.matureAt() > now && plant.weed(now) == 0) {
+            var name = breeding.species(plant.strain().species()).name();
+            player.sendActionBar(text(labels.field("guide.wait", of("species", name,
+                    "seconds", plant.secondsLeft(now))), labels.action));
+            return;
+        }
+        collect(player, block, instance, plot, plant, now);
+    }
+
+    /** 田间与菜单按同一植株标识结算。任意一堆放不下时，背包和原植株都保持不变。 */
+    private void collect(Player player, Block block, FoliaBlockInstance instance, CropFieldState plot,
+                         CropPlant plant, long now) {
         var harvest = harvest(plant, now);
+        var changes = pack(player, harvest.stacks());
+        if (changes == null) {
+            player.sendMessage(labels.field(plant.weed(now) > 0 ? "guide.weedFull" : "guide.full"));
+            return;
+        }
+        field.change(block, instance, plot, plot.cleared(now), changes, now);
+        var type = breeding.species(plant.strain().species());
+        if (plant.weed(now) > 0) {
+            player.sendActionBar(text(labels.field("guide.pulled", of("weed", labels.weed(plant.weed(now)),
+                    "seed", type.seedName())), GOLD));
+            return;
+        }
+        player.sendActionBar(text(labels.field("guide.collected", of("product", type.product().name(),
+                "products", harvest.products(), "seeds", harvest.seeds())), GOLD));
+    }
+
+    /** 拆架与收获都先试装整批物品，不在部分装入后再检查剩余空间。 */
+    private static @Nullable FoliaInventoryChanges pack(Player player, List<ItemStack> stacks) {
         var inventory = player.getInventory();
         var original = inventory.getStorageContents();
         var planned = original.clone();
         int limit = inventory.getMaxStackSize();
-        for (var stack : harvest.stacks()) {
+        for (var stack : stacks) {
             if (FoliaInventoryPacking.fitBatches(planned, stack, limit, stack.getAmount(), 1) != 1) {
-                player.sendMessage(plant.weed(now) > 0 ? "背包装不下退化种，杂草留在原处。"
-                        : "背包放不下全部种子和产物，作物已保留在田里。");
-                return;
+                return null;
             }
         }
         var changes = new FoliaInventoryChanges();
@@ -310,14 +344,7 @@ final class BreedingField implements IFoliaBlockDefinition {
                 changes.add(inventory, i, original[i], planned[i]);
             }
         }
-        field.change(block, instance, plot, plot.cleared(now), changes, now);
-        var type = breeding.species(plant.strain().species());
-        if (plant.weed(now) > 0) {
-            player.sendActionBar(text("已拔除" + plant.weedName() + "，取回一粒退化的" + type.seedName(), GOLD));
-            return;
-        }
-        player.sendActionBar(text("收获 " + type.seedName() + " × " + harvest.seeds()
-                + " · " + type.product().name() + " × " + harvest.products(), GOLD));
+        return changes;
     }
 
     /**
@@ -331,7 +358,7 @@ final class BreedingField implements IFoliaBlockDefinition {
         var strain = plant.strain();
         var type = breeding.species(strain.species());
         if (plant.weed(now) > 0) {
-            var seed = ICropSeedItem.create(items, type, plant.degraded(), 1);
+            var seed = ICropSeedItem.create(items, type, plant.degraded(), 1, labels);
             return new Harvest(List.of(seed), 1, 0);
         }
         var rolls = new Random(plant.id().getMostSignificantBits() ^ plant.id().getLeastSignificantBits());
@@ -351,7 +378,7 @@ final class BreedingField implements IFoliaBlockDefinition {
         }
         var groups = breeding.systems().seeds(plant, seeds, rolls);
         var stacks = new ArrayList<ItemStack>(groups.size() + 1);
-        groups.forEach((child, count) -> stacks.add(ICropSeedItem.create(items, type, child, count)));
+        groups.forEach((child, count) -> stacks.add(ICropSeedItem.create(items, type, child, count, labels)));
         stacks.add(type.product().factory().apply(items, products));
         return new Harvest(List.copyOf(stacks), seeds, products);
     }
@@ -365,20 +392,21 @@ final class BreedingField implements IFoliaBlockDefinition {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.1
-     * @version MC-1.4.0
+     * @version MC-1.6.0
      */
     private record Harvest(List<ItemStack> stacks, int seeds, int products) {
     }
 
-    /** 观察界面只保留不可变值。执行清苗或恢复耕地前重新核对目标。 */
+    /** 只将不可变值送到菜单，架子拆了又装也必须能够识别为不同实例。 */
     private void inspect(FoliaOnlinePlayerRef player, Block block, FoliaBlockInstance instance,
                          CropFieldState plot, long now) {
         var position = FoliaBlockPosition.capture(block);
         var neighbors = field.neighbors(block, now);
+        var rack = rackAt(block);
         menus.openForViewer(player, "", viewer -> {
-            var journal = new CropJournal(viewer.hasResourcePack());
+            var journal = new CropJournal(viewer.hasResourcePack(), labels);
             return new CropInspection(breeding, items, menus, journal, plot, neighbors, now,
-                    current -> modify(current, position, instance, plot)).layout();
+                    (current, action) -> modify(current, position, instance, rack, plot, now, action)).layout();
         }).whenComplete((ignored, failure) -> {
             if (failure != null && !(TaskFuture.unwrapException(failure) instanceof CancellationException)) {
                 logger.error("育种田", "打开田间观察界面失败。", TaskFuture.unwrapException(failure));
@@ -386,8 +414,15 @@ final class BreedingField implements IFoliaBlockDefinition {
         });
     }
 
-    /** 旧菜单不能操作新植株或已重新开辟的地块。交互距离按玩家当前属性计算。 */
-    private void modify(Player player, FoliaBlockPosition position, FoliaBlockInstance expected, CropFieldState shown) {
+    private @Nullable FoliaBlockInstance rackAt(Block soil) {
+        var above = soil.getRelative(BlockFace.UP);
+        return blocks.find(above).filter(rack -> rack.type().equals(NekoCrops.RACK)
+                && above.getType() == rack.carrier()).orElse(null);
+    }
+
+    /** 只在同时拥有玩家与田块的实体回调中执行，按当前交互距离、权限和原会话的具体动作复核。 */
+    private void modify(Player player, FoliaBlockPosition position, FoliaBlockInstance expected,
+                        @Nullable FoliaBlockInstance rack, CropFieldState shown, long shownAt, Action action) {
         player.closeInventory();
         var world = player.getWorld();
         var reach = player.getAttribute(Attribute.BLOCK_INTERACTION_RANGE);
@@ -398,47 +433,82 @@ final class BreedingField implements IFoliaBlockDefinition {
         if (!canFarm(player) || reach == null || !position.worldId().equals(world.getUID())
                 || dx * dx + dy * dy + dz * dz > reach.getValue() * reach.getValue()
                 || !Bukkit.isOwnedByCurrentRegion(world, position.chunkX(), position.chunkZ())) {
-            player.sendMessage("请回到育种田旁重新查看。");
+            player.sendMessage(labels.field("guide.far"));
             return;
         }
         if (!execution.visitLoadedBlock(world, position, block -> {
             if (block.getType() != carrier() || blocks.find(block).filter(expected::equals).isEmpty()) {
-                player.sendMessage("育种田已经变动，请重新查看。");
+                player.sendMessage(labels.field("guide.changed"));
                 return;
             }
             long now = System.currentTimeMillis();
             var current = field.current(block, expected, now);
-            if (shown.supported() != current.supported() || shown.plant() == null && current.supported()) {
-                player.sendMessage("杂交架状态已改变，请重新查看。");
-                return;
-            }
-            if (current.plant() == null && CropField.covered(block)) {
-                player.sendMessage("请先移开育种田上方的方块。");
+            if (current.supported() != shown.supported() || current.supported() != (rack != null)
+                    || !Objects.equals(rackAt(block), rack)) {
+                player.sendMessage(labels.field("guide.rackChanged"));
                 return;
             }
             var plant = current.plant();
-            if (shown.plant() == null) {
-                if (plant != null || current.emptySince() != shown.emptySince()) {
-                    player.sendMessage("这格田的状态已改变，请重新查看。");
-                    return;
-                }
-                if (blocks.detach(block, FoliaBlockRemoval.PROGRAMMATIC).isEmpty()) {
-                    player.sendMessage("育种田已经变动，请重新查看。");
-                    return;
-                }
-                playSound(block, Sound.ITEM_HOE_TILL, 1.0f);
-                player.sendActionBar(text("已恢复普通耕地，基肥不返还。", GREEN));
+            var was = shown.plant();
+            if (was == null ? plant != null || current.emptySince() != shown.emptySince()
+                    : plant == null || !plant.id().equals(was.id()) || plant.weed(now) != was.weed(shownAt)
+                    || (plant.matureAt() <= now) != (was.matureAt() <= shownAt)) {
+                player.sendMessage(labels.field("guide.plantChanged"));
                 return;
             }
-            if (plant == null || !plant.id().equals(shown.plant().id())
-                    || plant.pedigree() == null || plant.matureAt() <= now || plant.weed(now) > 0) {
-                player.sendMessage("原来的幼苗已变动或成熟，请重新查看。");
-                return;
+            switch (action) {
+                case REAP, UPROOT -> {
+                    if (plant == null || (action == Action.REAP ? plant.matureAt() > now : plant.weed(now) == 0)) {
+                        player.sendMessage(labels.field("guide.plantChanged"));
+                        return;
+                    }
+                    collect(player, block, expected, current, plant, now);
+                }
+                case DESTROY -> {
+                    if (plant == null || plant.weed(now) > 0 || plant.matureAt() <= now) {
+                        player.sendMessage(labels.field("guide.plantChanged"));
+                        return;
+                    }
+                    field.change(block, expected, current, current.cleared(now), new FoliaInventoryChanges(), now);
+                    player.sendActionBar(text(labels.field(current.supported() ? "guide.waiting" : "guide.cleared"), GREEN));
+                }
+                case RESTORE -> {
+                    if (plant != null || rack != null || CropField.covered(block)
+                            || blocks.detach(block, FoliaBlockRemoval.PROGRAMMATIC).isEmpty()) {
+                        player.sendMessage(labels.field("guide.changed"));
+                        return;
+                    }
+                    playSound(block, Sound.ITEM_HOE_TILL, 1.0f);
+                    player.sendActionBar(text(labels.field("guide.restored"), GREEN));
+                }
+                case REMOVE -> {
+                    if (rack == null) {
+                        player.sendMessage(labels.field("guide.rackChanged"));
+                        return;
+                    }
+                    removeRack(player, block.getRelative(BlockFace.UP), rack);
+                }
             }
-            field.change(block, expected, current, current.cleared(now), new FoliaInventoryChanges(), now);
-            player.sendActionBar(text(current.supported() ? "已清苗，空架重新等待花粉。" : "已清苗，育种田可重新播种。", GREEN));
         })) {
-            player.sendMessage("育种田所在区块已卸载。");
+            player.sendMessage(labels.field("guide.unloaded"));
         }
+    }
+
+    /** 先试装并提交返还物，再解除同一副架。槽位写入或身份复核失败时不拆架。 */
+    private void removeRack(Player player, Block above, FoliaBlockInstance rack) {
+        var changes = pack(player, List.of(items.create(NekoCrops.RACK, 1)));
+        if (changes == null) {
+            player.sendMessage(labels.field("guide.rackFull"));
+            return;
+        }
+        changes.commit(() -> {
+            if (blocks.find(above).filter(rack::equals).isEmpty() || above.getType() != rack.carrier()
+                    || blocks.detach(above, FoliaBlockRemoval.PROGRAMMATIC).isEmpty()) {
+                throw new IllegalStateException("返还时作物架身份已经改变。");
+            }
+        });
+        above.setType(Material.AIR, false);
+        player.sendActionBar(text(labels.field("guide.removed",
+                of("rack", labels.messages.text("item.teaneko.crop_rack.name"))), labels.action));
     }
 }

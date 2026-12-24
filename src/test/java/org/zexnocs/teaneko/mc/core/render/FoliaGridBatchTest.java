@@ -23,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.MockedStatic;
@@ -58,7 +59,7 @@ import static org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation.NONE;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.5.0
+ * @version MC-1.6.0
  */
 class FoliaGridBatchTest {
     private static final NamespacedKey SOIL = new NamespacedKey("teaneko", "crops/breeding_field");
@@ -85,7 +86,7 @@ class FoliaGridBatchTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.5.0
+     * @version MC-1.6.0
      */
     private record Callback(long delay, Runnable action, CompletableFuture<Void> task) {
         void run() {
@@ -510,7 +511,7 @@ class FoliaGridBatchTest {
         var west = block(-1, 65, 0);
         var east = block(0, 65, 0);
         var above = block(0, 66, 0);
-        var rack = new FoliaBlockView(UUID.randomUUID(), RACK, LEFT, null);
+        var rack = new FoliaBlockView(UUID.randomUUID(), RACK, NONE, null);
         scene.show(west, plant(GRAIN, 1), null);
         scene.show(east, new FoliaBlockView(soil, SOIL, NONE, null), null);
         scene.show(above, rack, null);
@@ -524,7 +525,7 @@ class FoliaGridBatchTest {
         var tiles = atlas.connections(atlas.resolve(SOIL, false, NONE));
         assertEquals(tiles.get(FoliaGridModel.EAST).code(), sent.get(key(-4, 65, 0, 4, false)).slots().get(3));
         assertEquals(tiles.get(FoliaGridModel.WEST).code(), sent.get(key(0, 65, 0, 4, false)).slots().getFirst());
-        assertEquals(atlas.resolve(RACK, false, LEFT).code(), sent.get(key(0, 66, 0, 4, false)).slots().getFirst());
+        assertEquals(atlas.resolve(RACK, false, NONE).code(), sent.get(key(0, 66, 0, 4, false)).slots().getFirst());
         scene.remove(above, rack.instance());
         callbacks.removeFirst().run();
         assertEquals(2, sent.size());
@@ -701,8 +702,9 @@ class FoliaGridBatchTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {2, 4})
-    void irregularFootprintsKeepHolesAndCornersThroughEditsInFourChunks(int width) {
+    @CsvSource({"2, false", "4, false", "2, true", "4, true"})
+    void irregularFootprintsKeepHolesAndCornersThroughEditsInFourChunks(int width, boolean frame) {
+        var model = frame ? RACK : SOIL;
         var shape = FoliaGridSize.parse(Integer.toString(width));
         scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, shape,
                 FoliaGridMerge.FIXED, output, execution, logger));
@@ -737,7 +739,7 @@ class FoliaGridBatchTest {
                 var current = placed.get(position);
                 boolean present = layout.get(position.z() + 4).charAt(position.x() + 4) == '#';
                 if (present && current == null) {
-                    var view = new FoliaBlockView(UUID.randomUUID(), SOIL, NONE, null);
+                    var view = new FoliaBlockView(UUID.randomUUID(), model, NONE, null);
                     placed.put(position, view);
                     scene.show(block(position.x(), 65, position.z()), view, null);
                 } else if (!present && current != null) {
@@ -754,14 +756,15 @@ class FoliaGridBatchTest {
             crossings.clear();
             callbacks.forEach(Callback::run);
             callbacks.clear();
-            assertFootprint(layout, width);
+            assertFootprint(layout, width, model);
         }
         assertTrue(sent.isEmpty());
     }
 
     /** 直接从玩家摆放图读取邻接关系，独立核对每一个输出槽位和省略的空网格。 */
-    private void assertFootprint(List<String> layout, int width) {
-        var tiles = atlas.connections(atlas.resolve(SOIL, false, NONE));
+    private void assertFootprint(List<String> layout, int width, NamespacedKey model) {
+        var tiles = atlas.connections(atlas.resolve(model, false, NONE));
+        assertEquals(model.equals(RACK) ? 256 : 17, tiles.size());
         String blank = "..........";
         var padded = new ArrayList<String>();
         padded.add(blank);
@@ -776,7 +779,10 @@ class FoliaGridBatchTest {
                     var south = padded.get(z + 2).substring(x, x + 3);
                     int mask = (north.charAt(1) == '#' ? 1 : 0) | (middle.charAt(2) == '#' ? 2 : 0)
                             | (south.charAt(1) == '#' ? 4 : 0) | (middle.charAt(0) == '#' ? 8 : 0);
-                    if (mask == 0 && (north.contains("#") || south.contains("#"))) {
+                    if (model.equals(RACK)) {
+                        mask |= (north.charAt(2) == '#' ? 16 : 0) | (south.charAt(2) == '#' ? 32 : 0)
+                                | (south.charAt(0) == '#' ? 64 : 0) | (north.charAt(0) == '#' ? 128 : 0);
+                    } else if (mask == 0 && (north.contains("#") || south.contains("#"))) {
                         mask = 16;
                     }
                     code = tiles.get(mask).code();
@@ -844,10 +850,10 @@ class FoliaGridBatchTest {
         var stale = crossings.removeFirst();
         scene.remove(left, soil);
         assertTrue(stale.task().isCancelled());
-        scene.show(left, new FoliaBlockView(UUID.randomUUID(), RACK, LEFT, null), null);
+        scene.show(left, new FoliaBlockView(UUID.randomUUID(), RACK, NONE, null), null);
         stale.run();
         callbacks.forEach(Callback::run);
-        assertEquals(atlas.resolve(RACK, false, LEFT).code(), sent.get(target).slots().get(15));
+        assertEquals(atlas.resolve(RACK, false, NONE).code(), sent.get(target).slots().get(15));
     }
 
     @Test

@@ -11,17 +11,19 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * 按功能加载简体中文文案。异步读取内置模板和服主的局部覆盖，发布后只在内存中替换具名参数。
+ * 按功能加载简体中文文案。加载时核对内置模板和服主的局部覆盖，发布后只在内存中替换具名参数。
  *
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.5.0
- * @version MC-1.5.0
+ * @version MC-1.6.0
  */
 public final class FoliaMessages {
     private static final JsonMapper JSON = JsonMapper.builder()
@@ -36,14 +38,50 @@ public final class FoliaMessages {
     }
 
     /**
+     * 为一次声明扫描建立局部解析器。同一文件只加载一次，扫描结束后只发布解析结果。
+     * 引用格式为 {@code i18n:文件名:文案键}，原有的字面值保持原样。
+     *
+     * @param dataDirectory 配置目录，仅在有文案引用时使用
+     * @return 只在本次初始化使用的文案解析器
+     */
+    public static UnaryOperator<String> references(Supplier<Path> dataDirectory) {
+        var loaded = new HashMap<String, FoliaMessages>();
+        return value -> {
+            if (!value.startsWith("i18n:")) {
+                return value;
+            }
+            int separator = value.indexOf(':', 5);
+            if (separator < 0) {
+                throw new IllegalArgumentException("文案引用缺少文件名或文案键：" + value);
+            }
+            String bundle = value.substring(5, separator);
+            return loaded.computeIfAbsent(bundle, key -> load(dataDirectory.get(), key))
+                    .text(value.substring(separator + 1));
+        };
+    }
+
+    /**
      * @param dataDirectory 插件数据目录
-     * @param bundle 功能文件名，不含扩展名
+     * @param bundles 功能文件名，不含扩展名，多个文件共享同一套文案键
      * @return 合并后的不可变文案表
      * @throws UncheckedIOException 语言文件读取失败
      * @throws IllegalStateException 插件缺少内置文案
      * @throws IllegalArgumentException 功能名、文案或覆盖参数无效
      */
-    public static FoliaMessages load(Path dataDirectory, String bundle) {
+    public static FoliaMessages load(Path dataDirectory, String... bundles) {
+        var result = new HashMap<String, String>();
+        for (var bundle : bundles) {
+            loadBundle(dataDirectory, bundle).forEach((key, value) -> {
+                if (result.putIfAbsent(key, value) != null) {
+                    throw new IllegalArgumentException("不同语言文件声明了相同文案键：" + key);
+                }
+            });
+        }
+        return new FoliaMessages(result);
+    }
+
+    /** 每个外部文件只能覆盖同名内置文件，不能受合并次序影响。 */
+    private static Map<String, String> loadBundle(Path dataDirectory, String bundle) {
         if (!bundle.matches("[a-z0-9_-]+")) {
             throw new IllegalArgumentException("语言文件名无效：" + bundle);
         }
@@ -63,7 +101,7 @@ public final class FoliaMessages {
         } catch (IOException failure) {
             throw new UncheckedIOException("语言文件读取失败：" + file, failure);
         }
-        return new FoliaMessages(entries);
+        return entries;
     }
 
     /** 覆盖只改变措辞，不能偷偷删去已有参数或引入调用方无法提供的参数。 */

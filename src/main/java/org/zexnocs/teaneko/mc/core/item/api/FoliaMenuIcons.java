@@ -1,0 +1,28 @@
+package org.zexnocs.teaneko.mc.core.item.api;
+
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+/**
+ * 将已有展示贴图作为菜单图标，构建时生成平面模型和可选的焦点叠层，不登记额外的物品身份。
+ * 阶段从同一类型的物品声明展开，未指定来源时使用该类型的静态展示模型。
+ *
+ * @author zExNocs
+ * @date 2026/12/24
+ * @since MC-1.6.0
+ * @version MC-1.6.0
+ */
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+public @interface FoliaMenuIcons {
+    /** @return 直接使用的贴图标识，全路径不含扩展名 */
+    String[] value() default {};
+
+    /** @return 主模型和全部变体中需要生成平面图标的阶段序号 */
+    int[] stages() default {};
+
+    /** @return 焦点标识的透明前景图，不需要时只生成普通图标 */
+    String focus() default "";
+}

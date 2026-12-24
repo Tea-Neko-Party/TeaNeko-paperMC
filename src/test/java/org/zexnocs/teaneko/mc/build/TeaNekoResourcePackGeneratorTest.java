@@ -10,6 +10,7 @@ import org.springframework.context.support.GenericApplicationContext;
 import org.zexnocs.teaneko.core.scanner.ClassScanner;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
+import org.zexnocs.teaneko.mc.core.item.api.FoliaMenuIcons;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModels;
@@ -36,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.5.0
+ * @version MC-1.6.0
  */
 class TeaNekoResourcePackGeneratorTest {
     private static final JsonMapper JSON = new JsonMapper();
@@ -255,6 +256,7 @@ class TeaNekoResourcePackGeneratorTest {
     @Test
     void stagesShareGeometryButKeepTheirOwnTextureAndFlatInventoryIcon() throws Exception {
         includeDefinition(StagedDefinition.class);
+        writeTexture("icons/textures/item/focus.png");
         for (String shape : List.of("a", "b")) {
             writeTexture("icons/textures/item/" + shape + ".png");
             writeTexture("icons/textures/item/" + shape + "/0.png");
@@ -320,6 +322,20 @@ class TeaNekoResourcePackGeneratorTest {
                 assertEquals("icons:item/" + path, model.at("/textures/layer0").asString());
                 assertEquals(JSON.readTree(FRAME).get("elements"), model.get("elements"));
             }
+        }
+
+        for (String shape : List.of("a", "b")) {
+            var folder = output.resolve("item/menu/" + shape);
+            assertFalse(Files.exists(folder.resolve("0")));
+            var flat = JSON.readTree(folder.resolve("1/flat.json").toFile());
+            var focus = JSON.readTree(folder.resolve("1/focus.json").toFile());
+            assertEquals("minecraft:item/generated", flat.path("parent").asString());
+            assertEquals("icons:item/" + shape + "/1", flat.at("/textures/layer0").asString());
+            assertEquals(flat.at("/textures/layer0"), focus.at("/textures/layer0"));
+            assertFalse(flat.path("textures").has("layer1"));
+            assertEquals("icons:item/focus", focus.at("/textures/layer1").asString());
+            var entry = output.getParent().resolve("items/menu/" + shape + "/1/focus.json");
+            assertEquals("icons:item/menu/" + shape + "/1/focus", JSON.readTree(entry.toFile()).at("/model/model").asString());
         }
 
         var model = output.resolve("item/b/1.json");
@@ -397,7 +413,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.5.0
+     * @version MC-1.6.0
      */
     @FoliaViewModels({
             @FoliaViewModel(value = "icons:body", rotations = {FoliaViewRotation.NONE, FoliaViewRotation.LEFT,
@@ -493,10 +509,71 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.5.0
+     * @version MC-1.6.0
      */
     @FoliaViewModel(value = "icons:panel", connected = "icons:rack")
     private static final class ConnectedView {
+    }
+
+    /**
+     * 用实际框架模板核对八邻变体，同时约束两条渲染路径使用同一份去重结果。
+     *
+     * @author zExNocs
+     * @date 2026/12/24
+     * @since MC-1.6.0
+     * @version MC-1.6.0
+     */
+    @FoliaViewModel(value = "teaneko:crops/rack_single", connected = "teaneko:crops/rack_single", lift = -1f / 16)
+    private static final class FrameView {
+    }
+
+    @Test
+    void sharedFrameGeometryCoversEveryMaskAndKeepsThePublishedClientCatalogReadable() throws Exception {
+        includeDefinition(FrameView.class);
+        writeTexture("teaneko/textures/item/crops/rack_single.png");
+        writeTexture("teaneko/textures/item/crops/breeding_field.png");
+        var source = Path.of("assets/teaneko/models/item/crops/rack_single.json");
+        Files.createDirectories(root.resolve(source).getParent());
+        Files.copy(Path.of("resourcepack").resolve(source), root.resolve(source));
+        generate();
+
+        var output = root.resolve("output");
+        var table = JSON.readValue(output.resolve(FoliaGridModel.FILE).toFile(), FoliaGridModel[].class);
+        var catalog = JSON.readValue(output.resolve(ViewCatalog.FILE).toFile(), ViewCatalog.class);
+        assertEquals(151, table.length);
+        assertEquals(table.length, catalog.models().size());
+        int[] faces = new int[256];
+        for (int i = 0; i < table.length; i++) {
+            var row = table[i];
+            var variant = catalog.models().get(i);
+            assertEquals(new ViewCatalog.Key(row.model(), -1, false, 0, 0), variant.key());
+            assertEquals(row.model(), variant.asset());
+            assertEquals(-1f / 16, variant.lift());
+            String path = row.model().substring("teaneko:".length());
+            var model = JSON.readTree(output.resolve("assets/teaneko/models/item/" + path + ".json").toFile());
+            assertFalse(model.has("teaneko:frame"));
+            int count = 0;
+            for (var part : model.path("elements")) {
+                assertFalse(part.has("teaneko:part"));
+                count += part.path("faces").size();
+            }
+            assertEquals(0, faces[row.links()]);
+            faces[row.links()] = count;
+            for (int mask : row.aliases()) {
+                assertEquals(0, faces[mask]);
+                faces[mask] = count;
+            }
+        }
+        for (int count : faces) {
+            assertTrue(count > 0);
+        }
+        assertEquals(195, faces[0]);
+        assertEquals(322, faces[FoliaGridModel.EAST] + faces[FoliaGridModel.WEST]);
+        assertEquals(362, faces[FoliaGridModel.SOUTH_EAST] + faces[FoliaGridModel.NORTH_WEST]);
+        assertEquals(531, faces[FoliaGridModel.EAST | FoliaGridModel.SOUTH | FoliaGridModel.SOUTH_EAST]
+                + faces[FoliaGridModel.WEST | FoliaGridModel.SOUTH | FoliaGridModel.SOUTH_WEST]
+                + faces[FoliaGridModel.EAST | FoliaGridModel.NORTH | FoliaGridModel.NORTH_EAST]
+                + faces[FoliaGridModel.WEST | FoliaGridModel.NORTH | FoliaGridModel.NORTH_WEST]);
     }
 
     @Test
@@ -538,7 +615,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.5.0
+     * @version MC-1.6.0
      */
     @FoliaItemModel("icons:base")
     @FoliaViewModel(value = "icons:base", rotations = {FoliaViewRotation.NONE, FoliaViewRotation.LEFT})
@@ -555,7 +632,7 @@ class TeaNekoResourcePackGeneratorTest {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.5.0
+     * @version MC-1.6.0
      */
     @FoliaItemModel("icons:base")
     @FoliaViewModel("icons:base")
@@ -596,9 +673,9 @@ class TeaNekoResourcePackGeneratorTest {
      * 使用同一物品身份的两种外观。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.1.0
+     * @version MC-1.6.0
      */
     @FoliaItemModel(value = "icons:normal", variants = "icons:curled")
     private record ChangingDefinition(NamespacedKey key) implements IFoliaItemDefinition {
@@ -612,9 +689,9 @@ class TeaNekoResourcePackGeneratorTest {
      * 共用一张底图的两种印记。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/24
      * @since MC-1.3.1
-     * @version MC-1.3.1
+     * @version MC-1.6.0
      */
     @FoliaItemModel(value = "icons:form0", variants = "icons:form1", iconTemplate = "icons:packet")
     private record PrintedDefinition(NamespacedKey key) implements IFoliaItemDefinition {
@@ -625,15 +702,16 @@ class TeaNekoResourcePackGeneratorTest {
     }
 
     /**
-     * 主图和变体各有两个田间阶段，共用一份立体模板。
+     * 主图和变体各有两个田间阶段，共用一份立体模板。仅末阶段同时用作菜单图标。
      *
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.1
-     * @version MC-1.5.0
+     * @version MC-1.6.0
      */
     @FoliaItemModel(value = "icons:a", variants = "icons:b", stages = 2, stageTemplate = "icons:rows")
     @FoliaViewModel(lift = 15f / 16)
+    @FoliaMenuIcons(stages = 1, focus = "icons:focus")
     private record StagedDefinition(NamespacedKey key) implements IFoliaItemDefinition {
         @Override
         public ItemStack createStack() {
@@ -645,9 +723,9 @@ class TeaNekoResourcePackGeneratorTest {
      * 模拟内容模块中的嵌套物品定义，构建时无需创建实例。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/24
      * @since MC-1.0.0
-     * @version MC-1.1.0
+     * @version MC-1.6.0
      */
     @FoliaItemModel("icons:shared/test")
     private record NestedDefinition(NamespacedKey key) implements IFoliaItemDefinition {
@@ -661,9 +739,9 @@ class TeaNekoResourcePackGeneratorTest {
      * 声明模型但未实现物品定义的错误用例。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/24
      * @since MC-1.0.0
-     * @version MC-1.1.0
+     * @version MC-1.6.0
      */
     @FoliaItemModel("icons:shared/test")
     private static final class WrongTarget {
@@ -673,9 +751,9 @@ class TeaNekoResourcePackGeneratorTest {
      * 无需自定义贴图的分类声明。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/24
      * @since MC-1.0.0
-     * @version MC-1.1.0
+     * @version MC-1.6.0
      */
     @FoliaItemCategory(value = "materials", name = "材料", icon = Material.IRON_INGOT)
     private static final class VanillaCategory {
@@ -685,9 +763,9 @@ class TeaNekoResourcePackGeneratorTest {
      * 使用独立模型的分类声明。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/24
      * @since MC-1.0.0
-     * @version MC-1.1.0
+     * @version MC-1.6.0
      */
     @FoliaItemCategory(value = "machines", name = "机器", icon = Material.PAPER, model = "icons:category")
     private static final class ModelCategory {

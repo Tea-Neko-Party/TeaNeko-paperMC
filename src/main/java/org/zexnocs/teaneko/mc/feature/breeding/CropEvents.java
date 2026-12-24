@@ -2,7 +2,6 @@ package org.zexnocs.teaneko.mc.feature.breeding;
 
 import io.papermc.paper.event.player.PlayerInventorySlotChangeEvent;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -47,12 +46,12 @@ import java.util.List;
 import java.util.function.BiConsumer;
 
 /**
- * 在方块和物品服务就绪后接入改土、农田保护、旧种子更新与拾种引导。关闭时一并注销所有事件。
+ * 在方块和物品服务就绪后接入改土、农田保护、育种物品更新与拾种引导。关闭时一并注销所有事件。
  *
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 @TeaNekoInitializer(dependsOn = {FoliaBlockService.class, IFoliaItemRegistry.class, FoliaStationService.class})
 final class CropEvents implements ITeaNekoInitializer {
@@ -60,8 +59,8 @@ final class CropEvents implements ITeaNekoInitializer {
     private final RegistrationSlot<Handler> listener = new RegistrationSlot<>("育种田事件", HandlerList::unregisterAll);
 
     CropEvents(IFoliaItemRegistry items, FoliaBlockService blocks, BreedingField field, CropField plots,
-               FoliaExecutionService execution, ILogger logger, CropBreeding breeding) {
-        handler = new Handler(items, blocks, field, plots, execution, logger, breeding);
+               FoliaExecutionService execution, ILogger logger, CropBreeding breeding, CropLabels labels) {
+        handler = new Handler(items, blocks, field, plots, execution, logger, breeding, labels);
     }
 
     /** {@inheritDoc} */
@@ -83,10 +82,10 @@ final class CropEvents implements ITeaNekoInitializer {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.4.0
+     * @version MC-1.6.0
      */
     record Handler(IFoliaItemRegistry items, FoliaBlockService blocks, BreedingField field, CropField plots,
-                   FoliaExecutionService execution, ILogger logger, CropBreeding breeding) implements Listener {
+                   FoliaExecutionService execution, ILogger logger, CropBreeding breeding, CropLabels labels) implements Listener {
         private static final NamespacedKey SHOWN = new NamespacedKey("teaneko", "crop/first_seed_field");
 
         /**
@@ -97,26 +96,19 @@ final class CropEvents implements ITeaNekoInitializer {
         @EventHandler(priority = EventPriority.HIGHEST)
         public void interact(PlayerInteractEvent event) {
             var block = event.getClickedBlock();
-            if (block == null || block.getType() != Material.FARMLAND || event.useInteractedBlock() == Event.Result.DENY) {
+            if (block == null || event.useInteractedBlock() == Event.Result.DENY) {
+                return;
+            }
+            if (event.getAction() == Action.LEFT_CLICK_BLOCK && event.getHand() == EquipmentSlot.HAND) {
+                leftClick(event, block);
+                return;
+            }
+            if (block.getType() != Material.FARMLAND) {
                 return;
             }
             if (event.getAction() == Action.PHYSICAL) {
                 if (managed(block) != null) {
                     event.setCancelled(true);
-                }
-                return;
-            }
-            if (event.getAction() == Action.LEFT_CLICK_BLOCK && event.getHand() == EquipmentSlot.HAND
-                    && event.getItem() == null) {
-                var instance = managed(block);
-                if (instance != null) {
-                    var player = event.getPlayer();
-                    var ref = new FoliaOnlinePlayerRef(player.getUniqueId(), player.getName());
-                    execution.visitOwnedPlayer(ref, (ignored, owned) -> {
-                        if (field.pullWeed(owned, block, instance)) {
-                            event.setCancelled(true);
-                        }
-                    });
                 }
                 return;
             }
@@ -136,9 +128,35 @@ final class CropEvents implements ITeaNekoInitializer {
                 execution.visitOwnedPlayer(reference, (ignored, owned) -> field.fertilize(block, owned));
             } catch (RuntimeException failure) {
                 event.setCancelled(true);
-                player.sendMessage("开辟育种田失败，请联系管理员。");
+                player.sendMessage(labels.field("guide.openFailed"));
                 logger.error("育种田", "使用硝磷基肥失败。", failure);
             }
+        }
+
+        /** 点架和点田使用同一目标。先取消挖掘，防止操作后继续破坏刚腾空的田块。 */
+        private void leftClick(PlayerInteractEvent event, Block block) {
+            var soil = block;
+            if (block.getType() == Material.LIGHT || block.getType() == Material.OAK_FENCE_GATE) {
+                var support = blocks.find(block).orElse(null);
+                if (support == null || support.carrier() != block.getType() || !support.type().equals(NekoCrops.RACK)
+                        || block.getY() <= block.getWorld().getMinHeight()) {
+                    return;
+                }
+                soil = block.getRelative(BlockFace.DOWN);
+            }
+            var target = soil;
+            var instance = managed(target);
+            if (instance == null) {
+                return;
+            }
+            boolean allowed = event.useItemInHand() != Event.Result.DENY;
+            event.setCancelled(true);
+            if (!allowed) {
+                return;
+            }
+            var player = event.getPlayer();
+            var reference = new FoliaOnlinePlayerRef(player.getUniqueId(), player.getName());
+            execution.visitOwnedPlayer(reference, (ignored, owned) -> field.leftClick(owned, target, instance));
         }
 
         /** @param event 原版干燥时会把没有原版植株的田变回泥土，育种田需要保留 */
@@ -164,17 +182,17 @@ final class CropEvents implements ITeaNekoInitializer {
                 visitFieldsBelow(event, (soil, instance) -> {
                     var hand = event.getItemInHand();
                     if (items.hasIdentity(hand) && items.keyOf(hand).filter(NekoCrops.RACK::equals).isPresent()) {
-                        // 杂交架已经由方块服务调用 CropRack.placementProblem 校验。
+                        // 作物架已经由方块服务调用 CropRack.placementProblem 校验。
                         return;
                     }
                     if (!field.buildingBlock(hand) || !plots.canCover(soil, instance)) {
                         event.setCancelled(true);
-                        event.getPlayer().sendMessage("这格育种田要留给作物，空手潜行右键可查看。");
+                        event.getPlayer().sendMessage(labels.field("guide.blocked"));
                     }
                 });
             } catch (RuntimeException failure) {
                 event.setCancelled(true);
-                event.getPlayer().sendMessage("无法确认育种田状态，已取消放置。");
+                event.getPlayer().sendMessage(labels.field("guide.unsafe"));
                 logger.error("育种田", "验证育种田上方的放置失败。", failure);
             }
         }
@@ -199,14 +217,14 @@ final class CropEvents implements ITeaNekoInitializer {
             }
         }
 
-        /** @param event 拆除顺序从上到下，避免留下悬空的杂交架 */
+        /** @param event 拆除顺序从上到下，避免留下悬空的作物架 */
         @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
         public void breakSoil(BlockBreakEvent event) {
             var soil = event.getBlock();
             if (managed(soil) != null && blocks.find(soil.getRelative(BlockFace.UP))
                     .filter(instance -> instance.type().equals(NekoCrops.RACK)).isPresent()) {
                 event.setCancelled(true);
-                event.getPlayer().sendMessage("请先拆下杂交架。");
+                event.getPlayer().sendMessage(labels.field("guide.dismount"));
             }
         }
 
@@ -218,48 +236,60 @@ final class CropEvents implements ITeaNekoInitializer {
             return blocks.find(block).filter(value -> value.type().equals(NekoCrops.FIELD)).orElse(null);
         }
 
-        /** @param event 玩家进入实体执行域后，刷新背包中仍使用旧说明的品系种子 */
+        /** @param event 玩家进入实体执行域后，刷新背包中仍使用旧说明的育种物品 */
         @EventHandler(priority = EventPriority.HIGH)
         public void onJoin(PlayerJoinEvent event) {
             var inventory = event.getPlayer().getInventory();
             var contents = inventory.getContents();
             for (int slot = 0; slot < contents.length; slot++) {
-                refreshSeed(inventory, slot, contents[slot]);
+                refreshItem(inventory, slot, contents[slot]);
             }
         }
 
-        /** @param event 旧种子从箱子等处进入背包时只检查变动的槽位，不改写容器或事件里的副本 */
+        /** @param event 育种物品从箱子等处进入背包时只检查变动的槽位，不改写容器或事件里的副本 */
         @EventHandler
         public void onSlotChange(PlayerInventorySlotChangeEvent event) {
-            if (event.getNewItemStack().getType() != Material.PAPER) {
+            if (event.getNewItemStack().isEmpty()) {
                 return;
             }
             var inventory = event.getPlayer().getInventory();
             int slot = event.getSlot();
             if (slot >= 0 && slot < inventory.getSize()) {
-                refreshSeed(inventory, slot, inventory.getItem(slot));
+                refreshItem(inventory, slot, inventory.getItem(slot));
             }
         }
 
-        /** 先核对真实槽位里的物品。刷新后的说明不会再次命中，损坏的旧种子保持原样。 */
-        private void refreshSeed(PlayerInventory inventory, int slot, @Nullable ItemStack stack) {
-            if (stack == null || stack.isEmpty() || !stack.getPersistentDataContainer().has(ICropSeedItem.STRAIN)
-                    || !(stack.getItemMeta().itemName() instanceof TextComponent name)
-                    || stack.getPersistentDataContainer().has(ICropSeedItem.DISPLAY)) {
+        /** 只修改已校验身份的真实槽位，比较最终物品避免重复写入触发自身。 */
+        private void refreshItem(PlayerInventory inventory, int slot, @Nullable ItemStack stack) {
+            if (stack == null || !items.hasIdentity(stack)) {
                 return;
             }
             try {
-                var key = items.keyOf(stack).orElse(null);
-                if (key == null || !breeding.seedKeys().contains(key)
-                        || !name.content().equals(NekoCrops.OLD_SEED_NAMES.get(key))
-                        && !name.content().equals(breeding.species(key).seedName())) {
+                var key = items.keyOf(stack).orElseThrow();
+                ItemStack result;
+                if (breeding.seedKeys().contains(key)) {
+                    result = ICropSeedItem.refresh(stack, key, breeding, labels);
+                } else if (key.equals(NekoCrops.RACK) || key.equals(NekoCrops.FERTILIZER)
+                        || key.equals(NekoCrops.CAT_TAIL_EAR)) {
+                    var sample = items.create(key, 1).getItemMeta();
+                    result = stack.clone();
+                    if (!result.editMeta(meta -> {
+                        meta.itemName(sample.itemName());
+                        meta.lore(sample.lore());
+                        meta.setItemModel(sample.getItemModel());
+                    })) {
+                        throw new IllegalStateException("无法更新育种物品：" + key);
+                    }
+                } else {
                     return;
                 }
-                var changes = new FoliaInventoryChanges();
-                changes.add(inventory, slot, stack, ICropSeedItem.refresh(stack, key, breeding));
-                changes.commit();
+                if (!stack.isSimilar(result)) {
+                    var changes = new FoliaInventoryChanges();
+                    changes.add(inventory, slot, stack, result);
+                    changes.commit();
+                }
             } catch (IllegalArgumentException failure) {
-                logger.error("育种田", "无法识别背包第 " + (slot + 1) + " 格的旧种子，已保留原物品。", failure);
+                logger.error("育种田", "无法识别背包第 " + (slot + 1) + " 格的旧种子或物品，已保留原物品。", failure);
             }
         }
 
@@ -277,7 +307,7 @@ final class CropEvents implements ITeaNekoInitializer {
             if (!data.has(SHOWN)) {
                 player.discoverRecipe(NekoCrops.FERTILIZER);
                 player.discoverRecipe(NekoCrops.RACK);
-                player.sendActionBar(Component.text("火药和骨粉合成硝磷基肥。" + NekoCrops.RACK_RECIPE,
+                player.sendActionBar(Component.text(labels.messages.text("guide.teaneko.recipe"),
                         NamedTextColor.GOLD));
                 data.set(SHOWN, PersistentDataType.BOOLEAN, true);
             }

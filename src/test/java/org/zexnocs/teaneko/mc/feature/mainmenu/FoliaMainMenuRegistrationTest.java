@@ -27,7 +27,7 @@ import static org.mockito.Mockito.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 class FoliaMainMenuRegistrationTest {
     private final IBeanScanner scanner = mock(IBeanScanner.class);
@@ -123,7 +123,7 @@ class FoliaMainMenuRegistrationTest {
         var chapters = IntStream.rangeClosed(1, 9)
                 .mapToObj(index -> new FoliaGuidePage("第" + index + "章", "正文")).toList();
         var entry = declaration("books", 0).first();
-        var destination = FoliaMenuDestination.bind(entry, (IFoliaGuide) () -> chapters);
+        var destination = FoliaMenuDestination.bind(entry, (IFoliaGuide) () -> chapters, text -> text);
         var pages = destination.guides().getFirst().book().pages();
         assertEquals(11, pages.size());
         assertTrue(pages.getFirst().children().stream()

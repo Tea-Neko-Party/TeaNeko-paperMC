@@ -21,7 +21,7 @@ import java.util.UUID;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 record CropPlant(UUID id, CropStrain strain, long plantedAt, @Nullable CropPedigree pedigree,
                  long duration, int weedLevel, long since, long units, int pressure) implements ICropPlant {
@@ -116,23 +116,14 @@ record CropPlant(UUID id, CropStrain strain, long plantedAt, @Nullable CropPedig
         return Math.min(weedAt(), deadline(target));
     }
 
-    String progress(long now) {
-        if (weed(now) > 0) {
-            return weedName() + " · 已停止生长";
-        }
-        long left = deadline(4 * duration) - now;
-        String remaining = left <= 0 ? "已成熟" : "预计还需 " + Math.ceilDiv(left, 1000L) + " 秒";
-        String speed = pressure > 0 && left > 0 ? " · 速度 " + (4 - pressure) * 25 + "%" : "";
-        return "阶段 " + stage(now) + "/7 · " + elapsed(now) * 25 / duration + "% · " + remaining + speed;
+    /** 观察面板和田间提示同用已结算进度，不提前暴露半程判定。 */
+    int percent(long now) {
+        return (int) (elapsed(now) * 25 / duration);
     }
 
-    String weedName() {
-        return switch (weedLevel) {
-            case 1 -> "一级普通杂草";
-            case 2 -> "二级蔓草";
-            case 3 -> "三级棘草";
-            default -> throw new IllegalStateException("健康植株没有草级。");
-        };
+    /** 即使系统已预定变草，半程前也按当前速度估算正常成熟所需的秒数。 */
+    long secondsLeft(long now) {
+        return Math.max(0, Math.ceilDiv(deadline(4 * duration) - now, 1000L));
     }
 
     /** 按本株固定的独立随机序列返还退化种，满包重试和挖田都使用同一结果。 */

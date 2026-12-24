@@ -39,9 +39,9 @@ import static org.mockito.Mockito.*;
  * 验证浏览指令的权限与反馈，以及分类声明通过真实浏览器入口生成首屏时的按需渲染。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.6.0
  */
 class FoliaItemBrowserTest {
     private final IFoliaItemRegistry items = mock(IFoliaItemRegistry.class);
@@ -119,7 +119,7 @@ class FoliaItemBrowserTest {
 
     @Test
     void emptyRegistryStillHasTheAllItemsEntry() {
-        var categories = FoliaBrowserCategory.collect(Map.of(), Map.of());
+        var categories = FoliaBrowserCategory.collect(Map.of(), Map.of(), text -> text);
         assertEquals(1, categories.size());
         assertEquals("全部物品", categories.getFirst().name());
         assertTrue(categories.getFirst().keys().isEmpty());

@@ -18,6 +18,7 @@ import org.zexnocs.teaneko.mc.feature.mainmenu.api.IFoliaMainMenuAction;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
@@ -27,7 +28,7 @@ import java.util.concurrent.CompletionStage;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 record FoliaMenuDestination(int slot, boolean adminOnly, Material icon, String title, List<String> description,
                             String permission, String command, String actionLabel,
@@ -35,13 +36,16 @@ record FoliaMenuDestination(int slot, boolean adminOnly, Material icon, String t
     /**
      * @param entry 业务模块的声明
      * @param bean 容器创建的入口实例
+     * @param resolve 从语言表解析注解中的文案引用
      * @return 已校验且有明确点击行为的入口
      * @throws IllegalArgumentException 展示信息或操作声明不完整、有歧义
      */
-    static FoliaMenuDestination bind(FoliaMainMenuEntry entry, Object bean) {
-        var description = List.of(entry.description());
-        if (entry.title().isBlank() || description.isEmpty() || description.stream().anyMatch(String::isBlank)
-                || entry.icon().isAir() || !entry.icon().isItem() || entry.actionLabel().isBlank()) {
+    static FoliaMenuDestination bind(FoliaMainMenuEntry entry, Object bean, UnaryOperator<String> resolve) {
+        String title = resolve.apply(entry.title());
+        String actionLabel = resolve.apply(entry.actionLabel());
+        var description = List.of(entry.description()).stream().map(resolve).toList();
+        if (title.isBlank() || description.isEmpty() || description.stream().anyMatch(String::isBlank)
+                || entry.icon().isAir() || !entry.icon().isItem() || actionLabel.isBlank()) {
             throw new IllegalArgumentException("菜单入口的图标、名称、描述或操作提示无效：" + entry.id());
         }
         if (entry.permission().chars().anyMatch(Character::isWhitespace)
@@ -52,12 +56,12 @@ record FoliaMenuDestination(int slot, boolean adminOnly, Material icon, String t
         if (action != null && !entry.command().isEmpty()) {
             throw new IllegalArgumentException("菜单入口不能同时指定指令和自定义操作：" + entry.id());
         }
-        var guides = FoliaGuideBook.bind(entry, bean);
+        var guides = FoliaGuideBook.bind(entry, bean, title, description.getFirst());
         if (action == null && entry.command().isEmpty() && guides.isEmpty()) {
             throw new IllegalArgumentException("菜单入口缺少指令、操作或教程：" + entry.id());
         }
-        return new FoliaMenuDestination(entry.slot(), entry.adminOnly(), entry.icon(), entry.title(), description,
-                entry.permission(), entry.command(), entry.actionLabel(), action, guides);
+        return new FoliaMenuDestination(entry.slot(), entry.adminOnly(), entry.icon(), title, description,
+                entry.permission(), entry.command(), actionLabel, action, guides);
     }
 
     /** @return 当前玩家是否仍拥有此功能的权限 */

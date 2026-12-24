@@ -1,11 +1,13 @@
 package org.zexnocs.teaneko.mc.feature.breeding;
 
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.TextColor;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.mc.core.item.api.FoliaMenuIcons;
+import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 
@@ -18,88 +20,97 @@ import static net.kyori.adventure.text.Component.text;
 import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
 
 /**
- * 田间观察与后代预测共用的图标和边框。只保存打开窗口时的资源包状态，不保存玩家和物品。
+ * 田间地图和接粉预测共用的菜单图标。所有按钮只保留本次查看的图像和文字快照。
  *
- * @param textured 服务端资源包是否已由客户端确认加载
+ * @param textured 当前连接是否已加载服务器资源包
+ * @param labels 本次启动的育种文案和颜色
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.1
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
-record CropJournal(boolean textured) {
-    static final TextColor JADE = TextColor.color(0x83E6BE);
-    static final TextColor HONEY = TextColor.color(0xFFD386);
-    static final TextColor CORAL = TextColor.color(0xFF887A);
-    static final TextColor CREAM = TextColor.color(0xFFF0CB);
-
+@FoliaMenuIcons(value = "teaneko:crops/journal/bed", focus = NekoCrops.FOCUS)
+record CropJournal(boolean textured, CropLabels labels) {
     /**
-     * 每种图标对应一张同名的菜单贴图和一种无包时可辨认的原版物品。菜单图标不注册物品身份。
+     * 专用菜单图标及无包替代物。扩展特性没有专属图标时仍可用通用基因图。
      *
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.1
-     * @version MC-1.4.0
+     * @version MC-1.6.0
      */
     enum Icon {
-        COMPASS(Material.COMPASS),
         HOURGLASS(Material.CLOCK),
-        POLLEN(Material.HONEY_BOTTLE),
-        JOURNAL(Material.BOOK),
-        SPROUT(Material.OAK_SAPLING),
+        SPROUT(Material.WHEAT_SEEDS),
         GENES(Material.ENCHANTED_BOOK),
         BASKET(Material.CHEST),
-        PAW(Material.NAME_TAG),
-        PLOT(Material.LIGHT_GRAY_STAINED_GLASS_PANE),
         BED(Material.FARMLAND),
-        RAIL(Material.GREEN_STAINED_GLASS_PANE),
-        SPINE(Material.CYAN_STAINED_GLASS_PANE),
-        STUD(Material.ORANGE_STAINED_GLASS_PANE),
         BACK(Material.ARROW),
-        CLOSE(Material.BARRIER),
         HOE(Material.IRON_HOE),
         SHEARS(Material.SHEARS),
-        SHIELD(Material.SHIELD);
+        SHIELD(Material.SHIELD),
+        FIELD_BLANK(Material.LIGHT_GRAY_STAINED_GLASS_PANE),
+        FIELD_DIVIDER(Material.CYAN_STAINED_GLASS_PANE),
+        FIELD_RAIL(Material.CYAN_STAINED_GLASS_PANE),
+        FIELD_RACK(Material.OAK_FENCE_GATE),
+        FIELD_POLLEN(Material.HONEYCOMB),
+        WEED_WARNING(Material.YELLOW_DYE),
+        FAMILY(Material.WRITABLE_BOOK),
+        ACTION_CONFIRM(Material.RED_CONCRETE),
+        ACTION_REAP(Material.GOLDEN_HOE),
+        ACTION_REMOVE(Material.OAK_FENCE_GATE),
+        ACTION_UPROOT(Material.LEATHER),
+        TRAIT_MUTABLE(Material.CHORUS_FRUIT),
+        TRAIT_LIMIT(Material.GOLD_NUGGET),
+        TRAIT_SPIRIT(Material.AMETHYST_SHARD),
+        TRAIT_FERTILE(Material.BONE_MEAL),
+        TRAIT_RESERVE(Material.WHEAT_SEEDS),
+        TRAIT_LEGACY(Material.WRITTEN_BOOK),
+        TRAIT_LOCKED(Material.IRON_BARS),
+        TRAIT_CLEAN(Material.HONEY_BOTTLE),
+        TRAIT_SHRIVELED(Material.DEAD_BUSH),
+        TRAIT_TILLERS(Material.WHEAT),
+        TRAIT_FLUFF(Material.FEATHER),
+        TRAIT_SPRING(Material.SLIME_BALL);
 
+        private static final Map<String, Icon> TRAITS;
         private final Material fallback;
         private final NamespacedKey model;
+
+        static {
+            var traits = new HashMap<String, Icon>();
+            for (var icon : values()) {
+                if (icon.name().startsWith("TRAIT_")) {
+                    traits.put(icon.name().substring("TRAIT_".length()).toLowerCase(Locale.ROOT), icon);
+                }
+            }
+            TRAITS = Map.copyOf(traits);
+        }
 
         Icon(Material fallback) {
             this.fallback = fallback;
             model = new NamespacedKey("teaneko", "crops/journal/" + name().toLowerCase(Locale.ROOT));
         }
+
+        static Icon trait(String id) {
+            return TRAITS.getOrDefault(id, GENES);
+        }
     }
 
-    /**
-     * 同一页的相同装饰共用一份只读按钮快照。边框没有物品提示，不遮住邻近的说明。
-     *
-     * @param divided 是否在中间分隔田间地图与右页
-     * @return 留出导航和正文位置的可写布局
-     */
-    Map<Integer, FoliaMenuButton> frame(boolean divided) {
+    /** 九宫格按北上排布，空位和分隔带不弹提示。 */
+    Map<Integer, FoliaMenuButton> frame() {
         var buttons = new HashMap<Integer, FoliaMenuButton>();
-        var rail = decoration(Icon.RAIL);
-        var spine = decoration(Icon.SPINE);
-        var stud = decoration(Icon.STUD);
-        for (int slot : List.of(1, 3, 5, 7, 37, 39, 41, 42, 43)) {
-            buttons.put(slot, rail);
+        var blank = decoration(Icon.FIELD_BLANK);
+        for (int slot : List.of(0, 1, 2, 9, 11, 18, 19, 20)) {
+            buttons.put(slot, blank);
         }
-        for (int slot : List.of(9, 17, 18, 26, 27, 35)) {
-            buttons.put(slot, spine);
-        }
-        for (int slot : List.of(0, 4, 8, 36, 40)) {
-            buttons.put(slot, stud);
-        }
-        if (divided) {
-            buttons.put(13, spine);
-            buttons.put(22, spine);
-            buttons.put(31, spine);
-        }
-        buttons.put(44, button(Icon.CLOSE, text("关闭手册", CORAL))
-                .withPlayerAction((click, player) -> player.closeInventory()));
+        var rail = decoration(Icon.FIELD_RAIL);
+        buttons.put(3, rail);
+        buttons.put(12, decoration(Icon.FIELD_DIVIDER));
+        buttons.put(21, rail);
         return buttons;
     }
 
-    /** @return 不带悬浮说明的边框，整页复用 */
     private FoliaMenuButton decoration(Icon icon) {
         var item = ItemStack.of(textured ? Material.PAPER : icon.fallback);
         if (!item.editMeta(meta -> {
@@ -108,58 +119,70 @@ record CropJournal(boolean textured) {
             }
             meta.setHideTooltip(true);
         })) {
-            throw new IllegalStateException("无法绘制田间手册的边框：" + icon.model);
+            throw new IllegalStateException("无法绘制育种面板分隔图标：" + icon.model);
         }
         return new FoliaMenuButton(item);
     }
 
-    /** @return 使用当前玩家可见的图标绘制的手册按钮 */
+    /** 只在没有四角定位图的客户端额外标注本田。 */
+    Component focus(String name) {
+        return text(textured ? name : labels.field("focus", Map.of("name", name)), labels.name);
+    }
+
+    Component line(String key) {
+        return text(labels.field(key), labels.body);
+    }
+
+    Component line(String key, Map<String, ?> values) {
+        return text(labels.field(key, values), labels.body);
+    }
+
     FoliaMenuButton button(Icon icon, Component name, Component... lines) {
-        return picture(ItemStack.of(textured ? Material.PAPER : icon.fallback), textured ? icon.model : null,
+        var model = icon == Icon.BED ? FoliaItemModelUtils.menuIcon(icon.model, true) : icon.model;
+        return picture(ItemStack.of(textured ? Material.PAPER : icon.fallback), textured ? model : null,
                 name, List.of(lines));
     }
 
-    /**
-     * 用种子袋模型表示品系，图标不包含可播种的品系数据。
-     *
-     * @param type 画面中的物种
-     * @param model 与实际形态对应的种子袋
-     * @param name 位置、物种或预览名称
-     * @param lines 该格的观察信息
-     * @return 只读图标
-     */
+    /** 植株图标只取原始阶段贴图，不使用种子袋，也不附加种子数据。 */
+    FoliaMenuButton plant(CropSpecies type, CropPlant plant, long now, boolean center, Component name,
+                          List<Component> lore) {
+        int grade = plant.weed(now);
+        var model = grade > 0 ? CropVisuals.WEEDS.get(grade - 1)
+                : FoliaItemModelUtils.stage(type.model(plant.strain()), plant.matureAt() <= now ? 7 : 5);
+        Material fallback = grade > 0 ? Material.DEAD_BUSH : type.starter();
+        if (fallback == null) {
+            fallback = Material.TORCHFLOWER_SEEDS;
+        }
+        return picture(ItemStack.of(textured ? Material.PAPER : fallback),
+                textured ? FoliaItemModelUtils.menuIcon(model, center) : null, name, lore);
+    }
+
+    /** 种袋模型保留物种标识，候选展示普通形态，避免暗示已抽到特殊外观。 */
     FoliaMenuButton seed(CropSpecies type, NamespacedKey model, Component name, List<Component> lines) {
         var fallback = type.starter() == null ? Material.TORCHFLOWER_SEEDS : type.starter();
         return picture(ItemStack.of(textured ? Material.PAPER : fallback), textured ? model : null, name, lines);
     }
 
-    /**
-     * 保留原版产物的纹理。无包时为使用自定义模型的产物和杂交架换上原版示意图。
-     *
-     * @param item 此次预览独占的物品
-     * @param fallback 自定义模型不可用时的替代材料
-     * @param name 预览标题
-     * @param lines 该物品的田间用途
-     * @return 不修改背包和世界的按钮
-     */
-    FoliaMenuButton sample(ItemStack item, Material fallback, Component name, Component... lines) {
+    /** 沿用真实产物的外观，只在缺包时替换自定义模型。 */
+    FoliaMenuButton product(ItemStack item, Component name, Component line) {
         if (!textured && item.getItemMeta().hasItemModel()) {
-            item = ItemStack.of(fallback);
+            item = ItemStack.of(Material.HAY_BLOCK);
         }
-        return picture(item, null, name, List.of(lines));
+        return picture(item, null, name, List.of(line));
     }
 
-    /** 图标归本次绘制独占，序列化前一次写完模型和说明。 */
+    /** 本次绘制独占物品。只对菜单物品隐藏原版工具属性。 */
     private static FoliaMenuButton picture(ItemStack item, @Nullable NamespacedKey model, Component name,
                                            List<Component> lines) {
         if (!item.editMeta(meta -> {
             if (model != null) {
                 meta.setItemModel(model);
             }
+            meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
             meta.itemName(name);
             meta.lore(lines.stream().map(line -> line.decoration(ITALIC, false)).toList());
         })) {
-            throw new IllegalStateException("无法绘制田间手册图标：" + item.getType());
+            throw new IllegalStateException("无法绘制育种面板图标：" + item.getType());
         }
         return new FoliaMenuButton(item);
     }

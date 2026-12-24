@@ -1,0 +1,41 @@
+{
+  "colors": {
+    "name": "#FFDB91",
+    "story": "#C3BECB",
+    "body": "#FCF4DF"
+  },
+  "panel": {
+    "action": "#70F1CA",
+    "warning": "#FFD059",
+    "danger": "#FF8275"
+  },
+  "traitGroups": [
+    {
+      "line": "seed.teaneko.trait.highlight",
+      "colors": {
+        "limit": "#FFF643",
+        "reserve": "#FFDA32",
+        "legacy": "#FFB52E"
+      }
+    },
+    {
+      "line": "seed.teaneko.trait.positive",
+      "colors": {
+        "tillers": "#93ED79",
+        "fertile": "#45EB9C",
+        "clean": "#A5F4DF",
+        "spring": "#66ECFF",
+        "fluff": "#8EBFFF",
+        "mutable": "#9F9FFF",
+        "spirit": "#D19CFF"
+      }
+    },
+    {
+      "line": "seed.teaneko.trait.caution",
+      "colors": {
+        "locked": "#FF9162",
+        "shriveled": "#FF697D"
+      }
+    }
+  ]
+}

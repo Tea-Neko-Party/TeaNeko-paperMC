@@ -21,7 +21,7 @@ import java.util.List;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 record FoliaGuideBook(Material icon, String summary, Book book) {
     private static final int CHAPTERS_PER_INDEX = 8;
@@ -35,17 +35,19 @@ record FoliaGuideBook(Material icon, String summary, Book book) {
      *
      * @param entry 菜单入口声明
      * @param bean 所属业务组件
+     * @param title 已解析的入口标题
+     * @param summary 已解析的单册简介
      * @return 已编排的书目，非教程入口返回空表
      * @throws IllegalArgumentException 单册与多册声明冲突，或书目无法展示
      */
-    static List<FoliaGuideBook> bind(FoliaMainMenuEntry entry, Object bean) {
+    static List<FoliaGuideBook> bind(FoliaMainMenuEntry entry, Object bean, String title, String summary) {
         var back = entry.adminOnly() ? ADMIN_RETURN : PLAYER_RETURN;
         if (bean instanceof IFoliaGuide provider) {
             if (bean instanceof IFoliaGuideCollection) {
                 throw new IllegalArgumentException("菜单入口不能同时提供单册和多册教程：" + entry.id());
             }
-            return List.of(new FoliaGuideBook(entry.icon(), entry.description()[0],
-                    compile(entry.title(), provider.pages(), back)));
+            return List.of(new FoliaGuideBook(entry.icon(), summary,
+                    compile(title, provider.pages(), back)));
         }
         if (!(bean instanceof IFoliaGuideCollection collection)) {
             return List.of();

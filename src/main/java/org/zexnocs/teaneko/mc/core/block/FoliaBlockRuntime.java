@@ -4,6 +4,7 @@ import org.bukkit.Chunk;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
@@ -26,7 +27,7 @@ import java.util.logging.Logger;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.5.0
+ * @version MC-1.6.0
  */
 final class FoliaBlockRuntime implements AutoCloseable {
     private final IFoliaItemRegistry items;
@@ -71,9 +72,10 @@ final class FoliaBlockRuntime implements AutoCloseable {
             if (identities.read(block.getChunk(), position).isPresent()) {
                 throw new IllegalStateException("当前位置已存在扩展方块身份：" + position);
             }
-            var instance = new FoliaBlockInstance(type, UUID.randomUUID(), definition.carrier());
-            identities.write(block.getChunk(), position, "1|" + type + "|" + instance.instanceId()
-                    + "|" + instance.carrier().name());
+            var data = definition.installedData(block, null);
+            var original = data == null ? null : block.getBlockData();
+            var identity = new FoliaBlockInstance(type, UUID.randomUUID(), definition.carrier());
+            var instance = install(block, position, identity, data, original);
             var activated = active.computeIfAbsent(
                     new ChunkKey(position.worldId(), position.chunkX(), position.chunkZ()),
                     ignored -> new ConcurrentHashMap<>());
@@ -81,15 +83,54 @@ final class FoliaBlockRuntime implements AutoCloseable {
             try {
                 definition.onPlaced(block, instance, placedItem);
             } catch (RuntimeException | Error failure) {
-                identities.remove(block.getChunk(), position);
                 cancelWake(position);
                 activated.remove(position, instance);
+                try {
+                    identities.remove(block.getChunk(), position);
+                } catch (RuntimeException rollback) {
+                    failure.addSuppressed(rollback);
+                }
+                restoreCarrier(block, original, failure);
                 throw failure;
             }
             views.refresh(block, instance);
             return instance;
         } finally {
             changing.remove(position);
+        }
+    }
+
+    /** 新登记与旧载体升级使用同一持久化格式。写入失败时恢复原方块，不发布半完成的身份。 */
+    private FoliaBlockInstance install(Block block, FoliaBlockPosition position, FoliaBlockInstance identity,
+                                       @Nullable BlockData data, @Nullable BlockData original) {
+        var stored = identity;
+        if (data != null) {
+            if (data.getMaterial().isAir() || data.getMaterial() == identity.carrier()) {
+                throw new IllegalArgumentException("安装载体必须是另一种非空气方块：" + identity.type());
+            }
+            stored = new FoliaBlockInstance(identity.type(), identity.instanceId(), data.getMaterial());
+        }
+        try {
+            if (data != null) {
+                block.setBlockData(data, false);
+            }
+            identities.write(block.getChunk(), position, "1|" + stored.type() + "|" + stored.instanceId()
+                    + "|" + stored.carrier().name());
+            return stored;
+        } catch (RuntimeException | Error failure) {
+            restoreCarrier(block, original, failure);
+            throw failure;
+        }
+    }
+
+    /** 身份写入和放置回调失败时都要还原同一份原始载体，保留最初的失败原因。 */
+    private static void restoreCarrier(Block block, @Nullable BlockData original, Throwable failure) {
+        if (original != null) {
+            try {
+                block.setBlockData(original, false);
+            } catch (RuntimeException rollback) {
+                failure.addSuppressed(rollback);
+            }
         }
     }
 
@@ -239,23 +280,29 @@ final class FoliaBlockRuntime implements AutoCloseable {
                 }
                 if (block.getType() != instance.carrier()) {
                     detach(block, FoliaBlockRemoval.REPLACED);
-                } else {
-                    var bucket = active.computeIfAbsent(
-                            new ChunkKey(position.worldId(), position.chunkX(), position.chunkZ()),
-                            ignored -> new ConcurrentHashMap<>());
-                    var previous = bucket.put(position, instance);
-                    if (!instance.equals(previous)) {
-                        try {
-                            definition.onLoaded(block, instance);
-                        } catch (RuntimeException failure) {
-                            bucket.remove(position, instance);
-                            cancelWake(position);
-                            throw failure;
-                        }
-                        if (instance.equals(bucket.get(position))) {
-                            views.refresh(block, instance);
-                        }
+                    continue;
+                }
+                if (instance.carrier() == definition.carrier()) {
+                    var data = definition.installedData(block, instance);
+                    if (data != null) {
+                        instance = install(block, position, instance, data, block.getBlockData());
                     }
+                }
+                var bucket = active.computeIfAbsent(
+                        new ChunkKey(position.worldId(), position.chunkX(), position.chunkZ()),
+                        ignored -> new ConcurrentHashMap<>());
+                if (instance.equals(bucket.put(position, instance))) {
+                    continue;
+                }
+                try {
+                    definition.onLoaded(block, instance);
+                } catch (RuntimeException failure) {
+                    bucket.remove(position, instance);
+                    cancelWake(position);
+                    throw failure;
+                }
+                if (instance.equals(bucket.get(position))) {
+                    views.refresh(block, instance);
                 }
             } catch (RuntimeException failure) {
                 report("恢复扩展方块失败 " + position, failure);
@@ -333,9 +380,9 @@ final class FoliaBlockRuntime implements AutoCloseable {
      * 不依赖世界对象的区块任务索引。
      *
      * @author zExNocs
-     * @date 2026/12/20
+     * @date 2026/12/24
      * @since MC-1.0.0
-     * @version MC-1.0.0
+     * @version MC-1.6.0
      */
     private record ChunkKey(UUID worldId, int x, int z) {
     }

@@ -9,6 +9,7 @@ import org.zexnocs.teaneko.core.esc.EscSystem;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.IntFunction;
 import java.util.function.ToIntFunction;
@@ -25,7 +26,7 @@ import java.util.function.ToIntFunction;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 public record CropSpecies(CropStrain initial, String name, String seedName, int tier, double difficulty,
                           @Nullable Material starter, Product product, Form form, Trait exclusive,
@@ -33,24 +34,15 @@ public record CropSpecies(CropStrain initial, String name, String seedName, int 
                           List<String> hints) {
     /** 遗传抽取、物品说明和属性图鉴共用的只读特性表，顺序决定抽取区间。 */
     public static final List<Trait> COMMON = List.of(
-            new Trait("mutable", "易变", 3, 8, "有新物种的配对中，\n出苗后更容易突变。\n双亲取高，不叠加。",
-                    n -> "突变 +" + 2 * n + " 个百分点"),
-            new Trait("limit", "破限", 3, 4, "至少一项越过上限后，\n才有机会触发突破。\n双亲取高，不叠加。",
-                    n -> "突破率 ×" + (1 + n / 10.0)),
-            new Trait("spirit", "灵性", 3, 10, "提高新增特性的机会。",
-                    n -> "收种 +" + n * 0.5 + " 个百分点，杂交 +" + 2 * n + " 个百分点"),
-            new Trait("fertile", "结实", 3, 15, "成熟时独立结籽两次，\n两次都能得到加成。\n单次最高 100%。",
-                    n -> "结籽 +" + 5 * n + " 个百分点"),
-            new Trait("reserve", "保种", 1, 5, "正常收获时生效。\n两次结籽都失败也能\n留种，适合高抗植株。",
-                    n -> "零粒时补一粒种子"),
-            new Trait("legacy", "传承", 1, 5, "杂交时保护同株的\n另一项特性。子代也\n能拥有它时才有效。",
-                    n -> "优先传递另一项特性"),
-            new Trait("locked", "锁变", 1, 4, "任一亲本带有锁变，\n就无法育出新物种。\n已有特性仍可遗传。",
-                    n -> "禁止突变和新增特性"),
-            new Trait("clean", "净苗", 1, 4, "变草后才生效，\n棘草降为蔓草，\n蔓草降为普通杂草。\n普通杂草不会消失。",
-                    n -> "草级降低一级，最低一级"),
-            new Trait("shriveled", "瘪籽", 1, 5, "负面特性。两次结籽\n都受影响。留种时可\n优先选没有瘪籽的苗。",
-                    n -> "结籽减少 10 个百分点"));
+            new Trait("mutable", 3, 8, n -> Map.of("change", 2 * n)),
+            new Trait("limit", 3, 4, n -> Map.of("factor", 1 + n / 10.0)),
+            new Trait("spirit", 3, 10, n -> Map.of("seed", n * 0.5, "cross", 2 * n)),
+            new Trait("fertile", 3, 15, n -> Map.of("change", 5 * n)),
+            new Trait("reserve", 1, 5, n -> Map.of()),
+            new Trait("legacy", 1, 5, n -> Map.of()),
+            new Trait("locked", 1, 4, n -> Map.of()),
+            new Trait("clean", 1, 4, n -> Map.of()),
+            new Trait("shriveled", 1, 5, n -> Map.of()));
 
     /** 登记时拒绝重复特性、错误的抽取权重和无效的物种参数。 */
     public CropSpecies {
@@ -121,7 +113,7 @@ public record CropSpecies(CropStrain initial, String name, String seedName, int 
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.6.0
      */
     public record Effect(int initial, EscPipeline<CropStrain, Integer, Integer> systems)
             implements ToIntFunction<CropStrain> {
@@ -141,7 +133,7 @@ public record CropSpecies(CropStrain initial, String name, String seedName, int 
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.1
-     * @version MC-1.4.0
+     * @version MC-1.6.0
      */
     public record Product(String name, String unit, BiFunction<IFoliaItemRegistry, Integer, ItemStack> factory) {
     }
@@ -152,7 +144,7 @@ public record CropSpecies(CropStrain initial, String name, String seedName, int 
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.4.0
+     * @version MC-1.6.0
      */
     public record Form(String normal, String curled, NamespacedKey normalModel, NamespacedKey curledModel) {
     }
@@ -160,19 +152,17 @@ public record CropSpecies(CropStrain initial, String name, String seedName, int 
     /**
      * 特性声明，标识用于存档，图鉴和物品共用各等级的效果说明。
      *
-     * @param advice 图鉴中的适用场景和使用建议
-     * @param effect 对应等级的一行效果，不重复等级与特性名
+     * @param parameters 每个等级在语言模板中使用的具名数值
      *
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.1.0
-     * @version MC-1.4.0
+     * @version MC-1.6.0
      */
-    public record Trait(String id, String name, int max, int weight, String advice,
-                        IntFunction<String> effect) {
+    public record Trait(String id, int max, int weight, IntFunction<Map<String, ?>> parameters) {
         public Trait {
-            if (id.isBlank() || name.isBlank() || advice.isBlank() || max < 1 || max > 3 || weight <= 0) {
-                throw new IllegalArgumentException("特性标识、说明、等级或权重无效：" + id);
+            if (id.isBlank() || max < 1 || max > 3 || weight <= 0) {
+                throw new IllegalArgumentException("特性标识、等级或权重无效：" + id);
             }
         }
     }

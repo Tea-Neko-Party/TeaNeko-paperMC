@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentMap;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.5.0
+ * @version MC-1.6.0
  */
 final class FoliaTileLinks implements AutoCloseable {
     private final ConcurrentMap<FoliaViewChunk, Area> chunks = new ConcurrentHashMap<>();
@@ -79,7 +79,7 @@ final class FoliaTileLinks implements AutoCloseable {
         neighbors(block, chunk, position);
     }
 
-    /** 按模型局部北、东、南、西查找相邻格。只有对角接触时保留四边，仍使用连片纹理。 */
+    /** 按模型局部方向选边。框架独立判断四个角，普通边框继续使用单一对角变体。 */
     private FoliaDisplayAtlas.Entry select(FoliaBlockPosition position, Cell cell) {
         var facing = cell.variants.getFirst().image().rotation();
         int x = facing.cos();
@@ -97,7 +97,20 @@ final class FoliaTileLinks implements AutoCloseable {
         if (matches(position, -x, z, cell)) {
             mask |= FoliaGridModel.WEST;
         }
-        if (mask == 0 && (matches(position, -1, -1, cell) || matches(position, 1, -1, cell)
+        if (cell.variants.size() == FoliaGridModel.EIGHT_WAY_VARIANTS) {
+            if (matches(position, x - z, -x - z, cell)) {
+                mask |= FoliaGridModel.NORTH_EAST;
+            }
+            if (matches(position, x + z, x - z, cell)) {
+                mask |= FoliaGridModel.SOUTH_EAST;
+            }
+            if (matches(position, z - x, x + z, cell)) {
+                mask |= FoliaGridModel.SOUTH_WEST;
+            }
+            if (matches(position, -x - z, z - x, cell)) {
+                mask |= FoliaGridModel.NORTH_WEST;
+            }
+        } else if (mask == 0 && (matches(position, -1, -1, cell) || matches(position, 1, -1, cell)
                 || matches(position, -1, 1, cell) || matches(position, 1, 1, cell))) {
             mask = FoliaGridModel.DIAGONAL;
         }
@@ -221,7 +234,7 @@ final class FoliaTileLinks implements AutoCloseable {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.5.0
+     * @version MC-1.6.0
      */
     private static final class Area {
         private final ConcurrentMap<FoliaBlockPosition, Cell> cells = new ConcurrentHashMap<>();
@@ -242,7 +255,7 @@ final class FoliaTileLinks implements AutoCloseable {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.5.0
+     * @version MC-1.6.0
      */
     private static final class Cell {
         private final List<FoliaDisplayAtlas.Entry> variants;

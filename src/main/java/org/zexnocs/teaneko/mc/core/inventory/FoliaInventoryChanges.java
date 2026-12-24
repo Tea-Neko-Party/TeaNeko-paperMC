@@ -12,9 +12,9 @@ import java.util.List;
  * 调用方负责核对库存版本和槽位归属，本类负责写入及失败时的逆序恢复。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.6.0
  */
 public final class FoliaInventoryChanges {
     private final List<Change> changes = new ArrayList<>();
@@ -37,11 +37,24 @@ public final class FoliaInventoryChanges {
      * @throws RuntimeException 写入失败时抛出原始异常，恢复异常附加在原始异常上
      */
     public void commit() {
+        commit(null);
+    }
+
+    /**
+     * 与同一执行域内的最后一步操作一起提交。该操作失败时也还原库存，不能在成功后异步抛错。
+     *
+     * @param finish 槽位全部写入后执行的同步操作，空值表示只写库存
+     * @throws RuntimeException 写入或最后一步操作失败时抛出原始异常
+     */
+    public void commit(@Nullable Runnable finish) {
         int touched = 0;
         try {
             for (var change : changes) {
                 touched++;
                 change.inventory().setItem(change.slot(), change.after());
+            }
+            if (finish != null) {
+                finish.run();
             }
         } catch (RuntimeException failure) {
             for (int index = touched - 1; index >= 0; index--) {
@@ -64,9 +77,9 @@ public final class FoliaInventoryChanges {
      * 同一执行域内临时借用的槽位及其前后值。
      *
      * @author zExNocs
-     * @date 2026/12/20
+     * @date 2026/12/24
      * @since MC-1.0.0
-     * @version MC-1.0.0
+     * @version MC-1.6.0
      */
     private record Change(Inventory inventory, int slot, @Nullable ItemStack before, @Nullable ItemStack after) {
     }

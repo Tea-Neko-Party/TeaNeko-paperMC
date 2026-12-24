@@ -37,6 +37,7 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
 import org.zexnocs.teaneko.mc.core.menu.IFoliaInventoryMenu;
+import org.zexnocs.teaneko.mc.feature.breeding.CropLabels;
 import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.home.HomeService;
@@ -67,7 +68,7 @@ import static org.mockito.Mockito.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 class FoliaMainMenuTest {
     private final Player player = mock(Player.class);
@@ -108,7 +109,7 @@ class FoliaMainMenuTest {
         var discovery = new ClassPathBeanDefinitionScanner(context, false);
         discovery.addIncludeFilter(new AnnotationTypeFilter(FoliaMainMenuEntry.class));
         discovery.addIncludeFilter(new AssignableTypeFilter(ICropFamily.class));
-        context.register(CropBreeding.class);
+        context.register(CropBreeding.class, CropLabels.class);
         discovery.scan("org.zexnocs.teaneko.mc.feature");
         context.refresh();
         var entries = new HashMap<String, Pair<FoliaMainMenuEntry, Object>>();
@@ -122,7 +123,9 @@ class FoliaMainMenuTest {
             icons.put(material, icons.get(bean.first().icon()));
         });
         when(scanner.getBeansWithAnnotation(FoliaMainMenuEntry.class)).thenReturn(entries);
-        service.initialize(mock(JavaPlugin.class));
+        var plugin = mock(JavaPlugin.class);
+        when(plugin.getDataFolder()).thenReturn(new java.io.File("build/test-classes/breeding-defaults"));
+        service.initialize(plugin);
         when(actor.player()).thenReturn(Optional.of(reference));
         when(actor.sendMessage(anyString())).thenReturn(CompletableFuture.completedFuture(null));
         when(player.hasPermission(anyString())).thenAnswer(call -> permissions.contains(call.getArgument(0)));
@@ -268,13 +271,16 @@ class FoliaMainMenuTest {
         var pages = crop.pages();
         assertEquals(9, pages.size());
         assertTrue(text(pages.get(1)).contains("做两次，共得六份"));
-        assertTrue(text(pages.get(2)).replace("\n", "").contains("任意栅栏门加一份硝磷基肥，合成杂交架"));
+        assertTrue(text(pages.get(2)).replace("\n", "").contains("任意栅栏门加一份硝磷基肥，合成作物架"));
         assertTrue(text(pages.get(2)).contains("/recipes"));
         assertTrue(text(pages.get(3)).contains("花  麦"));
         assertTrue(text(pages.get(3)).contains("第二副架"));
-        assertTrue(text(pages.get(3)).contains("第三格放杂交架"));
+        assertTrue(text(pages.get(3)).contains("第三格放作物架"));
         assertTrue(text(pages.get(4)).contains("50% 出苗"));
         assertTrue(text(pages.get(4)).contains("双尾麦占 20%"));
+        assertTrue(text(pages.get(5)).contains("右键"));
+        assertTrue(text(pages.get(5)).contains("确认"));
+        assertTrue(text(pages.get(6)).contains("左键"));
         assertTrue(text(pages.get(6)).contains("可能一粒都没有"));
         assertTrue(text(pages.get(7)).contains("属性图鉴"));
         assertTrue(text(pages.getLast()).contains("取回一粒退化种"));
@@ -340,7 +346,7 @@ class FoliaMainMenuTest {
                     .filter(body -> body.startsWith(species.name())).findFirst().orElseThrow();
             assertTrue(page.contains(species.seedName()));
             assertTrue(page.contains(species.product().name()));
-            assertTrue(page.contains(species.exclusive().name()));
+            assertTrue(page.contains(context.getBean(CropLabels.class).traitName(species.exclusive().id())));
             assertTrue(page.contains(species.form().curled()));
         }
         assertTrue(text(atlas.pages().getLast()).contains("小麦和蒲公英"));

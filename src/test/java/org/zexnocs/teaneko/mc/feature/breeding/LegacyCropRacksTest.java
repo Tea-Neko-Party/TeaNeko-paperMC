@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.feature.breeding;
 
+import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -8,7 +9,9 @@ import org.bukkit.Server;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockType;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.type.Gate;
+import org.bukkit.block.data.type.Light;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.PluginManager;
@@ -17,19 +20,25 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockViews;
 import org.zexnocs.teaneko.mc.core.block.FoliaChunkDataFixture;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
+import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockViewProvider;
 import org.zexnocs.teaneko.mc.core.block.interfaces.IFoliaBlockDeclarations;
 import org.zexnocs.teaneko.mc.core.block.state.FoliaBlockState;
 import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryChanges;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
+import org.zexnocs.teaneko.mc.core.render.FoliaRenderService;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
@@ -52,7 +61,7 @@ import static org.mockito.Mockito.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.2.0
- * @version MC-1.5.0
+ * @version MC-1.6.0
  */
 class LegacyCropRacksTest {
     private static final String EMPTY =
@@ -74,16 +83,19 @@ class LegacyCropRacksTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
     private final IFoliaBlockDeclarations definitions = mock(IFoliaBlockDeclarations.class);
     private final IFoliaItemRegistry items = mock(IFoliaItemRegistry.class);
-    private final FoliaBlockService blocks = new FoliaBlockService(definitions, items, execution, mock(FoliaBlockViews.class));
+    private final FoliaRenderService renderer = mock(FoliaRenderService.class);
+    private final FoliaBlockViews views = new FoliaBlockViews(definitions,
+            new DefaultListableBeanFactory().getBeanProvider(IFoliaBlockViewProvider.class), renderer, mock(ILogger.class));
+    private final FoliaBlockService blocks = new FoliaBlockService(definitions, items, execution, views);
     private final JavaPlugin plugin = mock(JavaPlugin.class);
     private final ILogger logger = mock(ILogger.class);
-    private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops()));
+    private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops(CropTestData.LABELS)));
     private final CropVisuals visuals = mock(CropVisuals.class);
     private final CropField fields = new CropField(blocks, breeding, visuals, logger);
     private final LegacyCropRacks legacy = new LegacyCropRacks(blocks, breeding, fields, execution, logger);
     private final BreedingField bed = new BreedingField(fields, breeding, items,
-            blocks, execution, mock(FoliaMenuService.class), logger, legacy);
-    private final CropRack rack = new CropRack(blocks, fields, legacy, visuals, execution, bed);
+            blocks, execution, mock(FoliaMenuService.class), logger, legacy, CropTestData.LABELS);
+    private final CropRack rack = new CropRack(blocks, fields, legacy, execution, bed, CropTestData.LABELS);
     private final FoliaBlockField<String> identities = new FoliaBlockField<>(
             new NamespacedKey("teanekomc", "content/block"), PersistentDataType.STRING);
     private Consumer<Chunk> recover;
@@ -137,6 +149,7 @@ class LegacyCropRacksTest {
             });
             return done;
         });
+        views.initialize(plugin);
         blocks.initialize(plugin);
     }
 
@@ -145,6 +158,7 @@ class LegacyCropRacksTest {
         try {
             blocks.close();
         } finally {
+            views.close();
             region.close();
         }
     }
@@ -265,11 +279,15 @@ class LegacyCropRacksTest {
         pending.forEach(Runnable::run);
         var target = blocks.find(soil).orElseThrow();
         when(gate.getType()).thenReturn(Material.OAK_FENCE_GATE);
-        var gateData = mock(Gate.class);
-        when(gate.getBlockData()).thenReturn(gateData);
-        when(gateData.getFacing()).thenReturn(BlockFace.SOUTH);
+        var anchor = prepareGate(gate);
         var mounted = blocks.attach(gate, NekoCrops.RACK, null);
         assertNotEquals(original, mounted);
+        assertEquals(Material.LIGHT, mounted.carrier());
+        assertEquals(Material.LIGHT, gate.getType());
+        verify(anchor).setLevel(0);
+        var view = new FoliaBlockView(mounted.instanceId(), NamespacedKey.fromString(NekoCrops.SINGLE_MODEL),
+                FoliaViewRotation.NONE, null);
+        verify(renderer).show(gate, view, null);
         assertTrue(fields.read(soil, target).supported());
         blocks.close();
         blocks.initialize(plugin);
@@ -277,14 +295,96 @@ class LegacyCropRacksTest {
         assertEquals(mounted, blocks.find(gate).orElseThrow());
         assertTrue(fields.read(soil, target).supported());
         assertTrue(oldData.read(gate, mounted).isEmpty());
+        verify(renderer, times(2)).show(gate, view, null);
+        verify(gate).setBlockData(anchor, false);
         blocks.detach(gate, FoliaBlockRemoval.PLAYER_BREAK);
         assertFalse(fields.read(soil, target).supported());
+        verify(renderer).remove(gate, mounted.instanceId());
         assertArrayEquals(bytes, oldData.read(gate, original).orElseThrow());
         var archive = new FoliaBlockField<>(new NamespacedKey("teaneko", "crop/archived_rack"),
                 PersistentDataType.STRING);
         assertEquals(original.instanceId().toString(),
                 archive.read(region.chunk, FoliaBlockPosition.capture(gate)).orElseThrow());
         verifyNoInteractions(logger);
+    }
+
+    /** 按实际服务端行为让更换方块数据同时改变方块的类型。 */
+    private Light prepareGate(Block gate) {
+        var anchor = mock(Light.class);
+        when(anchor.getMaterial()).thenReturn(Material.LIGHT);
+        when(Bukkit.createBlockData(Material.LIGHT)).thenReturn(anchor);
+        var original = mock(Gate.class);
+        when(original.getMaterial()).thenReturn(Material.OAK_FENCE_GATE);
+        when(gate.getBlockData()).thenReturn(original);
+        doAnswer(call -> {
+            BlockData data = call.getArgument(0);
+            Material type = data.getMaterial();
+            when(gate.getType()).thenReturn(type);
+            when(gate.getBlockData()).thenReturn(data);
+            return null;
+        }).when(gate).setBlockData(any(), eq(false));
+        return anchor;
+    }
+
+    @Test
+    void upgradingAPairedGateRetainsBothIdentitiesAndTheOriginalWaitAcrossRestarts() {
+        var gate = old(5, 5, EMPTY);
+        var soil = gate.getRelative(BlockFace.DOWN);
+        old(5, 4, WHEAT);
+        old(6, 4, FLOWER);
+        when(execution.runAtBlockLater(any(), longThat(ticks -> ticks > 1), any()))
+                .thenAnswer(call -> new CompletableFuture<Void>());
+        recover.accept(region.chunk);
+        pending.forEach(Runnable::run);
+        var target = blocks.find(soil).orElseThrow();
+        var previous = new FoliaBlockInstance(NekoCrops.RACK, UUID.randomUUID(), Material.OAK_FENCE_GATE);
+        when(gate.getType()).thenReturn(Material.OAK_FENCE_GATE);
+        var anchor = prepareGate(gate);
+        installOldIdentity(gate, previous);
+        long start = System.currentTimeMillis();
+        fields.change(soil, target, fields.read(soil, target), CropFieldState.rack(start),
+                new FoliaInventoryChanges(), start);
+        var mounted = fields.read(soil, target);
+        assertEquals(start, mounted.pollenSince());
+        assertTrue(mounted.pollenDue() > start);
+        var replacement = new FoliaBlockInstance(NekoCrops.RACK, previous.instanceId(), Material.LIGHT);
+        for (int i = 0; i < 2; i++) {
+            blocks.close();
+            blocks.initialize(plugin);
+            recover.accept(region.chunk);
+            assertEquals(replacement, blocks.find(gate).orElseThrow());
+            assertEquals(target, blocks.find(soil).orElseThrow());
+            assertEquals(mounted, fields.read(soil, target));
+        }
+        verify(anchor).setLevel(0);
+        verify(gate).setBlockData(anchor, false);
+    }
+
+    @Test
+    void orphanedOldGateKeepsItsOriginalMaterialAndIdentityUntilRepaired() {
+        var gate = region.block(5, 65, 5, Material.OAK_FENCE_GATE);
+        var stone = region.block(5, 64, 5, Material.STONE);
+        when(gate.getRelative(BlockFace.DOWN)).thenReturn(stone);
+        var previous = new FoliaBlockInstance(NekoCrops.RACK, UUID.randomUUID(), Material.OAK_FENCE_GATE);
+        installOldIdentity(gate, previous);
+        recover.accept(region.chunk);
+        assertEquals(previous, blocks.find(gate).orElseThrow());
+        verify(gate, never()).setBlockData(any(), anyBoolean());
+        verifyNoInteractions(renderer);
+    }
+
+    @Test
+    void missingFieldOnNewPlacementRestoresTheOriginalGateAndLeavesNoIdentity() {
+        var gate = region.block(5, 65, 5, Material.OAK_FENCE_GATE);
+        var stone = region.block(5, 64, 5, Material.STONE);
+        when(gate.getRelative(BlockFace.DOWN)).thenReturn(stone);
+        prepareGate(gate);
+        var original = gate.getBlockData();
+        assertThrows(IllegalStateException.class, () -> blocks.attach(gate, NekoCrops.RACK, null));
+        assertSame(original, gate.getBlockData());
+        assertEquals(Material.OAK_FENCE_GATE, gate.getType());
+        assertTrue(blocks.find(gate).isEmpty());
+        verifyNoInteractions(renderer);
     }
 
     @Test

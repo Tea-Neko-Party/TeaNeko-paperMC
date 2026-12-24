@@ -4,6 +4,7 @@ import org.bukkit.NamespacedKey;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
+import org.zexnocs.teaneko.mc.core.item.api.FoliaMenuIcons;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModels;
@@ -38,7 +39,7 @@ import java.util.regex.Pattern;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, Path> geometry,
                           Map<NamespacedKey, Path> templates, Map<NamespacedKey, ItemIconTemplate> icons) {
@@ -137,10 +138,12 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
      * @param stages 各生产目录共同登记的阶段模型与模板来源
      * @param prints 需要在原图路径输出合成图标的模型与底图
      * @param grids 同步生成组合物品入口与服务端短码表
+     * @param menuIcons 复用已有贴图的菜单平面模型
      * @throws IllegalArgumentException 模型声明无效、缺少贴图或模板、几何来源冲突
      */
     void validateBindings(Iterable<Class<?>> classes, Map<NamespacedKey, Path> stages,
-                          Map<NamespacedKey, ItemIconTemplate> prints, GridModelResources grids) {
+                          Map<NamespacedKey, ItemIconTemplate> prints, GridModelResources grids,
+                          MenuIconResources menuIcons) {
         for (var type : classes) {
             var item = type.getDeclaredAnnotation(FoliaItemModel.class);
             var single = type.getDeclaredAnnotation(FoliaViewModel.class);
@@ -149,7 +152,8 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
             if (category != null) {
                 checkTexture(type, FoliaItemModelUtils.categoryModel(type, category));
             }
-            if (item == null && single == null && group == null) {
+            var menu = type.getDeclaredAnnotation(FoliaMenuIcons.class);
+            if (item == null && single == null && group == null && menu == null) {
                 continue;
             }
             var bases = new LinkedHashSet<NamespacedKey>();
@@ -186,6 +190,9 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
                 Collections.addAll(views, group.value());
             }
             int count = item == null ? 0 : item.stages();
+            if (menu != null) {
+                menuIcons.bind(type, menu, bases, count, views, textures.keySet());
+            }
             for (var view : views) {
                 grids.bind(type, view, bases, count, textures.keySet());
                 if (!view.template().isEmpty()) {

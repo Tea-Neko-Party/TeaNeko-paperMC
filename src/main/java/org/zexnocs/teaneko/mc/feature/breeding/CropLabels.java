@@ -1,0 +1,207 @@
+package org.zexnocs.teaneko.mc.feature.breeding;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextColor;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.inventory.ItemStack;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import static net.kyori.adventure.text.Component.text;
+import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
+
+/**
+ * 一次启动共用的育种文案与样式。物品工厂、背包更新和田间面板只读同一份快照。
+ *
+ * @author zExNocs
+ * @date 2026/12/24
+ * @since MC-1.6.0
+ * @version MC-1.6.0
+ */
+@Service
+public final class CropLabels {
+    private static final List<String> DIRECTIONS = List.of("nw", "n", "ne", "w", "", "e", "sw", "s", "se");
+    final FoliaMessages messages;
+    final TextColor name;
+    final TextColor story;
+    final TextColor body;
+    final TextColor action;
+    final TextColor warning;
+    final TextColor danger;
+    private final Map<String, TraitStyle> styles;
+
+    /** 在 Spring 启动配置阶段载入，物品注册必须看到完整的名称、提示和分组。 */
+    CropLabels(@Value("${teaneko.mc.data-directory}") String dataDirectory) {
+        var directory = Path.of(dataDirectory);
+        messages = FoliaMessages.load(directory, "breeding", "breeding-panel", "breeding-guide");
+        String file = "styles/breeding.json";
+        var external = directory.resolve(file);
+        try (var input = Files.exists(external) ? Files.newInputStream(external)
+                : CropLabels.class.getResourceAsStream("/" + file)) {
+            if (input == null) {
+                throw new IllegalStateException("插件缺少育种样式文件：" + file);
+            }
+            var root = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                    .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build().readTree(input);
+            var colors = root.required("colors");
+            name = color(colors.required("name").asString());
+            story = color(colors.required("story").asString());
+            body = color(colors.required("body").asString());
+            var panel = root.required("panel");
+            action = color(panel.required("action").asString());
+            warning = color(panel.required("warning").asString());
+            danger = color(panel.required("danger").asString());
+            var traits = new HashMap<String, TraitStyle>();
+            int index = 0;
+            for (var group : root.required("traitGroups")) {
+                String line = group.required("line").asString();
+                messages.format(line, Map.of("trait", ""));
+                for (var entry : group.required("colors").properties()) {
+                    var style = new TraitStyle(index, line, color(entry.getValue().asString()));
+                    if (traits.putIfAbsent(entry.getKey(), style) != null) {
+                        throw new IllegalArgumentException("重复的育种特性样式：" + entry.getKey());
+                    }
+                }
+                index++;
+            }
+            styles = Map.copyOf(traits);
+        } catch (IOException failure) {
+            throw new UncheckedIOException("读取育种样式失败：" + file, failure);
+        }
+        CropSpecies.COMMON.forEach(trait -> style(trait.id()));
+    }
+
+    String field(String key) {
+        return messages.text("field.teaneko." + key);
+    }
+
+    String field(String key, Map<String, ?> values) {
+        return messages.format("field.teaneko." + key, values);
+    }
+
+    String direction(int slot) {
+        return field(DIRECTIONS.get(slot));
+    }
+
+    String weed(int grade) {
+        return field(switch (grade) {
+            case 1 -> "weed.common";
+            case 2 -> "weed.vine";
+            case 3 -> "weed.bramble";
+            default -> throw new IllegalArgumentException("未知的杂草等级：" + grade);
+        });
+    }
+
+    /** 极小概率以实际分母显示，分母缩写有损精度时用近似标记。 */
+    String odds(double probability) {
+        if (probability == 0 || probability >= 0.00005) {
+            return field("potential.percent", Map.of("chance", CropText.percent(probability)));
+        }
+        double denominator = 1 / probability;
+        double unit = denominator >= 1e12 ? 1e12 : denominator >= 1e8 ? 1e8 : 1e4;
+        String value = CropText.decimal(denominator / unit, 2);
+        boolean exact = Math.abs(Double.parseDouble(value) * unit - denominator) <= 4 * Math.ulp(denominator);
+        String key = unit == 1e12 ? "tiny" : unit == 1e8 ? "veryRare" : "ratio";
+        return field("potential." + key + (exact ? "" : ".approx"), Map.of("count", value));
+    }
+
+    private static TextColor color(String hex) {
+        var value = TextColor.fromHexString(hex);
+        if (value == null) {
+            throw new IllegalArgumentException("育种样式色值无效：" + hex);
+        }
+        return value;
+    }
+
+    /** 只更新插件物品名称和用途，不覆盖铁砧设置的自定义名。 */
+    ItemStack ordinary(NamespacedKey key, Material material) {
+        var stack = ItemStack.of(material);
+        String prefix = "item." + key.getNamespace() + "." + key.getKey();
+        if (!stack.editMeta(meta -> {
+            meta.itemName(text(messages.text(prefix + ".name"), name));
+            meta.lore(List.of(text(messages.text(prefix + ".story"), story).decoration(ITALIC, false),
+                    text(messages.text(prefix + ".use"), body).decoration(ITALIC, false)));
+        })) {
+            throw new IllegalStateException("无法写入育种物品说明：" + key);
+        }
+        return stack;
+    }
+
+    /** 只把当前种粒的实际属性写上种袋，额外组件的说明由声明它的扩展提供。 */
+    List<Component> seedLore(CropSpecies species, CropStrain strain) {
+        var lines = new ArrayList<Component>();
+        var key = strain.species();
+        lines.add(text(messages.text("item." + key.getNamespace() + "." + key.getKey() + ".story"), story));
+        lines.add(text(messages.format("seed.teaneko.potential",
+                Map.of("potential", strain.potential(), "cap", strain.limit())), body));
+        lines.add(text(messages.format("seed.teaneko.stats", Map.of("growth", strain.growth(),
+                "yield", strain.yield(), "resistance", strain.resistance())), body));
+        for (var id : traits(strain)) {
+            lines.add(trait(species, id, strain.level(id)));
+        }
+        for (var attribute : strain.attributes()) {
+            lines.add(text(attribute.describe(strain.components()), body));
+        }
+        return lines.stream().map(line -> line.decoration(ITALIC, false)).toList();
+    }
+
+    /** 分组顺序只影响展示，同组按稳定标识排序，不能改变特性在遗传表中的权重。 */
+    List<String> traits(CropStrain strain) {
+        return strain.traits().keySet().stream().sorted(Comparator
+                .comparingInt((String id) -> style(id).group()).thenComparing(Comparator.naturalOrder())).toList();
+    }
+
+    /**
+     * @param id 稳定的特性标识
+     * @return 图鉴、种袋与面板共用的特性名称
+     */
+    public String traitName(String id) {
+        return messages.text("trait.teaneko." + id);
+    }
+
+    Component trait(CropSpecies species, String id, int level) {
+        var trait = Objects.requireNonNull(species.trait(id), "无法显示未声明的特性：" + id);
+        String value = traitName(id);
+        if (trait.max() > 1) {
+            value = messages.format("seed.teaneko.trait.level", Map.of("name", value, "level", level));
+        }
+        var style = style(id);
+        return text(messages.format(style.line(), Map.of("trait", value)), style.color());
+    }
+
+    private TraitStyle style(String id) {
+        var value = styles.get(id);
+        if (value == null) {
+            throw new IllegalArgumentException("缺少育种特性样式：" + id);
+        }
+        return value;
+    }
+
+    /**
+     * 每个特性在种袋和面板中使用相同的行模板、颜色和顺序。
+     *
+     * @author zExNocs
+     * @date 2026/12/24
+     * @since MC-1.6.0
+     * @version MC-1.6.0
+     */
+    private record TraitStyle(int group, String line, TextColor color) {
+    }
+}

@@ -8,6 +8,7 @@ import org.bukkit.block.Block;
 import org.springframework.stereotype.Component;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
+import org.zexnocs.teaneko.mc.core.item.api.FoliaMenuIcons;
 import org.zexnocs.teaneko.mc.core.render.FoliaRenderService;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
@@ -22,24 +23,24 @@ import java.util.List;
 import static org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils.parse;
 
 /**
- * 从已经提交的育种田和杂交架状态提取公开外观。这里不写实物，不持有显示实体或玩家连接。
+ * 从已经提交的育种田和植株状态提取公开外观。这里不写实物，不持有显示实体或玩家连接。
  * 一次性效果和可重建的模型分开发送，任何外观故障均不能回滚收成或播种。
  *
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 @Component
+@FoliaMenuIcons(focus = NekoCrops.FOCUS)
 @FoliaViewModels({
         @FoliaViewModel(value = "teaneko:crops/weed", template = NekoCrops.CROSS, detail = true, lift = 15f / 16),
         @FoliaViewModel(value = "teaneko:crops/vine", template = NekoCrops.CROSS, detail = true, lift = 15f / 16),
         @FoliaViewModel(value = "teaneko:crops/bramble", template = NekoCrops.CROSS, detail = true, lift = 15f / 16)
 })
 final class CropVisuals {
-    private static final List<NamespacedKey> WEEDS = List.of(parse("teaneko:crops/weed", "普通杂草"),
+    static final List<NamespacedKey> WEEDS = List.of(parse("teaneko:crops/weed", "普通杂草"),
             parse("teaneko:crops/vine", "蔓草"), parse("teaneko:crops/bramble", "棘草"));
-    private static final NamespacedKey SINGLE = parse(NekoCrops.SINGLE_MODEL, "单层杂交架");
     private static final NamespacedKey SOIL = parse(NekoCrops.FIELD_MODEL, "育种田");
     private static final FoliaViewSwing MATURE = new FoliaViewSwing(0.22f, 4);
     private final CropBreeding breeding;
@@ -75,12 +76,6 @@ final class CropVisuals {
         } catch (RuntimeException failure) {
             logger.error("育种田", "更新田间外观失败，实例 " + instance.instanceId(), failure);
         }
-    }
-
-    /** 杂交架和下方土面具有不同的放置身份，移除时分别回收。 */
-    void rack(Block block, FoliaBlockInstance instance, boolean rotated) {
-        var rotation = rotated ? FoliaViewRotation.LEFT : FoliaViewRotation.NONE;
-        renderer.show(block, new FoliaBlockView(instance.instanceId(), SINGLE, rotation, null), null);
     }
 
     /** 每条花粉轨迹从实际亲本方向收向中心，开始授粉时仅绘制一次。 */

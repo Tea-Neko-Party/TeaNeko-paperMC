@@ -51,19 +51,19 @@ import static org.mockito.Mockito.*;
 import static org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils.parse;
 
 /**
- * 通过区域内的实体集合观察土面、支撑架和植株的创建、复用、变换与回收。
+ * 通过区域内的实体集合观察土面和植株的创建、复用、变换与回收。
  *
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.2.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 class CropVisualsTest {
     private final World world = mock(World.class);
     private final Block block = mock(Block.class);
     private final FoliaBlockInstance soil = new FoliaBlockInstance(
             NekoCrops.FIELD, UUID.randomUUID(), Material.FARMLAND);
-    private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops()));
+    private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops(CropTestData.LABELS)));
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
     private final ILogger logger = mock(ILogger.class);
     private final FoliaRenderService service = new FoliaRenderService(execution, mock(FoliaPlayerDirectory.class), logger);
@@ -73,7 +73,7 @@ class CropVisualsTest {
     private MockedStatic<Bukkit> ownership;
     private MockedStatic<ItemStack> factory;
 
-    /** 原生材质会缓存首次查询的方块类型，展示先于放置测试运行时也要能识别杂交架。 */
+    /** 原生材质会缓存首次查询的方块类型，展示先于放置测试运行时也要能识别作物架。 */
     @BeforeAll
     static void registries() {
         FoliaMenuTypeFixture.initialize();
@@ -182,25 +182,8 @@ class CropVisualsTest {
         verifyNoInteractions(execution);
     }
 
-    @Test
-    void supportUsesTheSingleRackModelAndRespectsTheBlocksAxis() {
-        var support = new FoliaBlockInstance(NekoCrops.RACK, UUID.randomUUID(), Material.OAK_FENCE_GATE);
-        visuals.rack(block, support, true);
-        verify(block, never()).getBlockData();
-        verify(block, never()).setBlockData(any(), anyBoolean());
-        var frame = displays.getFirst();
-        var model = ArgumentCaptor.forClass(ItemStack.class);
-        verify(frame).setItemStack(model.capture());
-        verify(model.getValue().getItemMeta()).setItemModel(parse(NekoCrops.SINGLE_MODEL, "杂交架"));
-        var matrix = ArgumentCaptor.forClass(Matrix4f.class);
-        verify(frame).setTransformationMatrix(matrix.capture());
-        assertEquals(0, matrix.getValue().m00(), 0.0001);
-        assertEquals(1, Math.abs(matrix.getValue().m02()), 0.0001);
-        verifyNoInteractions(execution);
-    }
-
     static Stream<CropStrain> seedlingForms() {
-        return new NekoCrops().species().stream().flatMap(type -> {
+        return new NekoCrops(CropTestData.LABELS).species().stream().flatMap(type -> {
             var initial = type.initial();
             var other = new CropStrain(initial.species(), 0, initial.baseSeconds(), 5, 5, 5,
                     Map.of(type.exclusive().id(), 1));
@@ -237,7 +220,8 @@ class CropVisualsTest {
         }
         assertEquals(plant.matureAt(), now);
         assertEquals(7, plant.stage(now + 1_000_000));
-        assertEquals("阶段 7/7 · 100% · 已成熟", plant.progress(now));
+        assertEquals(100, plant.percent(now));
+        assertEquals(0, plant.secondsLeft(now));
         verifyNoInteractions(execution);
     }
 

@@ -10,6 +10,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
 import org.zexnocs.teaneko.core.scanner.interfaces.IClassScanner;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
@@ -30,9 +31,9 @@ import java.util.concurrent.CompletionStage;
  * 分类声明只在初始化时扫描，玩家实体域按需创建当前页图标。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.6.0
  */
 @TeaNekoInitializer(priority = 450, dependsOn = {IFoliaItemRegistry.class, FoliaMenuService.class,
         FoliaRecipeService.class})
@@ -66,8 +67,9 @@ public final class FoliaItemBrowser implements ITeaNekoInitializer {
     @Override
     public void initialize(JavaPlugin plugin) {
         directory.register(() -> {
+            var resolve = FoliaMessages.references(() -> plugin.getDataFolder().toPath());
             var categories = FoliaBrowserCategory.collect(items.modelCategories(),
-                    classes.getClassesWithAnnotation(FoliaItemCategory.class));
+                    classes.getClassesWithAnnotation(FoliaItemCategory.class), resolve);
             var publicCategories = FoliaBrowserCategory.forRecipes(categories, items.keys(), recipes.vanillaItems());
             return Map.of(
                     PERMISSION, new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS,

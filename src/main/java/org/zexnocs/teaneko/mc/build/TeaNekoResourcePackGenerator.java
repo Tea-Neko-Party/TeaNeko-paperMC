@@ -20,7 +20,7 @@ import java.util.TreeMap;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 public final class TeaNekoResourcePackGenerator {
     private static final JsonMapper JSON = JsonMapper.builder()
@@ -47,10 +47,11 @@ public final class TeaNekoResourcePackGenerator {
         var models = ItemModelResources.read(JSON, Path.of(args[0]));
         var grids = new GridModelResources();
         var stages = new LinkedHashMap<NamespacedKey, Path>();
+        var menuIcons = new MenuIconResources();
         var prints = new LinkedHashMap<NamespacedKey, ItemIconTemplate>();
         for (int index = 3; index < args.length; index++) {
             var classes = TeaNekoClassScanner.scan(Path.of(args[index]), true);
-            models.validateBindings(classes, stages, prints, grids);
+            models.validateBindings(classes, stages, prints, grids, menuIcons);
         }
 
         Map<String, Object> documents = new TreeMap<>();
@@ -58,6 +59,7 @@ public final class TeaNekoResourcePackGenerator {
                 "description", "TeaNeko MC 服务器资源包", "min_format", format, "max_format", format)));
         models.addModels(JSON, documents, stages);
         grids.addModels(documents);
+        menuIcons.addModels(documents);
         var files = new TreeMap<String, byte[]>();
         models.addTextures(files, prints, stages);
         for (var entry : documents.entrySet()) {

@@ -21,10 +21,10 @@ import static org.mockito.Mockito.*;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.6.0
  */
 class CropGrowthTest {
-    private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops(), new CropExtensionFixture()));
+    private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops(CropTestData.LABELS), new CropExtensionFixture()));
     private final CropStrain wheat = breeding.starter(Material.WHEAT_SEEDS).orElseThrow();
 
     @ParameterizedTest
@@ -50,12 +50,10 @@ class CropGrowthTest {
         assertTrue(resistance.seedChance() < growth.seedChance());
         var fertile = new CropStrain(wheat.species(), 0, 120, 4, 5, 2, Map.of("fertile", 3));
         assertEquals(1, fertile.seedChance());
-        assertEquals("正常成熟至少两粒", CropText.seeds(fertile));
-        assertEquals("零粒机会 64.00%", CropText.seeds(new CropStrain(wheat.species(), 21, 120,
-                100, 100, 200, Map.of("shriveled", 1))));
-        assertEquals("保种生效，至少一粒", CropText.seeds(new CropStrain(wheat.species(), 21, 120,
-                100, 100, 200, Map.of("reserve", 1))));
-        assertEquals("约 1 / 2000000", CropText.percent(0.0000005));
+        assertEquals("1/200 万", CropTestData.LABELS.odds(0.0000005));
+        assertEquals("0.01%", CropTestData.LABELS.odds(0.00005));
+        assertEquals("95.71%", CropTestData.LABELS.odds(0.957142857));
+        assertTrue(CropTestData.LABELS.odds(0.00000052375).startsWith("约 "));
         var weak = new CropStrain(wheat.species(), 21, 120, 5, 5, 200, Map.of("shriveled", 1));
         assertEquals(0.2, weak.seedChance(), 1e-12);
     }

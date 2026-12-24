@@ -12,6 +12,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -24,9 +25,9 @@ import java.util.TreeMap;
  * @param model 可选的贴图模型
  * @param keys 本分类的有序物品标识
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.6.0
  */
 record FoliaBrowserCategory(String name, Material icon, @Nullable NamespacedKey model, List<IFoliaRecipeItem> keys) {
     FoliaBrowserCategory {
@@ -38,11 +39,13 @@ record FoliaBrowserCategory(String name, Material icon, @Nullable NamespacedKey 
      *
      * @param items 注册表已确认的模型物品与分类
      * @param declarations 扩展声明的分类图标
+     * @param resolve 从语言表解析注解中的文案引用
      * @return 全部物品入口和按标识排序的非空分类
      * @throws IllegalArgumentException 分类重复、模型无效或材料不能作为物品
      */
     static List<FoliaBrowserCategory> collect(Map<NamespacedKey, String> items,
-                                              Map<Class<?>, FoliaItemCategory> declarations) {
+                                              Map<Class<?>, FoliaItemCategory> declarations,
+                                              UnaryOperator<String> resolve) {
         var all = registered(items.keySet());
         Map<String, List<IFoliaRecipeItem>> groups = new TreeMap<>();
         for (var key : all) {
@@ -56,7 +59,7 @@ record FoliaBrowserCategory(String name, Material icon, @Nullable NamespacedKey 
             if (!icon.isItem() || icon.isAir()) {
                 throw new IllegalArgumentException("分类图标必须是非空物品：" + type.getName());
             }
-            String name = category.name().isBlank() ? id : category.name();
+            String name = category.name().isBlank() ? id : resolve.apply(category.name());
             var entry = new FoliaBrowserCategory(name, icon, model, groups.getOrDefault(id, List.of()));
             if (icons.putIfAbsent(id, entry) != null) {
                 throw new IllegalArgumentException("物品分类图标重复声明：" + id);

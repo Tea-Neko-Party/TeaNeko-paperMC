@@ -4,7 +4,7 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提
 
 进服后输入 `/menu` 打开[主菜单](docs/menu.md#主菜单与教程)。左键选择功能，右键阅读对应教程。输入 `/guide` 可直接进入只读教程目录。输入 `/guide breeding` 或点「杂交选育」可选[基础教程手册、属性图鉴、植物图鉴](docs/crop-breeding.md#杂交选育三册手册)。
 
-用火药和骨粉各两份，分两次无序合成六份硝磷基肥。用三份开三格同高的育种田，另取一份与任意原版栅栏门合成杂交架。两边种小麦和蒲公英，中间搭架。空手潜行右键查看[接粉、双尾麦与留种](docs/crop-breeding.md)。升级前请[备份旧田与玩家物品](docs/crop-breeding.md#旧田迁移)。
+用火药和骨粉各两份，分两次无序合成六份硝磷基肥。用三份开三格同高的育种田，另取一份与任意原版栅栏门合成作物架。两边种小麦和蒲公英，中间搭架。右键看田，左键收获。详见[接粉、双尾麦与留种](docs/crop-breeding.md)。升级前请[备份旧田与玩家物品](docs/crop-breeding.md#旧田迁移)。
 
 开发农业、机器和自动化扩展时，可用一个内容模块批量声明物品、单格方块及多原料加工规则，使用菜单和按实例唤醒组合交互。状态可按坐标或放置实例持久化，工作量可按经过时间和剩余库存空间结算。职责划分见 [项目结构](docs/architecture.md)，接入方式与限制见 [扩展基础 API](docs/extension-foundations.md)。
 
@@ -16,7 +16,7 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提
 
 玩家可用 `/rtp` 在当前世界随机传送，也可用 `/tpa` 向在线玩家发出传送请求。用法与配置见[玩家传送](#玩家传送)。
 
-当前版本为 [`MC-1.5.0`](docs/changelog/MC-1.5.0.md)。原版玩家仍可使用服务器下发的同版资源包，密集田地可选装 [TeaNeko Render](client-mod/README.md)。同服玩家可以独立切换显示方式。沿用 MC-1.4.0 的存档和选育规则。**升级前请正常停服、备份并核验，再同步更新插件、资源包地址和 SHA-1。**
+当前版本为 [`MC-1.6.0`](docs/changelog/MC-1.6.0.md)。原版玩家仍可使用服务器下发的同版资源包，密集田地可选装 [TeaNeko Render](client-mod/README.md)。同服玩家可以独立切换显示方式。沿用原选育规则。旧作物架会在区块加载时自动转换为可穿行的架子。**升级前请正常停服、备份并核验，再同步更新插件、资源包地址和 SHA-1。**
 
 ## 项目标识
 
@@ -27,8 +27,8 @@ TeaNeko MC 面向普通生存养老服，运行于 Folia 26.3。TeaNeko Core 提
 | Gradle 项目名 | `TeaNeko-MC` |
 | 插件入口 | `org.zexnocs.teaneko.mc.TeaNekoMCPlugin` |
 | 数据目录 | `plugins/TeaNekoMC` |
-| 插件产物 | `TeaNeko-MC-1.5.0.jar` |
-| 客户端资源包 | `TeaNeko-MC-1.5.0.zip` 和对应的 `.zip.sha1` |
+| 插件产物 | `TeaNeko-MC-1.6.0.jar` |
+| 客户端资源包 | `TeaNeko-MC-1.6.0.zip` 和对应的 `.zip.sha1` |
 | 可选客户端 Mod | `TeaNeko-Render-26.3-1.0.0.jar`，仅用于 Fabric 26.3 |
 | 支持服务端 | Folia 26.3 稳定版 #31，Java 25 |
 
@@ -266,16 +266,16 @@ runFolia -PacceptMinecraftEula=true -PspringProfile=dev
 产物位于：
 
 ```text
-build/libs/TeaNeko-MC-1.5.0.jar
-build/resourcepack/TeaNeko-MC-1.5.0.zip
-build/resourcepack/TeaNeko-MC-1.5.0.zip.sha1
+build/libs/TeaNeko-MC-1.6.0.jar
+build/resourcepack/TeaNeko-MC-1.6.0.zip
+build/resourcepack/TeaNeko-MC-1.6.0.zip.sha1
 ```
 
 单独构建客户端资源包可执行 `.\gradlew.bat resourcePack`。添加贴图和绑定注解的步骤见[资源包指南](resourcepack/README.md)。ZIP 和校验文件独立发布，只有插件 JAR 放入服务器的 `plugins/`。
 
 需要消除服务端世界中的常驻展示实体时，另按[虚拟展示启动说明](docs/block-rendering.md#独立引导)准备锁定构建的引导包。普通启动仍支持同版资源包，无需在客户端安装 Mod。可选的 [Fabric 客户端独立构建](client-mod/README.md#独立构建)，仅由需要本地绘制的玩家安装到客户端 `mods/`。
 
-升级前正常停服，按[升级与回退](docs/changelog/MC-1.5.0.md#升级与回退)备份全部世界、玩家、容器、插件数据和数据库，校验成功后再将旧版 TeaNeko JAR 移出 `plugins/`。可执行以下命令复制新版插件。
+升级前正常停服，按[升级与回退](docs/changelog/MC-1.6.0.md#升级与回退)备份全部世界、玩家、容器、插件数据和数据库，校验成功后再将旧版 TeaNeko JAR 移出 `plugins/`。可执行以下命令复制新版插件。
 
 ```powershell
 .\gradlew.bat deployPlugin -PserverDirectory="<本地目录>"
@@ -288,6 +288,6 @@ build/resourcepack/TeaNeko-MC-1.5.0.zip.sha1
 ## JavaDoc 版本规则
 
 - `@since` 表示类型或 API 首次出现的版本，已有值不得因本次修改而覆盖。
-- `@version MC-1.5.0` 表示当前实现版本。
-- 在本版本首次引入的类型使用 `@since MC-1.5.0`。
+- `@version MC-1.6.0` 表示当前实现版本。
+- 在本版本首次引入的类型使用 `@since MC-1.6.0`。
 - 所有新增或修改的注释、JavaDoc、配置注释和日志使用中文。

@@ -61,9 +61,9 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * 通过菜单打开、库存事件与受控 Entity 回调验证会话隔离和异步操作生命周期。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.3.1
+ * @version MC-1.6.0
  */
 class FoliaMenuServiceTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
@@ -886,14 +886,14 @@ class FoliaMenuServiceTest {
             assertNull(first[0]);
             assertEquals(Material.CRAFTING_TABLE, first[4].getType());
             assertEquals(Material.KNOWLEDGE_BOOK, first[5].getType());
-            verify(first[5].getItemMeta()).itemName(Component.text("无序合成", NamedTextColor.GREEN));
-            verify(first[5].getItemMeta()).lore(List.of(
+            assertEquals(Component.text("无序合成", NamedTextColor.GREEN), first[5].getItemMeta().itemName());
+            assertEquals(List.of(
                     Component.text("每份材料各占一格，位置不限。", NamedTextColor.GRAY),
-                    Component.text("背包的 2×2 合成栏也能制作。", NamedTextColor.AQUA)));
+                    Component.text("背包的 2×2 合成栏也能制作。", NamedTextColor.AQUA)), first[5].getItemMeta().lore());
             for (int slot : List.of(9, 10, 11, 12, 13, 18, 22, 27, 31, 36, 40, 45, 46, 47, 48, 49)) {
                 assertEquals(Material.WHITE_STAINED_GLASS_PANE, first[slot].getType());
             }
-            verify(first[9].getItemMeta()).setHideTooltip(true);
+            assertTrue(first[9].getItemMeta().isHideTooltip());
             assertEquals(Material.GUNPOWDER, first[19].getType());
             assertEquals(Material.BONE_MEAL, first[20].getType());
             for (int slot : List.of(21, 28, 29, 30, 37, 38, 39)) {
@@ -907,8 +907,7 @@ class FoliaMenuServiceTest {
             assertSame(first, visible.get());
             navigate(window, 53);
             var full = visible.get();
-            verify(full[5].getItemMeta()).lore(argThat(lines -> lines != null
-                    && lines.contains(Component.text("需要工作台的 3×3 合成栏。", NamedTextColor.AQUA))));
+            assertTrue(full[5].getItemMeta().lore().contains(Component.text("需要工作台的 3×3 合成栏。", NamedTextColor.AQUA)));
             assertEquals(Material.GUNPOWDER, full[39].getType());
             assertNull(full[53]);
             navigate(window, 19);
@@ -1069,21 +1068,10 @@ class FoliaMenuServiceTest {
     /** 保留菜单写入的材料、数量和物品提示，让测试能核对会话更新后玩家实际看到的槽位。 */
     private void preserveMenuIcons() {
         var stacks = new FoliaItemStackFixture();
-        var icons = new ArrayList<ItemStack>();
-        itemStacks.when(() -> ItemStack.of(any(Material.class))).thenAnswer(call -> {
-            var stack = stacks.stack(call.getArgument(0), 1, new HashMap<>());
-            doReturn(stack).when(stack).clone();
-            doAnswer(change -> {
-                var copy = ItemStack.of(stack.getType());
-                copy.setAmount(change.getArgument(0));
-                return copy;
-            }).when(stack).asQuantity(anyInt());
-            when(stack.serializeAsBytes()).thenReturn(new byte[]{(byte) icons.size()});
-            icons.add(stack);
-            return stack;
-        });
+        itemStacks.when(() -> ItemStack.of(any(Material.class)))
+                .thenAnswer(call -> stacks.stack(call.getArgument(0), 1, new HashMap<>()));
         itemStacks.when(() -> ItemStack.deserializeBytes(any(byte[].class)))
-                .thenAnswer(call -> icons.get(Byte.toUnsignedInt(call.getArgument(0, byte[].class)[0])));
+                .thenAnswer(call -> stacks.restore(call.getArgument(0)));
     }
 
     /** 同一窗口翻页只替换内容，记录最后一次完整的槽位快照。 */

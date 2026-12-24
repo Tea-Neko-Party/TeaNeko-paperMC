@@ -12,9 +12,9 @@ import java.lang.reflect.Modifier;
  * 统一物品注册与资源包构建使用的模型标识规则。标识必须可以逐段映射为相同的资源路径。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/24
  * @since MC-1.0.0
- * @version MC-1.3.1
+ * @version MC-1.6.0
  */
 public final class FoliaItemModelUtils {
     private FoliaItemModelUtils() {
@@ -56,6 +56,17 @@ public final class FoliaItemModelUtils {
      */
     public static NamespacedKey stage(NamespacedKey base, int stage) {
         return new NamespacedKey(base.namespace(), base.value() + "/" + stage);
+    }
+
+    /**
+     * 菜单模型和田间模型使用不同的入口，共用一份原始贴图。
+     *
+     * @param source 原始贴图标识
+     * @param focus 是否需要焦点叠层
+     * @return 构建和运行时共用的菜单物品模型标识
+     */
+    public static NamespacedKey menuIcon(NamespacedKey source, boolean focus) {
+        return new NamespacedKey(source.namespace(), "menu/" + source.value() + (focus ? "/focus" : "/flat"));
     }
 
     /**

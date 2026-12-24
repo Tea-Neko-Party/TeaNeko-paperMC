@@ -9,11 +9,11 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * 启动时一次性装入随插件生成的模型表。单格、组合和临时展示均使用同一高度和朝向。
@@ -21,7 +21,7 @@ import java.util.Map;
  * @author zExNocs
  * @date 2026/12/24
  * @since MC-1.3.2
- * @version MC-1.5.0
+ * @version MC-1.6.0
  */
 final class FoliaDisplayAtlas {
     private final Map<Key, Entry> entries;
@@ -34,7 +34,7 @@ final class FoliaDisplayAtlas {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.5.0
+     * @version MC-1.6.0
      */
     private record Key(NamespacedKey model, boolean detail, FoliaViewRotation rotation) {
     }
@@ -45,7 +45,7 @@ final class FoliaDisplayAtlas {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.3.2
-     * @version MC-1.5.0
+     * @version MC-1.6.0
      */
     record Entry(String code, FoliaDisplayImage image, int model) {
     }
@@ -62,7 +62,7 @@ final class FoliaDisplayAtlas {
                 throw new IllegalStateException("插件携带的资源包摘要无效。");
             }
             var table = new HashMap<Key, Entry>();
-            var linked = new HashMap<String, List<Entry>>();
+            var linked = new HashMap<String, TreeMap<Integer, Entry>>();
             var codes = new HashSet<String>();
             for (var row : JsonMapper.shared().readValue(source, FoliaGridModel[].class)) {
                 var model = FoliaItemModelUtils.parse(row.model(), FoliaGridModel.FILE);
@@ -78,26 +78,35 @@ final class FoliaDisplayAtlas {
                     if (!sourceKey.equals(model) || table.putIfAbsent(key, entry) != null) {
                         throw new IllegalStateException("组合模型重复或声明不一致：" + row.model());
                     }
-                    continue;
+                    if (row.aliases().isEmpty()) {
+                        continue;
+                    }
                 }
                 var base = table.get(key);
                 if (base == null || row.detail()) {
                     throw new IllegalStateException("连片外观缺少基础模型：" + row.source());
                 }
-                var variants = linked.computeIfAbsent(base.code(), ignored -> new ArrayList<>(List.of(base)));
-                if (variants.size() != row.links()) {
-                    throw new IllegalStateException("连片模型边缘编号不连续：" + row.model());
+                var variants = linked.computeIfAbsent(base.code(), ignored -> new TreeMap<>(Map.of(0, base)));
+                if (row.links() != 0 && variants.putIfAbsent(row.links(), entry) != null) {
+                    throw new IllegalStateException("连片模型边缘编号重复：" + row.model());
                 }
-                variants.add(entry);
+                for (int alias : row.aliases()) {
+                    if (variants.putIfAbsent(alias, entry) != null) {
+                        throw new IllegalStateException("连片模型别名重复：" + row.model() + "，编号 " + alias);
+                    }
+                }
             }
-            linked.replaceAll((code, variants) -> {
-                if (variants.size() != FoliaGridModel.DIAGONAL + 1) {
+            var index = new HashMap<String, List<Entry>>();
+            linked.forEach((code, variants) -> {
+                int count = variants.size();
+                if (variants.firstKey() != 0 || variants.lastKey() != count - 1
+                        || count != FoliaGridModel.DIAGONAL + 1 && count != FoliaGridModel.EIGHT_WAY_VARIANTS) {
                     throw new IllegalStateException("连片模型边缘组合不完整：" + code);
                 }
-                return List.copyOf(variants);
+                index.put(code, List.copyOf(variants.values()));
             });
             entries = Map.copyOf(table);
-            connections = Map.copyOf(linked);
+            connections = Map.copyOf(index);
         } catch (IOException failure) {
             throw new UncheckedIOException("无法读取插件中的组合模型表。", failure);
         }

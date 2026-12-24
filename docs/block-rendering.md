@@ -49,11 +49,11 @@
 ## 部署和回退
 
 1. 按[构建与部署](../README.md#构建与部署)从同一次构建取得 Shadow JAR、资源包 ZIP 和 `.zip.sha1`。正常停服并备份世界、插件数据、旧包地址及摘要、启动命令和旧版产物。
-2. 在 `plugins/` 中只安装一个 `TeaNeko-MC-1.5.0.jar`。将 `TeaNeko-MC-1.5.0.zip` 放到客户端可下载的位置，设置 `server.properties` 的 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。见[同机分发资源包](../deploy/folia/README.md#同机分发资源包)。
+2. 在 `plugins/` 中只安装一个 `TeaNeko-MC-1.6.0.jar`。将 `TeaNeko-MC-1.6.0.zip` 放到客户端可下载的位置，设置 `server.properties` 的 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。见[同机分发资源包](../deploy/folia/README.md#同机分发资源包)。
 3. 普通服沿用原来的 Folia 启动命令。要使用虚拟组合，按下节替换启动入口。两种启动方式共用世界和插件数据。
 4. 进入服务器并接受资源包。检查一块孤立田、相邻田、原版耕地、栅栏门与不同朝向的架子。确认收获后仍有土面，离开视距或重新连接后显示最新状态。
 5. 只回退合并策略时，正常停服，去掉 `teaneko.render.merge` 和 `teaneko.render.width` 两个参数，或显式使用 `-Dteaneko.render.merge=fixed -Dteaneko.render.width=4`。保留同一套插件、ZIP、摘要及引导方式，重启并核实日志为固定 4×4。
-6. 引导失败时先停服，恢复原 Folia 启动命令，去掉强制 `virtual` 的参数。`auto` 会在包匹配时回到实体组合。仅切换展示方式无需迁移存档。若需降级到旧版插件，按[升级与回退](changelog/MC-1.5.0.md#升级与回退)成套还原升级前的世界、玩家、容器、插件数据、数据库和旧版产物及配置。真实展示随区块和世界关闭释放。
+6. 引导失败时先停服，恢复原 Folia 启动命令，去掉强制 `virtual` 的参数。`auto` 会在包匹配时回到实体组合。仅切换展示方式无需迁移存档。若需降级到旧版插件，按[升级与回退](changelog/MC-1.6.0.md#升级与回退)成套还原升级前的世界、玩家、容器、插件数据、数据库和旧版产物及配置。真实展示随区块和世界关闭释放。
 
 ## 独立引导
 
@@ -114,7 +114,7 @@ renderer.show(block, view, null);
 - 每个真实坐标对应一个 `FoliaBlockView`。基础层可以带一个独立的可选上层，二者朝向可不同。移除上层时重新提交仅含基础层的快照。
 - 整个实物拆除时调用 `renderer.remove(block, instance.instanceId())`。迟到的旧实例移除不会删除同位置的新实例，业务延迟提交前仍需按真实放置身份复核。
 - 三层堆叠使用三个实际 Y 坐标与各自的放置身份，分别调用 `show`。上层实物也可以拥有自己的部件。拆换中层无需重建整列。可见性由原版载体、模型几何及遮挡共同决定。
-- 同一高度的同类基础模型需要拼接时，指定 `connected`。主体和边框使用[连片模型声明](../resourcepack/README.md#世界展示模型)。仅连角时使用保留完整外沿的连片模型。没有声明连接的部件不参与邻接索引。
+- 同一高度的同类基础模型需要拼接时，指定 `connected`。主体和边框使用[连片模型声明](../resourcepack/README.md#世界展示模型)。普通地表仅连角时保留完整外沿。[八邻框架](../resourcepack/README.md#八邻框架)分别记录四个对角，以便独立处理角柱和缺角。没有声明连接的部件不参与邻接索引。
 
 ### 阶段与动画
 
@@ -122,7 +122,7 @@ renderer.show(block, view, null);
 
 仅使用 `@FoliaViewModel(lift = 15f / 16)` 时，构建器从同类型的 `@FoliaItemModel` 读取全部形态和阶段。`Detail.form` 提供形态键，`stage` 传从零开始的阶段，静态部件传 `null`。未声明的模型、阶段或朝向会报告错误。空位只来源于没有部件或明确的移除。
 
-[育种扩展](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropVisuals.java)只发布土面、架子方向、植株可见形态与阶段。双尾麦成熟时附带 `new FoliaViewSwing(0.22f, 4)`，每段插值 4 刻。组合路径暂时抽出这一株，摆动后按原实例和修订合回。边缘变动只改基础层，替换、收获和区块卸载会撤销旧动作。恢复时传空，授粉轨迹和音效由业务事件控制。栅栏门的关闭与靠墙修正归[杂交架实物回调](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropRack.java)。
+[育种扩展](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropVisuals.java)根据田间状态发布土面、植株可见形态与阶段。[作物架](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropRack.java)通过定义上的 `@FoliaViewModel` 绑定自身的方块生命周期。双尾麦成熟时附带 `new FoliaViewSwing(0.22f, 4)`，每段插值 4 刻。组合路径暂时抽出这一株，摆动后按原实例和修订合回。边缘变动只改基础层，替换、收获和区块卸载会撤销旧动作。恢复时传空，授粉轨迹和音效由业务事件控制。作物架的载体与拆还由实物定义处理。展示层只读取邻接关系，不决定能否穿行或接粉。
 
 ## 运行边界
 
