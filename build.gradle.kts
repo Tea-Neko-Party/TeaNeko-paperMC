@@ -1,8 +1,15 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import groovy.json.JsonSlurper
+import xyz.jpenilla.runtask.service.DownloadsAPIService
+import xyz.jpenilla.runtask.task.AbstractRun
+import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Path
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.*
+import java.util.zip.ZipFile
+import javax.inject.Inject
 
 plugins {
     java
@@ -303,19 +310,143 @@ val prepareLocalSpringProfile = tasks.register("prepareLocalSpringProfile") {
     }
 }
 
+apply(from = "gradle/folia-bootstrap.gradle.kts")
+
+// run-task 在启动前才解析官方包。在执行任何 Paperclip 代码之前先校验本项目锁定的摘要。
+abstract class UnpackFolia : AbstractRun() {
+    @get:Input
+    abstract val sha256: Property<String>
+
+    override fun preExec(workingDir: Path) {
+        // Paperclip 仅解包，标准输入留给随后启动的游戏控制台。
+        standardInput = InputStream.nullInputStream()
+        val digest = MessageDigest.getInstance("SHA-256")
+        DigestInputStream(classpath.singleFile.inputStream(), digest).use {
+            it.transferTo(OutputStream.nullOutputStream())
+        }
+        check(HexFormat.of().formatHex(digest.digest()) == sha256.get()) {
+            "Folia 启动包与独立引导锁定的构建不匹配。"
+        }
+    }
+}
+
+val unpackFolia = tasks.register<UnpackFolia>("unpackFolia") {
+    dependsOn(prepareDebugServer)
+    displayName.set("Folia Paperclip")
+    downloadsApiService.set(DownloadsAPIService.folia(project))
+    version(foliaVersion)
+    build(foliaBuild)
+    runDirectory(debugServerDirectory.asFile)
+    systemProperty("paperclip.patchonly", true)
+    val pins = Properties().apply {
+        file("src/foliaBootstrap/resources/folia-bootstrap.properties").inputStream().use { load(it) }
+    }
+    sha256.set(pins.getProperty("folia.sha256"))
+}
+
+// 独立引导单独构建时仍允许使用已有的解包目录。
+tasks.named("compileFoliaBootstrapJava") {
+    mustRunAfter(unpackFolia)
+}
+val debugBootstrap = tasks.named<Jar>("foliaBootstrapJar")
+val debugLibraries = tasks.register<Copy>("prepareDebugLibraries") {
+    from(configurations.named("foliaBootstrapLibraries"))
+    into(debugBootstrap.flatMap { it.destinationDirectory.dir("lib") })
+}
+val debugBundle = unpackFolia.map { it.classpath.singleFile }
+
+// 使用刚刚核验的服务端索引，避免旧版本残留的依赖参与离线读取。
+val debugStorageClasspath = files(
+    tasks.shadowJar.flatMap { it.archiveFile },
+    debugBootstrap.flatMap { it.archiveFile },
+    configurations.named("foliaBootstrapLibraries"),
+    debugBundle.map { bundle ->
+        ZipFile(bundle).use { archive ->
+            listOf("versions", "libraries").flatMap { directory ->
+                val index = archive.getEntry("META-INF/$directory.list")
+                archive.getInputStream(index).bufferedReader().useLines { lines ->
+                    lines.filter(String::isNotBlank).map { line ->
+                        debugServerDirectory.file("$directory/${line.substringAfterLast('\t')}").asFile
+                    }.toList()
+                }
+            }
+        }
+    }
+)
+
+/** 本地启动前按同一个 Profile 读取真实存档。只有首次空库可以在启动时申请初始化凭据。 */
+abstract class LocalWorkshopStartup @Inject constructor(private val processes: ExecOperations) {
+    fun verify(root: File, reports: File, java: File, jars: FileCollection, profile: String) {
+        fun inspect(mode: String, input: String? = null): Map<*, *> {
+            val report = reports.resolve("workshop-$mode-${UUID.randomUUID()}.json")
+            val result = processes.javaexec {
+                executable = java.absolutePath
+                workingDir = root
+                classpath = jars
+                mainClass.set("org.zexnocs.teaneko.mc.feature.workshop.WorkshopRecovery")
+                systemProperty("spring.profiles.active", profile)
+                systemProperty("file.encoding", "UTF-8")
+                // 离线核账只交付脱敏报告，不向构建日志转发数据库初始化输出。
+                standardOutput = OutputStream.nullOutputStream()
+                errorOutput = OutputStream.nullOutputStream()
+                args(mode, root.absolutePath, report.absolutePath)
+                if (input != null) {
+                    args(input)
+                }
+                isIgnoreExitValue = true
+            }
+            check(result.exitValue == 0 && report.isFile) {
+                "工坊核账失败，退出码 ${result.exitValue}。请检查运行环境和报告 $report"
+            }
+            val data = JsonSlurper().parse(report, "UTF-8") as Map<*, *>
+            check(data["mode"] == mode && data["clean"] == true && data["pending"] == emptyList<Any>()
+                    && data["redo"] != true && data["legacy"] != true
+                    && data["input"].toString().matches(Regex("[a-f0-9]{64}"))
+                    && (input ?: data["output"]) == data["input"]) {
+                "工坊需要先离线核账、恢复或迁移，请保留现场并查看报告 $report"
+            }
+            return data
+        }
+        var checked = inspect("inspect")
+        val fresh = checked["fresh"] == true
+        val initializing = checked["initializing"] == true
+        check(!fresh || (checked["archive"] == null && !initializing)) { "已有工坊世代，不能按空库启动。" }
+        if (checked["archive"] == null && (fresh || initializing)) {
+            val prepared = inspect("prepare", checked["input"].toString())
+            checked = inspect("inspect")
+            check(prepared["initializing"] == true && checked["initializing"] == true
+                    && prepared["output"] == checked["input"] && prepared["archive"] == checked["archive"]) {
+                "工坊首次初始化凭据复读不一致。"
+            }
+        }
+        check(checked["fresh"] != true && checked["archive"] != null) {
+            "未核实工坊存档世代。"
+        }
+    }
+}
+
+val localWorkshop = objects.newInstance(LocalWorkshopStartup::class.java)
 runPaper.folia.registerTask {
-        minecraftVersion(foliaVersion)
-        build(foliaBuild)
-        runDirectory(debugServerDirectory.asFile)
-        dependsOn(prepareDebugServer, prepareLocalSpringConfiguration, prepareLocalSpringProfile)
-        // 将本次构建复制到 run/plugins 后再加载，避免服务器运行期间重新构建胖包破坏延迟类加载。
-        legacyPluginLoading()
-        jvmArgs(
-            "-Xms4G",
-            "-Xmx8G",
-            "-Dfile.encoding=UTF-8",
-            "-Dsun.stdout.encoding=UTF-8",
-            "-Dsun.stderr.encoding=UTF-8")
+    minecraftVersion(foliaVersion)
+    runDirectory(debugServerDirectory.asFile)
+    dependsOn(unpackFolia, debugLibraries, tasks.shadowJar, prepareLocalSpringConfiguration, prepareLocalSpringProfile)
+    serverJar(debugBootstrap.flatMap { it.archiveFile })
+    mainClass.set("org.zexnocs.folia.FoliaBootstrap")
+    systemProperty("spring.profiles.active", localSpringProfile)
+    doFirst {
+        localWorkshop.verify(debugServerDirectory.asFile, temporaryDir, javaLauncher.get().executablePath.asFile,
+            debugStorageClasspath, localSpringProfile)
+        // --args 只替换服务端参数，引导始终先收到本次解包的官方包路径。
+        setArgs(listOf(debugBundle.get().absolutePath) + args.orEmpty())
+    }
+    // 将本次构建复制到 run/plugins 后再加载，避免服务器运行期间重新构建胖包破坏延迟类加载。
+    legacyPluginLoading()
+    jvmArgs(
+        "-Xms4G",
+        "-Xmx8G",
+        "-Dfile.encoding=UTF-8",
+        "-Dsun.stdout.encoding=UTF-8",
+        "-Dsun.stderr.encoding=UTF-8")
 }
 
 tasks.named("runServer") {
@@ -341,5 +472,3 @@ tasks.register<Copy>("deployPlugin") {
 tasks.test {
     useJUnitPlatform()
 }
-
-apply(from = "gradle/folia-bootstrap.gradle.kts")

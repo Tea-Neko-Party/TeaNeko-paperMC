@@ -1357,8 +1357,11 @@ class FoliaMenuServiceTest {
     @Test
     void playerBrowserShowsShapeUsesAlternativesAndOverflowWithoutGivingEvenToAdmins() throws Exception {
         var subject = new NamespacedKey("test", "sample");
+        var preview = new NamespacedKey("test", "preview");
         var items = mock(IFoliaItemRegistry.class);
-        when(items.keys()).thenReturn(Set.of(subject));
+        when(items.keys()).thenReturn(Set.of(subject, preview));
+        when(items.modelCategories()).thenReturn(Map.of(subject, "tech", preview, "preview"));
+        when(items.recipeCategories()).thenReturn(Map.of(subject, "materials"));
         when(items.create(subject, 1)).thenReturn(icon);
         when(items.keyOf(icon)).thenReturn(Optional.of(subject));
         when(items.hasIdentity(icon)).thenReturn(true);
@@ -1398,6 +1401,8 @@ class FoliaMenuServiceTest {
             var window = displayed.get();
             var visible = observeContents(window);
             navigate(window, 0);
+            assertNotNull(visible.get()[0]);
+            assertNull(visible.get()[1]);
             navigate(window, 0);
             var pattern = visible.get();
             assertNotNull(pattern[4]);
@@ -1429,6 +1434,7 @@ class FoliaMenuServiceTest {
             drain();
             assertNull(visible.get()[53]);
             assertNotNull(visible.get()[19]);
+            assertNotNull(visible.get()[25]);
             navigate(window, 19);
             assertNotNull(visible.get()[0]);
             assertNotNull(visible.get()[1]);
@@ -1437,19 +1443,15 @@ class FoliaMenuServiceTest {
             navigate(window, 47);
             navigate(window, 47);
             assertNotNull(visible.get()[1]);
-            assertNotNull(visible.get()[2]);
-            navigate(window, 2);
+            assertNull(visible.get()[2]);
+            navigate(window, 1);
             assertNotNull(visible.get()[0]);
             assertNull(visible.get()[1]);
-            menus.onClick(click(window, ClickType.RIGHT, 0));
-            drain();
+            navigate(window, 0);
             assertNotNull(visible.get()[53]);
             assertNotNull(visible.get()[19]);
             assertNotNull(visible.get()[34]);
-            navigate(window, 50);
-            navigate(window, 0);
-            assertNull(visible.get()[53]);
-            assertNotNull(visible.get()[19]);
+            verify(items, never()).create(eq(preview), anyInt());
             verify(player, never()).getInventory();
             verify(player, never()).hasPermission(FoliaItemBrowser.GIVE_PERMISSION);
             verify(player, times(1)).openInventory(any(Inventory.class));
@@ -1476,7 +1478,7 @@ class FoliaMenuServiceTest {
         preserveMenuIcons();
         var powder = FoliaIngredientMatchers.exact(ItemStack.of(Material.GUNPOWDER));
         var bone = FoliaIngredientMatchers.exact(ItemStack.of(Material.BONE_MEAL));
-        var result = ItemStack.of(Material.PAPER);
+        var result = registerRecipeProduct(items);
         IFoliaRecipeProvider provider = ignored -> List.of(
                 FoliaStationRecipe.shapeless(new NamespacedKey("test", "a"), result, powder, bone),
                 FoliaStationRecipe.shapeless(new NamespacedKey("test", "b"), result,
@@ -1492,7 +1494,7 @@ class FoliaMenuServiceTest {
             var listing = displayed.get();
             navigate(listing, 0);
             assertSame(listing, displayed.get());
-            navigate(listing, 2);
+            navigate(listing, 0);
             var table = displayed.get();
             assertNotSame(listing, table);
             verify(table, never()).setItem(eq(9), any());
@@ -1512,7 +1514,8 @@ class FoliaMenuServiceTest {
             verify(restored).setItem(eq(51), argThat(item -> item.getType() == Material.ARROW));
             navigate(restored, 50);
             assertNotSame(restored, displayed.get());
-            verify(displayed.get()).setItem(eq(2), argThat(item -> item.getType() == Material.PAPER));
+            verify(displayed.get()).setItem(eq(0), argThat(item -> item.getType() == Material.PAPER));
+            verify(displayed.get(), never()).setItem(eq(1), any());
             verify(player, never()).getInventory();
         } finally {
             browser.close();
@@ -1526,13 +1529,17 @@ class FoliaMenuServiceTest {
         preserveMenuIcons();
         var powder = FoliaIngredientMatchers.exact(ItemStack.of(Material.GUNPOWDER));
         var bone = FoliaIngredientMatchers.exact(ItemStack.of(Material.BONE_MEAL));
-        var result = ItemStack.of(Material.PAPER);
+        var result = registerRecipeProduct(items);
         result.setAmount(3);
+        var recovered = ItemStack.of(Material.BONE_MEAL);
+        recovered.setAmount(3);
         IFoliaRecipeProvider provider = ignored -> List.of(
                 FoliaStationRecipe.shapeless(new NamespacedKey("test", "a"), result, powder, bone),
                 FoliaStationRecipe.shapeless(new NamespacedKey("test", "b"), result,
                         FoliaIngredientMatchers.anyOf(powder, bone), bone, powder, bone, powder, bone,
-                        powder, bone, powder));
+                        powder, bone, powder),
+                FoliaStationRecipe.shapeless(new NamespacedKey("test", "c"), recovered,
+                        FoliaIngredientMatchers.exact(result)));
         var recipes = new FoliaRecipeService(catalog(provider), items);
         var browser = new FoliaItemBrowser(items, mock(), menus, recipes);
         when(player.hasPermission(FoliaItemBrowser.RECIPE_PERMISSION)).thenReturn(true);
@@ -1545,7 +1552,9 @@ class FoliaMenuServiceTest {
             var window = displayed.get();
             var visible = observeContents(window);
             navigate(window, 0);
-            navigate(window, 2);
+            assertEquals(Material.PAPER, visible.get()[0].getType());
+            assertNull(visible.get()[1]);
+            navigate(window, 0);
             var first = visible.get();
             assertNull(first[0]);
             assertEquals(Material.CRAFTING_TABLE, first[4].getType());
@@ -1582,10 +1591,11 @@ class FoliaMenuServiceTest {
             navigate(window, 51);
             assertNull(visible.get()[39]);
             navigate(window, 50);
-            menus.onClick(click(window, ClickType.RIGHT, 1));
+            menus.onClick(click(window, ClickType.RIGHT, 0));
             drain();
-            assertEquals(Material.GUNPOWDER, visible.get()[0].getType());
+            assertEquals(Material.PAPER, visible.get()[0].getType());
             assertEquals(Material.KNOWLEDGE_BOOK, visible.get()[5].getType());
+            assertEquals(Material.BONE_MEAL, visible.get()[34].getType());
             assertEquals(3, visible.get()[34].getAmount());
             verify(player, never()).getInventory();
         } finally {
@@ -1598,8 +1608,7 @@ class FoliaMenuServiceTest {
     void emptyRecipeAndUsagePagesKeepTheWayBackToTheRegisteredItem() throws Exception {
         var key = new NamespacedKey("test", "model_only");
         var items = mock(IFoliaItemRegistry.class);
-        when(items.keys()).thenReturn(Set.of(key));
-        when(items.modelCategories()).thenReturn(Map.of(key, "材料"));
+        when(items.recipeCategories()).thenReturn(Map.of(key, "材料"));
         when(items.create(key, 1)).thenReturn(icon);
         when(icon.clone()).thenReturn(icon);
         when(icon.editMeta(any())).thenReturn(true);
@@ -1727,6 +1736,18 @@ class FoliaMenuServiceTest {
         assertInstanceOf(SecurityException.class, failure.getCause());
         assertSame(previous, displayed.get());
         verify(player, never()).closeInventory();
+    }
+
+    /** 使用带名称的图鉴物品作为配方查询目标，普通原料和产物仍保留各自的原版身份。 */
+    private static ItemStack registerRecipeProduct(IFoliaItemRegistry items) {
+        var key = new NamespacedKey("test", "fertilizer");
+        var prototype = ItemStack.of(Material.PAPER);
+        prototype.editMeta(meta -> meta.itemName(Component.text("测试肥料")));
+        when(items.recipeCategories()).thenReturn(Map.of(key, "supplies"));
+        when(items.create(key, 1)).thenAnswer(call -> prototype.asQuantity(1));
+        when(items.keyOf(any())).thenAnswer(call -> prototype.isSimilar(call.getArgument(0))
+                ? Optional.of(key) : Optional.empty());
+        return prototype;
     }
 
     /** 保留菜单写入的材料、数量和物品提示，让测试能核对会话更新后玩家实际看到的槽位。 */

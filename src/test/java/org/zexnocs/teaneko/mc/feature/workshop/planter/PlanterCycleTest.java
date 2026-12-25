@@ -55,6 +55,9 @@ class PlanterCycleTest extends PlanterTestFixture {
             recipes.initialize(mock(JavaPlugin.class));
             assertEquals(6, content.items().size());
             assertEquals(6, recipes.entries().size());
+            var categories = Map.of(PlanterContent.PLANTER, "machines", PlanterContent.HERBICIDE, "supplies",
+                    PlanterContent.FERTILIZER, "modules", PlanterContent.GLEANER, "modules",
+                    PlanterContent.WEEDER, "modules", PlanterContent.COUNTER, "modules");
             for (var item : content.items()) {
                 var product = new IFoliaRecipeItem.Registered(item.key());
                 var entries = recipes.producing(product);
@@ -63,6 +66,7 @@ class PlanterCycleTest extends PlanterTestFixture {
                 assertTrue(recipe.requiresWorkbench());
                 assertEquals(1, recipe.outputs().getFirst().getAmount());
                 assertEquals("neko_tech", items.modelCategories().get(item.key()));
+                assertEquals(categories.get(item.key()), items.recipeCategories().get(item.key()));
                 assertEquals(2, product.icon(items).getItemMeta().lore().size());
             }
             var planter = recipes.using(new IFoliaRecipeItem.Registered(PlanterContent.EAR)).getFirst();

@@ -23,6 +23,7 @@ import java.util.concurrent.CancellationException;
 
 import static org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation.BACK;
 import static org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation.NONE;
+import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.GROWTH;
 
 /**
  * 栽培盆实物只报告玩家动作、生命周期与截止时间。模型从已确认的母种和当前轮次重建，
@@ -71,7 +72,7 @@ final class PlanterBlock extends WorkshopMachine implements IWorkshopObserver {
 
     @Override
     public boolean removable(MachineRef ref) {
-        return workshop.read(ref, "growth", PlanterCycle.State.class, PlanterCycle.State.empty()).removable();
+        return workshop.read(ref, GROWTH, PlanterCycle.State.class, PlanterCycle.State.empty()).removable();
     }
 
     /** 空盆、未核实或已失效的机器只显示机身，不把世界展示当作母种的来源。 */
@@ -80,7 +81,7 @@ final class PlanterBlock extends WorkshopMachine implements IWorkshopObserver {
         var ref = workshop.find(instance.instanceId());
         FoliaBlockView.Detail plant = null;
         if (ref != null && workshop.online(ref) && !workshop.pending(ref)) {
-            var state = workshop.read(ref, "growth", PlanterCycle.State.class, PlanterCycle.State.empty());
+            var state = workshop.read(ref, GROWTH, PlanterCycle.State.class, PlanterCycle.State.empty());
             var strain = cycle.strain(state);
             if (strain != null) {
                 var form = breeding.species(strain.species()).model(strain);
@@ -90,7 +91,7 @@ final class PlanterBlock extends WorkshopMachine implements IWorkshopObserver {
                 plant = new FoliaBlockView.Detail(id, key, stage(state, System.currentTimeMillis()), NONE);
             }
         }
-        return new FoliaBlockView(instance.instanceId(), MODEL, BACK, plant);
+        return new FoliaBlockView(instance.instanceId(), MODEL, BACK, plant, true);
     }
 
     private static int stage(PlanterCycle.State state, long now) {
@@ -138,7 +139,7 @@ final class PlanterBlock extends WorkshopMachine implements IWorkshopObserver {
             blocks.cancelWake(block, instance);
             return;
         }
-        var state = workshop.read(ref, "growth", PlanterCycle.State.class, PlanterCycle.State.empty());
+        var state = workshop.read(ref, GROWTH, PlanterCycle.State.class, PlanterCycle.State.empty());
         var round = state.round();
         if (round == null || state.nextAt() == Long.MAX_VALUE) {
             blocks.cancelWake(block, instance);

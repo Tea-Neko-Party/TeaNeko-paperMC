@@ -21,6 +21,15 @@ import java.util.function.Predicate;
  * @version MC-1.8.0
  */
 public interface IWorkshopSites {
+    /**
+     * 在容器所属 Region 的实际写入回调中同步补签或撤签，不用于已持有交付票的收尾。
+     *
+     * @param position 封签所在位置
+     * @param mutation 本次同步写入，不得另行投递工作
+     * @return 是否已执行，准入关闭时返回 false
+     */
+    boolean editSeal(FoliaBlockPosition position, Runnable mutation);
+
     /** @return 是否在已预热的区域取得放置许可 */
     boolean reserve(Block block, Player actor, NamespacedKey type, UUID ticket);
 

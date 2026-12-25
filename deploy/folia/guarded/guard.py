@@ -13,13 +13,21 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
+import zipfile
 
 ROOT = Path(__file__).resolve().parent
 BASE = ROOT.parent / ("." + ROOT.name + "-guard")
 STATE = BASE / "state.json"
 CORE = "c6c4db65d72cad13f3c6b3ebb994298c787db4b71e849ce44153876b349a086e"
 BOOT = "bootstrap/TeaNeko-FoliaBootstrap.jar"
+RECOVERY = "org.zexnocs.teaneko.mc.feature.workshop.WorkshopRecovery"
+STORAGE_PATHS = ("teaneko-storage", "plugins/TeaNekoMC/workshop-initial-v2.json",
+                 "plugins/TeaNekoMC/workshop-bound-v2.json")
+WITH_ENV = 'set -eu; set +x; source "$1"; shift; exec "$@"'
 WORKSHOP = "[TeaNeko MC] 猫猫工坊: 工坊恢复就绪，区块补扫和观察者初始化完成，生产与物流已开放。"
+STORAGE = "已完成 Folia 26.3 Build 31 的存储保护注入。"
+DRAINED = "[TeaNeko MC] 猫猫工坊: 停服排空完成，已受理的工坊写入已全部结束。"
 
 
 def require(ok, reason):
@@ -75,6 +83,11 @@ def state():
     require(checksum == hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest(), "状态校验失败")
     require(re.fullmatch("[0-9a-f]{32}", data["round"]), "轮次损坏")
     require(data["phase"] in ("ready", "pending", "ended"), "状态损坏")
+    run = BASE / data["round"]
+    if data["phase"] == "ready" and os.path.lexists(run):
+        # 许可目录已同步、待核状态尚未替换时断电。只允许为空的本轮目录走异常核验。
+        require(not run.is_symlink() and run.is_dir() and not any(run.iterdir()), "已有运行痕迹，禁止重放旧许可")
+        data["phase"] = "pending"
     return data
 
 
@@ -90,7 +103,22 @@ def checkpoint(folder, number, kind, log_hash):
     require(proof["restored"] is True and proof["reconciled"] is True
             and proof["pending"] == [] and proof["frozen"] == [], "未完成恢复验证或仍有未决、冻结项")
     require(proof["manifest"] == digest(manifest), "清单摘要不符")
-    verify_backup(root)
+    manifest_files = verify_backup(root)
+    # 仅在停写点签认时比对现场。之后迁移可生成新绑定，消费许可时验证原件即可。
+    remaining = {name: checksum for name, checksum in manifest_files.items()
+                 if name.startswith(("mc/world/", "mc/teaneko-storage/"))
+                 or name[3:] in STORAGE_PATHS}
+    paths = [ROOT / sub for sub in ("world", *STORAGE_PATHS) if os.path.lexists(ROOT / sub)]
+    while paths:
+        source = paths.pop()
+        require(source.resolve(strict=True) == source, "停写存档不支持符号链接")
+        if source.is_dir():
+            paths.extend(source.iterdir())
+            continue
+        name = "mc/" + str(source.relative_to(ROOT))
+        require(source.is_file() and remaining.pop(name, None) == digest(source)
+                and not source.samefile(root / name), "回退点缺失、不同代或链接到现场：" + name)
+    require(not remaining, "回退点包含现场没有的世界或存储保护文件")
     return {"directory": str(root), "review": digest(review), "manifest": proof["manifest"]}
 
 
@@ -100,7 +128,7 @@ def verify_backup(root):
     sql = config["database"] + ".sql"
     site = "distribution/" + Path(config["site"]).name
     manifest = root / "files.sha256"
-    names = set()
+    names = {}
     for line in manifest.read_text().splitlines():
         checksum, name = line.split("  ", 1)
         path = root / name
@@ -109,7 +137,7 @@ def verify_backup(root):
                 and path.resolve(strict=True).is_relative_to(root) and path.is_file() and not path.is_symlink(),
                 "清单路径无效")
         require(digest(path) == checksum, "备份内容与摘要不符")
-        names.add(name)
+        names[name] = checksum
     for name in (sql, "mc/folia.jar", "mc/start.sh", "mc/server.properties",
                  "mc/.folia-stable.json", "mc/spigot.yml", "mc/jvm_args.txt", "mc/" + BOOT,
                  "mc/world/level.dat", site,
@@ -126,6 +154,7 @@ def verify_backup(root):
         for p in (root / tree).rglob("*"):
             require(not p.is_symlink() and (p.is_dir() or str(p.relative_to(root)) in names),
                     "备份有清单外文件或链接")
+    return names
 
 
 def release_files():
@@ -148,6 +177,140 @@ def release_files():
     hashes["pack"] = sorted(line for line in Path("server.properties").read_text().splitlines()
                             if line.startswith(("resource-pack", "require-resource-pack=")))
     return files, hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+
+
+def storage_release(plain, required):
+    """消费许可前核对插件与引导共用的存储契约。已启用保护的存档不能退回旧写者。"""
+    prefix = "org/zexnocs/teaneko/mc/core/storage/bridge/"
+
+    def bridge(jar):
+        entries = [i for i in jar.infolist() if i.filename.startswith(prefix) and i.filename.endswith(".class")]
+        classes = {i.filename: jar.read(i) for i in entries}
+        require(len(classes) == len(entries) and all(classes.values()), "存储契约重复或为空")
+        return classes
+
+    plugin = None
+    source = None
+    for path in [*ROOT.glob("plugins/*.jar"), *ROOT.glob("plugins/update/*.jar")]:
+        with zipfile.ZipFile(path) as jar:
+            if "org/zexnocs/teaneko/mc/TeaNekoMCPlugin.class" in jar.namelist():
+                require(path.parent == ROOT / "plugins", "请先核清待替换的 TeaNekoMC 插件")
+                require(plugin is None, "存在多个 TeaNekoMC 插件")
+                plugin = bridge(jar)
+                source = path
+                require(not plugin or RECOVERY.replace(".", "/") + ".class" in jar.namelist(),
+                        "插件缺少工坊离线核账入口")
+    require(plugin is not None, "找不到 TeaNekoMC 插件入口")
+    require(plugin or not (required or any(os.path.lexists(ROOT / path) for path in STORAGE_PATHS)),
+            "已启用存储保护，禁止降级到旧写者")
+    if plain:
+        require(not plugin, "工坊持久交付依赖独立引导，禁止普通模式")
+    else:
+        with zipfile.ZipFile(BOOT) as jar:
+            require(plugin == bridge(jar), "插件与引导的存储契约不一致")
+    return source if plugin else None
+
+
+def workshop_report(lock, current, plugin, mode="inspect", expected=None):
+    """在停写锁内运行同版工坊工具。子进程继承锁，不把应用配置或数据库输出转给控制台。"""
+    require(plugin is not None, "本版没有存储保护和离线核账入口")
+    patched = ROOT / "versions/26.3/folia-26.3.jar"
+    require(patched.is_file() and digest(Path("folia.jar")) == CORE, "需先核对 #31 解包目录和启动核心")
+    classpath = [plugin, ROOT / BOOT, patched, *sorted(ROOT.glob("bootstrap/lib/*.jar")),
+                 *sorted(ROOT.glob("libraries/**/*.jar"))]
+    path = BASE / f"workshop-{current['round']}-{mode}-{secrets.token_hex(8)}.json"
+    args = [installation()["java"], "-Dfile.encoding=UTF-8", "-Dspring.profiles.active=prod",
+            "-cp", os.pathsep.join(map(str, classpath)), RECOVERY,
+            mode, str(ROOT), str(path)]
+    if expected is not None:
+        args.append(expected)
+    result = subprocess.run(["/bin/bash", "-c", WITH_ENV, "workshop", installation()["environment"], *args], pass_fds=(lock.fileno(),),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    require(result.returncode == 0 and path.is_file() and not path.is_symlink(),
+            f"工坊 {mode} 未完成，退出码 {result.returncode}。请检查离线运行环境和报告 {path.name}")
+    doc = load(path)
+    require(doc["mode"] == mode and type(doc["clean"]) is bool and isinstance(doc["pending"], list)
+            and isinstance(doc["decisions"], list) and re.fullmatch("[0-9a-f]{64}", doc["input"])
+            and re.fullmatch("[0-9a-f]{64}", doc["output"]),
+            "工坊报告不完整")
+    if mode == "inspect":
+        require(doc["input"] == doc["output"], "只读核账的输入和输出不一致")
+    else:
+        require(doc["input"] == expected and doc["clean"] and not doc["pending"] and not doc.get("redo")
+                and not doc.get("legacy") and not doc.get("fresh"), "恢复结果未核清或与批准的输入不符")
+        if mode == "prepare":
+            require(doc.get("initializing") is True and doc.get("archive"), "尚未取得首次初始化凭据和世代")
+        else:
+            require(doc.get("archive") and not doc.get("initializing"), "未取得完成绑定的存档世代")
+    archive = doc.get("archive")
+    if archive is not None:
+        require(str(uuid.UUID(archive)) == archive, "无效的工坊存档世代")
+    require(not current.get("archive") or current["archive"] == archive, "工坊存档世代已改变")
+    with path.open("rb") as stream:
+        os.fsync(stream.fileno())
+    sync_dir(BASE)
+    print("工坊核账", mode, path.name, "输入", doc["input"], "未决", len(doc["pending"]),
+          "已核清" if doc["clean"] else "待处理", flush=True)
+    return doc
+
+
+def checked_workshop(lock, current, plugin):
+    """重新读取实际存档与数据库，已有批准时还要核对批准后内容没有变化。"""
+    doc = workshop_report(lock, current, plugin)
+    require(doc["clean"] and not doc["pending"] and not doc.get("legacy") and not doc.get("redo"),
+            "工坊未核清，请保全现场并按报告处理")
+    if doc.get("initializing") is True:
+        require(current.get("initializing") is True and not doc.get("fresh"), "未登记本次初始化，禁止续办")
+    elif doc.get("fresh") is True:
+        require(not doc.get("archive") and not current.get("archive") and
+                (not current.get("storage") or current["proof"].get("workshop") == doc["input"]),
+                "已有存档世代或初次输入不符，不可将空库当作新服")
+    else:
+        require(doc.get("archive"), "未核实工坊存档世代")
+    if current["phase"] == "ready" and "workshop" in current["proof"]:
+        require(doc["input"] == current["proof"]["workshop"], "批准后工坊账目或原版存档已变化")
+    return doc
+
+
+def offline_workshop(lock, current, args):
+    """单独运行核账、恢复或旧档迁移。不会创建新许可，也不会替代外部核准。"""
+    require(len(args) in (2, 3) and args[1] == current["round"], "需指定操作和当前工坊轮次")
+    mode = args[0]
+    require((mode == "inspect" and len(args) == 2)
+            or (mode in ("recover", "migrate") and len(args) == 3 and re.fullmatch("[0-9a-f]{64}", args[2])),
+            "只读核账使用 inspect，恢复或迁移还需提供本轮现场摘要")
+    if current["phase"] == "ready" and "release" in current["proof"]:
+        require(release_files()[1] == current["proof"]["release"],
+                "例行批准只允许原程序和分发，禁止调用替换后的离线工具")
+    if mode == "migrate":
+        require(current["phase"] == "ready" and not current.get("storage") and "release" not in current["proof"],
+                "仅可在已核准升级的旧版停写点迁移")
+        verify_checkpoint(current["proof"])
+    elif mode == "recover":
+        require(current["phase"] != "ready" and current.get("storage"), "需先隔离待核的受保护轮次")
+    plugin = storage_release(False, True)
+    doc = workshop_report(lock, current, plugin)
+    if mode == "inspect":
+        return
+    require(doc["input"] == args[2], "现场已变化，需重新保全和核账")
+    if mode == "migrate":
+        require(doc.get("legacy") is True, "只可迁移核实过的旧档")
+    completed = workshop_report(lock, current, plugin, mode, args[2])
+    verified = checked_workshop(lock, current, plugin)
+    require(completed["output"] == verified["input"] and completed["archive"] == verified["archive"],
+            "独立复读结果与刚完成的恢复不一致，请保全现场")
+    if mode == "migrate":
+        proof = dict(current["proof"], workshop=verified["input"])
+        persist(STATE, dict(current, storage=True, archive=verified["archive"], proof=proof))
+    print("已重新核查工坊，未签发新许可")
+
+
+def verify_checkpoint(proof):
+    """核对签认后的回退点，迁移和启动均需使用原件。"""
+    folder = Path(proof["directory"])
+    require(digest(folder / "review.json") == proof["review"]
+            and digest(folder / "files.sha256") == proof["manifest"], "检查点已变更")
+    verify_backup(folder)
 
 
 def dump_database(path):
@@ -175,10 +338,8 @@ exec mysqldump --no-defaults -h127.0.0.1 -u"$TEANEKO_MC_DATABASE_USERNAME" \
     require(found and last.startswith(b"-- Dump completed on "), "专库缺少数据表或导出结束标记")
 
 
-def routine(current):
+def routine(current, fixed, release):
     """只在正常计划停服并人工核账后执行。每份快照可独立使用，不链接线上文件。"""
-    fixed, release = release_files()
-    require(release == current["release"], "本轮程序或分发有变，请走完整核验")
     previous = Path(current["proof"]["directory"])
     root = Path(tempfile.mkdtemp(prefix="routine-" + current["round"] + "-", dir=previous.parent))
     print("本轮恢复点", root, flush=True)
@@ -226,7 +387,7 @@ def routine(current):
                 release=release, plain=current["plain"])
 
 
-def verify_log(path, plain, offset=None):
+def verify_log(path, plain, storage, offset=None):
     """只接受本轮独占捕获的 #31 控制台，按顺序验证一次完整关闭。"""
     stages = [
         r"Starting minecraft server version 26\.3",
@@ -248,6 +409,8 @@ def verify_log(path, plain, offset=None):
     step = 0
     ready = False
     injected = False
+    protected = False
+    drained = False
     worlds = set()
     with path.open("rb") as stream:
         for raw in stream:
@@ -255,6 +418,9 @@ def verify_log(path, plain, offset=None):
             if line == "已完成 Folia 26.3 Build 31 的连接注入。":
                 require(not injected and step == 0, "引导证据重复或位置异常")
                 injected = True
+            if line == STORAGE:
+                require(storage and not protected and step == 0, "存储保护注入证据重复或位置异常")
+                protected = True
             match = re.fullmatch(r"\[(?:\d{4}-\d\d-\d\d )?\d\d:\d\d:\d\d (INFO|WARN|ERROR|FATAL)\]: (.*)", line)
             if not match:
                 require(not re.search(r"Exception|Caused by:|OutOfMemoryError|^ERROR|^FATAL", line),
@@ -271,6 +437,11 @@ def verify_log(path, plain, offset=None):
             if msg == WORKSHOP:
                 require(level == "INFO" and not ready and step in (3, 4, 5), "工坊就绪证据异常")
                 ready = True
+            if msg == DRAINED:
+                require(storage and ready and level == "INFO" and step == 5 and not drained
+                        and offset is not None and stream.tell() - len(raw) >= offset,
+                        "工坊排空证据重复、早于计划或晚于调度关闭")
+                drained = True
             world = re.fullmatch(r"\[RegionShutdownThread\] Saved world data for world 'minecraft:(\w+)'", msg)
             if world:
                 require(step == 10, "维度保存次序错误")
@@ -282,9 +453,11 @@ def verify_log(path, plain, offset=None):
                         require(stream.tell() <= offset, "启动完成前不可计划停服")
                     if i == 5:
                         require(offset is not None and stream.tell() - len(raw) >= offset, "已关服或计划晚于关服")
+                        require(not storage or drained, "停止调度前未确认工坊写入已排空")
                     step += 1
                     break
     require(plain or injected, "缺少独立引导连接注入证据")
+    require(not storage or protected, "缺少存储保护注入证据")
     require(ready, "未确认工坊恢复就绪，禁止对外开放")
     if offset is None:
         require(step == 5, "启动未完成或插件已停用")
@@ -293,16 +466,26 @@ def verify_log(path, plain, offset=None):
             "缺少完整停服证据或维度")
 
 
-def launch(lock, current, plain, release):
+def launch(lock, current, plain, release, plugin, initial):
     number = current["round"]
     run = BASE / number
     # 独占目录是批准的消费凭据。即使恢复了旧 state.json 也不能再次使用。
     run.mkdir()
     sync_dir(BASE)
-    pending = dict(current, phase="pending", started=time.time_ns(), plain=plain, release=release)
+    pending = dict(current, phase="pending", started=time.time_ns(), plain=plain, release=release,
+                   storage=plugin is not None)
     persist(STATE, pending)
     print("已登记待核轮次", number, flush=True)
-    args = [installation()["java"], "@jvm_args.txt"]
+    if initial is not None:
+        # 首次凭据也是一次写入。先消费启动许可，再创建凭据。失败后仅能按原轮次核查。
+        prepared = workshop_report(lock, pending, plugin, "prepare", initial)
+        checked = checked_workshop(lock, pending, plugin)
+        require(checked.get("initializing") and checked["input"] == prepared["output"]
+                and checked.get("archive") == prepared.get("archive"), "复读首次凭据不一致，禁止启动")
+        pending["proof"] = dict(pending["proof"], workshop=checked["input"])
+        pending["archive"] = checked.get("archive")
+        persist(STATE, pending)
+    args = [installation()["java"], "@jvm_args.txt", "-Dspring.profiles.active=prod"]
     if not plain:
         args += ["-Dteaneko.render=auto", "-Dteaneko.render.merge=fixed",
                  "-Dteaneko.render.width=4", "-Dteaneko.render.client=true", "-jar", BOOT]
@@ -310,7 +493,6 @@ def launch(lock, current, plain, release):
         args += ["-jar"]
     args += ["folia.jar", "nogui"]
     # 仅在登记成功后由子进程读取原有环境。exec 保留真实 PID 和前台标准输入。
-    script = 'set -eu; set +x; source "$1"; shift; exec "$@"'
     log = run / "console.log"
     caught = []
     child = None
@@ -324,7 +506,7 @@ def launch(lock, current, plain, release):
         signal.signal(sig, forward)
     with log.open("xb", buffering=0) as output:
         sync_dir(run)
-        child = subprocess.Popen(["/bin/bash", "-c", script, "start", installation()["environment"], *args],
+        child = subprocess.Popen(["/bin/bash", "-c", WITH_ENV, "start", installation()["environment"], *args],
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  pass_fds=(lock.fileno(),))
         try:
@@ -378,7 +560,7 @@ def main(argv):
             os.kill(pid, 0)
             if argv[0] == "ready":
                 require(not (run / "plan").exists(), "已计划停服")
-                verify_log(run / "console.log", current["plain"])
+                verify_log(run / "console.log", current["plain"], current.get("storage", False))
                 require(state() == current, "检查中运行状态已变化")
                 print("本轮工坊恢复就绪，请继续核对引导与业务验收")
                 return 0
@@ -401,6 +583,9 @@ def main(argv):
             current = state()
             number = current["round"]
             run = BASE / number
+            if argv[:1] == ["workshop"]:
+                offline_workshop(lock, current, argv[1:])
+                return 0
             if argv[:1] in (["approve"], ["recover"], ["routine"]) and len(argv) == 3:
                 require(number == argv[1] and current["phase"] != "ready" and run.is_dir(),
                         "轮次不符或已核准")
@@ -410,23 +595,33 @@ def main(argv):
                             "非计划退出或未正常结束，需保全现场并核账")
                     log = run / "console.log"
                     require(digest(log) == current["log"], "日志与退出记录不符")
-                    verify_log(log, current["plain"], current["offset"])
+                    verify_log(log, current["plain"], current.get("storage", False), current["offset"])
                 if argv[0] == "routine":
                     require(argv[2] == "--reconciled", "请先完成本轮核账并确认全程停写")
-                    proof = routine(current)
+                    fixed, release = release_files()
+                    require(release == current["release"], "本轮程序或分发有变，请走完整核验")
+                if current.get("storage"):
+                    ledger = checked_workshop(lock, current, storage_release(False, True))
+                    current["initializing"] = bool(ledger.get("fresh") or ledger.get("initializing"))
+                    require(not current["initializing"] or argv[0] == "recover", "正常停服后必须已有正式绑定")
+                    current["archive"] = ledger.get("archive")
+                if argv[0] == "routine":
+                    proof = routine(current, fixed, release)
                 else:
                     proof = checkpoint(argv[2], number, argv[0], current.get("log"))
+                if current.get("storage"):
+                    proof["workshop"] = ledger["input"]
                 require(proof["directory"] != current["proof"]["directory"], "不可复用上轮回退点")
+                if current["phase"] == "pending" and "started" not in current:
+                    # 在新证据进入空目录前补齐待核状态，签认中再断电仍能按原轮次复核。
+                    persist(STATE, current)
                 persist(run / "decision.json", dict(current, decision=argv[0], evidence=proof))
             else:
                 require(argv in ([], ["--offline"], ["--plain"], ["--check"]),
                         "禁止自动重启、自动更新或未知参数")
                 require(current["phase"] == "ready" and not run.exists(), "上轮未核或批准已消费")
                 proof = current["proof"]
-                folder = Path(proof["directory"])
-                require(digest(folder / "review.json") == proof["review"]
-                        and digest(folder / "files.sha256") == proof["manifest"], "检查点已变更")
-                verify_backup(folder)
+                verify_checkpoint(proof)
                 require(digest(Path("folia.jar")) == CORE, "核心不是锁定的 Folia 26.3 #31")
                 stable = load(Path(".folia-stable.json"))
                 require((stable["version"], stable["build"], stable["sha256"]) == ("26.3", 31, CORE),
@@ -437,16 +632,27 @@ def main(argv):
                         and Path(config["environment"]).is_file(), "缺少运行环境")
                 if argv != ["--plain"]:
                     require(Path(BOOT).is_file(), "缺少独立引导")
+                plugin = storage_release(argv == ["--plain"], current.get("storage", False))
                 _, release = release_files()
                 if "release" in proof:
                     require(release == proof["release"] and
                             (argv == ["--check"] or proof["plain"] == (argv == ["--plain"])),
                             "例行批准只允许原程序、分发与启动模式")
+                initial = None
+                if plugin is not None:
+                    ledger = checked_workshop(lock, current, plugin)
+                    current["archive"] = ledger.get("archive")
+                    if not current["archive"] and (ledger.get("fresh") or ledger.get("initializing")):
+                        initial = ledger["input"]
+                        current["initializing"] = True
+                        current["proof"] = dict(proof, workshop=initial)
                 if argv == ["--check"]:
                     print("允许启动", number)
                     return 0
-                return launch(lock, current, argv == ["--plain"], release)
-        ready = dict(phase="ready", round=secrets.token_hex(16), previous=current["round"], proof=proof)
+                return launch(lock, current, argv == ["--plain"], release, plugin, initial)
+        ready = dict(phase="ready", round=secrets.token_hex(16), previous=current["round"], proof=proof,
+                     storage=current.get("storage", False), archive=current.get("archive"),
+                     initializing=current.get("initializing", False))
         persist(STATE, ready)
         print("已批准一次启动", ready["round"])
         return 0
@@ -455,6 +661,6 @@ def main(argv):
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
-    except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, zipfile.BadZipFile) as exc:
         print("保护入口拒绝操作：", exc if isinstance(exc, ValueError) else type(exc).__name__, file=sys.stderr)
         sys.exit(1)

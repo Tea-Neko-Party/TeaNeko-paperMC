@@ -349,17 +349,28 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
      * @throws IllegalStateException 执行域服务尚未启动或已关闭
      */
     public CompletionStage<Void> retireBossBar(FoliaOnlinePlayerRef ref, Supplier<@Nullable BossBar> currentBar) {
+        return retirePlayerView(ref, player -> {
+            var bar = currentBar.get();
+            if (bar != null) {
+                player.hideBossBar(bar);
+            }
+        });
+    }
+
+    /**
+     * 仅供关闭时一次性撤回已发送的玩家视图。整服停止由连接关闭清理，单独停用插件时由原实体收尾。
+     *
+     * @param ref 收到视图的原登录代次
+     * @param hide 只使用已截取的视图和本次借用的玩家，不再提交任务或访问已关闭的服务
+     * @return 视图撤回或实体退休时结束的阶段，撤回异常时以失败结束
+     * @throws IllegalStateException 执行域服务尚未启动或已关闭
+     */
+    public CompletionStage<Void> retirePlayerView(FoliaOnlinePlayerRef ref, Consumer<Player> hide) {
         var plugin = requireRunning().plugin;
         var server = plugin.getServer();
         if (server.isStopping()) {
             return CompletableFuture.completedFuture(null);
         }
-        Consumer<Player> hide = player -> {
-            var bar = currentBar.get();
-            if (bar != null) {
-                player.hideBossBar(bar);
-            }
-        };
         if (plugin.isEnabled()) {
             return runForPlayer(ref, hide);
         }
@@ -372,7 +383,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
         Consumer<Object> remove = ignored -> {
             try {
                 if (!server.isOwnedByCurrentRegion(player)) {
-                    throw new IllegalStateException("状态条撤回未运行在玩家所属的 Folia 实体执行域。");
+                    throw new IllegalStateException("视图撤回未运行在玩家所属的 Folia 实体执行域。");
                 }
                 hide.accept(player);
                 result.complete(null);
@@ -389,7 +400,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
                 result.complete(null);
             }
         } catch (ReflectiveOperationException | RuntimeException failure) {
-            result.completeExceptionally(new IllegalStateException("无法向 Folia 移交状态条撤回操作。", failure));
+            result.completeExceptionally(new IllegalStateException("无法向 Folia 移交视图撤回操作。", failure));
         }
         return result;
     }

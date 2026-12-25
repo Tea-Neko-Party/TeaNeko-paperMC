@@ -57,7 +57,8 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
         var identityKey = new NamespacedKey(plugin, "item/type");
         var versionKey = new NamespacedKey(plugin, "item/version");
         Map<NamespacedKey, RegisteredItem> items = new HashMap<>();
-        Map<NamespacedKey, String> categories = new HashMap<>();
+        Map<NamespacedKey, String> modelCategories = new HashMap<>();
+        Map<NamespacedKey, String> recipeCategories = new HashMap<>();
         for (IFoliaItemDefinition definition : declarations.itemDefinitions()) {
             NamespacedKey key = Objects.requireNonNull(definition.key(), "物品标识不能为空。");
             int version = definition.version();
@@ -85,7 +86,10 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
                     }
                     menuFallback = fallback.getKey();
                 }
-                categories.put(key, annotation.category());
+                modelCategories.put(key, annotation.category());
+                if (!annotation.recipeCategory().isEmpty()) {
+                    recipeCategories.put(key, annotation.recipeCategory());
+                }
             }
             var item = new RegisteredItem(version, sample.getType(), definition, model, menuFallback,
                     ScopedValue.newInstance());
@@ -93,7 +97,8 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
                 throw new IllegalStateException("物品标识重复声明：" + key);
             }
         }
-        return new Registry(identityKey, versionKey, Map.copyOf(items), Map.copyOf(categories));
+        return new Registry(identityKey, versionKey, Map.copyOf(items), Map.copyOf(modelCategories),
+                Map.copyOf(recipeCategories));
     }
 
     /** {@inheritDoc} */
@@ -210,7 +215,13 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
     /** {@inheritDoc} */
     @Override
     public Map<NamespacedKey, String> modelCategories() {
-        return registry.requireReady().categories();
+        return registry.requireReady().modelCategories();
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public Map<NamespacedKey, String> recipeCategories() {
+        return registry.requireReady().recipeCategories();
     }
 
     /** {@inheritDoc} */
@@ -243,14 +254,15 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
     }
 
     /**
-     * 身份字段、物品声明与模型分类一起发布，避免浏览器重新扫描定义或调用工厂。
+     * 身份字段、物品声明与两个目录的分类一起发布，避免浏览器重新扫描定义或调用工厂。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/25
      * @since MC-1.0.0
-     * @version MC-1.1.0
+     * @version MC-1.8.0
      */
     private record Registry(NamespacedKey identityKey, NamespacedKey versionKey,
-                            Map<NamespacedKey, RegisteredItem> items, Map<NamespacedKey, String> categories) {
+                            Map<NamespacedKey, RegisteredItem> items, Map<NamespacedKey, String> modelCategories,
+                            Map<NamespacedKey, String> recipeCategories) {
     }
 }

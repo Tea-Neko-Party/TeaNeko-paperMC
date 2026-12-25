@@ -13,15 +13,15 @@ import java.lang.annotation.Target;
  * 图标采用原版物品，也可指定物品模型。分类由物品声明产生，缺少外观声明时显示石头。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.8.0
  */
 @Documented
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface FoliaItemCategory {
-    /** @return 与 {@link FoliaItemModel#category()} 一致的分类标识 */
+    /** @return 与 {@link FoliaItemModel#category()} 或 {@link FoliaItemModel#recipeCategory()} 一致的分类标识 */
     String value();
 
     /** @return 展示名称，留空时显示分类标识 */

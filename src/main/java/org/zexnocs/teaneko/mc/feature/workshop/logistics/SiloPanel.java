@@ -134,7 +134,7 @@ final class SiloPanel {
             page.buttons.put(22, page.act(take, click -> {
                 boolean one = click.click() == ClickType.RIGHT;
                 int requested = one ? 1 : Math.min(stock.amount(), sample.maxStackSize());
-                var transfer = page.panel.storage.withdraw(access, click.player(), sample, one);
+                var transfer = page.panel.storage.withdraw(access, click.player(), click.clickId(), sample, one);
                 return receipt(click, access, sample, requested, null, false, transfer);
             }));
         } else {
@@ -271,7 +271,8 @@ final class SiloPanel {
     private CompletionStage<Void> deposit(FoliaMenuClick click, Access access, Slot slot, @Nullable Long revision) {
         boolean change = revision != null;
         boolean one = change || click.click() == ClickType.RIGHT;
-        var transfer = page.panel.storage.deposit(access, click.player(), slot, one, change, change ? revision : 0);
+        var transfer = page.panel.storage.deposit(access, click.player(), click.clickId(), slot, one, change,
+                change ? revision : 0);
         return receipt(click, access, slot.sample(), one ? 1 : slot.count(), slot, change, transfer);
     }
 

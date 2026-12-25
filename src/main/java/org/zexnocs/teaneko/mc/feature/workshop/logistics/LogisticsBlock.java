@@ -28,7 +28,7 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
-abstract class LogisticsBlock extends WorkshopMachine {
+abstract sealed class LogisticsBlock extends WorkshopMachine {
     private final LogisticsPanel panel;
     final LogisticsSettings settings;
 
@@ -92,7 +92,7 @@ abstract class LogisticsBlock extends WorkshopMachine {
                     }
                 }
             }
-            return new FoliaBlockView(instance.instanceId(), MODEL, facing, null);
+            return new FoliaBlockView(instance.instanceId(), MODEL, facing, null, true);
         }
     }
 
@@ -118,7 +118,7 @@ abstract class LogisticsBlock extends WorkshopMachine {
         /** {@inheritDoc} */
         @Override
         public FoliaBlockView view(Block block, FoliaBlockInstance instance) {
-            return new FoliaBlockView(instance.instanceId(), MODEL, BACK, null);
+            return new FoliaBlockView(instance.instanceId(), MODEL, BACK, null, true);
         }
 
         /** {@inheritDoc} */
@@ -168,7 +168,7 @@ abstract class LogisticsBlock extends WorkshopMachine {
         public FoliaBlockView view(Block block, FoliaBlockInstance instance) {
             var detail = active(instance) == null ? null
                     : new FoliaBlockView.Detail(instance.instanceId(), ONLINE, null, BACK);
-            return new FoliaBlockView(instance.instanceId(), MODEL, BACK, detail);
+            return new FoliaBlockView(instance.instanceId(), MODEL, BACK, detail, true);
         }
     }
 }

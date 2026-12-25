@@ -77,7 +77,7 @@ tasks.named<JavaCompile>(bootstrapTest.compileJavaTaskName) {
 }
 val verifyBootstrap = tasks.register<Test>("testFoliaBootstrap") {
     group = "verification"
-    description = "使用锁定构建的原版数据包验证连接订阅与资源包回执。"
+    description = "使用锁定构建的原版数据包验证连接、存储保护与停服接管。"
     testClassesDirs = bootstrapTest.output.classesDirs
     classpath = bootstrapTest.runtimeClasspath
     useJUnitPlatform()
@@ -89,7 +89,9 @@ val bootstrapJar = tasks.register<Jar>("foliaBootstrapJar") {
     destinationDirectory.set(layout.buildDirectory.dir("folia-bootstrap"))
     manifest.attributes("Main-Class" to "org.zexnocs.folia.FoliaBootstrap")
     from(bootstrap.output)
-    from(mainOutput) { include("org/zexnocs/teaneko/mc/core/render/bridge/**") }
+    from(mainOutput) {
+        include("org/zexnocs/teaneko/mc/core/render/bridge/**", "org/zexnocs/teaneko/mc/core/storage/bridge/**")
+    }
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
 }

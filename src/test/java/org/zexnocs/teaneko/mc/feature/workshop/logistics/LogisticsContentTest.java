@@ -114,6 +114,7 @@ class LogisticsContentTest {
             assertEquals(key, items.keyOf(output).orElseThrow());
             assertEquals("neko_tech", items.modelCategories().get(key));
             boolean part = key.equals(PADDLE_WHEEL) || key.equals(REED);
+            assertEquals(part ? "materials" : "machines", items.recipeCategories().get(key));
             assertEquals(part ? Material.PAPER : Material.GLASS, output.getType());
             var meta = output.getItemMeta();
             var path = (part ? "machines/parts/" : "machines/") + key.getKey();

@@ -1,6 +1,7 @@
 package org.zexnocs.teaneko.mc.feature.workshop;
 
 import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.core.database.base.exception.DatabaseDeadlockException;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
@@ -9,6 +10,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -40,29 +44,41 @@ final class WorkshopPermits implements AutoCloseable {
             var area = WorkshopArea.parse(key);
             var window = new Window();
             window.marker = value;
-            window.recovery = true;
+            window.recovery = Recovery.WAITING;
             plots.hold(area);
             windows.put(area, window);
         });
     }
 
-    /** 在已加载的目标区域发起预热。读取邻区块占位不用给邻区块写开放标记。 */
-    void warm(WorkshopArea area) {
-        while (!closed) {
-            var window = windows.computeIfAbsent(area, ignored -> new Window());
-            synchronized (window) {
-                if (closed) {
-                    windows.remove(area, window);
+    /** 区块预热或卸载先取得准入。排空后保持原标记，留给下次加载核对。 */
+    void demand(WorkshopArea area, boolean wanted) {
+        if (closed || !wanted && !windows.containsKey(area)) {
+            return;
+        }
+        var writer = store.writers().enter(wanted ? "许可预热" : "许可卸载", area.world());
+        if (writer == null) {
+            return;
+        }
+        try (writer) {
+            while (!closed) {
+                var window = wanted ? windows.computeIfAbsent(area, ignored -> new Window()) : windows.get(area);
+                if (window == null) {
                     return;
                 }
-                if (windows.get(area) != window) {
-                    // 上一次卸载的回执刚收走旧窗口。本次预热只登记到仍在目录中的窗口。
-                    continue;
+                synchronized (window) {
+                    if (closed) {
+                        windows.remove(area, window);
+                        return;
+                    }
+                    if (windows.get(area) != window) {
+                        // 上一次卸载的回执刚收走旧窗口。本次预热只登记到仍在目录中的窗口。
+                        continue;
+                    }
+                    window.wanted = wanted;
                 }
-                window.wanted = true;
+                reconcile(area, window, writer);
+                return;
             }
-            reconcile(area, window);
-            return;
         }
     }
 
@@ -72,12 +88,14 @@ final class WorkshopPermits implements AutoCloseable {
             return false;
         }
         synchronized (window) {
-            return window.wanted && !window.writing && !window.failed && run.equals(window.marker);
+            return window.wanted && !window.writing && !window.failed && window.recovery == Recovery.NONE
+                    && run.equals(window.marker);
         }
     }
 
     /** 放置确认和卸载同属本区块。许可随登记结果保留，异常中止不释放名额。 */
-    WorkshopPlots.Admission reserve(FoliaBlockPosition position, WorkshopPlots.Claim claim) {
+    WorkshopPlots.Admission reserve(FoliaBlockPosition position, WorkshopPlots.Claim claim,
+                                    WorkshopWriters.Lease writer) {
         var area = WorkshopArea.at(position);
         if (!claim.type().equals(WorkshopPlots.PLANTER)) {
             return plots.reserve(position, claim);
@@ -86,16 +104,38 @@ final class WorkshopPermits implements AutoCloseable {
         if (window == null) {
             return WorkshopPlots.Admission.RETRY;
         }
+        WorkshopPlots.Admission result;
         synchronized (window) {
+            if (window.failed || window.recovery == Recovery.UNCOUNTED) {
+                return WorkshopPlots.Admission.PAUSED;
+            }
             if (windows.get(area) != window || !ready(area)) {
                 return WorkshopPlots.Admission.RETRY;
             }
-            var result = plots.reserve(position, claim);
+            result = plots.reserve(position, claim);
             if (result == WorkshopPlots.Admission.ACCEPTED) {
                 window.pending.add(claim.ticket());
             }
-            return result;
         }
+        if (result == WorkshopPlots.Admission.RETRY) {
+            // 释放本区块锁后再查看相邻旧许可。只续办已核对的恢复，不给邻区块新开许可。
+            for (var key : area.neighborhood()) {
+                var neighbor = windows.get(key);
+                if (neighbor == null) {
+                    continue;
+                }
+                synchronized (neighbor) {
+                    if (neighbor.recovery == Recovery.NONE || neighbor.recovery == Recovery.WAITING) {
+                        continue;
+                    }
+                    if (neighbor.failed || neighbor.recovery == Recovery.UNCOUNTED) {
+                        return WorkshopPlots.Admission.PAUSED;
+                    }
+                }
+                reconcile(key, neighbor, writer);
+            }
+        }
+        return result;
     }
 
     /** 锚点可证明的首次登记在异步写库结束前也算在途。 */
@@ -108,47 +148,69 @@ final class WorkshopPermits implements AutoCloseable {
         }
     }
 
-    void settled(WorkshopArea area, UUID ticket) {
+    void settled(WorkshopArea area, UUID ticket, WorkshopWriters.Lease writer) {
         var window = windows.get(area);
         if (window != null) {
             synchronized (window) {
                 window.pending.remove(ticket);
             }
-            reconcile(area, window);
+            reconcile(area, window, writer);
         }
     }
 
-    void scanned(WorkshopArea area) {
+    /**
+     * 重扫开始时先撤回上次的核对结论，避免异步回执在读取区块字段期间提前解除保护。
+     *
+     * @param area 现场所在区块
+     * @return 本次核对标识，无旧许可时无需反查
+     */
+    @Nullable UUID beginScan(WorkshopArea area) {
         var window = windows.get(area);
-        if (window != null) {
-            synchronized (window) {
-                window.scanned = true;
+        if (window == null) {
+            return null;
+        }
+        synchronized (window) {
+            if (closed || windows.get(area) != window || window.recovery == Recovery.NONE) {
+                return null;
             }
-            reconcile(area, window);
+            window.recovery = Recovery.WAITING;
+            window.scan = UUID.randomUUID();
+            return window.scan;
         }
     }
 
-    void unload(WorkshopArea area) {
+    /** 只采纳本窗最后一次完整核对。预热、卸载和邻区点击均不能替未计入的盆补签。 */
+    void scanned(WorkshopArea area, UUID scan, boolean accounted, WorkshopWriters.Lease writer) {
         var window = windows.get(area);
-        if (window != null) {
-            synchronized (window) {
-                window.wanted = false;
-            }
-            reconcile(area, window);
+        if (window == null) {
+            return;
         }
+        synchronized (window) {
+            if (!scan.equals(window.scan)) {
+                return;
+            }
+            window.scan = null;
+            window.recovery = accounted ? Recovery.VERIFIED : Recovery.UNCOUNTED;
+        }
+        reconcile(area, window, writer);
     }
 
     /** 快照与目标只在内存锁内决定。任何持久化或后续调度都在锁外执行。 */
-    private void reconcile(WorkshopArea area, Window window) {
+    private void reconcile(WorkshopArea area, Window window, WorkshopWriters.Lease parent) {
         String old;
         String next;
         synchronized (window) {
-            if (closed || window.failed || window.writing || !window.pending.isEmpty()
-                    || window.recovery && !window.scanned) {
+            if (closed || windows.get(area) != window || window.failed || window.writing || !window.pending.isEmpty()
+                    || window.recovery == Recovery.WAITING || window.recovery == Recovery.UNCOUNTED) {
                 return;
             }
             old = window.marker;
-            next = window.wanted ? run : null;
+            // 旧许可先换成本轮标记。即使核对期间没有建盆需求，也不能让在途删除先抹掉重启证据。
+            if (window.recovery == Recovery.VERIFIED && run.equals(old)) {
+                window.recovery = Recovery.NONE;
+                plots.reconciled(area);
+            }
+            next = window.wanted || window.recovery == Recovery.VERIFIED ? run : null;
             if (Objects.equals(old, next)) {
                 if (next == null) {
                     // 玩家手持盆经过的区块不应在卸载后一直占用许可目录。
@@ -158,23 +220,46 @@ final class WorkshopPermits implements AutoCloseable {
             }
             window.writing = true;
         }
-        store.grant(area.key(), old, next).whenComplete((ignored, error) -> {
+        var writer = parent.child("区块许可 " + area.key(), area.world());
+        CompletionStage<Void> write;
+        try {
+            write = store.grant(area.key(), old, next);
+        } catch (RuntimeException failure) {
+            write = CompletableFuture.failedStage(failure);
+        }
+        write.handle((ignored, error) -> {
+            boolean rolledBack = error instanceof DatabaseDeadlockException
+                    || error instanceof CompletionException && error.getCause() instanceof DatabaseDeadlockException;
             synchronized (window) {
+                if (closed || windows.get(area) != window) {
+                    throw new IllegalStateException("放置许可写入期间窗口已关闭：" + area, error);
+                }
                 window.writing = false;
                 if (error != null) {
-                    window.failed = true;
-                } else {
-                    window.marker = next;
-                    if (window.recovery) {
-                        window.recovery = false;
-                        plots.reconciled(area);
+                    // 已知整笔回滚时旧标记仍有效。等待下一次真实需求，避免在失败回调中循环发起写入。
+                    window.failed = !rolledBack;
+                    if (rolledBack && !window.wanted && old == null) {
+                        windows.remove(area, window);
                     }
+                } else {
+                    // 这里只确认实际写入。是否可解除保护由锁内重新检查最新核对和在途票据后决定。
+                    window.marker = next;
                 }
             }
-            if (error != null) {
+            if (rolledBack) {
+                logger.warn("猫猫工坊", "区块放置许可因死锁回滚，下次核对时重新申请：" + area);
+            } else if (error != null) {
                 logger.error("猫猫工坊", "区块放置许可未确认，暂停在该处建盆：" + area, error);
+                throw new CompletionException(error);
             } else {
-                reconcile(area, window);
+                reconcile(area, window, writer);
+            }
+            return null;
+        }).whenComplete((ignored, failure) -> {
+            if (failure == null) {
+                writer.close();
+            } else {
+                writer.fail(failure);
             }
         });
     }
@@ -183,6 +268,18 @@ final class WorkshopPermits implements AutoCloseable {
     public void close() {
         closed = true;
         windows.clear();
+    }
+
+    /**
+     * 旧许可的现场核对进度。已扫描但有漏计的实物时，等待实际修复后再扫描。
+     *
+     * @author zExNocs
+     * @date 2026/12/25
+     * @since MC-1.8.0
+     * @version MC-1.8.0
+     */
+    private enum Recovery {
+        NONE, WAITING, UNCOUNTED, VERIFIED
     }
 
     /**
@@ -196,9 +293,9 @@ final class WorkshopPermits implements AutoCloseable {
     private static final class Window {
         private final Set<UUID> pending = new HashSet<>();
         private @Nullable String marker;
+        private @Nullable UUID scan;
         private boolean wanted;
-        private boolean recovery;
-        private boolean scanned;
+        private Recovery recovery = Recovery.NONE;
         private boolean writing;
         private boolean failed;
     }

@@ -10,8 +10,11 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEdit;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
+import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -20,6 +23,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent.*;
@@ -111,6 +115,36 @@ final class LogisticsSettings {
 
         List<MachineRef> planters() {
             return affected.keySet().stream().filter(ref -> ref.type().equals(PLANTER)).sorted(BY_POSITION).toList();
+        }
+
+        /** 按实例固定选盆和已确认的影响范围。重提沿用原预览，不从新目录补入其他设备或接替者。 */
+        private WorkshopRequest confirmation(UUID opId) {
+            var args = new ArrayList<String>();
+            args.add(request.machine().instanceId().toString());
+            args.add(request.target() == null ? "" : request.target().instanceId().toString());
+            args.add(request.product() == null ? "" : request.product().name());
+            args.add(Boolean.toString(request.enabled()));
+            var external = request.external();
+            args.add(external == null ? "" : external.instanceId().toString());
+            if (external != null) {
+                var position = external.position();
+                args.add(position.worldId().toString());
+                args.add(Integer.toString(position.x()));
+                args.add(Integer.toString(position.y()));
+                args.add(Integer.toString(position.z()));
+                args.add(external.type().name());
+            }
+            args.add(Integer.toString(request.chosen().size()));
+            request.chosen().stream().map(MachineRef::instanceId).sorted().map(UUID::toString).forEach(args::add);
+            var members = affected.keySet().stream().sorted(Comparator.comparing(MachineRef::instanceId)).toList();
+            for (var ref : members) {
+                var stamp = affected.get(ref);
+                args.add(ref.instanceId().toString());
+                args.add(Long.toString(stamp.revision()));
+                args.add(Boolean.toString(stamp.online()));
+                args.add(stamp.successor() == null ? "" : stamp.successor().instanceId().toString());
+            }
+            return new WorkshopRequest(opId, "logistics." + request.action().name(), args);
         }
     }
 
@@ -280,17 +314,18 @@ final class LogisticsSettings {
     }
 
     /** 只有原入口或该网络的现役成员可发起操作，旧网络和旁观设备不能越过入口距离限制。 */
-    CompletionStage<Transfer> confirm(MachineRef entry, FoliaOnlinePlayerRef player, Preview expected) {
-        UUID opId = UUID.randomUUID();
+    CompletionStage<Transfer> confirm(MachineRef entry, FoliaOnlinePlayerRef player, UUID opId, Preview expected) {
         long epoch;
         synchronized (removals) {
             epoch = generation;
         }
         var request = expected.request();
-        if (expected.problem() != null || !player.uuid().equals(entry.ownerId())) {
-            return completedFuture(new Transfer(opId, 0, Transfer.Status.REJECTED));
-        }
-        return workshop.submit(entry, player, opId, edit -> {
+        // 同号重查只返回旧回执，不能因此重新授予已经清除的拆机许可。
+        var removalRequested = new AtomicBoolean();
+        return workshop.submit(entry, player, expected.confirmation(opId), edit -> {
+            if (expected.problem() != null || !player.uuid().equals(entry.ownerId())) {
+                return completedFuture(0);
+            }
             var routes = new NetworkRoutes(workshop, entry);
             var machine = request.machine();
             if (!entry.equals(machine) && !(request.action() == Action.LEAVE && entry.equals(request.target()))
@@ -326,9 +361,10 @@ final class LogisticsSettings {
                             .thenApply(matches -> matches ? apply(edit, routes, expected) : 0);
                 }
             }
+            removalRequested.set(request.action() == Action.DISMANTLE);
             return completedFuture(apply(edit, routes, expected));
         }).thenApply(result -> {
-            if (result.status() == Transfer.Status.COMMITTED && request.action() == Action.DISMANTLE) {
+            if (result.status() == Transfer.Status.COMMITTED && removalRequested.get()) {
                 var affected = new HashMap<>(expected.affected());
                 var original = affected.get(entry);
                 affected.put(entry, new Stamp(original.revision() + 1, original.online(), original.pending(), null));

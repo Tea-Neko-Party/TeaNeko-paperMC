@@ -42,7 +42,7 @@ final class WorkshopPlots {
     }
 
     /**
-     * 冷分片和短锁竞争可重试，超限时需改变落点。
+     * 冷分片和短锁竞争可重试，超限时需改变落点，许可结果不明时暂停建盆。
      *
      * @author zExNocs
      * @date 2026/12/25
@@ -50,7 +50,7 @@ final class WorkshopPlots {
      * @version MC-1.8.0
      */
     enum Admission {
-        ACCEPTED, RETRY, LIMIT
+        ACCEPTED, RETRY, LIMIT, PAUSED
     }
 
     void hold(WorkshopArea area) {
@@ -78,12 +78,7 @@ final class WorkshopPlots {
         if (!claim.type().equals(PLANTER)) {
             return insert(position, area, claim);
         }
-        var areas = new ArrayList<WorkshopArea>(9);
-        for (int x = area.x() - 1; x <= area.x() + 1; x++) {
-            for (int z = area.z() - 1; z <= area.z() + 1; z++) {
-                areas.add(new WorkshopArea(area.world(), x, z));
-            }
-        }
+        var areas = area.neighborhood();
         int[] indexes = areas.stream().mapToInt(key -> key.hashCode() & (locks.length - 1))
                 .distinct().sorted().toArray();
         int held = 0;

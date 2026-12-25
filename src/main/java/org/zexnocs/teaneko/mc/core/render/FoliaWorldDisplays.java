@@ -28,15 +28,25 @@ import java.util.stream.Collectors;
  * 展示不持久化。快速重载时服务端可能复用刚卸载的实体，加载事件负责回收已失去句柄的旧展示。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 final class FoliaWorldDisplays implements IFoliaDisplayOutput, Listener {
     private static final NamespacedKey OWNER = new NamespacedKey("teaneko", "render/owner");
     private final String owner = UUID.randomUUID().toString();
     private final ConcurrentMap<FoliaViewChunk, Map<FoliaDisplayKey, Handle>> chunks = new ConcurrentHashMap<>();
     private volatile boolean closed;
+    private final @Nullable FoliaGlassProjection glass;
+
+    FoliaWorldDisplays(@Nullable FoliaGlassProjection glass) {
+        this.glass = glass;
+    }
+
+    @Override
+    public @Nullable FoliaGlassProjection glass() {
+        return glass;
+    }
 
     /**
      * 实体身份和最后成功写入的画面，不保留 Bukkit 活对象。
@@ -152,6 +162,9 @@ final class FoliaWorldDisplays implements IFoliaDisplayOutput, Listener {
     @Override
     public void unload(FoliaViewChunk chunk) {
         chunks.remove(chunk);
+        if (glass != null) {
+            glass.unload(chunk);
+        }
     }
 
     /** 停止新的显示操作，避免在 Global 访问区域实体。 */
@@ -160,6 +173,9 @@ final class FoliaWorldDisplays implements IFoliaDisplayOutput, Listener {
         if (!closed) {
             closed = true;
             HandlerList.unregisterAll(this);
+            if (glass != null) {
+                glass.close();
+            }
             chunks.clear();
         }
     }

@@ -60,6 +60,7 @@ final class FoliaViewSession implements IFoliaViewObserver {
     private final Map<FoliaViewChunk, Boolean> dirty = new HashMap<>();
     private final Map<FoliaViewChunk, Map<FoliaDisplayKey, Sent>> sent = new HashMap<>();
     private final Map<FoliaViewChunk, Map<FoliaBlockPosition, FoliaLabelImage.Sent>> privateIds = new HashMap<>();
+    private final FoliaGlassProjection glass;
     private final @Nullable FoliaClientChannel channel;
     private final ArrayDeque<IViewPacket> requests = new ArrayDeque<>();
     private @Nullable FoliaClientStream stream;
@@ -75,7 +76,8 @@ final class FoliaViewSession implements IFoliaViewObserver {
                      ConcurrentMap<FoliaViewChunk, Set<FoliaViewSession>> watchers,
                      ConcurrentMap<FoliaViewChunk, Map<FoliaDisplayKey, FoliaDisplayImage>> images,
                      ConcurrentMap<FoliaViewChunk, Map<FoliaBlockPosition, FoliaLabelImage>> labels,
-                     @Nullable FoliaClientChannel channel, Consumer<Player> rebind) {
+                     FoliaGlassProjection glass, @Nullable FoliaClientChannel channel, Consumer<Player> rebind) {
+        this.glass = glass;
         this.channel = channel;
         this.rebind = rebind;
         this.sessions = sessions;
@@ -144,6 +146,22 @@ final class FoliaViewSession implements IFoliaViewObserver {
         if ((present ? visible.add(chunk) : visible.remove(chunk)) && ready) {
             watch(chunk, present);
             schedule();
+        }
+    }
+
+    /** 网络线程只检查当前连接已经收到的机身快照，不借用玩家或世界。 */
+    @Override
+    public synchronized boolean hideGlass(int x, int y, int z) {
+        return !stopped && !reset && ready && visible.contains(new FoliaViewChunk(world, x >> 4, z >> 4))
+                && glass.hidden(reference, new FoliaBlockPosition(world, x, y, z));
+    }
+
+    /** 整区块重发会覆盖客户端单格投影，展示实体和编号仍在。 */
+    @Override
+    public synchronized void chunkResent(int x, int z) {
+        var chunk = new FoliaViewChunk(world, x, z);
+        if (!stopped && !reset && ready && visible.contains(chunk)) {
+            glass.resend(reference, chunk);
         }
     }
 
@@ -298,19 +316,17 @@ final class FoliaViewSession implements IFoliaViewObserver {
                 if (link instanceof IFoliaScaledDisplayConnection scaled) {
                     publishLabels(player, scaled, chunk, show, entry.getValue() || wasActive != clientActive);
                 }
-                if (clientActive) {
-                    continue;
-                }
-                if (entry.getValue() || !show) {
+                if (!clientActive && (entry.getValue() || !show)) {
                     var previous = sent.get(chunk);
                     if (previous != null && !previous.isEmpty()) {
                         link.remove(player, previous.values().stream().mapToInt(Sent::id).toArray());
                     }
                     sent.remove(chunk);
                 }
-                if (show) {
+                if (!clientActive && show) {
                     publish(player, link, chunk);
                 }
+                glass.display(player, reference, chunk, show, entry.getValue());
             } catch (RuntimeException failure) {
                 synchronized (this) {
                     if (!stopped && ready && visible.contains(chunk)) {
@@ -496,6 +512,7 @@ final class FoliaViewSession implements IFoliaViewObserver {
             }
             stopped = true;
             sessions.remove(reference.uuid(), this);
+            glass.forget(reference, world);
             if (ready) {
                 visible.forEach(chunk -> watch(chunk, false));
             }

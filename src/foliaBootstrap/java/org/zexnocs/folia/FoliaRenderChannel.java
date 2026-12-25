@@ -4,14 +4,21 @@ import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.shorts.Short2ObjectLinkedOpenHashMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPopPacket;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPushPacket;
 import net.minecraft.network.protocol.common.ServerboundResourcePackPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
+import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaViewObserver;
 
@@ -24,9 +31,9 @@ import java.util.UUID;
  * 监听者可在玩家域绑定和解绑，网络线程不读取 Bukkit、世界存档或插件上下文。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.8.0
  */
 public final class FoliaRenderChannel extends ChannelDuplexHandler {
     private final LongOpenHashSet visible = new LongOpenHashSet();
@@ -106,6 +113,12 @@ public final class FoliaRenderChannel extends ChannelDuplexHandler {
             var id = packet.id().orElse(null);
             sent = () -> request(id, null);
         } else {
+            if (message instanceof ClientboundBlockUpdatePacket packet && packet.getBlockState().is(Blocks.GLASS)
+                    && hideGlass(packet.getPos())) {
+                message = new ClientboundBlockUpdatePacket(packet.getPos(), Blocks.BARRIER.defaultBlockState());
+            } else if (message instanceof ClientboundSectionBlocksUpdatePacket packet) {
+                message = maskSection(packet);
+            }
             context.write(message, promise);
             return;
         }
@@ -114,6 +127,36 @@ public final class FoliaRenderChannel extends ChannelDuplexHandler {
                 sent.run();
             }
         });
+    }
+
+    /** 只允许本世界已经成功发出的区块使用当前订阅的遮蔽快照。 */
+    private synchronized boolean hideGlass(BlockPos pos) {
+        return binding != null && dimension.equals(binding.dimension()) && visible.contains(ChunkPos.pack(pos))
+                && binding.observer().hideGlass(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    /**
+     * 原包可能由多个连接共用，且遍历时复用方块坐标对象。只记下需遮蔽的坐标值，
+     * 命中后按原有顺序重建这一份区块节更新，避免先发玻璃再补屏障。
+     */
+    private synchronized ClientboundSectionBlocksUpdatePacket maskSection(ClientboundSectionBlocksUpdatePacket packet) {
+        if (binding == null || !dimension.equals(binding.dimension()) || visible.isEmpty()) {
+            return packet;
+        }
+        var hidden = new LongOpenHashSet(1);
+        packet.runUpdates((pos, state) -> {
+            if (state.is(Blocks.GLASS) && hideGlass(pos)) {
+                hidden.add(pos.asLong());
+            }
+        });
+        if (hidden.isEmpty()) {
+            return packet;
+        }
+        var section = SectionPos.of(BlockPos.of(hidden.iterator().nextLong()));
+        var updates = new Short2ObjectLinkedOpenHashMap<BlockState>();
+        packet.runUpdates((pos, state) -> updates.put(SectionPos.sectionRelativePos(pos),
+                hidden.contains(pos.asLong()) ? Blocks.BARRIER.defaultBlockState() : state));
+        return new ClientboundSectionBlocksUpdatePacket(section, updates);
     }
 
     /** 客户端回执仍由服务端原有处理器消费，不改变登录流程。 */
@@ -142,11 +185,16 @@ public final class FoliaRenderChannel extends ChannelDuplexHandler {
     }
 
     private synchronized void chunk(long key, boolean sent) {
-        if (closed || !(sent ? visible.add(key) : visible.remove(key))) {
+        if (closed) {
             return;
         }
+        boolean changed = sent ? visible.add(key) : visible.remove(key);
         if (binding != null && dimension.equals(binding.dimension())) {
-            binding.observer().chunk(ChunkPos.getX(key), ChunkPos.getZ(key), sent);
+            if (changed) {
+                binding.observer().chunk(ChunkPos.getX(key), ChunkPos.getZ(key), sent);
+            } else if (sent) {
+                binding.observer().chunkResent(ChunkPos.getX(key), ChunkPos.getZ(key));
+            }
         }
     }
 

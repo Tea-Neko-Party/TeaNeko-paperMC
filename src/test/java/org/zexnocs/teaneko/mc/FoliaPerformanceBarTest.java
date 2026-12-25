@@ -48,6 +48,7 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -58,9 +59,9 @@ import static org.mockito.Mockito.*;
  * 分别推进全局、异步和实体调度器，验证从全局性能采样到各连接状态条的完整路径。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.6.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 class FoliaPerformanceBarTest {
     private final JavaPlugin plugin = mock();
@@ -405,6 +406,20 @@ class FoliaPerformanceBarTest {
                 .toCompletableFuture().get(1, TimeUnit.SECONDS);
         assertTrue(firstTasks.isEmpty());
         verify(replacement, never()).hideBossBar(any());
+    }
+
+    @Test
+    void disabledViewRemovalReportsTheOriginalFailureOnlyOnce() {
+        when(plugin.isEnabled()).thenReturn(false);
+        var failure = new IllegalStateException("撤回失败");
+        var pending = execution.retirePlayerView(players.referenceOf(first), player -> {
+            assertSame(first, player);
+            throw failure;
+        });
+        firstTasks.remove().run();
+        var result = assertThrows(ExecutionException.class, () -> pending.toCompletableFuture().get(1, TimeUnit.SECONDS));
+        assertSame(failure, result.getCause());
+        assertTrue(firstTasks.isEmpty());
     }
 
     @Test

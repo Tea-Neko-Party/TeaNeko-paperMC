@@ -11,7 +11,7 @@ import java.lang.annotation.Target;
 /**
  * 在 {@link IFoliaItemDefinition} 的具体实现类上声明资源包模型。多个物品可以共用同一外观。
  * 注册表在工厂返回的副本上设置该模型，物品身份仍由定义的 {@code key()} 决定。
- * 仅声明外观，不会自动注册 Spring Bean。
+ * 模型预览和配方图鉴分别指定分类。声明本身不会自动注册 Spring Bean。
  *
  * @author zExNocs
  * @date 2026/12/25
@@ -43,6 +43,12 @@ public @interface FoliaItemModel {
     /** @return 各阶段共用的立体模型模板标识，不改变物品栏图标 */
     String stageTemplate() default "";
 
-    /** @return 浏览目录中的分类标识，可由 {@link FoliaItemCategory} 单独提供图标和显示名称 */
+    /** @return 管理员模型预览中的分类标识，可由 {@link FoliaItemCategory} 单独提供图标和显示名称 */
     String category() default "其他";
+
+    /**
+     * @return 玩家配方图鉴的分类标识，留空时不进入图鉴的分类和全部物品列表
+     * @since MC-1.8.0
+     */
+    String recipeCategory() default "";
 }

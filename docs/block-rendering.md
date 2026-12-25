@@ -6,7 +6,7 @@
 
 ## 运行模式
 
-在 Java 的 `-jar` 之前传入 `-Dteaneko.render=模式`。组合默认固定为 4×4，按需选择[相邻合并](#相邻合并)。更改模式需要完整停服重启。
+在 Java 的 `-jar` 之前传入 `-Dteaneko.render=模式`。组合默认固定为 4×4，按需选择[相邻合并](#相邻合并)。更改模式需要完整停服重启。下表描述展示能力。使用新版工坊的服务器无论选择哪种展示，都要保留[存储保护](../deploy/folia/guarded/README.md#存储保护与升级)及同版独立引导。
 
 | 模式 | 启用条件与用途 |
 |---|---|
@@ -20,7 +20,17 @@
 
 真实实体由原版追踪，无法按玩家过滤。未加载匹配资源包的客户端可能看到缺失模型。虚拟模式会在玩家拒绝、加载失败、移除资源包时撤下展示。仅在本地勾选 ZIP 不会提供对应的服务端回执，手动验证请选择 `grid`。两种路径都保留原版交互和观察手册的替代图标。
 
-**单品仓的私有标牌需要虚拟模式、MC-1.8.0 配套引导和已确认加载的同版资源包。** 机身上的空牌对所有人相同。满足条件后，只有获准的放置人看得到物品图标和十进制实存。未定品时留空，定品后即便取空仍显示原图标和 0。普通启动、旧引导和实体模式只显示公开机身，获准的玩家可在面板查看完整数量。
+**单品仓的私有标牌需要虚拟模式、MC-1.8.0 配套引导和已确认加载的同版资源包。** 机身上的空牌对所有人相同。满足条件后，只有获准的放置人看得到物品图标和十进制实存。未定品时留空，定品后即便取空仍显示原图标和 0。配套引导下的实体模式只显示公开机身，获准的玩家可在面板查看完整数量。缺少存储保护时不能读写工坊。
+
+## 机器的玻璃载体
+
+栽培盆、收集器、单品仓和工坊中枢仍用服务端玻璃处理放置、碰撞和交互。客户端确认加载同版资源包、所在格的机身已经提交后，才会在该连接把玻璃显示成不可见的干燥屏障。普通玻璃不变。拒绝资源包、缺少配套展示或关闭展示时保留实物。已有机器沿用原身份和存档，无需重新放置。
+
+![原版客户端实拍。左侧为普通玻璃，右侧依次是单品仓、收集器、工坊中枢和栽培盆。](images/workshop-glass.png)
+
+生存挖掘时，仅向操作者临时恢复真实玻璃，以使用原版长按和取消逻辑。松手或拆除受阻后恢复机身外观。超时只结束临时显示。只有原版破坏事件通过权限、验空和修订检查后才能拆机和掉落。
+
+扩展通过 [FoliaBlockView](../src/main/java/org/zexnocs/teaneko/mc/core/render/api/FoliaBlockView.java) 的 `hideGlass` 明确选择该行为。默认保留载体。区域按位置和放置实例发布，玩家连接只接收已发送区块中的变更。虚拟模式的[独立引导](#独立引导)还会按连接处理单块、区块节和完整区块重发，不改写共享包或真实世界。网络回调只查已发布快照。
 
 ## 可选客户端绘制
 
@@ -75,17 +85,13 @@ java -Dpaperclip.patchonly=true -jar folia-26.3-31.jar
 
 打包会先执行 `testFoliaBootstrap`，用锁定版本的协议和 Netty 队列核对展示元数据类型、写入失败、换世界、解绑与资源包确认。可用相同的 `-PfoliaHome` 单独运行该任务，无需启动服务器。
 
-MC-1.8.0 为私有标牌增加了独立的三轴缩放。虽然 Folia 仍为 26.3 Build 31，引导 ZIP 文件名也未变，升级虚拟展示时仍需停服并同步替换同一次构建的引导。原有展示继续使用单位缩放。
+MC-1.8.0 为私有标牌增加了独立的三轴缩放。机器玻璃修复还更新了按连接观察方块重发的逻辑。Folia 仍为 26.3 Build 31，引导 ZIP 文件名相同。升级虚拟展示时须停服并同步替换同一次构建的插件和引导。原有展示继续使用单位缩放。
 
 产物为 `build/distributions/TeaNeko-FoliaBootstrap-26.3-31.zip`。将 ZIP 解压到服务器根目录，保持 `bootstrap/TeaNeko-FoliaBootstrap.jar` 和 `bootstrap/lib/` 的相对位置。它们不放入 `plugins/`。依赖为 `sponge-mixin-0.17.5+mixin.0.8.7`、`asm-analysis-9.11.1`、`asm-util-9.11.1`，离线构建可用 `-PrenderLibraries=本机目录` 提供这三个文件。[构建任务](../gradle/folia-bootstrap.gradle.kts)校验摘要。Mixin 原包附带许可，另在引导 JAR 中保留 [ASM 许可](https://asm.ow2.io/LICENSE.txt)。
 
-保留原有 JVM 参数、生产环境变量、工作目录和进程管理方式。以下命令示意从服务器根目录启动。
+本地开发用 [`runFolia`](../README.md) 完成启动前核账和首次初始化。受保护的服务器使用[值守入口](../deploy/folia/guarded/README.md)，首次升级旧档需要先核账、备份和迁移。保留生产环境变量和原工作目录。值守脚本使用 `auto`，启用固定宽度 4 的合并和客户端协商。不能直接启动引导 JAR 跳过存档核验。
 
-```sh
-java -Dteaneko.render=virtual -Dteaneko.render.width=4 -jar bootstrap/TeaNeko-FoliaBootstrap.jar folia-26.3-31.jar nogui
-```
-
-原有 [Linux 启动脚本](../deploy/folia/README.md)仍走普通启动和稳定版更新。锁定引导不得自动追随新的 Folia 构建。启动日志应在服务端主入口之前输出「已完成 Folia 26.3 Build 31 的连接注入」。摘要不符、缺库或注入未命中会在加载世界前失败。升级时需重新核对注入点、类加载顺序、元数据协议和联机回退。
+通用 [Linux 启动脚本](../deploy/folia/README.md)只用于未启用存储保护的普通启动。锁定引导不得自动追随新的 Folia 构建。启动日志应在服务端主入口之前分别确认连接注入与存储保护注入。摘要不符、缺库或注入未命中会在加载世界前失败。升级时需重新核对注入点、类加载顺序、元数据协议和联机回退。
 
 ## 扩展接入
 
@@ -163,7 +169,7 @@ renderer.show(block, view, null);
 | [虚拟输出](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaVirtualDisplays.java) | Region 以完整区块快照发布变化。按玩家连接、世界和已发送区块订阅，只把有变化的组发给当前观看者，在玩家 Entity 域创建物品参数、分配编号和提交发包。离开、解绑和关服释放订阅与临时编号。 |
 | [真实输出](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaWorldDisplays.java) | 保存本轮非持久展示的 UUID 和最后图像，校验归属后原位更新。快速重载时只检查实体加载事件送回的对象，回收同一次运行内已失去句柄的展示。不搜索附近实体。 |
 
-[独立引导](../src/foliaBootstrap/java/org/zexnocs/folia/FoliaBootstrap.java)在 `org.bukkit.craftbukkit.Main` 之前加载 Mixin。唯一注入点为 [Connection.channelActive(Lio/netty/channel/ChannelHandlerContext;)V](../src/foliaBootstrap/java/org/zexnocs/folia/mixin/FoliaConnectionMixin.java) 的 `RETURN`，要求恰好命中一次。[连接观察器](../src/foliaBootstrap/java/org/zexnocs/folia/FoliaRenderChannel.java)在 Netty 的 `packet_handler` 前观察区块发送、移除、登录、重生和资源包推送或卸载。出站包写成功才发布变更，入站回执须对应本连接的包 ID 和已推送摘要。拒绝或失败会结束该次请求，必须重新推送才能确认。重生通知重绑当前世界，断线清除索引。网络回调不读 Bukkit 世界或存档。
+[独立引导](../src/foliaBootstrap/java/org/zexnocs/folia/FoliaBootstrap.java)在 `org.bukkit.craftbukkit.Main` 之前加载 Mixin。展示传输的注入点为 [Connection.channelActive(Lio/netty/channel/ChannelHandlerContext;)V](../src/foliaBootstrap/java/org/zexnocs/folia/mixin/FoliaConnectionMixin.java) 的 `RETURN`，要求恰好命中一次。[连接观察器](../src/foliaBootstrap/java/org/zexnocs/folia/FoliaRenderChannel.java)在 Netty 的 `packet_handler` 前观察区块发送、移除、登录、重生和资源包推送或卸载。出站包写成功才发布变更，入站回执须对应本连接的包 ID 和已推送摘要。拒绝或失败会结束该次请求，必须重新推送才能确认。重生通知重绑当前世界，断线清除索引。网络回调不读 Bukkit 世界或存档。
 
 插件通过 [ServiceLoader 接口](../src/main/java/org/zexnocs/teaneko/mc/core/render/bridge/IFoliaDisplayTransport.java)取得能力。[传输实现](../src/foliaBootstrap/java/org/zexnocs/folia/FoliaDisplayTransport.java)向服务器统一分配器申请实体编号，使用原版展示元数据包。启动组件不持有业务 Bean 或玩家目录，连接绑定在插件关闭前解除。展示编号、短码、网格位置和待播效果都不写入实物。
 

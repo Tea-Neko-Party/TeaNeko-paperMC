@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import selectors
 import unittest
+import zipfile
 
 
 def fixture(base, name, current=None, kind="init"):
@@ -43,6 +44,8 @@ This server is running Folia version 26.3-31-ver/26.3.x
 Done (1.2s)!
 [TeaNeko MC] 猫猫工坊: 已读取 4 台机器，等待核对已加载区块。"""
 READY = "[TeaNeko MC] 猫猫工坊: 工坊恢复就绪，区块补扫和观察者初始化完成，生产与物流已开放。"
+STORAGE = "已完成 Folia 26.3 Build 31 的存储保护注入。"
+DRAINED = "[TeaNeko MC] 猫猫工坊: 停服排空完成，已受理的工坊写入已全部结束。"
 END = """[RegionShutdownThread] Awaiting scheduler termination for 60s...
 [RegionShutdownThread] Scheduler halted
 Stopping server
@@ -57,8 +60,45 @@ Stopping server
 Waiting for all RegionFile I/O tasks to complete...
 All RegionFile I/O tasks to complete"""
 STUB = """#!/usr/bin/env python3
+import json
 import sys
 from pathlib import Path
+if '-cp' in sys.argv:
+    index = sys.argv.index('-cp')
+    cp, main, mode, root, report, *extra = sys.argv[index + 1:]
+    assert main == 'org.zexnocs.teaneko.mc.feature.workshop.WorkshopRecovery'
+    assert root == str(Path.cwd()) and Path(report).parent == Path(root).parent / '.mc-guard'
+    assert cp.split(':')[0].endswith('plugins/TeaNeko-MC-test.jar')
+    assert 'versions/26.3/folia-26.3.jar' in cp
+    state = Path('ledger.json')
+    doc = json.loads(state.read_text()) if state.exists() else {}
+    doc = dict(dict(archive='e52bc0e9-d011-4672-85ec-de354066ab17', input='c' * 64, clean=True,
+                    pending=[], decisions=[]), **doc, mode=mode)
+    doc.setdefault('output', doc['input'])
+    assert '-Dspring.profiles.active=prod' in sys.argv
+    if mode == 'prepare':
+        assert extra == [doc['input']] and doc['archive'] is None
+        assert doc.get('fresh') or doc.get('initializing')
+        assert json.loads((Path(report).parent / 'state.json').read_text())['phase'] == 'pending'
+        if Path('prepare-failure').exists():
+            sys.exit(1)
+        if Path('ticket-only').exists():
+            state.write_text(json.dumps(dict(archive=None, initializing=True, fresh=False, input='b' * 64)))
+            sys.exit(1)
+        archive = 'e52bc0e9-d011-4672-85ec-de354066ab17'
+        state.write_text(json.dumps(dict(archive=archive, initializing=True, fresh=False, input='e' * 64)))
+        doc.update(archive=archive, output='e' * 64, initializing=True, fresh=False)
+    elif mode != 'inspect':
+        assert mode in ('recover', 'migrate') and extra == [doc['input']]
+        if not Path('still-pending').exists():
+            state.write_text(json.dumps(dict(input='d' * 64)))
+            doc.update(output='d' * 64, legacy=False, archive='e52bc0e9-d011-4672-85ec-de354066ab17',
+                       clean=True, pending=[], redo=False)
+            if Path('changed-after').exists():
+                doc.update(output='f' * 64)
+    with Path(report).open('x') as out:
+        json.dump(doc, out)
+    sys.exit(0)
 with open('starts', 'a') as f:
     print(' '.join(sys.argv[1:]), file=f)
 def log(s):
@@ -66,6 +106,8 @@ def log(s):
         print('[2026-12-25 10:23:44 INFO]: ' + line, flush=True)
 if 'bootstrap/TeaNeko-FoliaBootstrap.jar' in sys.argv and not Path('no-hook').exists():
     print('已完成 Folia 26.3 Build 31 的连接注入。')
+if Path('storage').exists():
+    print(%r)
 log(%r)
 if Path('notice').exists():
     log(Path('notice').read_text())
@@ -73,6 +115,8 @@ if Path('scanner-failure').exists():
     print('[03:50:12 ERROR]: [NoLogger] TaskFuture: 执行任务：CacheService-清理缓存任务 时发生未处理的异常。')
     print('-> 异常信息: TaskStageScanner 尚未就绪，请检查首次扫描结果。')
 if not Path('no-ready').exists():
+    log(%r)
+if Path('early-drain').exists():
     log(%r)
 print('test-input', flush=True)
 cmd = input()
@@ -84,10 +128,16 @@ if cmd == 'disabled':
     log('[TeaNeko MC] Disabling TeaNekoMC vMC-1.8.0')
 if cmd == 'old':
     log(%r)
+if cmd in ('drain', 'twice'):
+    log(%r)
+if cmd == 'twice':
+    log(%r)
 if cmd != 'cut':
     log(%r)
+if cmd == 'late':
+    log(%r)
 sys.exit(8 if cmd == 'nonzero' else 0)
-""" % (BEGIN, READY, BEGIN, END)
+""" % (STORAGE, BEGIN, READY, DRAINED, BEGIN, DRAINED, DRAINED, END, DRAINED)
 
 
 class GuardTest(unittest.TestCase):
@@ -115,7 +165,9 @@ class GuardTest(unittest.TestCase):
         self.env["PATH"] = str(self.base) + os.pathsep + self.env["PATH"]
         (self.mc / ".folia-stable.json").write_text(json.dumps(
             dict(version="26.3", build=31, sha256=hashlib.sha256(b"stub").hexdigest())))
-        (self.mc / "bootstrap/TeaNeko-FoliaBootstrap.jar").write_bytes(b"stub")
+        self.pair()
+        (self.mc / "versions/26.3").mkdir(parents=True)
+        (self.mc / "versions/26.3/folia-26.3.jar").write_bytes(b"patched")
         (self.mc / "folia.jar").write_bytes(b"stub")
         java = self.mc / "java"
         java.write_text(STUB)
@@ -132,6 +184,19 @@ class GuardTest(unittest.TestCase):
         (self.mc / "guard.py").write_text(script)
         shutil.copyfile(here / "start.sh", self.mc / "start.sh")
         (self.mc / "start.sh").chmod(0o700)
+
+    def pair(self, plugin=None, boot=None):
+        """分别装入共享接口的模拟字节。旧发布版没有该接口。"""
+        key = "org/zexnocs/teaneko/mc/core/storage/bridge/IFoliaStorage.class"
+        with zipfile.ZipFile(self.mc / "plugins/TeaNeko-MC-test.jar", "w") as jar:
+            jar.writestr("org/zexnocs/teaneko/mc/TeaNekoMCPlugin.class", b"entry")
+            if plugin is not None:
+                jar.writestr(key, plugin)
+                jar.writestr("org/zexnocs/teaneko/mc/feature/workshop/WorkshopRecovery.class", b"recovery")
+        with zipfile.ZipFile(self.mc / "bootstrap/TeaNeko-FoliaBootstrap.jar", "w") as jar:
+            jar.writestr("org/zexnocs/folia/FoliaBootstrap.class", b"entry")
+            if boot is not None:
+                jar.writestr(key, boot)
 
     def command(self, *args, ok=True, sh=False):
         cmd = (["sh"] if sh else []) + ["./start.sh", *args]
@@ -204,8 +269,297 @@ class GuardTest(unittest.TestCase):
         p.communicate("stop\n", timeout=5)
         lines = (self.mc / "starts").read_text().splitlines()
         self.assertEqual(len(lines), 2)
+        self.assertTrue(all("-Dspring.profiles.active=prod" in line for line in lines))
         self.assertIn("TeaNeko-FoliaBootstrap.jar", lines[0])
         self.assertIn("-jar folia.jar nogui", lines[1])
+
+    def test_storage_pair_checked_before_consuming_approval(self):
+        self.init()
+        for plugin, boot in ((b"v1", None), (b"v1", b"v2"), (None, b"v1")):
+            self.pair(plugin, boot)
+            self.command("--check", ok=False)
+            self.command(ok=False)
+        self.pair(b"v1", b"v1")
+        self.command("--plain", ok=False)
+        self.command("--check")
+        self.assertFalse((self.mc / "starts").exists())
+
+    def test_storage_requires_hook_before_ready(self):
+        self.pair(b"v1", b"v1")
+        n = self.init()
+        p = self.start()
+        self.command("ready", n, ok=False)
+        self.command("plan", n)
+        p.communicate("drain\n", timeout=5)
+        self.command("routine", n, "--reconciled", ok=False)
+
+    def test_storage_drain_and_restart(self):
+        self.pair(b"v1", b"v1")
+        (self.mc / "storage").touch()
+        n = self.init()
+        p = self.start()
+        self.command("ready", n)
+        self.command("plan", n)
+        p.communicate("drain\n", timeout=5)
+        self.command("routine", n, "--reconciled")
+        self.command("--check")
+        self.command("--plain", ok=False)
+
+    def test_storage_stays_required_after_recovery(self):
+        self.pair(b"v1", b"v1")
+        (self.mc / "storage").touch()
+        n, _ = self.stop("cut")
+        self.command("recover", n, fixture(self.base, "restored", self.state(), "recover"))
+        self.command("--check")
+        self.pair()
+        self.command("--check", ok=False)
+        self.command("--plain", ok=False)
+
+    def test_handback_covers_protected_saves(self):
+        self.pair(b"v1", b"v1")
+        (self.mc / "storage").touch()
+        number, proof = self.stop("drain")
+        marker = self.mc / "plugins/TeaNekoMC/workshop-bound-v2.json"
+        marker.write_bytes(b"bound")
+        self.command("approve", number, proof, ok=False)
+        backup = Path(proof)
+        manifest = backup / "files.sha256"
+        review = backup / "review.json"
+        for file in (marker, self.mc / "teaneko-storage/units/unit",
+                     self.mc / "world/players/data/second.dat",
+                     self.mc / "world/dimensions/minecraft/overworld/region/example.mca.teaneko"):
+            if file != marker:
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(b"save")
+                self.command("approve", number, proof, ok=False)
+            name = "mc/" + str(file.relative_to(self.mc))
+            (backup / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, backup / name)
+            with manifest.open("a") as out:
+                print(hashlib.sha256(file.read_bytes()).hexdigest(), " " + name, file=out)
+            data = json.loads(review.read_text())
+            data["manifest"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+            review.write_text(json.dumps(data))
+        player = self.mc / "world/players/data/second.dat"
+        player.write_bytes(b"changed")
+        self.command("approve", number, proof, ok=False)
+        player.unlink()
+        self.command("approve", number, proof, ok=False)
+        os.link(backup / "mc/world/players/data/second.dat", player)
+        self.command("approve", number, proof, ok=False)
+        self.assertEqual("ended", self.state()["phase"])
+        player.unlink()
+        player.write_bytes(b"save")
+        self.command("approve", number, proof)
+        self.assertEqual("ready", self.state()["phase"])
+
+    def test_routine_rejects_replaced_pair_before_invoking_it(self):
+        self.pair(b"v1", b"v1")
+        (self.mc / "storage").touch()
+        n, _ = self.stop("drain")
+        before = set(self.storage.glob("workshop-*.json"))
+        self.assertTrue(before)
+        self.pair(b"v2", b"v2")
+        self.command("routine", n, "--reconciled", ok=False)
+        self.assertEqual(before, set(self.storage.glob("workshop-*.json")))
+        self.assertEqual("ended", self.state()["phase"])
+
+    def test_workshop_tool_respects_routine_approval(self):
+        self.pair(b"v1", b"v1")
+        (self.mc / "storage").touch()
+        n, _ = self.stop("drain")
+        self.command("routine", n, "--reconciled")
+        n = self.state()["round"]
+        self.command("workshop", "inspect", n)
+        before = set(self.storage.glob("workshop-*.json"))
+        self.pair(b"v2", b"v2")
+        self.command("workshop", "inspect", n, ok=False)
+        self.assertEqual(before, set(self.storage.glob("workshop-*.json")))
+        self.assertEqual("ready", self.state()["phase"])
+
+    def test_storage_drain_before_plan_does_not_count(self):
+        self.pair(b"v1", b"v1")
+        (self.mc / "storage").touch()
+        (self.mc / "early-drain").touch()
+        n, proof = self.stop()
+        self.command("approve", n, proof, ok=False)
+
+    def test_existing_storage_needs_current_writers(self):
+        self.init()
+        (self.mc / "teaneko-storage").mkdir()
+        self.command("--check", ok=False)
+        self.command("--plain", ok=False)
+        self.assertFalse((self.mc / "starts").exists())
+
+    def test_first_ticket_already_rules_out_old_writer(self):
+        n = self.init()
+        data = self.mc / "plugins/TeaNekoMC"
+        data.mkdir(exist_ok=True)
+        for name in ("workshop-initial-v2.json", "workshop-bound-v2.json"):
+            marker = data / name
+            marker.touch()
+            self.command("--check", ok=False)
+            self.command("--plain", ok=False)
+            self.assertEqual(self.state()["round"], n)
+            self.assertFalse((self.mc / "starts").exists())
+            marker.unlink()
+
+    def test_workshop_lock_and_dirty_exit(self):
+        self.pair(b"v1", b"v1")
+        (self.mc / "storage").touch()
+        number = self.init()
+        p = self.start()
+        self.command("workshop", "inspect", number, ok=False)
+        self.command("plan", number)
+        p.communicate("drain\n", timeout=5)
+        (self.mc / "ledger.json").write_text(json.dumps(dict(pending=["order"], clean=False)))
+        self.command("routine", number, "--reconciled", ok=False)
+        self.command("approve", number, fixture(self.base, "next", self.state(), "approve"), ok=False)
+        self.assertEqual(self.state()["phase"], "ended")
+
+    def test_workshop_recovery_requires_same_input_and_another_check(self):
+        self.pair(b"v1", b"v1")
+        (self.mc / "storage").touch()
+        n, _ = self.stop("cut")
+        ledger = self.mc / "ledger.json"
+        ledger.write_text(json.dumps(dict(clean=False, pending=["order"], redo=True)))
+        before = self.state()
+        self.command("workshop", "inspect", "0" * 32, ok=False)
+        self.assertIn("c" * 64, self.command("workshop", "inspect", n).stdout)
+        self.command("workshop", "recover", n, "a" * 64, ok=False)
+        self.command("workshop", "migrate", n, "c" * 64, ok=False)
+        hold = self.mc / "still-pending"
+        hold.touch()
+        self.command("workshop", "recover", n, "c" * 64, ok=False)
+        hold.unlink()
+        self.command("workshop", "recover", n, "c" * 64)
+        self.command("workshop", "recover", n, "c" * 64, ok=False)
+        self.assertEqual(self.state(), before)
+        self.command("--check", ok=False)
+        self.command("recover", n, fixture(self.base, "checked", self.state(), "recover"))
+        self.command("--check")
+        ledger.write_text(json.dumps(dict(input="e" * 64)))
+        self.command("--check", ok=False)
+        self.command(ok=False)
+        self.assertEqual(self.state()["phase"], "ready")
+
+    def test_workshop_first_baseline_and_migration(self):
+        self.pair(b"v1", b"v1")
+        n = self.init()
+        ledger = self.mc / "ledger.json"
+        ledger.write_text(json.dumps(dict(archive=None, fresh=True)))
+        self.command("--check")
+        ledger.write_text(json.dumps(dict(archive=None, legacy=True, clean=False)))
+        self.command("--check", ok=False)
+        self.command("workshop", "inspect", n)
+        self.command("workshop", "recover", n, "c" * 64, ok=False)
+        self.command("workshop", "migrate", n, "c" * 64)
+        self.assertEqual(self.state()["round"], n)
+        self.command("--check")
+        self.command("workshop", "migrate", n, "d" * 64, ok=False)
+        ledger.write_text(json.dumps(dict(archive="96aa5c13-439a-47c7-85c9-b3069bf59290", input="d" * 64)))
+        self.command("--check", ok=False)
+
+    def test_workshop_rechecks_exact_recovery_result(self):
+        self.pair(b"v1", b"v1")
+        (self.mc / "storage").touch()
+        n, _ = self.stop("cut")
+        before = self.state()
+        (self.mc / "ledger.json").write_text(json.dumps(dict(clean=False, pending=["order"])))
+        (self.mc / "changed-after").touch()
+        self.command("workshop", "recover", n, "c" * 64, ok=False)
+        self.assertEqual(self.state(), before)
+        self.command("--check", ok=False)
+
+    def test_existing_database_cannot_be_replaced_by_empty(self):
+        self.pair(b"v1", b"v1")
+        (self.mc / "storage").touch()
+        n, _ = self.stop("drain")
+        before = self.state()
+        self.assertTrue(before["archive"])
+        ledger = self.mc / "ledger.json"
+        ledger.write_text(json.dumps(dict(fresh=True)))
+        self.command("routine", n, "--reconciled", ok=False)
+        self.command("recover", n, fixture(self.base, "restored", before, "recover"), ok=False)
+        self.assertEqual(before, self.state())
+
+    def test_first_start_cut_only_accepts_the_same_empty_input(self):
+        self.pair(b"v1", b"v1")
+        (self.mc / "storage").touch()
+        ledger = self.mc / "ledger.json"
+        ledger.write_text(json.dumps(dict(archive=None, fresh=True)))
+        n = self.init()
+        (self.mc / "prepare-failure").touch()
+        self.command(ok=False)
+        self.assertEqual("pending", self.state()["phase"])
+        self.assertFalse((self.mc / "starts").exists())
+        restored = fixture(self.base, "restored", self.state(), "recover")
+        ledger.write_text(json.dumps(dict(archive=None, fresh=True, input="a" * 64)))
+        self.command("recover", n, restored, ok=False)
+        ledger.write_text(json.dumps(dict(archive=None, fresh=True)))
+        self.command("recover", n, restored)
+        self.command("--check")
+
+    def test_initialization_can_resume_but_not_reissue(self):
+        self.pair(b"v1", b"v1")
+        (self.mc / "storage").touch()
+        ledger = self.mc / "ledger.json"
+        ledger.write_text(json.dumps(dict(archive=None, fresh=True)))
+        n = self.init()
+        self.command("--check")
+        self.assertFalse(list(self.storage.glob("workshop-*-prepare-*.json")))
+        p = self.start()
+        p.communicate("cut\n", timeout=5)
+        current = self.state()
+        self.assertTrue(current["initializing"])
+        ticket = ledger.read_bytes()
+        self.assertEqual(json.loads(ticket)["input"], current["proof"]["workshop"])
+        restored = fixture(self.base, "restored", current, "recover")
+        ledger.write_text(json.dumps(dict(archive=None, fresh=True)))
+        self.command("recover", n, restored, ok=False)
+        ledger.write_bytes(ticket)
+        self.command("recover", n, restored)
+        second = self.state()["round"]
+        p = self.start()
+        ledger.write_text(json.dumps(dict(input="d" * 64)))
+        self.command("plan", second)
+        p.communicate("drain\n", timeout=5)
+        self.command("routine", second, "--reconciled")
+        self.assertFalse(self.state()["initializing"])
+        self.assertTrue(self.state()["archive"])
+        self.assertEqual(1, len(list(self.storage.glob("workshop-*-prepare-*.json"))))
+        self.command("--check")
+
+    def test_ticket_created_before_archive(self):
+        self.pair(b"v1", b"v1")
+        (self.mc / "storage").touch()
+        ledger = self.mc / "ledger.json"
+        ledger.write_text(json.dumps(dict(archive=None, fresh=True)))
+        n = self.init()
+        mark = self.mc / "ticket-only"
+        mark.touch()
+        self.command(ok=False)
+        self.assertTrue(json.loads(ledger.read_bytes())["initializing"])
+        self.assertFalse((self.mc / "starts").exists())
+        mark.unlink()
+        self.command("recover", n, fixture(self.base, "restored", self.state(), "recover"))
+        self.command("--check")
+        self.assertIsNone(json.loads(ledger.read_bytes())["archive"])
+        p = self.start()
+        self.assertTrue(self.state()["archive"])
+        self.assertEqual("e" * 64, self.state()["proof"]["workshop"])
+        p.communicate("cut\n", timeout=5)
+
+    def test_workshop_invalid_proof_cannot_launch(self):
+        self.pair(b"v1", b"v1")
+        self.init()
+        for bad in (dict(clean="true"), dict(pending=["conflict"]), dict(clean=False),
+                    dict(archive=None), dict(fresh=True), dict(initializing=True), dict(redo=True), dict(input="missing"),
+                    dict(output="f" * 64)):
+            with self.subTest(report=bad):
+                (self.mc / "ledger.json").write_text(json.dumps(bad))
+                self.command("--check", ok=False)
+        self.assertFalse((self.mc / "starts").exists())
 
     def test_bad_state(self):
         self.command(ok=False)
@@ -265,6 +619,19 @@ class GuardTest(unittest.TestCase):
         state.write_bytes(old)
         self.command(ok=False)
         self.assertTrue((self.storage / number).exists())
+        self.command("recover", number, fixture(self.base, "replay", self.state(), "recover"), ok=False)
+
+    def test_loss_after_consuming_directory_before_pending(self):
+        number = self.init()
+        (self.storage / number).mkdir()
+        self.assertIn("pending", self.command("status").stdout)
+        self.command("--check", ok=False)
+        self.command(ok=False)
+        self.command("approve", number, fixture(self.base, "approval", self.state(), "approve"), ok=False)
+        self.command("recover", number, fixture(self.base, "rechecked", self.state(), "recover"))
+        self.assertNotEqual(self.state()["round"], number)
+        self.command("--check")
+        self.assertFalse((self.mc / "starts").exists())
 
     def test_missing_log(self):
         number, proof = self.stop()
@@ -426,6 +793,9 @@ class GuardTest(unittest.TestCase):
 
 def rejection(case):
     def test(self):
+        if case in ("stop", "twice", "late"):
+            self.pair(b"v1", b"v1")
+            (self.mc / "storage").touch()
         number, proof = self.stop(case)
         if case != "nonzero":
             self.assertEqual(self.state()["code"], 0)
@@ -435,7 +805,7 @@ def rejection(case):
     return test
 
 
-for reason in ("warn", "failure", "disabled", "cut", "nonzero", "old"):
+for reason in ("warn", "failure", "disabled", "cut", "nonzero", "old", "stop", "twice", "late"):
     setattr(GuardTest, "test_" + reason, rejection(reason))
 
 if __name__ == "__main__":

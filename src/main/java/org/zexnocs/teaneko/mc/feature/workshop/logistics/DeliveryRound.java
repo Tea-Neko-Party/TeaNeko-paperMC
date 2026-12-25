@@ -3,6 +3,7 @@ package org.zexnocs.teaneko.mc.feature.workshop.logistics;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.actuator.task.KeyedStageQueue;
 import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
+import org.zexnocs.teaneko.mc.core.block.FoliaBlockPersistence;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
@@ -11,8 +12,10 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEdit;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
+import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Product;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -31,7 +34,7 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.BY_POSITION;
 
 /**
- * 按真实端点排队，再进入各自的主人事务。每盆单独结算一次，先前实交不受后续某盆失败影响。
+ * 按单品仓实例或箱桶所在的原生区块排队，再进入各自的主人事务。每盆单独结算一次，先前实交不受后续某盆失败影响。
  * 本对象只存本次生命周期的排队状态，不持有任何物品或游戏对象。
  *
  * @author zExNocs
@@ -46,15 +49,18 @@ final class DeliveryRound implements AutoCloseable {
     private final IFoliaItemRegistry items;
     private final Consumer<Line> feedback;
     private final Consumer<MachineRef> observeFirst;
-    private final KeyedStageQueue<UUID> targets = new KeyedStageQueue<>();
+    private final KeyedStageQueue<UUID> silos = new KeyedStageQueue<>();
+    private final FoliaBlockPersistence persistence;
     private volatile boolean closed;
 
     DeliveryRound(IWorkshop workshop, FoliaExecutionService execution, ContainerTarget containers,
-                  IFoliaItemRegistry items, Consumer<Line> feedback, Consumer<MachineRef> observeFirst) {
+                  IFoliaItemRegistry items, FoliaBlockPersistence persistence, Consumer<Line> feedback,
+                  Consumer<MachineRef> observeFirst) {
         this.workshop = workshop;
         this.execution = execution;
         this.containers = containers;
         this.items = items;
+        this.persistence = persistence;
         this.feedback = feedback;
         this.observeFirst = observeFirst;
     }
@@ -91,17 +97,17 @@ final class DeliveryRound implements AutoCloseable {
      * @since MC-1.8.0
      * @version MC-1.8.0
      */
-    private record Manual(MachineRef entry, FoliaOnlinePlayerRef player, MachineRef hub) {
+    private record Manual(MachineRef entry, FoliaOnlinePlayerRef player, UUID clickId, MachineRef hub) {
     }
 
     /** 在操作者实体域确定要查看的范围。后续每次交付都按新报价和当前接入复核。 */
-    CompletionStage<List<Line>> collect(MachineRef entry, FoliaOnlinePlayerRef player, MachineRef hub) {
+    CompletionStage<List<Line>> collect(MachineRef entry, FoliaOnlinePlayerRef player, UUID clickId, MachineRef hub) {
         var routes = new NetworkRoutes(workshop, entry);
         if (!entry.ownerId().equals(player.uuid()) || !entry.equals(routes.find(entry.instanceId()))
                 || !hub.equals(routes.network(entry)) || !workshop.online(hub) || workshop.pending(hub)) {
             return completedFuture(List.of());
         }
-        var manual = new Manual(entry, player, hub);
+        var manual = new Manual(entry, player, clickId, hub);
         var summary = new LinkedHashMap<MachineRef, Line>();
         var groups = new LinkedHashMap<MachineRef, List<MachineRef>>();
         for (var collector : routes.members(hub, COLLECTOR)) {
@@ -119,7 +125,7 @@ final class DeliveryRound implements AutoCloseable {
         for (var group : groups.entrySet()) {
             var silo = group.getKey();
             var sources = List.copyOf(group.getValue());
-            chain = chain.thenCompose(ignored -> targets.submit(silo.instanceId(),
+            chain = chain.thenCompose(ignored -> silos.submit(silo.instanceId(),
                     () -> intoSilo(silo, sources, manual, summary)));
         }
         return chain.thenApply(ignored -> summary.values().stream()
@@ -128,7 +134,7 @@ final class DeliveryRound implements AutoCloseable {
 
     /** 自动送货只处理本次目标。无进展时不再触发自身。 */
     CompletionStage<Void> deliver(MachineRef silo) {
-        return targets.submit(silo.instanceId(), () -> {
+        return silos.submit(silo.instanceId(), () -> {
             if (closed || !workshop.online(silo) || workshop.pending(silo)) {
                 return completedFuture(null);
             }
@@ -182,13 +188,25 @@ final class DeliveryRound implements AutoCloseable {
                     }
                     return completedFuture(null);
                 }
-                var line = new AtomicReference<>(Line.held(planter, workshop.offer(planter), "revoked"));
+                var initial = Line.held(planter, workshop.offer(planter), "revoked");
+                var line = new AtomicReference<>(initial);
                 Function<IWorkshopEdit, CompletionStage<Integer>> work = edit ->
                         quoteSilo(edit, silo, planter, manual, line);
-                var result = manual == null ? workshop.submit(planter, UUID.randomUUID(), work)
-                        : workshop.submit(manual.entry(), manual.player(), UUID.randomUUID(), work);
+                // 一次手动点击可覆盖多盆，每盆只认这个点击派生的原号，不随轮转顺序或后续产量变化。
+                var source = planter.instanceId().toString();
+                var request = manual == null
+                        ? WorkshopRequest.of(UUID.randomUUID(), "logistics.automatic", source, silo.instanceId().toString())
+                        : WorkshopRequest.of(UUID.nameUUIDFromBytes((manual.clickId() + "/" + source)
+                                .getBytes(StandardCharsets.UTF_8)), "logistics.collect", source,
+                                manual.hub().instanceId().toString(), silo.instanceId().toString());
+                var result = manual == null ? workshop.submit(planter, request, work)
+                        : workshop.submit(manual.entry(), manual.player(), request, work);
                 return result.thenAccept(receipt -> {
                     var quoted = line.get();
+                    // 同一点击重查时账本直接返回旧成交，没有本次报价，不能从新产量再扣一次或重复通知。
+                    if (quoted == initial && receipt.status() == Transfer.Status.COMMITTED) {
+                        return;
+                    }
                     if (quoted != null) {
                         var settled = quoted.settled(receipt);
                         if (summary != null) {
@@ -329,9 +347,15 @@ final class DeliveryRound implements AutoCloseable {
         });
     }
 
-    /** 同一箱桶可有多个放置人的来源，统一按封签和该端点上的上次成功盆轮转。 */
+    /**
+     * 不同放置人的箱桶与实物登记可能共用同一区块快照。队列覆盖试装、原生写入、终态与释放，
+     * 避免后到的最后一件因区块占用被拒后再无唤醒。轮转游标仍只属于原封签。
+     */
     CompletionStage<Void> deliver(ContainerSeal.Ref target, Collection<MachineRef> collectors) {
-        return targets.submit(target.instanceId(), () -> {
+        return persistence.serialize(target.position(), () -> {
+            if (closed || collectors.isEmpty()) {
+                return completedFuture(null);
+            }
             var sources = new LinkedHashMap<MachineRef, MachineRef>();
             for (var collector : collectors) {
                 if (workshop.online(collector) && !workshop.pending(collector)) {
@@ -347,9 +371,6 @@ final class DeliveryRound implements AutoCloseable {
                 }
             }
             // 即使暂时空盆，也要核实换箱和授权变化，不能等有货时才撤下旧目标。
-            if (closed || collectors.isEmpty()) {
-                return completedFuture(null);
-            }
             return containers.cursor(target).thenCompose(result -> {
                 if (result.value() == null) {
                     sources.keySet().forEach(ref -> feedback.accept(Line.held(ref, workshop.offer(ref),
@@ -372,7 +393,11 @@ final class DeliveryRound implements AutoCloseable {
             return completedFuture(null);
         }
         var line = new AtomicReference<>(Line.held(planter, workshop.offer(planter), "revoked"));
-        return workshop.submit(planter, UUID.randomUUID(), edit -> {
+        var request = WorkshopRequest.of(UUID.randomUUID(), "logistics.container", planter.instanceId().toString(),
+                collector.instanceId().toString(), target.instanceId().toString(), target.type().name(),
+                target.position().worldId().toString(), Integer.toString(target.position().x()),
+                Integer.toString(target.position().y()), Integer.toString(target.position().z()));
+        return workshop.submit(planter, request, edit -> {
             var offer = edit.offer(planter);
             if (closed || offer == null || !edit.require(collector, workshop.revision(collector), true)) {
                 return completedFuture(0);
@@ -382,17 +407,14 @@ final class DeliveryRound implements AutoCloseable {
             if (!collector.equals(path.collector()) || !target.equals(path.external()) || path.reason() != null) {
                 return completedFuture(0);
             }
-            return containers.plan(collector, target, offer).thenApply(check -> {
-                var plan = check.value();
+            return containers.plan(collector, target, offer, edit.opId()).thenApply(check -> {
+                var quote = check.value();
                 line.set(Line.held(planter, offer, check.reason()));
-                if (closed || plan == null || !edit.take(offer, plan.amount())) {
+                if (closed || quote == null || !edit.take(offer, quote.plan().amount())) {
                     return 0;
                 }
-                UUID operation = edit.opId();
-                edit.external(plan, () -> closed || !workshop.online(collector) || !workshop.online(planter)
-                        ? completedFuture(Transfer.Status.REJECTED)
-                        : containers.apply(collector, target, plan, operation, planter));
-                return plan.amount();
+                edit.external(quote.plan(), quote.endpoint());
+                return quote.plan().amount();
             });
         }).thenAccept(receipt -> {
             if (!closed) {
@@ -405,6 +427,6 @@ final class DeliveryRound implements AutoCloseable {
     @Override
     public void close() {
         closed = true;
-        targets.close();
+        silos.close();
     }
 }

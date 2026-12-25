@@ -57,9 +57,9 @@ import static org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation.NONE;
  * 从区域发布入口核对混种、边界、批量更新及单格动画。保存回调以复现取消后仍有旧任务返回的情况。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
 class FoliaGridBatchTest {
     private static final NamespacedKey SOIL = new NamespacedKey("teaneko", "crops/breeding_field");
@@ -169,6 +169,39 @@ class FoliaGridBatchTest {
     private FoliaDisplayKey key(int x, int y, int z, int width, boolean top) {
         var origin = new FoliaBlockPosition(worldId, x, y, z);
         return new FoliaDisplayKey(origin, FoliaGridSize.parse(Integer.toString(width)), top);
+    }
+
+    @Test
+    void glassIsMaskedOnlyAfterTheExactBodyIsCommitted() {
+        var glass = mock(FoliaGlassProjection.class);
+        doReturn(glass).when(output).glass();
+        scene = new FoliaRenderScene(new FoliaVanillaRenderer(atlas, FoliaGridSize.FOUR,
+                FoliaGridMerge.FIXED, output, execution, logger));
+        var carrier = block(-3, 71, 16);
+        when(carrier.getType()).thenReturn(Material.GLASS);
+        var position = FoliaBlockPosition.capture(carrier);
+        var first = new FoliaBlockView(UUID.randomUUID(), SOIL, NONE, null, true);
+        var second = new FoliaBlockView(UUID.randomUUID(), SOIL, NONE, null, true);
+        var failure = new IllegalStateException("机身提交失败");
+        doThrow(failure).doCallRealMethod().when(output).commit(any(), any(), anySet(), anyMap());
+        scene.show(carrier, first, null);
+        verifyNoInteractions(glass);
+        var pending = callbacks.removeFirst();
+        var thrown = assertThrows(IllegalStateException.class, pending::run);
+        assertSame(failure, thrown);
+        pending.task().completeExceptionally(thrown);
+        verify(logger).warn(eq("方块渲染"), contains("提交区块展示失败"), same(failure));
+        verifyNoInteractions(glass);
+        scene.show(carrier, first, null);
+        scene.show(carrier, second, null);
+        callbacks.removeFirst().run();
+        verify(glass).update(position, second.instance());
+        scene.remove(carrier, first.instance());
+        verifyNoMoreInteractions(glass);
+        scene.remove(carrier, second.instance());
+        verify(glass).withdraw(carrier, position);
+        callbacks.removeFirst().run();
+        verifyNoMoreInteractions(glass);
     }
 
     @Test
@@ -982,7 +1015,7 @@ class FoliaGridBatchTest {
         var origin = block(1, 65, 1);
         var key = key(0, 65, 0, 8, false);
         var image = mock(FoliaDisplayImage.class);
-        try (var displays = new FoliaWorldDisplays()) {
+        try (var displays = new FoliaWorldDisplays(null)) {
             displays.put(origin, key, image);
             displays.unload(FoliaViewChunk.of(key.origin()));
             displays.put(origin, key, image);

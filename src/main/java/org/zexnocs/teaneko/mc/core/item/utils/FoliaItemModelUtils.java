@@ -66,6 +66,9 @@ public final class FoliaItemModelUtils {
             throw new IllegalArgumentException("@FoliaItemModel 只能标注在物品定义实现类上：" + type.getName());
         }
         validateCategory(annotation.category(), type.getName());
+        if (!annotation.recipeCategory().isEmpty()) {
+            validateCategory(annotation.recipeCategory(), type.getName());
+        }
         if (annotation.stages() < 0 || (annotation.stages() == 0) != annotation.stageTemplate().isEmpty()) {
             throw new IllegalArgumentException("阶段模型需要同时声明正数阶段数量和模板标识：" + type.getName());
         }

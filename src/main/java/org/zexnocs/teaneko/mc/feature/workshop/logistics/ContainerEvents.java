@@ -36,7 +36,9 @@ import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryPacking;
+import org.zexnocs.teaneko.mc.core.storage.FoliaStorageService;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopSites;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
@@ -67,15 +69,19 @@ import java.util.function.Consumer;
 final class ContainerEvents implements Listener, AutoCloseable {
     private final FoliaExecutionService execution;
     private final ILogger logger;
+    private final IWorkshopSites sites;
+    private final FoliaStorageService storage;
     private final Map<MachineRef, Ref> collectors = new HashMap<>();
     private final Map<ChunkKey, Map<FoliaBlockPosition, Watch>> chunks = new HashMap<>();
     private final Map<ChunkKey, Set<FoliaBlockPosition>> retiring = new HashMap<>();
     private final Set<CompletableFuture<Void>> revocations = new HashSet<>();
-    private boolean closed;
+    private volatile boolean closed;
 
-    ContainerEvents(FoliaExecutionService execution, ILogger logger) {
+    ContainerEvents(FoliaExecutionService execution, ILogger logger, IWorkshopSites sites, FoliaStorageService storage) {
         this.execution = execution;
         this.logger = logger;
+        this.sites = sites;
+        this.storage = storage;
     }
 
     /** 同向重登保留加载代次和待收品，真实改向才撤销旧资格。 */
@@ -183,7 +189,7 @@ final class ContainerEvents implements Listener, AutoCloseable {
     }
 
     /** 只允许原执行闭包认领一次。新订阅即使对相同槽位试装出等值计划，也不能放行旧回调。 */
-    synchronized @Nullable Pending claim(MachineRef collector, Ref ref, Transfer.Plan plan) {
+    synchronized @Nullable Pending pending(MachineRef collector, Ref ref, Transfer.Plan plan, boolean claim) {
         var watch = find(ref.position());
         if (watch == null) {
             return null;
@@ -192,7 +198,7 @@ final class ContainerEvents implements Listener, AutoCloseable {
         if (authorized == null || authorized.plan() == null || !authorized.plan().refersTo(plan)) {
             return null;
         }
-        return watch.plans.remove(collector);
+        return claim ? watch.plans.remove(collector) : authorized;
     }
 
     /** 部分接收只有真正交付后才算满。被账务拒绝或已回滚的试装不订阅腾位。 */
@@ -479,12 +485,41 @@ final class ContainerEvents implements Listener, AutoCloseable {
         }
     }
 
+    /** 已经取得交付票的实物由引导完成原动作，其封签在结案前不能被事件提前撤销。 */
+    private boolean held(FoliaBlockPosition position) {
+        return storage.bridge().held(position.worldId(), position.x(), position.y(), position.z());
+    }
+
+    /** 排队中的预览、换箱和撤签都只在目标域实际写入时领取本轮改签票。 */
+    @Nullable UUID identity(FoliaBlockPosition position, Container container, boolean preview) {
+        var current = ContainerSeal.identity(container);
+        if (current != null || !preview || closed || held(position)) {
+            return current;
+        }
+        return sites.editSeal(position, () -> ContainerSeal.sign(container)) ? ContainerSeal.identity(container) : null;
+    }
+
+    /** 对实时发现的合箱同样撤销旧签，查询本身不得绕过写者准入。 */
+    ContainerSeal.Access access(Block block, @Nullable Ref expected) {
+        var access = ContainerSeal.access(block, expected);
+        if ("double_chest".equals(access.reason())) {
+            revoke(block, FoliaBlockPosition.capture(block));
+        }
+        return access;
+    }
+
+    private void revoke(Block block, FoliaBlockPosition position) {
+        if (!closed && !held(position) && block.getState(false) instanceof Container container
+                && !container.isSnapshot() && container.getPersistentDataContainer().has(ContainerSeal.ID)) {
+            sites.editSeal(position, () -> ContainerSeal.revoke(container));
+        }
+    }
+
     /** 撤签先于延后的通知，防止旧计划在原箱恢复单箱后落地。 */
     private void invalidate(Block block) {
-        if (block.getState(false) instanceof Container container && !container.isSnapshot()) {
-            ContainerSeal.revoke(container);
-        }
-        schedule(FoliaBlockPosition.capture(block), Change.STRUCTURE);
+        var position = FoliaBlockPosition.capture(block);
+        revoke(block, position);
+        schedule(position, Change.STRUCTURE);
     }
 
     /** @param event 撤销本轮加载的试装和复读，保留订阅及实物封签，立即通知失效 */
@@ -601,8 +636,8 @@ final class ContainerEvents implements Listener, AutoCloseable {
             return;
         }
         Set<StackSample> ready = new HashSet<>();
-        var container = bound ? ContainerSeal.access(block, null).value() : null;
-        var id = container == null ? null : ContainerSeal.identity(container, false);
+        var container = bound ? access(block, null).value() : null;
+        var id = container == null ? null : ContainerSeal.identity(container);
         var ref = id == null ? null : new Ref(position, block.getType(), id);
         Set<StackSample> waiting;
         synchronized (this) {
@@ -728,15 +763,15 @@ final class ContainerEvents implements Listener, AutoCloseable {
     }
 
     /**
-     * 分世界的区块索引。
+     * 分世界的区块索引，目标订阅与原版交付队列共用同一物理单元。
      *
      * @author zExNocs
      * @date 2026/12/25
      * @since MC-1.8.0
      * @version MC-1.8.0
      */
-    private record ChunkKey(UUID world, int x, int z) {
-        private ChunkKey(FoliaBlockPosition position) {
+    record ChunkKey(UUID world, int x, int z) {
+        ChunkKey(FoliaBlockPosition position) {
             this(position.worldId(), position.chunkX(), position.chunkZ());
         }
 

@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuActionFixture;
@@ -228,6 +229,19 @@ final class RoutingPanelTest {
                 "destination", page.device(target)).color(GREEN));
         var routes = new NetworkRoutes(workshop, hub);
         assertEquals(target, routes.selected(hub, routes.hub(hub).products().get(product)));
+    }
+
+    @Test
+    void eachManualCollectionStartsItsOwnBatchAfterReturningToTheHub() throws Exception {
+        when(services.service.collect(eq(hub), eq(workshop.actor), any(UUID.class), eq(hub)))
+                .thenReturn(completedFuture(List.of()));
+        open(hub);
+        actions.click(buttons, 30, LEFT);
+        actions.click(buttons, 45, LEFT);
+        actions.click(buttons, 30, LEFT);
+        var ids = ArgumentCaptor.forClass(UUID.class);
+        verify(services.service, times(2)).collect(eq(hub), eq(workshop.actor), ids.capture(), eq(hub));
+        assertNotEquals(ids.getAllValues().getFirst(), ids.getAllValues().getLast());
     }
 
     @Test

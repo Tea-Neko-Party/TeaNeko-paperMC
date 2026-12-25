@@ -1,13 +1,21 @@
 package org.zexnocs.teaneko.mc.core.render;
 
+import io.papermc.paper.event.packet.PlayerChunkUnloadEvent;
+import io.papermc.paper.math.Position;
+import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.event.block.BlockDamageAbortEvent;
+import org.bukkit.event.block.BlockDamageEvent;
 import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -51,6 +59,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -126,6 +135,224 @@ class FoliaVirtualDisplaysTest {
     void close() {
         output.close();
         verifyNoMoreInteractions(logger);
+    }
+
+    @Test
+    void glassProjectionTracksTheConnectionAndMiningDoesNotBreakTheBlock() {
+        var glass = mock(BlockData.class);
+        var barrier = mock(BlockData.class);
+        var scope = output.glass();
+        var position = key.origin();
+        var slot = Position.block(-4, 70, 16);
+        var ref = players.referenceOf(player);
+        when(player.isChunkSent(anyLong())).thenReturn(true);
+        when(block.getWorld()).thenReturn(world);
+        when(block.getX()).thenReturn(-4);
+        when(block.getY()).thenReturn(70);
+        when(block.getZ()).thenReturn(16);
+        when(block.getType()).thenReturn(Material.GLASS);
+        when(block.getLocation()).thenReturn(new Location(world, -4, 70, 16));
+        when(block.getBlockData()).thenReturn(glass);
+        when(block.getBreakSpeed(player)).thenReturn(0.12f);
+        var later = new ArrayDeque<Runnable>();
+        when(execution.runForPlayerLater(eq(ref), anyLong(), any())).thenAnswer(call -> {
+            Consumer<Player> action = call.getArgument(2);
+            later.add(() -> action.accept(player));
+            return CompletableFuture.completedFuture(null);
+        });
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(() -> Bukkit.createBlockData(Material.GLASS)).thenReturn(glass);
+            bukkit.when(() -> Bukkit.createBlockData(Material.BARRIER)).thenReturn(barrier);
+            output.put(block, key, image());
+            scope.update(position, UUID.randomUUID());
+            output.connect(player);
+            var viewer = observers.getFirst();
+            viewer.chunk(-1, 1, true);
+            assertFalse(viewer.hideGlass(-4, 70, 16));
+            viewer.ready(true);
+            assertFalse(viewer.hideGlass(-4, 70, 16));
+            tasks.remove().run();
+            verify(player).sendMultiBlockChange(Map.of(slot, barrier));
+            assertTrue(viewer.hideGlass(-4, 70, 16));
+            assertFalse(viewer.hideGlass(-3, 70, 16));
+            assertFalse(scope.hidden(new FoliaOnlinePlayerRef(user, "View", UUID.randomUUID()), position));
+            assertFalse(scope.hidden(ref, new FoliaBlockPosition(UUID.randomUUID(), -4, 70, 16)));
+
+            viewer.chunkResent(-1, 1);
+            later.remove().run();
+            verify(player, times(2)).sendMultiBlockChange(Map.of(slot, barrier));
+            var hand = mock(ItemStack.class);
+            var hit = new BlockDamageEvent(player, block, BlockFace.UP, hand, false);
+            scope.damage(hit);
+            assertFalse(viewer.hideGlass(-4, 70, 16));
+            verify(player).sendBlockChange(block.getLocation(), glass);
+            var timeout = later.remove();
+            scope.aborted(new BlockDamageAbortEvent(player, block, hand));
+            later.remove().run();
+            assertTrue(viewer.hideGlass(-4, 70, 16));
+            scope.damage(hit);
+            timeout.run();
+            assertFalse(viewer.hideGlass(-4, 70, 16));
+            later.remove().run();
+            assertTrue(viewer.hideGlass(-4, 70, 16));
+            verify(player, never()).breakBlock(any());
+            verify(block, never()).setType(any());
+            viewer.chunk(-1, 1, false);
+            assertFalse(viewer.hideGlass(-4, 70, 16));
+            viewer.chunk(-1, 1, true);
+            viewer.ready(false);
+            assertFalse(viewer.hideGlass(-4, 70, 16));
+            tasks.remove().run();
+            verify(player).sendMultiBlockChange(Map.of(slot, glass));
+            viewer.chunkResent(-1, 1);
+            assertTrue(later.isEmpty());
+        }
+    }
+
+    @Test
+    void failedProjectionKeepsOnlyTheLastSuccessfulSnapshot() {
+        var ref = players.referenceOf(player);
+        var projection = output.glass();
+        var here = key.origin();
+        var added = new FoliaBlockPosition(worldId, -3, 70, 16);
+        var chunk = FoliaViewChunk.of(here);
+        when(player.isChunkSent(anyLong())).thenReturn(true);
+        var failure = new IllegalStateException("发送中断");
+        doThrow(failure).doNothing().doThrow(failure).when(player).sendMultiBlockChange(anyMap());
+        var barrier = mock(BlockData.class);
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(() -> Bukkit.createBlockData(Material.BARRIER)).thenReturn(barrier);
+            projection.update(here, UUID.randomUUID());
+            assertSame(failure, assertThrows(IllegalStateException.class,
+                    () -> projection.display(player, ref, chunk, true, false)));
+            assertFalse(projection.hidden(ref, here));
+            projection.display(player, ref, chunk, true, false);
+            projection.update(added, UUID.randomUUID());
+            assertSame(failure, assertThrows(IllegalStateException.class,
+                    () -> projection.display(player, ref, chunk, true, false)));
+            assertTrue(projection.hidden(ref, here));
+            assertFalse(projection.hidden(ref, added));
+        } finally {
+            projection.forget(ref, worldId);
+        }
+    }
+
+    @Test
+    void worldProjectionIgnoresChunkUnloadFromARetiredConnection() {
+        var ref = players.referenceOf(player);
+        var old = mock(Player.class);
+        var event = mock(PlayerChunkUnloadEvent.class);
+        when(event.getPlayer()).thenReturn(old);
+        when(players.onlinePlayers()).thenReturn(Set.of(ref));
+        when(players.referenceOf(old)).thenThrow(new CancellationException("上一次登录已经结束"));
+        when(player.isChunkSent(anyLong())).thenReturn(true);
+        when(player.hasResourcePack()).thenReturn(true);
+        when(execution.retirePlayerView(eq(ref), any())).thenReturn(CompletableFuture.completedFuture(null));
+        var deliveries = new ArrayDeque<Consumer<Player>>();
+        when(execution.runForPlayerLater(eq(ref), anyLong(), any())).thenAnswer(call -> {
+            deliveries.add(call.getArgument(2));
+            return CompletableFuture.completedFuture(null);
+        });
+        var barrier = mock(BlockData.class);
+        try (var bukkit = mockStatic(Bukkit.class);
+             var projection = new FoliaGlassProjection(execution, players, logger, pack, null)) {
+            bukkit.when(() -> Bukkit.createBlockData(Material.BARRIER)).thenReturn(barrier);
+            var here = key.origin();
+            projection.update(here, UUID.randomUUID());
+            assertFalse(projection.hidden(ref, here));
+            deliveries.remove().accept(player);
+            assertTrue(deliveries.isEmpty());
+            verify(player).sendMultiBlockChange(Map.of(Position.block(-4, 70, 16), barrier));
+            projection.forgotten(event);
+            assertTrue(projection.hidden(ref, here));
+            verify(event, never()).getChunk();
+        }
+    }
+
+    @Test
+    void shutdownRestoresOnlyDeliveredGlassStillOwnedByTheSameMachine() {
+        var ref = players.referenceOf(player);
+        var projection = output.glass();
+        var here = key.origin();
+        var replaced = new FoliaBlockPosition(worldId, -3, 70, 16);
+        var chunk = FoliaViewChunk.of(here);
+        var glass = mock(BlockData.class);
+        var barrier = mock(BlockData.class);
+        var closing = new ArrayDeque<Consumer<Player>>();
+        when(player.isChunkSent(anyLong())).thenReturn(true);
+        when(execution.retirePlayerView(eq(ref), any())).thenAnswer(call -> {
+            closing.add(call.getArgument(1));
+            return CompletableFuture.completedFuture(null);
+        });
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(() -> Bukkit.createBlockData(Material.GLASS)).thenReturn(glass);
+            bukkit.when(() -> Bukkit.createBlockData(Material.BARRIER)).thenReturn(barrier);
+            projection.update(here, UUID.randomUUID());
+            projection.update(replaced, UUID.randomUUID());
+            projection.display(player, ref, chunk, true, false);
+            projection.update(replaced, UUID.randomUUID());
+            output.close();
+            output.close();
+            assertFalse(projection.hidden(ref, here));
+            closing.remove().accept(player);
+            assertTrue(closing.isEmpty());
+            verify(player).sendMultiBlockChange(Map.of(Position.block(-4, 70, 16), glass));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"仍为玻璃", "已拆为空气", "已换新机", "发送时撤下"})
+    void withdrawalWaitsForTheWorldAndNeverPaintsOverTheReplacement(String result) {
+        var ref = players.referenceOf(player);
+        var projection = output.glass();
+        var here = key.origin();
+        var chunk = FoliaViewChunk.of(here);
+        var glass = mock(BlockData.class);
+        var barrier = mock(BlockData.class);
+        var region = new ArrayDeque<Consumer<Block>>();
+        var deliveries = new ArrayDeque<Consumer<Player>>();
+        when(block.getType()).thenReturn(Material.GLASS);
+        when(player.isChunkSent(anyLong())).thenReturn(true);
+        when(execution.runAtBlockLater(eq(block), anyLong(), any())).thenAnswer(call -> {
+            region.add(call.getArgument(2));
+            return CompletableFuture.completedFuture(null);
+        });
+        when(execution.runForPlayerLater(eq(ref), anyLong(), any())).thenAnswer(call -> {
+            deliveries.add(call.getArgument(2));
+            return CompletableFuture.completedFuture(null);
+        });
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(() -> Bukkit.createBlockData(Material.GLASS)).thenReturn(glass);
+            bukkit.when(() -> Bukkit.createBlockData(Material.BARRIER)).thenReturn(barrier);
+            projection.update(here, UUID.randomUUID());
+            if ("发送时撤下".equals(result)) {
+                doAnswer(call -> {
+                    projection.withdraw(block, here);
+                    return null;
+                }).when(player).sendMultiBlockChange(anyMap());
+                projection.display(player, ref, chunk, true, false);
+            } else {
+                projection.display(player, ref, chunk, true, false);
+                assertTrue(projection.hidden(ref, here));
+                projection.withdraw(block, here);
+            }
+            assertFalse(projection.hidden(ref, here));
+            assertTrue(deliveries.isEmpty());
+            assertEquals(1, region.size());
+            if ("已拆为空气".equals(result)) {
+                when(block.getType()).thenReturn(Material.AIR);
+            }
+            region.remove().accept(block);
+            if ("已换新机".equals(result)) {
+                projection.update(here, UUID.randomUUID());
+            }
+            deliveries.forEach(action -> action.accept(player));
+            if ("仍为玻璃".equals(result) || "发送时撤下".equals(result)) {
+                verify(player).sendBlockChange(new Location(world, -4, 70, 16), glass);
+            } else {
+                verify(player, never()).sendBlockChange(any(Location.class), any(BlockData.class));
+            }
+        }
     }
 
     private FoliaDisplayImage image() {

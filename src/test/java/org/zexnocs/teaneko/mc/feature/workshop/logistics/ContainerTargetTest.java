@@ -16,6 +16,7 @@ import org.bukkit.block.Container;
 import org.bukkit.block.data.type.Chest.Type;
 import org.bukkit.block.data.type.Piston;
 import org.bukkit.entity.Cat;
+import org.bukkit.entity.HumanEntity;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockBurnEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
@@ -45,22 +46,32 @@ import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
+import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageFact;
+import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageRequest;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.workshop.api.Delivery;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEndpoint;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopSites;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
+import org.zexnocs.teaneko.mc.feature.workshop.transfer.StorageFixture;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -77,7 +88,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.api.Transfer.Status.*;
  */
 class ContainerTargetTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
-    private final ContainerTarget target = new ContainerTarget(execution, mock(ILogger.class));
+    private final StorageFixture storage = new StorageFixture();
+    private final IWorkshopSites sites = mock(IWorkshopSites.class);
+    private final ContainerTarget target = new ContainerTarget(execution, mock(ILogger.class), storage.storage, sites);
     private final World world = mock(World.class);
     private final Block block = mock(Block.class);
     private final Chest chest = mock(Chest.class);
@@ -100,6 +113,10 @@ class ContainerTargetTest {
     @BeforeEach
     void prepare() {
         FoliaMenuTypeFixture.initialize();
+        when(sites.editSeal(any(), any())).thenAnswer(call -> {
+            call.getArgument(1, Runnable.class).run();
+            return true;
+        });
         var plugin = mock(JavaPlugin.class);
         var server = mock(Server.class);
         var plugins = mock(PluginManager.class);
@@ -181,12 +198,13 @@ class ContainerTargetTest {
         slots[0] = stack(false, 3);
         slots[1] = stack(true, 59);
         slots[2] = stack(false, 64);
-        var plan = await(target.plan(collector, ref, offer(ear, 60))).value();
+        var shipment = trial(ref, offer(ear, 60));
+        var plan = shipment.plan();
         assertEquals(5, plan.amount());
         assertEquals(List.of(new Transfer.Slot(1, ear, 59, ear, 64)), plan.slots());
         assertEquals(59, slots[1].getAmount());
-        var operation = UUID.randomUUID();
-        assertEquals(COMMITTED, await(target.apply(collector, ref, plan, operation, planter)));
+        var operation = shipment.operation();
+        assertEquals(COMMITTED, await(deliver(shipment)));
         assertArrayEquals(new long[]{1, ref.instanceId().getMostSignificantBits(),
                         ref.instanceId().getLeastSignificantBits(), 1, operation.getMostSignificantBits(),
                         operation.getLeastSignificantBits(), planter.instanceId().getMostSignificantBits(),
@@ -200,7 +218,11 @@ class ContainerTargetTest {
         assertEquals(new NetworkRoutes.Cursor(planter.position(), planter.instanceId()),
                 await(target.cursor(same)).value().orElseThrow());
         slots[1] = stack(true, 59);
-        assertEquals(UNCERTAIN, await(target.apply(collector, ref, plan, operation, planter)));
+        var repeated = assertThrows(ExecutionException.class,
+                () -> await(target.plan(collector, ref, offer(ear, 60), operation)));
+        assertInstanceOf(IllegalStateException.class, repeated.getCause());
+        verify(storage.bridge).capture(any());
+        verify(storage.bridge).apply(any(), any());
         assertEquals(59, slots[1].getAmount());
         verify(chest, never()).getInventory();
         verify(block, never()).getState();
@@ -216,14 +238,14 @@ class ContainerTargetTest {
         slots[1] = stack(false, 62);
         slots[2] = stack(false, 64);
         var ref = select();
-        assertEquals("sink_full", await(target.plan(collector, ref, offer(ear, 60))).reason());
-        var first = await(target.plan(collector, ref, offer(wheat, 6))).value();
-        assertEquals(2, first.amount());
-        assertEquals(COMMITTED, await(target.apply(collector, ref, first, UUID.randomUUID(), planter)));
+        assertEquals("sink_full", await(target.plan(collector, ref, offer(ear, 60), UUID.randomUUID())).reason());
+        var first = trial(ref, offer(wheat, 6));
+        assertEquals(2, first.plan().amount());
+        assertEquals(COMMITTED, await(deliver(first)));
         slots[0] = null;
         slots[2] = stack(false, 60);
-        var next = await(target.plan(collector, ref, offer(wheat, 6))).value();
-        assertEquals(COMMITTED, await(target.apply(collector, ref, next, UUID.randomUUID(), planter)));
+        var next = trial(ref, offer(wheat, 6));
+        assertEquals(COMMITTED, await(deliver(next)));
         assertEquals(2, slots[0].getAmount());
         assertEquals(64, slots[2].getAmount());
     }
@@ -242,13 +264,14 @@ class ContainerTargetTest {
         assertEquals("container_denied", await(target.preview(collector, position)).reason());
         when(chest.hasLootTable()).thenReturn(false);
         var ref = select();
-        var plan = await(target.plan(collector, ref, offer(ear, 3))).value();
+        var locked = trial(ref, offer(ear, 3));
         when(chest.isLocked()).thenReturn(true);
-        assertEquals(REJECTED, await(target.apply(collector, ref, plan, UUID.randomUUID(), planter)));
+        assertEquals(REJECTED, await(deliver(locked)));
         when(chest.isLocked()).thenReturn(false);
+        var replaced = trial(ref, offer(ear, 3));
         values.clear();
         assertEquals("replaced", await(target.confirm(collector, ref)).reason());
-        assertEquals(REJECTED, await(target.apply(collector, ref, plan, UUID.randomUUID(), planter)));
+        assertEquals(REJECTED, await(deliver(replaced)));
         assertNotEquals(ref.instanceId(), await(target.preview(collector, position)).value().instanceId());
         verify(inventory, never()).setItem(anyInt(), any());
     }
@@ -279,17 +302,17 @@ class ContainerTargetTest {
     @Test
     void deliveryAlreadyQueuedBeforeCrossRegionRevocationCannotReuseOldSeal() throws Exception {
         var ref = select();
-        var plan = await(target.plan(collector, ref, offer(ear, 3))).value();
+        var shipment = trial(ref, offer(ear, 3));
         delay = true;
-        var delivery = target.apply(collector, ref, plan, UUID.randomUUID(), planter);
+        var delivery = deliver(shipment);
         try (var ignored = mockStatic(Bukkit.class)) {
             events.placed(partnerPlacement());
         }
         assertEquals(2, tasks.size());
+        delay = false;
         tasks.removeFirst().run();
         assertEquals(REJECTED, await(delivery));
         verify(inventory, never()).setItem(anyInt(), any());
-        delay = false;
         var next = select();
         tasks.removeFirst().run();
         assertEquals(next, await(target.confirm(collector, next)).value());
@@ -357,7 +380,7 @@ class ContainerTargetTest {
         first.close();
         first.close();
         var ref = await(target.preview(collector, position)).value();
-        assertEquals("revoked", await(target.plan(collector, ref, offer(ear, 1))).reason());
+        assertEquals("revoked", await(target.plan(collector, ref, offer(ear, 1), UUID.randomUUID())).reason());
         target.watch(collector, ref, notices::add);
         events.closed(close);
         assertEquals(3, refreshes.get());
@@ -451,7 +474,7 @@ class ContainerTargetTest {
         slots[0] = stack(false, 64);
         slots[1] = stack(false, 64);
         slots[2] = stack(false, 64);
-        assertEquals("sink_full", await(target.plan(collector, ref, offer(ear, 3))).reason());
+        assertEquals("sink_full", await(target.plan(collector, ref, offer(ear, 3), UUID.randomUUID())).reason());
         values.clear();
         var other = machine(17, "collector", UUID.randomUUID());
         assertNotEquals(ref, await(target.preview(other, position)).value());
@@ -714,9 +737,9 @@ class ContainerTargetTest {
     void interveningHopperLeavesOriginalSlotsAndRequestsOneFreshPlan() throws Exception {
         var ref = select();
         slots[1] = stack(true, 60);
-        var first = await(target.plan(collector, ref, offer(ear, 7))).value();
+        var first = trial(ref, offer(ear, 7));
         slots[1] = stack(true, 61);
-        assertEquals(REJECTED, await(target.apply(collector, ref, first, UUID.randomUUID(), planter)));
+        assertEquals(REJECTED, await(deliver(first)));
         assertEquals(61, slots[1].getAmount());
         assertNull(slots[0]);
         assertEquals(List.of(ref), notices);
@@ -727,7 +750,7 @@ class ContainerTargetTest {
     void partialWriteRollsBackAllSlotsButFailedRestorationRequiresReview() throws Exception {
         var ref = select();
         slots[0] = stack(true, 62);
-        var plan = await(target.plan(collector, ref, offer(ear, 4))).value();
+        var first = trial(ref, offer(ear, 4));
         var writes = new AtomicInteger();
         doAnswer(call -> {
             int index = writes.incrementAndGet();
@@ -740,11 +763,12 @@ class ContainerTargetTest {
             }
             return null;
         }).when(inventory).setItem(anyInt(), any());
-        assertEquals(REJECTED, await(target.apply(collector, ref, plan, UUID.randomUUID(), planter)));
+        assertEquals(REJECTED, await(deliver(first)));
         assertEquals(62, slots[0].getAmount());
         assertNull(slots[1]);
-        plan = await(target.plan(collector, ref, offer(ear, 4))).value();
-        assertEquals(UNCERTAIN, await(target.apply(collector, ref, plan, UUID.randomUUID(), planter)));
+        var next = trial(ref, offer(ear, 4));
+        assertEquals(UNCERTAIN, await(deliver(next)));
+        verify(storage.bridge).release(anyString(), any());
         assertEquals(62, slots[0].getAmount());
         assertEquals(2, slots[1].getAmount());
         assertTrue(await(target.cursor(ref)).value().isEmpty());
@@ -753,12 +777,11 @@ class ContainerTargetTest {
     @Test
     void receiptFailureRestoresPreviousCursorAlongsideInventory() throws Exception {
         var ref = select();
-        var first = await(target.plan(collector, ref, offer(ear, 2))).value();
-        assertEquals(COMMITTED, await(target.apply(collector, ref, first, UUID.randomUUID(), planter)));
-        var next = await(target.plan(collector, ref, offer(ear, 4))).value();
+        var first = trial(ref, offer(ear, 2));
+        assertEquals(COMMITTED, await(deliver(first)));
+        var next = trial(ref, new Transfer.Offer(machine(9, "planter", owner), 1, ear, 4));
         when(chest.update(false, false)).thenReturn(false, true);
-        assertEquals(REJECTED, await(target.apply(collector, ref, next, UUID.randomUUID(),
-                machine(9, "planter", owner))));
+        assertEquals(REJECTED, await(deliver(next)));
         assertEquals(2, slots[0].getAmount());
         assertEquals(planter.instanceId(), await(target.cursor(ref)).value().orElseThrow().instanceId());
     }
@@ -772,7 +795,7 @@ class ContainerTargetTest {
         slots[0] = stack(true, 64);
         slots[1] = stack(false, 64);
         slots[2] = stack(false, 64);
-        assertEquals("sink_full", await(target.plan(collector, ref, offer(ear, 4))).reason());
+        assertEquals("sink_full", await(target.plan(collector, ref, offer(ear, 4), UUID.randomUUID())).reason());
         delay = true;
         var click = mock(InventoryClickEvent.class);
         var close = mock(InventoryCloseEvent.class);
@@ -811,43 +834,37 @@ class ContainerTargetTest {
     void priorTrialCannotReauthorizeItselfAfterRebindingOrReload() throws Exception {
         var ref = select();
         delay = true;
-        var beforeRebinding = target.plan(collector, ref, offer(ear, 3));
+        var beforeRebinding = target.plan(collector, ref, offer(ear, 3), UUID.randomUUID());
         target.unwatch(collector);
         target.watch(collector, ref, notices::add);
         tasks.removeFirst().run();
         assertEquals("revoked", await(beforeRebinding).reason());
 
-        var beforeReload = target.plan(collector, ref, offer(ear, 3));
+        var beforeReload = target.plan(collector, ref, offer(ear, 3), UUID.randomUUID());
         events.unloaded(new ChunkUnloadEvent(chunk()));
-        assertEquals("unloaded", await(target.plan(collector, ref, offer(ear, 3))).reason());
+        assertEquals("unloaded", await(target.plan(collector, ref, offer(ear, 3), UUID.randomUUID())).reason());
         delay = false;
         events.loaded(new ChunkLoadEvent(chunk(), false));
-        var current = await(target.plan(collector, ref, offer(ear, 3))).value();
+        var current = trial(ref, offer(ear, 3));
         tasks.removeFirst().run();
         assertEquals("revoked", await(beforeReload).reason());
-        assertEquals(COMMITTED, await(target.apply(collector, ref, current, UUID.randomUUID(), planter)));
+        assertEquals(COMMITTED, await(deliver(current)));
         assertEquals(3, slots[0].getAmount());
     }
 
     @Test
     void staleApplyCallbacksCannotPassNewSubscriptionUnloadOrClose() throws Exception {
         var ref = select();
-        var plan = await(target.plan(collector, ref, offer(ear, 3))).value();
-        delay = true;
-        var stale = target.apply(collector, ref, plan, UUID.randomUUID(), planter);
-        target.unwatch(collector);
-        target.watch(collector, ref, notices::add);
-        tasks.removeFirst().run();
-        assertEquals(REJECTED, await(stale));
-        var unloaded = target.apply(collector, ref, plan, UUID.randomUUID(), planter);
-        events.unloaded(new ChunkUnloadEvent(chunk()));
-        tasks.removeFirst().run();
-        assertEquals(REJECTED, await(unloaded));
-        var pending = target.apply(collector, ref, plan, UUID.randomUUID(), planter);
-        target.close();
-        target.close();
-        tasks.removeFirst().run();
-        assertEquals(REJECTED, await(pending));
+        rejectAfterCapture(ref, () -> {
+            target.unwatch(collector);
+            target.watch(collector, ref, notices::add);
+        });
+        rejectAfterCapture(ref, () -> events.unloaded(new ChunkUnloadEvent(chunk())));
+        events.loaded(new ChunkLoadEvent(chunk(), false));
+        rejectAfterCapture(ref, () -> {
+            target.close();
+            target.close();
+        });
         verify(inventory, never()).setItem(anyInt(), any());
     }
 
@@ -857,14 +874,14 @@ class ContainerTargetTest {
         slots[0] = stack(true, 63);
         slots[1] = stack(false, 64);
         slots[2] = stack(false, 64);
-        var discarded = await(target.plan(collector, ref, offer(ear, 3))).value();
+        var discarded = trial(ref, offer(ear, 3));
         var close = mock(InventoryCloseEvent.class);
         when(close.getInventory()).thenReturn(inventory);
         events.closed(close);
         assertTrue(notices.isEmpty());
-        var accepted = await(target.plan(collector, ref, offer(ear, 3))).value();
-        assertEquals(REJECTED, await(target.apply(collector, ref, discarded, UUID.randomUUID(), planter)));
-        assertEquals(COMMITTED, await(target.apply(collector, ref, accepted, UUID.randomUUID(), planter)));
+        var accepted = trial(ref, offer(ear, 3));
+        assertEquals(REJECTED, await(deliver(discarded)));
+        assertEquals(COMMITTED, await(deliver(accepted)));
         events.closed(close);
         assertTrue(notices.isEmpty());
         slots[0] = stack(true, 63);
@@ -875,14 +892,14 @@ class ContainerTargetTest {
     @Test
     void sameValuedPlanAfterUnloadDoesNotAuthorizePreUnloadRequest() throws Exception {
         var ref = select();
-        var old = await(target.plan(collector, ref, offer(ear, 3))).value();
+        var old = trial(ref, offer(ear, 3));
         events.unloaded(new ChunkUnloadEvent(chunk()));
         events.loaded(new ChunkLoadEvent(chunk(), false));
-        var current = await(target.plan(collector, ref, offer(ear, 3))).value();
-        assertEquals(old, current);
-        assertEquals(REJECTED, await(target.apply(collector, ref, old, UUID.randomUUID(), planter)));
+        var current = trial(ref, offer(ear, 3));
+        assertEquals(old.plan(), current.plan());
+        assertEquals(REJECTED, await(deliver(old)));
         assertNull(slots[0]);
-        assertEquals(COMMITTED, await(target.apply(collector, ref, current, UUID.randomUUID(), planter)));
+        assertEquals(COMMITTED, await(deliver(current)));
         assertEquals(3, slots[0].getAmount());
     }
 
@@ -945,31 +962,288 @@ class ContainerTargetTest {
     }
 
     @Test
-    void cancellationDuringWriteCannotReleaseReservedGoodsAndLateCallbackCannotWrite() throws Exception {
+    void closedAdmissionCannotCreateASeal() throws Exception {
+        doReturn(false).when(sites).editSeal(eq(position), any());
+        assertNull(await(target.preview(collector, position)).value());
+        verify(sites).editSeal(eq(position), any());
+        assertTrue(values.isEmpty());
+        verify(chest, never()).update(false, false);
+    }
+
+    @Test
+    void refusedRevocationLeavesOriginalSealUntouched() throws Exception {
         var ref = select();
-        var plan = await(target.plan(collector, ref, offer(ear, 3))).value();
-        var before = new CompletableFuture<Void>();
-        var during = new CompletableFuture<Void>();
-        doReturn(before, during).when(execution).runAtBlock(eq(position), any());
-        var first = target.apply(collector, ref, plan, UUID.randomUUID(), planter);
-        before.cancel(false);
-        assertEquals(REJECTED, await(first));
+        var original = Map.copyOf(values);
+        clearInvocations(chest, sites);
+        doReturn(false).when(sites).editSeal(eq(position), any());
+        var shape = (org.bukkit.block.data.type.Chest) block.getBlockData();
+        when(shape.getType()).thenReturn(Type.RIGHT);
+        assertNull(await(target.confirm(collector, ref)).value());
+        verify(sites).editSeal(eq(position), any());
+        assertEquals(original, values);
+        verify(chest, never()).update(false, false);
+    }
+
+    @Test
+    void openViewBlocksBothTrialAndAnAlreadyCapturedDelivery() throws Exception {
+        var ref = select();
+        var viewers = List.of(mock(HumanEntity.class));
+        when(inventory.getViewers()).thenReturn(viewers);
+        assertEquals("container_denied", await(target.plan(collector, ref, offer(ear, 3), UUID.randomUUID())).reason());
+        when(inventory.getViewers()).thenReturn(List.of());
+        rejectAfterCapture(ref, () -> when(inventory.getViewers()).thenReturn(viewers));
+        verify(inventory, never()).setItem(anyInt(), any());
+        verify(storage.bridge, never()).apply(any(), any());
+    }
+
+    @Test
+    void changedReceiptAfterCaptureCannotAuthorizeAnotherDelivery() throws Exception {
+        var ref = select();
+        assertEquals(COMMITTED, await(deliver(trial(ref, offer(ear, 2)))));
+        var previous = (long[]) values.get(ContainerSeal.RECEIPT);
+        var other = previous.clone();
+        other[3]++;
+        rejectAfterCapture(ref, () -> values.put(ContainerSeal.RECEIPT, other));
+        assertArrayEquals(other, (long[]) values.get(ContainerSeal.RECEIPT));
+        assertEquals(2, slots[0].getAmount());
+        verify(storage.bridge).apply(any(), any());
+    }
+
+    @Test
+    void revokedBeforeCaptureNeverStartsNativeWrite() throws Exception {
+        var shipment = trial(select(), offer(ear, 3));
+        var ticket = ticket(shipment);
+        var valid = new AtomicBoolean(true);
+        delay = true;
+        var stage = shipment.endpoint().capture(ticket, valid::get);
+        valid.set(false);
+        delay = false;
+        tasks.removeFirst().run();
+        assertTrue(await(stage).isEmpty());
+        await(shipment.endpoint().release(ticket, REJECTED));
+        verify(storage.bridge, never()).capture(any());
+        verify(inventory, never()).setItem(anyInt(), any());
+    }
+
+    @Test
+    void revokedPermitCannotWriteEvenWithDurableBeforeImage() throws Exception {
+        var shipment = trial(select(), offer(ear, 3));
+        var endpoint = shipment.endpoint();
+        var ticket = ticket(shipment);
+        var proof = await(endpoint.capture(ticket, () -> true)).orElseThrow();
+        var permit = new Delivery.Permit(proof, () -> true);
+        delay = true;
+        var write = endpoint.apply(permit);
+        permit.revoke();
+        delay = false;
+        tasks.removeFirst().run();
+        assertTrue(await(write).isEmpty());
+        assertFalse(permit.claimed());
+        verify(inventory, never()).setItem(anyInt(), any());
+        await(endpoint.release(ticket, REJECTED));
+        verify(storage.bridge).release(ticket.target().unit(), ticket.token());
+    }
+
+    @Test
+    void anotherTicketCannotReleaseProtectedContainer() throws Exception {
+        var shipment = trial(select(), offer(ear, 3));
+        var endpoint = shipment.endpoint();
+        var ticket = ticket(shipment);
+        var proof = await(endpoint.capture(ticket, () -> true)).orElseThrow();
+        var other = new Delivery.Ticket(ticket.archive(), ticket.run(), ticket.opId(), UUID.randomUUID(),
+                ticket.sequence(), ticket.previous(), ticket.target(), ticket.plan());
+        await(endpoint.release(other, REJECTED));
+        verify(storage.bridge, never()).release(anyString(), any());
+        var permit = new Delivery.Permit(proof, () -> true);
+        var after = await(endpoint.apply(permit)).orElseThrow();
+        assertEquals(ticket, after.ticket());
+        assertEquals(Delivery.Phase.AFTER, after.phase());
+        assertEquals(3, slots[0].getAmount());
+        delay = true;
+        var release = endpoint.release(ticket, COMMITTED);
+        var duplicate = endpoint.release(ticket, COMMITTED);
+        assertFalse(release.toCompletableFuture().isDone());
+        assertFalse(duplicate.toCompletableFuture().isDone());
+        verify(storage.bridge, never()).release(anyString(), any());
+        delay = false;
+        tasks.removeFirst().run();
+        await(release);
+        await(duplicate);
+        verify(storage.bridge).release(ticket.target().unit(), ticket.token());
+    }
+
+    @Test
+    void rebindWhileBeforeImageIsSavingInvalidatesTheWrite() throws Exception {
+        var ref = select();
+        var shipment = trial(ref, offer(ear, 3));
+        var saved = new CompletableFuture<Optional<FoliaStorageFact>>();
+        doReturn(saved).when(storage.bridge).capture(any());
+        var delivery = deliver(shipment);
+        var request = ArgumentCaptor.forClass(FoliaStorageRequest.class);
+        verify(storage.bridge).capture(request.capture());
+        target.unwatch(collector);
+        target.watch(collector, ref, notices::add);
+        assertFalse(delivery.toCompletableFuture().isDone());
+        verify(storage.bridge, never()).release(anyString(), any());
+        saved.complete(Optional.of(StorageFixture.before(request.getValue())));
+        assertEquals(REJECTED, await(delivery));
+        verify(inventory, never()).setItem(anyInt(), any());
+        verify(storage.bridge).release(request.getValue().target().unit(), request.getValue().token());
+    }
+
+    @Test
+    void unconfirmedAfterImageKeepsProtectionAndCannotBecomeARejection() throws Exception {
+        var shipment = trial(select(), offer(ear, 3));
+        var saved = new CompletableFuture<Optional<FoliaStorageFact>>();
+        doAnswer(call -> {
+            assertTrue(call.getArgument(1, BooleanSupplier.class).getAsBoolean());
+            return saved;
+        }).when(storage.bridge).apply(any(), any());
+        var delivery = deliver(shipment);
+        assertEquals(3, slots[0].getAmount());
+        assertFalse(delivery.toCompletableFuture().isDone());
+        verify(storage.bridge, never()).release(anyString(), any());
+        saved.completeExceptionally(new IllegalStateException("原生后像核验失败。"));
+        assertEquals(UNCERTAIN, await(delivery));
+        verify(storage.bridge, never()).release(anyString(), any());
+        verify(inventory).setItem(eq(0), any());
+    }
+
+    @Test
+    void callbackAfterCancellationCannotCapture() throws Exception {
+        var shipment = trial(select(), offer(ear, 3));
+        var visit = holdNextVisit();
+        var delivery = deliver(shipment);
         ArgumentCaptor<Consumer<Block>> callbacks = ArgumentCaptor.captor();
         verify(execution, atLeastOnce()).runAtBlock(eq(position), callbacks.capture());
+        visit.cancel(false);
+        assertEquals(REJECTED, await(delivery));
         callbacks.getValue().accept(block);
+        verify(storage.bridge, never()).capture(any());
         verify(inventory, never()).setItem(anyInt(), any());
+    }
 
+    @Test
+    void callbackAfterCancelledApplyCannotUseAReleasedTicket() throws Exception {
+        var shipment = trial(select(), offer(ear, 3));
+        var endpoint = shipment.endpoint();
+        var ticket = ticket(shipment);
+        var proof = await(endpoint.capture(ticket, () -> true)).orElseThrow();
+        var permit = new Delivery.Permit(proof, () -> true);
+        var visit = holdNextVisit();
+        var write = endpoint.apply(permit);
+        ArgumentCaptor<Consumer<Block>> callbacks = ArgumentCaptor.captor();
+        verify(execution, atLeastOnce()).runAtBlock(eq(position), callbacks.capture());
+        visit.cancel(false);
+        assertTrue(await(write).isEmpty());
+        await(endpoint.release(ticket, REJECTED));
+        callbacks.getValue().accept(block);
+        assertFalse(permit.claimed());
+        verify(storage.bridge, never()).apply(any(), any());
+        verify(storage.bridge).release(ticket.target().unit(), ticket.token());
+        verify(inventory, never()).setItem(anyInt(), any());
+    }
+
+    @Test
+    void cancellationDuringWriteWaitsForActualCallbackAndNativeConfirmation() throws Exception {
+        var ref = select();
+        var shipment = trial(ref, offer(ear, 3));
+        var endpoint = shipment.endpoint();
+        var ticket = ticket(shipment);
+        var proof = await(endpoint.capture(ticket, () -> true)).orElseThrow();
+        var permit = new Delivery.Permit(proof, () -> true);
+        var during = holdNextVisit();
+        var saved = new CompletableFuture<Optional<FoliaStorageFact>>();
+        doAnswer(call -> {
+            assertTrue(call.getArgument(1, BooleanSupplier.class).getAsBoolean());
+            return saved;
+        }).when(storage.bridge).apply(any(), any());
+        var write = endpoint.apply(permit);
         doAnswer(call -> {
             during.cancel(false);
+            assertFalse(write.toCompletableFuture().isDone());
             slots[0] = call.getArgument(1);
             return null;
         }).when(inventory).setItem(eq(0), any());
-        var second = target.apply(collector, ref, plan, UUID.randomUUID(), planter);
+        ArgumentCaptor<Consumer<Block>> callbacks = ArgumentCaptor.captor();
         verify(execution, atLeastOnce()).runAtBlock(eq(position), callbacks.capture());
         callbacks.getValue().accept(block);
-        assertEquals(UNCERTAIN, await(second));
+        assertTrue(during.isCancelled());
+        target.unwatch(collector);
+        target.watch(collector, ref, notices::add);
+        assertFalse(write.toCompletableFuture().isDone());
+        verify(storage.bridge, never()).release(anyString(), any());
+        var before = ArgumentCaptor.forClass(FoliaStorageFact.class);
+        verify(storage.bridge).apply(before.capture(), any());
+        saved.complete(Optional.of(StorageFixture.after(before.getValue())));
+        assertEquals(Delivery.Phase.AFTER, await(write).orElseThrow().phase());
+        await(endpoint.release(ticket, COMMITTED));
         assertNull(target.problem(ref));
         assertEquals(3, slots[0].getAmount());
+        verify(storage.bridge).release(ticket.target().unit(), ticket.token());
+    }
+
+    @Test
+    void cancelledReleaseCannotReportSuccessOrRunAgainFromLateCallback() throws Exception {
+        var shipment = trial(select(), offer(ear, 3));
+        var ticket = ticket(shipment);
+        var endpoint = shipment.endpoint();
+        assertTrue(await(endpoint.capture(ticket, () -> true)).isPresent());
+        var visit = holdNextVisit();
+        var release = endpoint.release(ticket, REJECTED);
+        ArgumentCaptor<Consumer<Block>> callbacks = ArgumentCaptor.captor();
+        verify(execution, atLeastOnce()).runAtBlock(eq(position), callbacks.capture());
+        visit.cancel(false);
+        var failure = assertThrows(ExecutionException.class, () -> await(release));
+        assertInstanceOf(CancellationException.class, failure.getCause());
+        callbacks.getValue().accept(block);
+        verify(storage.bridge, never()).release(anyString(), any());
+    }
+
+    /**
+     * 试装和两次实际写入共用操作号、逐槽计划和目标端点。
+     *
+     * @author zExNocs
+     * @date 2026/12/25
+     * @since MC-1.8.0
+     * @version MC-1.8.0
+     */
+    private record Shipment(UUID operation, Transfer.Plan plan, IWorkshopEndpoint endpoint) {
+    }
+
+    private Shipment trial(ContainerSeal.Ref ref, Transfer.Offer offer) throws Exception {
+        var operation = UUID.randomUUID();
+        var result = await(target.plan(collector, ref, offer, operation));
+        assertNull(result.reason());
+        var quote = result.value();
+        assertNotNull(quote);
+        return new Shipment(operation, quote.plan(), quote.endpoint());
+    }
+
+    private Delivery.Ticket ticket(Shipment shipment) {
+        return storage.ticket(shipment.endpoint(), shipment.operation(), shipment.plan());
+    }
+
+    private CompletionStage<Transfer.Status> deliver(Shipment shipment) {
+        return storage.deliver(shipment.endpoint(), shipment.operation(), shipment.plan());
+    }
+
+    /** 把真实的改槽回调延迟至订阅或加载状态失效后执行。 */
+    private void rejectAfterCapture(ContainerSeal.Ref ref, Runnable invalidate) throws Exception {
+        var shipment = trial(ref, offer(ear, 3));
+        var ticket = ticket(shipment);
+        var endpoint = shipment.endpoint();
+        var proof = await(endpoint.capture(ticket, () -> true)).orElseThrow();
+        var permit = new Delivery.Permit(proof, () -> true);
+        delay = true;
+        var write = endpoint.apply(permit);
+        delay = false;
+        invalidate.run();
+        tasks.removeFirst().run();
+        assertTrue(await(write).isEmpty());
+        assertFalse(permit.claimed());
+        await(endpoint.release(ticket, REJECTED));
+        verify(storage.bridge).release(ticket.target().unit(), ticket.token());
     }
 
     /** 首次调度悬停在进入区域之前，后续复验照常完成，用于模拟旧调度迟到的取消。 */

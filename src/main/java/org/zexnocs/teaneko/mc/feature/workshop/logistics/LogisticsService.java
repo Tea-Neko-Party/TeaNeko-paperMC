@@ -11,6 +11,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
 import org.zexnocs.teaneko.core.logger.ILogger;
+import org.zexnocs.teaneko.mc.core.block.FoliaBlockPersistence;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
@@ -21,6 +22,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEdit;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Binding;
 
 import java.util.HashMap;
@@ -56,6 +58,7 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
     private final IFoliaItemRegistry items;
     private final ContainerTarget containers;
     private final LogisticsSettings settings;
+    private final FoliaBlockPersistence persistence;
     private final ILogger logger;
     private final RegistrationSlot<Run> lifecycle = new RegistrationSlot<>("工坊物流", run -> {
         HandlerList.unregisterAll(this);
@@ -63,19 +66,21 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
     });
 
     LogisticsService(IWorkshop workshop, FoliaExecutionService execution, IFoliaItemRegistry items,
-                     ContainerTarget containers, LogisticsSettings settings, ILogger logger) {
+                     ContainerTarget containers, LogisticsSettings settings, FoliaBlockPersistence persistence,
+                     ILogger logger) {
         this.workshop = workshop;
         this.execution = execution;
         this.items = items;
         this.containers = containers;
         this.settings = settings;
+        this.persistence = persistence;
         this.logger = logger;
     }
 
     /** {@inheritDoc} */
     @Override
     public void initialize(JavaPlugin plugin) {
-        lifecycle.register(() -> new Run(lifecycle, workshop, execution, containers, items, logger),
+        lifecycle.register(() -> new Run(lifecycle, workshop, execution, containers, items, persistence, logger),
                 run -> plugin.getServer().getPluginManager().registerEvents(this, plugin));
     }
 
@@ -150,8 +155,9 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
     }
 
     /** 玩家已通过原窗口的实时授权，仍由每笔事务复核其登录和入口。 */
-    CompletionStage<List<DeliveryRound.Line>> collect(MachineRef entry, FoliaOnlinePlayerRef player, MachineRef hub) {
-        return lifecycle.requireReady().delivery.collect(entry, player, hub);
+    CompletionStage<List<DeliveryRound.Line>> collect(MachineRef entry, FoliaOnlinePlayerRef player, UUID clickId,
+                                                       MachineRef hub) {
+        return lifecycle.requireReady().delivery.collect(entry, player, clickId, hub);
     }
 
     /**
@@ -253,13 +259,15 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
         private final DeliveryRound delivery;
 
         private Run(RegistrationSlot<Run> lifecycle, IWorkshop workshop, FoliaExecutionService execution,
-                    ContainerTarget containers, IFoliaItemRegistry items, ILogger logger) {
+                    ContainerTarget containers, IFoliaItemRegistry items, FoliaBlockPersistence persistence,
+                    ILogger logger) {
             this.lifecycle = lifecycle;
             this.workshop = workshop;
             this.execution = execution;
             this.containers = containers;
             this.logger = logger;
-            delivery = new DeliveryRound(workshop, execution, containers, items, this::feedback, this::observeFirst);
+            delivery = new DeliveryRound(workshop, execution, containers, items, persistence,
+                    this::feedback, this::observeFirst);
         }
 
         /** 只记录本轮的受阻原因。已实交或已取空时撤销旧提示。 */
@@ -300,7 +308,8 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
 
         /** 授权只在初次放置时自动选择。不同去向必须等待玩家在盆前指定。 */
         private void firstLoad(MachineRef planter) {
-            workshop.submit(planter, UUID.randomUUID(), edit -> {
+            var request = WorkshopRequest.of(UUID.randomUUID(), "logistics.first_load");
+            workshop.submit(planter, request, edit -> {
                 if (lifecycle.current() != this || !edit.read(planter, KEY, Binding.class, Binding.NEW).firstLoad()) {
                     return completedFuture(0);
                 }

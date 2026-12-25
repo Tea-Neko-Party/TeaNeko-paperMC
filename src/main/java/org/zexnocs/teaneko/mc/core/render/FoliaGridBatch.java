@@ -13,9 +13,11 @@ import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -26,9 +28,9 @@ import java.util.concurrent.ConcurrentMap;
  * 同一区块的各高度、各网格共用一次 Region 调度。只提交发生更新的组，卸载和停服撤回待发任务。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 final class FoliaGridBatch implements AutoCloseable {
     private final ConcurrentMap<FoliaViewChunk, Batch> chunks = new ConcurrentHashMap<>();
@@ -92,7 +94,7 @@ final class FoliaGridBatch implements AutoCloseable {
 
     /** 只记录本次修订。相同修订仍允许显式恢复意外丢失的展示。 */
     void update(Block block, FoliaBlockPosition position, long revision, FoliaDisplayAtlas.@Nullable Entry base,
-                FoliaDisplayAtlas.@Nullable Entry detail, boolean swing) {
+                FoliaDisplayAtlas.@Nullable Entry detail, boolean swing, @Nullable FoliaViewFrame cover) {
         if (closed) {
             return;
         }
@@ -105,6 +107,9 @@ final class FoliaGridBatch implements AutoCloseable {
             return;
         }
         group.revisions[slot] = revision;
+        if (cover != null) {
+            batch.covers.add(cover);
+        }
         boolean wasEmpty = group.slots[slot].equals(FoliaGridModel.EMPTY);
         if (wasEmpty != (base == null)) {
             group.occupied += wasEmpty ? 1 : -1;
@@ -164,6 +169,8 @@ final class FoliaGridBatch implements AutoCloseable {
         batch.pending = null;
         var changes = batch.changed;
         batch.changed = new HashMap<>();
+        var covers = List.copyOf(batch.covers);
+        batch.covers.clear();
         var retire = new HashSet<FoliaDisplayKey>();
         var draw = new HashSet<FoliaDisplayKey>();
         var removals = new HashSet<FoliaDisplayKey>();
@@ -215,6 +222,23 @@ final class FoliaGridBatch implements AutoCloseable {
         }
         try {
             output.commit(block, chunk, removals, updates);
+            var glass = output.glass();
+            if (glass != null && !closed && chunks.get(chunk) == batch) {
+                // 仅本轮成功提交的机身可以遮蔽玻璃。生成实体时重入的替换或拆除由新修订接管。
+                for (var frame : covers) {
+                    var position = frame.position();
+                    var key = key(position);
+                    var group = batch.groups.get(key);
+                    if (group == null || group.revisions[key.slot(position, false)] != frame.revision()) {
+                        continue;
+                    }
+                    var layout = batch.layers.get(position.y());
+                    var published = batch.published.get(layout == null ? key : layout.owner(key));
+                    if (published != null && updates.containsKey(published)) {
+                        glass.update(position, frame.view().instance());
+                    }
+                }
+            }
         } finally {
             if (batch.groups.isEmpty()) {
                 chunks.remove(chunk, batch);
@@ -332,15 +356,16 @@ final class FoliaGridBatch implements AutoCloseable {
      * 网格和变更只在区块所属 Region 读写，关闭线程只通过任务句柄撤销调度。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/25
      * @since MC-1.3.2
-     * @version MC-1.5.0
+     * @version MC-1.8.0
      */
     private static final class Batch {
         private final Map<FoliaDisplayKey, Group> groups = new HashMap<>();
         private final Map<FoliaDisplayKey, FoliaDisplayKey> published = new HashMap<>();
         private final Map<Integer, FoliaGridLayout> layers = new HashMap<>();
         private Map<FoliaDisplayKey, Group> changed = new HashMap<>();
+        private final List<FoliaViewFrame> covers = new ArrayList<>();
         private volatile @Nullable CompletableFuture<Void> pending;
 
         private void cancel() {

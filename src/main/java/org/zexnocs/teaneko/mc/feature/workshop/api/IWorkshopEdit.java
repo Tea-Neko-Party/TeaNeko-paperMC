@@ -4,7 +4,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.UUID;
 import java.util.concurrent.CompletionStage;
-import java.util.function.Supplier;
 
 /**
  * 一笔按主人串行的操作。仅供本次异步回调逐步编排，不得缓存、并发使用或嵌套提交。
@@ -26,7 +25,7 @@ public interface IWorkshopEdit {
     boolean requireLoadedSet();
 
     /**
-     * 为旧窗口或预览绑定前提，提交前再次核对。
+     * 为旧窗口或预览绑定前提，提交前再次核对。修改入口以外的库存必须绑定在线代次。
      *
      * @param ref 同主实例
      * @param revision 预期修订
@@ -45,9 +44,13 @@ public interface IWorkshopEdit {
     <T> T read(MachineRef ref, String key, Class<T> type, T initial);
 
     /**
+     * 同一实例的生产字段可以直接更新，也可以通过 {@link #take} 扣取，二者不能在同一笔中混用。
+     * 扣取后再写该字段会使整笔失效，即使写回原值或扣取后的值。其他字段和其他实例不受此限制。
+     *
      * @param ref 机器实例
      * @param key 模块独占的记录键
      * @param value 提交后发布的不可变状态
+     * @throws IllegalStateException 本次操作回调已经结束
      */
     void write(MachineRef ref, String key, Object value);
 
@@ -60,13 +63,19 @@ public interface IWorkshopEdit {
     Transfer.@Nullable Offer offer(MachineRef ref);
 
     /**
-     * @param offer 之前取得的产品报价
-     * @param amount 本笔接收端的实际接纳量
-     * @return 是否能在本笔中扣除准确件数，失败整笔撤销
+     * 按当前有效报价扣取成品。同一笔中每台生产机只能扣取一次，已直接写过其生产字段也不能再扣取。
+     * 任何一次扣取失败都会使整笔永久失效。换报价或换机器均不能重试，回调返回正数也不会提交任何机器变更。
+     *
+     * @param offer 之前取得的产品报价，实例、修订、样品和可取件数必须仍然相符
+     * @param amount 本笔接收端的实际接纳量，必须为正且不超过报价
+     * @return 本笔是否已按要求暂扣件数，最终结果以整笔回执为准
+     * @throws IllegalStateException 本次操作回调已经结束，或生产规则未按报价精确扣减
      */
     boolean take(Transfer.Offer offer, int amount);
 
     /**
+     * 已登记本笔唯一的外部交付，调用方只按返回实量增加机器库存，不再调用 external。
+     *
      * @param slot 玩家储物槽，不含装备、副手和光标
      * @param sample 指定物品样品
      * @param expectedCount 选中时该槽的原始总数，排队期间变化须重新选物
@@ -76,6 +85,8 @@ public interface IWorkshopEdit {
     CompletionStage<Integer> deposit(int slot, StackSample sample, int expectedCount, int max);
 
     /**
+     * 按背包实际可接纳量登记外部交付，调用方只扣减同量库存，不再调用 external。
+     *
      * @param sample 待交付样品
      * @param max 本次取货上限
      * @return 背包可接纳的件数，实际交付前必须从机器保留同量
@@ -83,10 +94,10 @@ public interface IWorkshopEdit {
     CompletionStage<Integer> withdraw(StackSample sample, int max);
 
     /**
-     * 登记箱桶交付。写入执行凭据后才调用一次外部操作。
+     * 供原版容器适配器登记唯一的外部交付。写入必须经过持久前像和独立的改槽授权。
      *
      * @param plan 目标现场准备的改槽计划
-     * @param execute 回到目标域核对并执行，不得捕获活方块、库存、物品
+     * @param endpoint 只携带不可变身份和执行能力，不能捕获活库存或方块
      */
-    void external(Transfer.Plan plan, Supplier<CompletionStage<Transfer.Status>> execute);
+    void external(Transfer.Plan plan, IWorkshopEndpoint endpoint);
 }

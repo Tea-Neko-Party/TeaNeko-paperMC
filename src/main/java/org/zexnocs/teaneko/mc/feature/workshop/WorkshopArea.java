@@ -2,6 +2,8 @@ package org.zexnocs.teaneko.mc.feature.workshop;
 
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -19,6 +21,17 @@ record WorkshopArea(UUID world, int x, int z) {
 
     String key() {
         return "open/" + world + "/" + x + "/" + z;
+    }
+
+    /** @return 任意连续 16×16 盆位窗口可能触及的本区块和八个邻区块 */
+    List<WorkshopArea> neighborhood() {
+        var areas = new ArrayList<WorkshopArea>(9);
+        for (int cx = x - 1; cx <= x + 1; cx++) {
+            for (int cz = z - 1; cz <= z + 1; cz++) {
+                areas.add(new WorkshopArea(world, cx, cz));
+            }
+        }
+        return areas;
     }
 
     static WorkshopArea parse(String key) {

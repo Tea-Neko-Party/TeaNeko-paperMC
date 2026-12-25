@@ -444,6 +444,10 @@ class BreedingFieldTest {
         try {
             recipes.initialize(mock(JavaPlugin.class));
             assertEquals(Set.of(NekoCrops.FERTILIZER, NekoCrops.RACK), recipes.entries().keySet());
+            assertEquals(Map.of(NekoCrops.FERTILIZER, "supplies", NekoCrops.RACK, "supplies",
+                    new NamespacedKey("teaneko", "wheat_seedling"), "seeds",
+                    new NamespacedKey("teaneko", "dandelion_seedling"), "seeds",
+                    NekoCrops.CAT_TAIL, "seeds", NekoCrops.CAT_TAIL_EAR, "products"), items.recipeCategories());
             var rack = recipes.entries().get(NekoCrops.RACK);
             var rule = assertInstanceOf(FoliaStationRecipe.class, rack.recipe());
             assertEquals(FoliaStationRecipe.Station.SHAPELESS, rule.station());

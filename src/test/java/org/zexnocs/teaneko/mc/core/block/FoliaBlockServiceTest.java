@@ -35,10 +35,14 @@ import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaPrivateLabel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
+import org.zexnocs.teaneko.mc.core.storage.FoliaStorageService;
+import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaChunkCheckpoint;
+import org.zexnocs.teaneko.mc.core.storage.bridge.IFoliaStorageBridge;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -124,6 +128,114 @@ class FoliaBlockServiceTest {
      */
     @FoliaViewModel("test:marker")
     private record Marker(NamespacedKey key, Material carrier) implements IFoliaBlockDefinition {
+    }
+
+    /** 同区块整块写入互斥，邻区块独立。正式回执只能由原票释放，不携带世界或方块对象。 */
+    @Test
+    void checkpointSerializesWithOtherChunkWritersAndVerifiesExactPhysicalFields() throws Exception {
+        var position = FoliaBlockPosition.capture(block);
+        var marker = new FoliaBlockField<>(new NamespacedKey("test", "site"), PersistentDataType.STRING);
+        when(carrier.getKey()).thenReturn(NamespacedKey.minecraft("stone"));
+        var instance = service.attach(block, TYPE, null);
+        marker.write(fixture.chunk, position, "现场原票");
+        var storage = mock(FoliaStorageService.class);
+        var bridge = mock(IFoliaStorageBridge.class);
+        var run = UUID.randomUUID();
+        when(storage.bridge()).thenReturn(bridge);
+        when(bridge.run()).thenReturn(run);
+        var saved = new CompletableFuture<FoliaChunkCheckpoint.Published>();
+        when(bridge.checkpoint(any())).thenReturn(saved);
+        var callbacks = new ArrayDeque<Consumer<Block>>();
+        var scheduledCapture = new CompletableFuture<Void>();
+        when(execution.runAtBlock(eq(position), any())).thenAnswer(call -> {
+            callbacks.add(call.getArgument(1));
+            return scheduledCapture;
+        });
+        try (var persistence = new FoliaBlockPersistence(service, execution, storage)) {
+            var first = persistence.checkpoint(position, instance, marker, "现场原票").toCompletableFuture();
+            var same = new FoliaBlockPosition(position.worldId(), -2, 70, 33);
+            var other = new FoliaBlockPosition(position.worldId(), 0, 70, 33);
+            var waiting = persistence.serialize(same, () -> CompletableFuture.completedFuture(2)).toCompletableFuture();
+            assertEquals(3, persistence.serialize(other, () -> CompletableFuture.completedFuture(3))
+                    .toCompletableFuture().get(1, TimeUnit.SECONDS));
+            assertFalse(waiting.isDone());
+            callbacks.remove().accept(block);
+            var captor = ArgumentCaptor.forClass(FoliaChunkCheckpoint.class);
+            verify(bridge).checkpoint(captor.capture());
+            var request = captor.getValue();
+            assertEquals(run, request.run());
+            assertEquals("minecraft:stone", request.carrier());
+            assertEquals(2, request.fields().size());
+            assertEquals("现场原票", request.fields().get(marker.keyAt(fixture.chunk, position).toString()));
+            assertTrue(request.fields().containsValue("1|test:component|" + instance.instanceId() + "|STONE"));
+            assertTrue(request.absent().isEmpty());
+            saved.complete(new FoliaChunkCheckpoint.Published(run, request.token(), "测试区块", 1));
+            assertFalse(first.isDone());
+            assertFalse(waiting.isDone());
+            verify(bridge, never()).releaseCheckpoint(any());
+            callbacks.remove().accept(block);
+            scheduledCapture.complete(null);
+            verify(bridge).releaseCheckpoint(request);
+            assertTrue(first.get(1, TimeUnit.SECONDS));
+            assertEquals(2, waiting.get(1, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void releaseAfterBadOrMissingProofCannotAuthorizeAnotherRequest() throws Exception {
+        var position = FoliaBlockPosition.capture(block);
+        var field = new FoliaBlockField<>(new NamespacedKey("test", "receipt"), PersistentDataType.STRING);
+        field.write(fixture.chunk, position, "移除");
+        var storage = mock(FoliaStorageService.class);
+        var bridge = mock(IFoliaStorageBridge.class);
+        var run = UUID.randomUUID();
+        when(storage.bridge()).thenReturn(bridge);
+        when(bridge.run()).thenReturn(run);
+        when(execution.runAtBlock(eq(position), any())).thenAnswer(call -> {
+            Consumer<Block> action = call.getArgument(1);
+            action.accept(block);
+            return CompletableFuture.completedFuture(null);
+        });
+        var failed = new IllegalStateException("模拟正式存盘失败。");
+        when(bridge.checkpoint(any())).thenReturn(CompletableFuture.failedStage(failed))
+                .thenReturn(CompletableFuture.completedFuture(
+                        new FoliaChunkCheckpoint.Published(run, UUID.randomUUID(), "其他回执", 1)));
+        try (var persistence = new FoliaBlockPersistence(service, execution, storage)) {
+            var changed = persistence.checkpoint(position, null, field, "其他标记").toCompletableFuture();
+            assertThrows(ExecutionException.class, () -> changed.get(1, TimeUnit.SECONDS));
+            verifyNoInteractions(bridge);
+            var first = persistence.checkpoint(position, null, field, "移除").toCompletableFuture();
+            assertSame(failed, assertThrows(ExecutionException.class, () -> first.get(1, TimeUnit.SECONDS)).getCause());
+            var second = persistence.checkpoint(position, null, field, "移除").toCompletableFuture();
+            assertThrows(ExecutionException.class, () -> second.get(1, TimeUnit.SECONDS));
+            var captured = ArgumentCaptor.forClass(FoliaChunkCheckpoint.class);
+            var released = ArgumentCaptor.forClass(FoliaChunkCheckpoint.class);
+            verify(bridge, times(2)).checkpoint(captured.capture());
+            verify(bridge, times(2)).releaseCheckpoint(released.capture());
+            assertEquals(captured.getAllValues(), released.getAllValues());
+            assertEquals(1, captured.getValue().absent().size());
+            assertEquals("", captured.getValue().carrier());
+        }
+    }
+
+    @Test
+    void unloadedBeforeCaptureCannotRunALateCallback() throws Exception {
+        var position = FoliaBlockPosition.capture(block);
+        var field = new FoliaBlockField<>(new NamespacedKey("test", "site"), PersistentDataType.STRING);
+        var storage = mock(FoliaStorageService.class);
+        var callback = new AtomicReference<Consumer<Block>>();
+        var pending = new CompletableFuture<Void>();
+        when(execution.runAtBlock(eq(position), any())).thenAnswer(call -> {
+            callback.set(call.getArgument(1));
+            return pending;
+        });
+        try (var persistence = new FoliaBlockPersistence(service, execution, storage)) {
+            var waiting = persistence.checkpoint(position, null, field, "移除").toCompletableFuture();
+            pending.cancel(false);
+            assertFalse(waiting.get(1, TimeUnit.SECONDS));
+            callback.get().accept(block);
+            verifyNoInteractions(storage);
+        }
     }
 
     @Test
@@ -315,9 +427,16 @@ class FoliaBlockServiceTest {
         var position = FoliaBlockPosition.capture(block);
         var damagedPosition = FoliaBlockPosition.capture(damagedBlock);
         identities.write(fixture.chunk, position, unknown);
+        var missing = new NamespacedKey("missing", "component");
+        var snapshot = service.findAll(fixture.chunk, missing);
+        assertEquals(Map.of(position, service.find(block).orElseThrow()), snapshot);
+        assertTrue(service.findAll(fixture.chunk, TYPE).isEmpty());
+        assertThrows(UnsupportedOperationException.class, snapshot::clear);
         identities.write(fixture.chunk, damagedPosition, "无法识别的旧记录");
+        var error = assertThrows(IllegalStateException.class, () -> service.findAll(fixture.chunk, missing));
+        assertTrue(error.getMessage().contains(damagedPosition.toString()));
         listener.loaded(new ChunkLoadEvent(fixture.chunk, false));
-        assertEquals(new NamespacedKey("missing", "component"), service.find(block).orElseThrow().type());
+        assertEquals(missing, service.find(block).orElseThrow().type());
         assertThrows(IllegalStateException.class, () -> service.find(damagedBlock));
         assertEquals(unknown, identities.read(fixture.chunk, position).orElseThrow());
         assertEquals("无法识别的旧记录", identities.read(fixture.chunk, damagedPosition).orElseThrow());

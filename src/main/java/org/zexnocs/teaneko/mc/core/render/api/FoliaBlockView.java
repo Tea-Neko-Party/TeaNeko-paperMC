@@ -13,16 +13,23 @@ import java.util.UUID;
  * @param base 基础外观键
  * @param rotation 基础外观的水平方向
  * @param detail 上层独立对象，缺省时只显示基础外观
+ * @param hideGlass 是否在机身显示时向同一连接隐藏本格的玻璃载体
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.8.0
  */
-public record FoliaBlockView(UUID instance, NamespacedKey base, FoliaViewRotation rotation, @Nullable Detail detail) {
+public record FoliaBlockView(UUID instance, NamespacedKey base, FoliaViewRotation rotation,
+                             @Nullable Detail detail, boolean hideGlass) {
     public FoliaBlockView {
         Objects.requireNonNull(instance, "方块外观缺少放置实例。");
         Objects.requireNonNull(base, "方块外观缺少基础模型。");
         Objects.requireNonNull(rotation, "方块外观缺少基础朝向。");
+    }
+
+    /** 普通外观保留实物原有显示。 */
+    public FoliaBlockView(UUID instance, NamespacedKey base, FoliaViewRotation rotation, @Nullable Detail detail) {
+        this(instance, base, rotation, detail, false);
     }
 
     /**

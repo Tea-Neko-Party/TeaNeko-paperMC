@@ -9,6 +9,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.workshop.api.Delivery;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEndpoint;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
@@ -16,6 +18,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -78,7 +81,8 @@ class DeliveryRoundTest {
     }
 
     private LogisticsService automatic() {
-        var service = new LogisticsService(f, f.execution, f.items, f.containers, f.settings, mock(ILogger.class));
+        var service = new LogisticsService(f, f.execution, f.items, f.containers, f.settings,
+                f.persistence, mock(ILogger.class));
         when(f.execution.supplyAsync(any())).thenAnswer(call ->
                 completedFuture(call.<Supplier<?>>getArgument(0).get()));
         f.route(hub, new Hub(true, selected, Map.of()));
@@ -99,7 +103,7 @@ class DeliveryRoundTest {
         try {
             service.changed(first, IWorkshopObserver.Change.LOADED);
             assertEquals("recovering", service.problem(first));
-            var result = await(service.collect(west, f.actor, hub));
+            var result = await(service.collect(west, f.actor, UUID.randomUUID(), hub));
             assertEquals(0, result.stream().mapToInt(DeliveryRound.Line::sent).sum());
             assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
             f.offline.remove(second);
@@ -148,7 +152,7 @@ class DeliveryRoundTest {
         when(f.inventory.getItem(0)).thenReturn(held);
         f.carried = 2;
         var slot = new SiloAccess.Slot(0, f.ear, 2);
-        assertEquals(1, await(f.access.deposit(remote, f.actor, slot, true, false, f.revision(silo))).amount());
+        assertEquals(1, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), slot, true, false, f.revision(silo))).amount());
         assertEquals(f.ear, f.settings.stock(silo).sample());
         assertEquals(1, f.settings.stock(silo).amount());
         assertEquals(1, f.carried);
@@ -207,7 +211,7 @@ class DeliveryRoundTest {
         var ripening = plots.getLast();
         f.product(wheat, f.wheat, 2);
         f.due.add(ripening);
-        var manual = await(f.round.collect(west, f.actor, hub));
+        var manual = await(f.round.collect(west, f.actor, UUID.randomUUID(), hub));
         assertEquals(0, manual.stream().mapToInt(DeliveryRound.Line::sent).sum());
         assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
 
@@ -229,15 +233,15 @@ class DeliveryRoundTest {
         f.product(plots.getLast(), f.ear, 1);
         await(f.round.deliver(silo));
         assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
-        var initial = await(f.round.collect(west, f.actor, hub));
+        var initial = await(f.round.collect(west, f.actor, UUID.randomUUID(), hub));
         assertEquals(2, initial.stream().mapToInt(DeliveryRound.Line::sent).sum());
         assertEquals(2, f.settings.stock(silo).amount());
         assertEquals(f.ear, f.settings.stock(silo).sample());
-        assertEquals(1, await(f.access.withdraw(remote, f.actor, f.ear, true)).amount());
+        assertEquals(1, await(f.access.withdraw(remote, f.actor, UUID.randomUUID(), f.ear, true)).amount());
         assertEquals(1, f.settings.stock(silo).amount());
         var held = f.stack(1, 1);
         when(f.inventory.getItem(0)).thenReturn(held);
-        assertEquals(1, await(f.access.deposit(remote, f.actor, new SiloAccess.Slot(0, f.ear, 1),
+        assertEquals(1, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), new SiloAccess.Slot(0, f.ear, 1),
                 true, false, f.revision(silo))).amount());
         assertEquals(2, f.settings.stock(silo).amount());
         f.route(hub, new Hub(true, selected, Map.of()));
@@ -254,7 +258,7 @@ class DeliveryRoundTest {
         for (int i = 0; i < plots.size(); i++) {
             f.product(plots.get(i), f.ear, quantities[i]);
         }
-        var first = await(f.round.collect(west, f.actor, hub));
+        var first = await(f.round.collect(west, f.actor, UUID.randomUUID(), hub));
         assertEquals(List.of(6, 6, 2, 0), first.stream().map(DeliveryRound.Line::sent).toList());
         assertEquals(List.of(0, 0, 1, 4), first.stream().map(DeliveryRound.Line::remaining).toList());
         assertEquals("sink_full", first.getLast().reason());
@@ -267,11 +271,11 @@ class DeliveryRoundTest {
         await(f.round.deliver(silo));
         assertEquals(3, f.successes.size());
         f.room = 5;
-        assertEquals(5, await(f.access.withdraw(remote, f.actor, f.ear, false)).amount());
+        assertEquals(5, await(f.access.withdraw(remote, f.actor, UUID.randomUUID(), f.ear, false)).amount());
         assertEquals(4091, f.settings.stock(silo).amount());
         await(f.round.deliver(silo));
         await(f.round.deliver(silo));
-        await(f.round.collect(east, f.actor, hub));
+        await(f.round.collect(east, f.actor, UUID.randomUUID(), hub));
         assertEquals(List.of(plots.get(0), plots.get(1), plots.get(2), plots.get(3), plots.get(2)), f.successes);
         assertEquals(0, plots.stream().mapToInt(f::count).sum());
         assertEquals(4101, f.settings.stock(silo).amount() + f.carried);
@@ -285,18 +289,18 @@ class DeliveryRoundTest {
         f.route(nearby, new Binding(local));
         f.product(nearby, f.wheat, 3);
         f.product(plots.getFirst(), f.ear, 7);
-        var report = await(f.round.collect(hub, f.actor, hub));
+        var report = await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub));
         assertEquals("untyped", report.getFirst().reason());
         assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
         f.carried = 1;
         var stack = f.stack(1, 1);
         when(f.inventory.getItem(1)).thenReturn(stack);
-        await(f.access.deposit(remote, f.actor, new SiloAccess.Slot(1, f.ear, 1), false, false, 0));
-        await(f.round.collect(hub, f.actor, hub));
+        await(f.access.deposit(remote, f.actor, UUID.randomUUID(), new SiloAccess.Slot(1, f.ear, 1), false, false, 0));
+        await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub));
         assertEquals(8, f.settings.stock(silo).amount());
         assertEquals(3, f.count(nearby));
         f.product(nearby, f.ear, 2);
-        await(f.round.collect(east, f.actor, hub));
+        await(f.round.collect(east, f.actor, UUID.randomUUID(), hub));
         assertEquals(2, f.count(nearby));
         await(f.round.deliver(silo));
         assertEquals(10, f.settings.stock(silo).amount());
@@ -312,14 +316,14 @@ class DeliveryRoundTest {
         f.product(plots.getFirst(), f.ear, 7);
         f.product(plots.getLast(), f.wheat, 3);
         f.due.add(plots.getLast());
-        var result = await(f.round.collect(hub, f.actor, hub));
+        var result = await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub));
         assertEquals(7, result.getFirst().sent());
         assertEquals(7, f.settings.stock(silo).amount());
         assertEquals(f.ear, f.settings.stock(silo).sample());
         assertEquals(3, f.count(plots.getLast()));
         assertEquals(SiloStock.EMPTY, f.settings.stock(alternate));
         f.due.clear();
-        await(f.round.collect(hub, f.actor, hub));
+        await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub));
         assertEquals(3, f.settings.stock(alternate).amount());
     }
 
@@ -339,7 +343,7 @@ class DeliveryRoundTest {
         f.product(plots.getLast(), f.wheat, 5);
         f.route(alternate, Membership.NONE);
         f.route(alternate, new Membership(hub.instanceId(), UUID.randomUUID()));
-        var result = await(f.round.collect(hub, f.actor, hub));
+        var result = await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub));
         assertEquals("no_silo", result.getLast().reason());
         assertEquals(5, f.count(plots.getLast()));
         assertEquals(3, f.settings.stock(alternate).amount());
@@ -352,12 +356,12 @@ class DeliveryRoundTest {
         f.product(plots.getLast(), f.ear, 1);
         f.offline.add(east);
         f.beforeSubmit = () -> f.product(plots.getFirst(), f.ear, 4);
-        await(f.round.collect(hub, f.actor, hub));
+        await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub));
         assertEquals(4, f.settings.stock(silo).amount());
         assertEquals(1, f.count(plots.getLast()));
         f.offline.clear();
         f.route(east, Collector.DETACHED);
-        await(f.round.collect(west, f.actor, hub));
+        await(f.round.collect(west, f.actor, UUID.randomUUID(), hub));
         assertEquals(4, f.settings.stock(silo).amount());
         f.route(east, new Collector(hub.instanceId(), null, null, false));
         f.offline.add(hub);
@@ -365,10 +369,10 @@ class DeliveryRoundTest {
         assertEquals(1, f.count(plots.getLast()));
         f.offline.clear();
         f.rejectNext = true;
-        await(f.round.collect(hub, f.actor, hub));
+        await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub));
         assertEquals(1, f.count(plots.getLast()));
         assertEquals(4, f.settings.stock(silo).amount());
-        await(f.round.collect(hub, f.actor, hub));
+        await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub));
         assertEquals(5, f.settings.stock(silo).amount());
     }
 
@@ -380,10 +384,10 @@ class DeliveryRoundTest {
         when(f.inventory.getItem(3)).thenReturn(original, fewer, original, more);
         var slot = new SiloAccess.Slot(3, f.ear, 5);
         f.carried = 4;
-        assertEquals(0, await(f.access.deposit(remote, f.actor, slot, true, false, 0)).amount());
+        assertEquals(0, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), slot, true, false, 0)).amount());
         assertEquals(4, f.carried);
         f.carried = 6;
-        assertEquals(0, await(f.access.deposit(remote, f.actor, slot, false, false, 0)).amount());
+        assertEquals(0, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), slot, false, false, 0)).amount());
         assertEquals(6, f.carried);
         assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
     }
@@ -395,14 +399,14 @@ class DeliveryRoundTest {
         var slot = new SiloAccess.Slot(3, f.ear, 5);
         var actual = f.stack(1, 5);
         when(f.inventory.getItem(3)).thenReturn(actual);
-        assertEquals(2, await(f.access.deposit(remote, f.actor, slot, false, false, 0)).amount());
+        assertEquals(2, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), slot, false, false, 0)).amount());
         assertEquals(3, f.carried);
         assertEquals(4096, f.settings.stock(silo).amount());
         f.room = 0;
-        assertEquals(0, await(f.access.withdraw(remote, f.actor, f.ear, false)).amount());
+        assertEquals(0, await(f.access.withdraw(remote, f.actor, UUID.randomUUID(), f.ear, false)).amount());
         f.data.get(silo).put(SiloStock.KEY, new SiloStock(f.ear, 1, null));
         f.room = 64;
-        await(f.access.withdraw(remote, f.actor, f.ear, false));
+        await(f.access.withdraw(remote, f.actor, UUID.randomUUID(), f.ear, false));
         var empty = f.settings.stock(silo);
         assertEquals(f.ear, empty.sample());
         assertEquals(0, empty.room(f.renamed, false));
@@ -412,12 +416,12 @@ class DeliveryRoundTest {
         var change = new SiloAccess.Slot(3, f.small, 4);
         var direct = new SiloAccess.Access(silo, silo, enrollment);
         long revision = f.revision(silo);
-        assertEquals(0, await(f.access.deposit(remote, f.actor, change, true, true, revision)).amount());
-        assertEquals(0, await(f.access.deposit(direct, f.actor, change, true, true, revision - 1)).amount());
+        assertEquals(0, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), change, true, true, revision)).amount());
+        assertEquals(0, await(f.access.deposit(direct, f.actor, UUID.randomUUID(), change, true, true, revision - 1)).amount());
         f.permitted = false;
-        assertEquals(0, await(f.access.deposit(direct, f.actor, change, true, true, revision)).amount());
+        assertEquals(0, await(f.access.deposit(direct, f.actor, UUID.randomUUID(), change, true, true, revision)).amount());
         f.permitted = true;
-        assertEquals(1, await(f.access.deposit(direct, f.actor, change, true, true, revision)).amount());
+        assertEquals(1, await(f.access.deposit(direct, f.actor, UUID.randomUUID(), change, true, true, revision)).amount());
         assertEquals(1024, f.settings.stock(silo).limit());
         assertEquals(1, f.settings.stock(silo).amount());
         assertEquals(3, f.carried);
@@ -484,10 +488,97 @@ class DeliveryRoundTest {
         f.product(plots.getLast(), f.wheat, 3);
         doReturn(CompletableFuture.failedFuture(new CancellationException("已卸载")))
                 .when(f.execution).runAtBlock(eq(silo.position()), any());
-        var result = await(f.round.collect(hub, f.actor, hub));
+        var result = await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub));
         assertEquals("unloaded", result.getFirst().reason());
         assertEquals(7, f.count(plots.getFirst()));
         assertEquals(3, f.settings.stock(alternate).amount());
+    }
+
+    @Test
+    void replayedManualClickCannotCountNewProduceAsAlreadyDelivered() throws Exception {
+        var source = plots.getFirst();
+        var click = UUID.randomUUID();
+        f.product(source, f.ear, 7);
+        await(f.round.collect(west, f.actor, click, hub));
+        assertEquals(7, f.settings.stock(silo).amount());
+        f.product(source, f.ear, 1);
+        var replay = await(f.round.collect(west, f.actor, click, hub)).stream()
+                .filter(line -> line.planter().equals(source)).findFirst().orElseThrow();
+        assertEquals(0, replay.sent());
+        assertEquals(1, replay.remaining());
+        assertEquals(List.of(source), f.successes);
+        assertEquals(1, f.count(source));
+        assertEquals(7, f.settings.stock(silo).amount());
+        await(f.round.collect(west, f.actor, UUID.randomUUID(), hub));
+        assertEquals(List.of(source, source), f.successes);
+        assertEquals(0, f.count(source));
+        assertEquals(8, f.settings.stock(silo).amount());
+    }
+
+    /** 第一票后像尚在写，第二位主人只有一个产品，不能指望下一轮产出唤醒。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void separateOwnersQueueOnlyForTheSamePhysicalChunk(boolean sameChunk) throws Exception {
+        var first = new ContainerSeal.Ref(new FoliaBlockPosition(f.world, -16, 65, 1),
+                Material.BARREL, UUID.randomUUID());
+        var other = UUID.randomUUID();
+        int x = sameChunk ? -1 : 0;
+        var collector = f.register(new MachineRef(new FoliaBlockPosition(f.world, x, 65, 4), COLLECTOR,
+                UUID.randomUUID(), other));
+        var second = new ContainerSeal.Ref(new FoliaBlockPosition(f.world, x, 65, 5),
+                Material.CHEST, UUID.randomUUID());
+        var source = f.register(new MachineRef(new FoliaBlockPosition(f.world, x, 65, 6), PLANTER,
+                UUID.randomUUID(), other));
+        f.route(source, new Binding(collector));
+        f.route(west, new Collector(null, null, first, false));
+        f.route(collector, new Collector(null, null, second, false));
+        f.product(plots.getFirst(), f.wheat, 1);
+        f.product(source, f.wheat, 1);
+        var saved = new CompletableFuture<Void>();
+        var tickets = new ArrayList<Delivery.Ticket>();
+        for (var target : List.of(first, second)) {
+            var plan = new Transfer.Plan("container:" + target.instanceId(),
+                    List.of(new Transfer.Slot(0, null, 0, f.wheat, 1)), 1);
+            var endpoint = mock(IWorkshopEndpoint.class);
+            var chunk = target.position().chunkX() + "/" + target.position().chunkZ();
+            when(endpoint.target()).thenReturn(new Delivery.Target(chunk, plan.endpoint(), target.type().name(),
+                    "", "receipt"));
+            when(f.containers.cursor(target)).thenReturn(completedFuture(
+                    new ContainerTarget.Result<>(Optional.empty(), null)));
+            when(f.containers.plan(any(), eq(target), any(), any())).thenReturn(completedFuture(
+                    new ContainerTarget.Result<>(new ContainerTarget.Quote(plan, endpoint), null)));
+            when(endpoint.capture(any(), any())).thenAnswer(call -> {
+                var ticket = call.getArgument(0, Delivery.Ticket.class);
+                tickets.add(ticket);
+                return completedFuture(Optional.of(new Delivery.Proof(ticket, Delivery.Phase.BEFORE,
+                        2 * ticket.sequence(), "empty", "full")));
+            });
+            when(endpoint.apply(any())).thenAnswer(call -> {
+                var permit = call.getArgument(0, Delivery.Permit.class);
+                assertTrue(permit.claim());
+                var ticket = permit.ticket();
+                return (first.equals(target) ? saved : completedFuture(null)).thenApply(ignored ->
+                        Optional.of(new Delivery.Proof(ticket, Delivery.Phase.AFTER,
+                                2 * ticket.sequence() + 1, "empty", "full")));
+            });
+            when(endpoint.release(any(), any())).thenReturn(completedFuture(null));
+        }
+        var primary = f.round.deliver(first, List.of(west));
+        var secondary = f.round.deliver(second, List.of(collector));
+        try {
+            assertFalse(primary.toCompletableFuture().isDone());
+            assertEquals(!sameChunk, secondary.toCompletableFuture().isDone());
+            assertEquals(sameChunk ? 1 : 0, f.count(source));
+            assertEquals(sameChunk ? 1 : 2, tickets.size());
+        } finally {
+            saved.complete(null);
+        }
+        await(primary);
+        await(secondary);
+        assertEquals(2, tickets.size());
+        assertEquals(sameChunk ? 1L : 0L, tickets.getLast().previous());
+        assertEquals(0, f.count(source) + f.count(plots.getFirst()));
+        assertEquals(2, f.feedback.stream().mapToInt(DeliveryRound.Line::sent).sum());
     }
 
     @Test
@@ -501,16 +592,24 @@ class DeliveryRoundTest {
                 List.of(new Transfer.Slot(0, null, 0, f.ear, 7)), 7);
         when(f.containers.cursor(target)).thenReturn(completedFuture(
                 new ContainerTarget.Result<>(Optional.empty(), null)));
-        when(f.containers.plan(eq(west), eq(target), any())).thenReturn(completedFuture(
-                new ContainerTarget.Result<>(plan, null)));
-        when(f.containers.apply(eq(west), eq(target), eq(plan), any(), eq(source)))
-                .thenReturn(completedFuture(Transfer.Status.UNCERTAIN));
+        var endpoint = mock(IWorkshopEndpoint.class);
+        when(endpoint.target()).thenReturn(new Delivery.Target("chunk", plan.endpoint(), "barrel", "", "receipt"));
+        when(endpoint.capture(any(), any())).thenAnswer(call -> completedFuture(Optional.of(
+                new Delivery.Proof(call.getArgument(0), Delivery.Phase.BEFORE, 1, "empty", "full"))));
+        when(endpoint.apply(any())).thenAnswer(call -> {
+            assertTrue(call.getArgument(0, Delivery.Permit.class).claim());
+            return CompletableFuture.failedFuture(new IllegalStateException("后像写者未能确认正式文件。"));
+        });
+        when(f.containers.plan(eq(west), eq(target), any(), any())).thenReturn(completedFuture(
+                new ContainerTarget.Result<>(new ContainerTarget.Quote(plan, endpoint), null)));
         await(f.round.deliver(target, List.of(west)));
         await(f.round.deliver(target, List.of(west)));
         assertTrue(f.pending(source));
         assertNull(f.offer(source));
         assertEquals(7, f.count(source));
         assertEquals("unsettled", f.feedback.getFirst().reason());
-        verify(f.containers, times(1)).apply(eq(west), eq(target), same(plan), any(), eq(source));
+        verify(endpoint).capture(any(), any());
+        verify(endpoint).apply(any());
+        verify(endpoint, never()).release(any(), any());
     }
 }

@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.core.logger.ILogger;
+import org.zexnocs.teaneko.mc.core.block.FoliaBlockPersistence;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
@@ -31,6 +32,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
+import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Membership;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.SiloAccess.Access;
 
@@ -144,7 +146,8 @@ final class SiloPanelTest {
         });
         var settings = mock(LogisticsSettings.class);
         var containers = mock(ContainerTarget.class);
-        logistics = new LogisticsService(workshop, execution, items, containers, settings, mock(ILogger.class));
+        logistics = new LogisticsService(workshop, execution, items, containers, settings,
+                mock(FoliaBlockPersistence.class), mock(ILogger.class));
         var plugin = mock(JavaPlugin.class, RETURNS_DEEP_STUBS);
         logistics.initialize(plugin);
         verify(plugin.getServer().getPluginManager()).registerEvents(logistics, plugin);
@@ -198,12 +201,13 @@ final class SiloPanelTest {
         assertEquals(Set.of(4, 20, 24, 39, 41, 45, 53), buttons.keySet());
         assertEquals(Material.WHEAT, actions.icon(buttons, 20).getType());
         assertEquals(Material.PAPER, actions.icon(buttons, 24).getType());
-        verify(panel.storage, never()).deposit(any(), any(), any(), anyBoolean(), anyBoolean(), anyLong());
-        when(panel.storage.deposit(eq(access), eq(ref), any(), eq(true), eq(true), eq(7L)))
+        verify(panel.storage, never()).deposit(any(), any(), any(), any(), anyBoolean(), anyBoolean(), anyLong());
+        when(panel.storage.deposit(eq(access), eq(ref), any(UUID.class), any(), eq(true), eq(true), eq(7L)))
                 .thenReturn(completedFuture(new Transfer(UUID.randomUUID(), 1, Transfer.Status.COMMITTED)));
         actions.click(buttons, 39, LEFT);
         var source = ArgumentCaptor.forClass(SiloAccess.Slot.class);
-        verify(panel.storage).deposit(eq(access), eq(ref), source.capture(), eq(true), eq(true), eq(7L));
+        verify(panel.storage).deposit(eq(access), eq(ref), any(UUID.class), source.capture(),
+                eq(true), eq(true), eq(7L));
         assertEquals(35, source.getValue().index());
         assertEquals(5, source.getValue().count());
         assertEquals(Material.PAPER, source.getValue().sample().item(1).getType());
@@ -248,7 +252,7 @@ final class SiloPanelTest {
         logistics.close();
         logistics.onSlotChange(event);
         assertSame(selected, buttons);
-        verify(panel.storage, never()).deposit(any(), any(), any(), anyBoolean(), anyBoolean(), anyLong());
+        verify(panel.storage, never()).deposit(any(), any(), any(), any(), anyBoolean(), anyBoolean(), anyLong());
     }
 
     @Test
@@ -268,7 +272,7 @@ final class SiloPanelTest {
         assertFalse(buttons.containsKey(39));
         actions.click(buttons, 41, LEFT);
         assertTrue(buttons.containsKey(40));
-        verify(panel.storage, never()).deposit(any(), any(), any(), anyBoolean(), anyBoolean(), anyLong());
+        verify(panel.storage, never()).deposit(any(), any(), any(), any(), anyBoolean(), anyBoolean(), anyLong());
     }
 
     @Test
@@ -276,7 +280,7 @@ final class SiloPanelTest {
         inventory[0] = stacks.stack(Material.WHEAT, 7, new HashMap<>());
         var access = open(hub, new SiloStock(wheat, 4093, null));
         assertEquals(Set.of(4, 20, 22, 45, 53), buttons.keySet());
-        when(panel.storage.deposit(eq(access), eq(ref), any(), eq(false), eq(false), anyLong()))
+        when(panel.storage.deposit(eq(access), eq(ref), any(UUID.class), any(), eq(false), eq(false), anyLong()))
                 .thenReturn(completedFuture(new Transfer(UUID.randomUUID(), 3, Transfer.Status.COMMITTED)));
         actions.click(buttons, 20, LEFT);
         when(panel.settings.stock(silo)).thenReturn(new SiloStock(wheat, 4096, null));
@@ -292,7 +296,7 @@ final class SiloPanelTest {
     @Test
     void leftWithdrawalReportsActualDeliveryAndOnlyWarnsWhenBackpackIsFull() throws Exception {
         var access = open(hub, new SiloStock(wheat, 96, null));
-        when(panel.storage.withdraw(access, ref, wheat, false))
+        when(panel.storage.withdraw(eq(access), eq(ref), any(UUID.class), eq(wheat), eq(false)))
                 .thenReturn(completedFuture(new Transfer(UUID.randomUUID(), 6, Transfer.Status.COMMITTED)));
         actions.click(buttons, 22, LEFT);
         var moved = Map.of("product", Component.text("WHEAT"), "amount", 6);
@@ -307,14 +311,20 @@ final class SiloPanelTest {
         inventory[0] = stacks.stack(Material.WHEAT, 7, new HashMap<>());
         var access = open(hub, SiloStock.EMPTY);
         var single = completedFuture(new Transfer(UUID.randomUUID(), 1, Transfer.Status.COMMITTED));
-        when(panel.storage.deposit(eq(access), eq(ref), any(), eq(true), eq(false), anyLong())).thenReturn(single);
+        when(panel.storage.deposit(eq(access), eq(ref), any(UUID.class), any(), eq(true), eq(false), anyLong()))
+                .thenReturn(single);
         actions.click(buttons, 20, LEFT);
-        when(panel.settings.stock(silo)).thenReturn(new SiloStock(wheat, 1, null));
+        when(panel.settings.stock(silo)).thenReturn(new SiloStock(wheat, 2, null),
+                new SiloStock(wheat, 1, null), new SiloStock(wheat, 0, null));
         actions.click(buttons, 9, RIGHT);
-        verify(panel.storage).deposit(eq(access), eq(ref), any(), eq(true), eq(false), anyLong());
-        when(panel.storage.withdraw(access, ref, wheat, true)).thenReturn(single);
+        verify(panel.storage).deposit(eq(access), eq(ref), any(UUID.class), any(), eq(true), eq(false), anyLong());
+        when(panel.storage.withdraw(eq(access), eq(ref), any(UUID.class), eq(wheat), eq(true)))
+                .thenAnswer(call -> completedFuture(new Transfer(call.getArgument(2), 1, Transfer.Status.COMMITTED)));
         actions.click(buttons, 22, RIGHT);
-        verify(panel.storage).withdraw(access, ref, wheat, true);
+        actions.click(buttons, 22, RIGHT);
+        var ids = ArgumentCaptor.forClass(UUID.class);
+        verify(panel.storage, times(2)).withdraw(eq(access), eq(ref), ids.capture(), eq(wheat), eq(true));
+        assertNotEquals(ids.getAllValues().getFirst(), ids.getAllValues().getLast());
         when(panel.workshop.pending(silo)).thenReturn(true);
         assertEquals(Set.of(4, 45, 53), redraw.apply(player).keySet());
         when(panel.workshop.pending(silo)).thenReturn(false);
@@ -323,5 +333,30 @@ final class SiloPanelTest {
         when(panel.workshop.authorized(player, hub)).thenReturn(false);
         assertTrue(redraw.apply(player).isEmpty());
         verify(player).closeInventory();
+    }
+
+    @Test
+    void retryUsesTheOriginalSlotComponentsAndMembershipWithoutRepricingItsIdentity() throws Exception {
+        var storage = new SiloAccess(panel.workshop, panel.execution);
+        var access = new Access(hub, silo, new Membership(hub.instanceId(), UUID.randomUUID()));
+        var slot = new SiloAccess.Slot(7, wheat, 23);
+        var id = UUID.randomUUID();
+        when(panel.workshop.submit(eq(hub), any(), any(), any()))
+                .thenReturn(completedFuture(new Transfer(id, 0, Transfer.Status.UNCERTAIN)));
+        WorkshopFixture.await(storage.deposit(access, ref, id, slot, true, false, 7));
+        var reconnected = new FoliaOnlinePlayerRef(ref.uuid(), ref.name(), UUID.randomUUID());
+        WorkshopFixture.await(storage.deposit(access, reconnected, id, slot, true, false, 12));
+        var other = new SiloAccess.Slot(7, new StackSample(1, "AQ==", 64), 23);
+        WorkshopFixture.await(storage.deposit(access, ref, id, other, true, false, 12));
+        WorkshopFixture.await(storage.deposit(access, ref, id, new SiloAccess.Slot(8, wheat, 23), true, false, 12));
+        WorkshopFixture.await(storage.withdraw(access, ref, id, wheat, true));
+        var joined = new Access(hub, silo, new Membership(hub.instanceId(), UUID.randomUUID()));
+        WorkshopFixture.await(storage.withdraw(joined, ref, id, wheat, true));
+        var captured = ArgumentCaptor.forClass(WorkshopRequest.class);
+        verify(panel.workshop, times(6)).submit(eq(hub), any(), captured.capture(), any());
+        var requests = captured.getAllValues();
+        assertTrue(requests.stream().allMatch(request -> id.equals(request.opId())));
+        assertEquals(requests.getFirst(), requests.get(1));
+        assertEquals(5, requests.stream().distinct().count());
     }
 }

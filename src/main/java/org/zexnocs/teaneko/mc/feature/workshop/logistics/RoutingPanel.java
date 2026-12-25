@@ -349,7 +349,7 @@ final class RoutingPanel extends LogisticsDisplay {
         var success = committed(request).color(GREEN);
         page.buttons.put(39, page.act(icon("accept", Material.LIME_DYE,
                 tr(L + "confirm", "action", action), tr(L + "preview.keep")), click ->
-                panel.settings.confirm(entry, window.player, original)
+                panel.settings.confirm(entry, window.player, click.clickId(), original)
                         .thenCompose(receipt -> window.tell(switch (receipt.status()) {
                             case COMMITTED -> success;
                             case REJECTED -> tr(L + "error.changed").color(RED);

@@ -32,11 +32,13 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
+import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Action;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Module;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.State;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Status;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -68,6 +70,7 @@ class PlanterPanelTest extends PlanterTestFixture {
     private final Player viewer = mock(Player.class);
     private final PlayerInventory inventory = mock(PlayerInventory.class);
     private final ItemStack[] storage = new ItemStack[36];
+    private final List<WorkshopRequest> requests = new ArrayList<>();
     private final FoliaOnlinePlayerRef actor = new FoliaOnlinePlayerRef(UUID.randomUUID(), "主人", UUID.randomUUID());
     private final MachineRef ref = new MachineRef(new FoliaBlockPosition(UUID.randomUUID(), 0, 64, 0),
             PlanterContent.PLANTER, UUID.randomUUID(), actor.uuid());
@@ -147,9 +150,10 @@ class PlanterPanelTest extends PlanterTestFixture {
             return null;
         }).when(edit).write(eq(ref), eq("growth"), any());
         when(workshop.submit(eq(ref), eq(actor), any(), any())).thenAnswer(call -> {
-            UUID id = call.getArgument(2);
+            WorkshopRequest request = call.getArgument(2);
+            requests.add(request);
             Function<IWorkshopEdit, CompletionStage<Integer>> work = call.getArgument(3);
-            return work.apply(edit).thenApply(count -> new Transfer(id, count,
+            return work.apply(edit).thenApply(count -> new Transfer(request.opId(), count,
                     count == 0 ? Transfer.Status.REJECTED : Transfer.Status.COMMITTED));
         });
     }
@@ -240,6 +244,9 @@ class PlanterPanelTest extends PlanterTestFixture {
         actions.click(buttons, 10, LEFT);
         actions.click(buttons, 5, LEFT);
         verify(edit).deposit(eq(5), any(StackSample.class), eq(3), eq(1));
+        assertEquals(1, requests.size());
+        assertEquals("planter.PUT_SEED", requests.getFirst().action());
+        assertTrue(requests.getFirst().arguments().containsAll(List.of("5", "3", state.mother().original().encoded())));
         assertEquals(TWIN, cycle.strain(state).species());
         actions.click(buttons, 40, LEFT);
         assertEquals(Status.IDLE, state.status());
@@ -276,6 +283,8 @@ class PlanterPanelTest extends PlanterTestFixture {
         capacity = 3;
         actions.click(buttons, 16, LEFT);
         assertEquals(61, state.productCount());
+        assertNotEquals(requests.getFirst().opId(), requests.getLast().opId());
+        assertEquals(requests.getFirst().arguments(), requests.getLast().arguments());
         assertEquals(Status.RUNNING, state.status());
         actions.click(buttons, 16, RIGHT);
         assertEquals(60, state.productCount());

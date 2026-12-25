@@ -2,14 +2,18 @@ package org.zexnocs.teaneko.core.database.easydata;
 
 import jakarta.persistence.LockModeType;
 import org.jspecify.annotations.Nullable;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.repository.NoRepositoryBean;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.zexnocs.teaneko.core.database.easydata.api.BaseEasyDataObject;
 import org.zexnocs.teaneko.core.database.easydata.core.exception.EasyDataConflictException;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataFactory;
 
+import java.sql.SQLException;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 
@@ -32,6 +36,21 @@ public interface BaseEasyDataRepository<T extends BaseEasyDataObject>
      * @return 数据对象。
      */
     List<T> findByNamespaceAndTarget(String namespace, String target);
+
+    /**
+     * @param namespace 已停写或独立核查的命名空间
+     * @return 新事务单次读取的全部持久行，不依赖业务索引
+     */
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
+    List<T> findByNamespace(String namespace);
+
+    /**
+     * @param namespace 同一实体的业务命名空间
+     * @param targets 需要相互印证的目标
+     * @return 同一个新事务视图内的持久行
+     */
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
+    List<T> findByNamespaceAndTargetIn(String namespace, Collection<String> targets);
 
     /**
      * 通过命名空间和对象和键获取数据对象的值。
@@ -58,16 +77,31 @@ public interface BaseEasyDataRepository<T extends BaseEasyDataObject>
     @Transactional
     default void replaceIfEqual(String namespace, String target, String key,
                                 @Nullable String expected, @Nullable String update) {
+        if (expected == null && update != null) {
+            // InnoDB 在可重复读下锁定缺行会持有间隙锁，两个不同键也可能互相阻止插入。
+            // 先落实本事务之前的删除，再用自增主键立即插入，由业务唯一键决定胜者。
+            flush();
+            try {
+                save(create(namespace, target, key, update));
+            } catch (DataIntegrityViolationException failure) {
+                // 只把 H2、MySQL 的重复键转成条件冲突，保留其他约束和数据库故障。
+                if (failure.getMostSpecificCause() instanceof SQLException sql
+                        && ("23505".equals(sql.getSQLState())
+                        || (sql.getErrorCode() == 1062 && "23000".equals(sql.getSQLState())))) {
+                    throw new EasyDataConflictException();
+                }
+                throw failure;
+            }
+            return;
+        }
         T row = findLockedByNamespaceAndTargetAndKey(namespace, target, key);
         if (!Objects.equals(expected, row == null ? null : row.getValue())) {
             throw new EasyDataConflictException();
         }
-        if (Objects.equals(expected, update)) {
+        if (row == null || Objects.equals(expected, update)) {
             return;
         }
-        if (row == null) {
-            save(create(namespace, target, key, Objects.requireNonNull(update)));
-        } else if (update == null) {
+        if (update == null) {
             delete(row);
         } else {
             row.setValue(update);

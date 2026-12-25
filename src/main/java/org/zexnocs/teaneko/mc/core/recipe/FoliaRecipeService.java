@@ -27,9 +27,9 @@ import java.util.stream.Stream;
  * 服务不拥有调用方的库存，也不持有可被关闭释放的库存资源。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.8.0
  */
 @TeaNekoInitializer(priority = 650, dependsOn = {IFoliaRecipeDeclarations.class, IFoliaItemRegistry.class})
 public final class FoliaRecipeService implements ITeaNekoInitializer {
@@ -98,7 +98,7 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
         return recipes.requireReady().byId();
     }
 
-    /** @return 声明中实际出现的普通材料，供图鉴初始化时建立独立分类 */
+    /** @return 产物与用途索引中出现的普通材料，按物品标识排序并去重 */
     public List<IFoliaRecipeItem> vanillaItems() {
         var current = recipes.requireReady();
         return Stream.concat(current.products().keySet().stream(), current.uses().keySet().stream())

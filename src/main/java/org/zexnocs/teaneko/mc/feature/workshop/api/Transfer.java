@@ -88,5 +88,36 @@ public record Transfer(UUID opId, int amount, Status status) {
                 throw new IllegalArgumentException("交付端点或槽位变化与实际数量不符。");
             }
         }
+
+        /**
+         * 核对当前协议的真实槽域、方向和样品，旧版原文仍按其原格式读取。
+         *
+         * @throws IllegalArgumentException 计划变更了物品类型、方向或不属于该端点的槽
+         */
+        public void validateExternal() {
+            boolean player = endpoint.startsWith("player:");
+            if (!player && !endpoint.startsWith("container:")) {
+                throw new IllegalArgumentException("未知工坊外部端点。");
+            }
+            String id = endpoint.substring(endpoint.indexOf(':') + 1);
+            if (!UUID.fromString(id).toString().equals(id)) {
+                throw new IllegalArgumentException("工坊外部端点标识不规范。");
+            }
+            var first = slots.getFirst();
+            boolean debit = first.beforeCount() > first.afterCount();
+            var sample = Objects.requireNonNull(debit ? first.before() : first.after(), "交付缺少物品。");
+            if (debit && (!player || slots.size() != 1)) {
+                throw new IllegalArgumentException("存入只能扣除玩家选中的原槽。");
+            }
+            for (var slot : slots) {
+                if (slot.index() >= (player ? 36 : 27)
+                        || slot.beforeCount() > sample.maxStackSize() || slot.afterCount() > sample.maxStackSize()
+                        || (debit ? slot.beforeCount() <= slot.afterCount() : slot.beforeCount() >= slot.afterCount())
+                        || (slot.before() != null && !sample.equals(slot.before()))
+                        || (slot.after() != null && !sample.equals(slot.after()))) {
+                    throw new IllegalArgumentException("工坊计划中存在越界槽、反向变化或不同品样。");
+                }
+            }
+        }
     }
 }

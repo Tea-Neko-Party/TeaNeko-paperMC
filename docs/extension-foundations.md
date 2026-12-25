@@ -91,7 +91,14 @@
 
 物品实现类可以用 `@FoliaItemModel` 选择外观。初始化时解析目标类型的注解，创建时只在副本上应用已保存的模型。多个身份可以引用同一个模型，未声明时保留工厂外观。`iconTemplate` 让主图和变体共用底图，`stages` 与 `stageTemplate` 为每个形态生成阶段模型。模板只在构建时使用，见[共用种子袋](../resourcepack/README.md#共用种子袋)。
 
-`IFoliaItemRegistry.modelCategories()` 发布带模型的物品标识到分类标识的只读映射。[物品浏览器](menu.md#物品浏览器)在初始化阶段合并[分类图标声明](../resourcepack/README.md#分类与图标)，翻页按需调用 `create(key, 1)`，无需重新扫描类型。
+`IFoliaItemRegistry` 提供两份只读分类快照。[物品浏览器](menu.md#物品浏览器)在初始化阶段合并[分类图标声明](../resourcepack/README.md#分类与图标)，翻页按需调用 `create(key, 1)`，无需重新扫描类型。
+
+| 快照 | 收录条件 | 使用方 |
+| --- | --- | --- |
+| `modelCategories()` | 带模型的全部注册物品，按 `category` 分组 | 管理员模型预览 |
+| `recipeCategories()` | 显式指定非空 `recipeCategory` 的注册物品 | 玩家图鉴分类和「全部物品」 |
+
+只声明模型的测试物品默认不会出现在玩家目录中。原版原料和产物仍由具体配方提供。自定义 `IFoliaItemRegistry` 实现升级时须实现 `recipeCategories()` 并重新编译，无公开物品时返回空表。
 
 运行时可以组合已登记的工厂。同一次同步创建中，若 A 调用 B 后又要求创建 A，平台会报告循环涉及的物品标识。调用结束后标记随分支释放，其他区域独立创建相同物品不受影响。
 
@@ -133,6 +140,8 @@ Optional<NamespacedKey> identified = items.keyOf(created);
 对[育种田](crop-breeding.md#扩展与存档)这类在原有地形上登记的方块，覆写 `programmaticOnly()` 返回 `true`。这种定义只需声明非空气的方块载体，不要求同键物品。扩展在目标区域完成交互授权和环境检查，再调用 `attach(block, type, null)`。平台拒绝用放置物登记这类方块，扩展负责处理材料的扣除和失败撤销。
 
 `FoliaBlockService` 为每次放置生成 `FoliaBlockInstance`，其中包含类型、实例 UUID 和存档时的载体。迟到的工作应核对实例，避免把同一坐标后来放置的方块当作旧实例。
+
+现场恢复需要核对可能丢失的业务索引时，可在目标 Region 调用 `FoliaBlockService.findAll(chunk, type)`。它只读取这一已加载区块的持久身份字段，返回指定类型的位置和实例快照，包含尚未激活的实例。条目损坏时报告位置并中断本次查询。调用方应保留待核状态，不能把查询失败当成区块为空。常规交互已有位置，沿用 `find(block)`。
 
 | 回调 | 执行域 | 用途 |
 |---|---|---|

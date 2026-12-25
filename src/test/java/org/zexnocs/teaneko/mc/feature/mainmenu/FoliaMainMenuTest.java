@@ -132,7 +132,7 @@ class FoliaMainMenuTest {
         var components = new AnnotationTypeFilter(org.springframework.stereotype.Component.class);
         discovery.addIncludeFilter((metadata, factory) -> families.match(metadata, factory)
                 && components.match(metadata, factory));
-        context.register(CropBreeding.class, CropLabels.class);
+        context.register(CropBreeding.class, CropLabels.class, FoliaGuideCommand.class);
         discovery.scan("org.zexnocs.teaneko.mc.feature");
         context.refresh();
         var stacks = new FoliaItemStackFixture();
@@ -222,12 +222,12 @@ class FoliaMainMenuTest {
     void playerArtworkKeepsPermissionFilteredSlotsAndDoesNotReachGuideOrAdmin() throws Exception {
         when(menus.hasMenuResources(player)).thenReturn(true);
         openMain();
-        assertEquals(Set.of(4, 11, 13, 15, 21, 23, 49), buttons.keySet());
+        assertEquals(Set.of(11, 13, 15, 21, 23, 49), buttons.keySet());
         assertEquals(Key.key("teaneko:menu/main_menu"), panel.title().children().getFirst().font());
         assertEquals("TeaNeko · 主菜单", text(panel.title().children().getLast()));
         permissions.remove(FoliaItemBrowser.RECIPE_PERMISSION);
         openMain();
-        assertEquals(Set.of(4, 11, 13, 15, 21, 49), buttons.keySet());
+        assertEquals(Set.of(11, 13, 15, 21, 49), buttons.keySet());
         service.open(actor, true).toCompletableFuture().get(1, TimeUnit.SECONDS);
         assertEquals(Component.text("教程目录"), panel.title());
         permissions.addAll(Set.of(FoliaMenuLinks.ADMIN_PERMISSION, FoliaItemBrowser.PERMISSION));
@@ -238,7 +238,7 @@ class FoliaMainMenuTest {
     @Test
     void usesDeclaredSlotsDescriptionsAndPermissionsWithoutScanningOnClicks() throws Exception {
         openMain();
-        var playerSlots = Set.of(4, 11, 13, 15, 21, 23, 49);
+        var playerSlots = Set.of(11, 13, 15, 21, 23, 49);
         assertEquals(playerSlots, buttons.keySet());
         assertEquals(54, panel.size());
         assertEquals(Component.text("TeaNeko · 主菜单"), panel.title());
@@ -246,8 +246,6 @@ class FoliaMainMenuTest {
         verify(icon).itemName(Component.text("配方图鉴", NamedTextColor.GOLD));
         verify(icon).lore(argThat(lines -> lines != null && lines.size() == 5
                 && text(lines.getFirst()).contains("插件物品") && text(lines.getLast()).contains("右键")));
-        window.click(buttons, 4, ClickType.LEFT);
-        verify(player).performCommand("teanekomc:guide");
         window.click(buttons, 23, ClickType.LEFT);
         verify(player).performCommand("teanekomc:recipes");
         permissions.addAll(Set.of(FoliaMenuLinks.ADMIN_PERMISSION, FoliaItemBrowser.PERMISSION,
@@ -338,7 +336,9 @@ class FoliaMainMenuTest {
         assertEquals(Component.text("配方图鉴"), recipe.title());
         var recipePages = recipe.pages().stream().map(FoliaMainMenuTest::text).toList();
         assertTrue(recipePages.getFirst().contains("第一盆双尾麦"));
-        assertTrue(recipePages.get(1).contains("右键猫尾穗查用途"));
+        String lookup = recipePages.get(1);
+        assertTrue(lookup.contains("「机器」里左键栽培盆\n查看做法"));
+        assertTrue(lookup.contains("「产物」里右键猫尾穗\n查看用途"));
         assertTrue(recipePages.get(2).contains("九格"));
         assertTrue(recipePages.get(3).contains("猫尾穗、泥土、堆肥桶"));
         assertTrue(recipePages.get(4).contains("木桶或单箱"));
@@ -463,9 +463,7 @@ class FoliaMainMenuTest {
         window.click(buttons, 23, ClickType.RIGHT);
         window.click(buttons, 21, ClickType.LEFT);
         openMain();
-        assertFalse(buttons.containsKey(4));
-        assertFalse(buttons.containsKey(21));
-        assertTrue(buttons.containsKey(23));
+        assertEquals(Set.of(11, 13, 15, 23, 49), buttons.keySet());
         window.click(buttons, 23, ClickType.RIGHT);
         verify(player, never()).openBook(any(Book.class));
         verify(player, never()).performCommand(anyString());

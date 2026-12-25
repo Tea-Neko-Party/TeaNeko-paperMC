@@ -17,7 +17,9 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.type.classreading.MetadataReader;
 import org.springframework.core.type.classreading.MetadataReaderFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.zexnocs.teaneko.app.TeaNekoAppApplication;
 import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.database.easydata.core.exception.EasyDataConflictException;
@@ -30,6 +32,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -118,6 +121,34 @@ class EasyDataConditionalWriteTest {
                 Long.class, namespace, "source", "active"));
     }
 
+    /** 提交响应丢失时的核对必须绕过旧视图和外层未提交事务，多个目标来自同一持久查询。 */
+    @Test
+    void recoverySnapshotExcludesUncommittedChangesAndCachedMisses() throws Exception {
+        var service = context.getBean(IEasyDataService.class);
+        var registry = data.get("registry");
+        var ticket = data.get("unit");
+        registry.getTaskConfig("准备目录和占用").set("pending", "old")
+                .merge(ticket.getTaskConfig("准备占用").set("state", "held"))
+                .pushWithFuture().finish().get(5, TimeUnit.SECONDS);
+        var expected = Map.of("registry", Map.of("pending", "old"), "unit", Map.of("state", "held"));
+        var transaction = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        transaction.executeWithoutResult(status -> {
+            jdbc.update("update general_data set o_value=? where namespace=? and target=?", "never", namespace,
+                    "registry");
+            assertEquals(expected, service.snapshot(data, Set.of("registry", "unit", "missing")));
+            status.setRollbackOnly();
+        });
+        assertEquals("old", registry.get("pending"));
+        jdbc.update("update general_data set o_value=? where namespace=? and target=?", "confirmed", namespace,
+                "registry");
+        var actual = service.snapshot(data, null);
+        assertEquals("confirmed", actual.get("registry").get("pending"));
+        assertEquals(Map.of("unit", Map.of("state", "held")), service.snapshot(data, Set.of("unit")));
+        assertEquals(Map.of(), service.snapshot(data, Set.of()));
+        assertThrows(UnsupportedOperationException.class, () -> actual.remove("registry"));
+        assertThrows(UnsupportedOperationException.class, () -> actual.get("registry").remove("pending"));
+    }
+
     @Test
     void readPreconditionsAndOrdinaryWritesNeedNoExtraLookupAfterCommit() throws Exception {
         var row = data.get("conditions");
@@ -138,6 +169,39 @@ class EasyDataConditionalWriteTest {
         } finally {
             stats.setStatisticsEnabled(enabled);
         }
+    }
+
+    @Test
+    void unrelatedFirstWritesDoNotLockMissingRowsButAbsenceChecksStillRead() throws Exception {
+        var row = data.get("fresh");
+        assertFalse(row.has("first"));
+        var stats = context.getBean(EntityManagerFactory.class).unwrap(SessionFactory.class).getStatistics();
+        boolean enabled = stats.isStatisticsEnabled();
+        stats.setStatisticsEnabled(true);
+        try {
+            long before = stats.getQueryExecutionCount();
+            var writes = row.getTaskConfig("同一间隙首次写入两条独立凭据")
+                    .replaceIfEqual("first", null, "a").replaceIfEqual("second", null, "b");
+            var afterCreation = new AtomicLong();
+            writes.addTransactionTask(() -> afterCreation.set(stats.getQueryExecutionCount()));
+            writes.replaceIfEqual("missing", null, null).pushWithFuture().finish().get(5, TimeUnit.SECONDS);
+            assertEquals(before, afterCreation.get());
+            assertTrue(stats.getQueryExecutionCount() > afterCreation.get());
+            assertEquals(Map.of("first", "a", "second", "b"), persisted("fresh"));
+        } finally {
+            stats.setStatisticsEnabled(enabled);
+        }
+    }
+
+    @Test
+    void removeAndRecreateWithinOneTransactionObservesEarlierDelete() throws Exception {
+        var row = data.get("reuse");
+        row.getTaskConfig("准备待替换的凭据").set("receipt", "old")
+                .pushWithFuture().finish().get(5, TimeUnit.SECONDS);
+        row.getTaskConfig("删除后重新创建").replaceIfEqual("receipt", "old", null)
+                .replaceIfEqual("receipt", null, "new").pushWithFuture().finish().get(5, TimeUnit.SECONDS);
+        assertEquals(Map.of("receipt", "new"), persisted("reuse"));
+        assertEquals("new", row.get("receipt"));
     }
 
     @Test
@@ -171,10 +235,12 @@ class EasyDataConditionalWriteTest {
                     .get(10, TimeUnit.SECONDS);
         }
         var entrants = new CountDownLatch(2);
+        var executions = new AtomicInteger();
         var attempts = new ArrayList<CompletableFuture<?>>();
         for (String id : List.of("left", "right")) {
             var attempt = target.getTaskConfig("并发条件写入 " + id).replaceIfEqual(id, null, "receipt");
             attempt.addTransactionTask(() -> {
+                executions.incrementAndGet();
                 entrants.countDown();
                 if (!entrants.await(5, TimeUnit.SECONDS)) {
                     throw new IllegalStateException("两笔独立事务未能同时进入。");
@@ -193,6 +259,7 @@ class EasyDataConditionalWriteTest {
             }
         }
         assertEquals(0, entrants.getCount());
+        assertEquals(2, executions.get(), "同键竞争失败的事务不能自动重做");
         assertEquals(1, committed);
         String winner = target.get("stock");
         assertTrue(List.of("left", "right").contains(winner));

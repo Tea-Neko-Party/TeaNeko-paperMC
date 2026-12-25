@@ -36,6 +36,7 @@ import java.util.concurrent.ConcurrentMap;
  * @version MC-1.8.0
  */
 final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
+    private final FoliaGlassProjection glass;
     private final ConcurrentMap<FoliaViewChunk, Map<FoliaDisplayKey, FoliaDisplayImage>> images =
             new ConcurrentHashMap<>();
     private final ConcurrentMap<FoliaViewChunk, Map<FoliaBlockPosition, FoliaLabelImage>> labels =
@@ -60,6 +61,12 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
         this.pack = pack;
         this.digest = digest;
         this.logger = logger;
+        this.glass = new FoliaGlassProjection(execution, players, logger, null, chunk -> notifyViewers(chunk, true));
+    }
+
+    @Override
+    public FoliaGlassProjection glass() {
+        return glass;
     }
 
     /** 可选通道注册失败不影响现有的虚拟输出。 */
@@ -148,7 +155,7 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
             return;
         }
         var viewer = new FoliaViewSession(reference, world, execution, logger,
-                sessions, watchers, images, labels, channel, this::connect);
+                sessions, watchers, images, labels, glass, channel, this::connect);
         var previous = sessions.put(reference.uuid(), viewer);
         if (previous != null) {
             previous.disconnected();
@@ -243,6 +250,7 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
     /** 即使客户端尚未收到区块移除包，世界卸载也要清理已经送达的对象。 */
     @Override
     public void unload(FoliaViewChunk chunk) {
+        glass.unload(chunk);
         var layers = layers();
         boolean changed = layers != null && layers.unload(chunk);
         boolean hadLabels = labels.remove(chunk) != null;
@@ -264,6 +272,7 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
         if (!closed) {
             closed = true;
             HandlerList.unregisterAll(this);
+            glass.close();
             if (notice != null) {
                 notice.close();
                 notice = null;

@@ -1,8 +1,12 @@
 package org.zexnocs.teaneko.core.database.easydata.core.interfaces;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.database.easydata.api.IEasyData;
 import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDto;
+
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 为业务命名空间提供共享或按次创建的目标视图。
@@ -32,4 +36,13 @@ public interface IEasyDataService {
      */
     @NonNull
     IEasyDataDto createUncached(IEasyData easyData, String target);
+
+    /**
+     * 在独立只读事务内一次核对多份凭据。仅适用于停写恢复或异步域内的提交复查，不更新共享缓存。
+     *
+     * @param easyData 绑定命名空间的业务入口
+     * @param targets 需要核对的目标集合，空引用表示核对整个命名空间
+     * @return 目标到键值原文的不可变快照，不存在的目标不入表
+     */
+    Map<String, Map<String, String>> snapshot(IEasyData easyData, @Nullable Set<String> targets);
 }

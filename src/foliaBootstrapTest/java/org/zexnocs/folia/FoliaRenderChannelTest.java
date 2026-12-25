@@ -1,30 +1,44 @@
 package org.zexnocs.folia;
 
 import io.netty.channel.embedded.EmbeddedChannel;
+import it.unimi.dsi.fastutil.shorts.Short2ObjectLinkedOpenHashMap;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPopPacket;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPushPacket;
 import net.minecraft.network.protocol.common.ServerboundResourcePackPacket;
 import net.minecraft.network.protocol.common.ServerboundResourcePackPacket.Action;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
+import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.CommonPlayerSpawnInfo;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.BarrierBlock;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaViewObserver;
 
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -88,6 +102,11 @@ final class FoliaRenderChannelTest {
         channel.flush();
         assertTrue(sent.isSuccess());
         verify(observer).chunk(-9, 3, true);
+        var resent = channel.write(chunk);
+        verifyNoMoreInteractions(observer);
+        channel.flush();
+        assertTrue(resent.isSuccess());
+        verify(observer).chunkResent(-9, 3);
         var forget = new ClientboundForgetLevelChunkPacket(new ChunkPos(-9, 3));
         var removed = channel.write(forget);
         verifyNoMoreInteractions(observer);
@@ -126,12 +145,130 @@ final class FoliaRenderChannelTest {
         channel.writeOutbound(chunk);
         channel.writeOutbound(chunk);
         verify(next).chunk(-1, -7, true);
+        verify(next).chunkResent(-1, -7);
         changeWorld("minecraft:the_nether");
         verify(next).reset();
+        var pending = channel.write(chunk);
         channel.close();
+        assertFalse(pending.isSuccess());
         verify(next).disconnected();
         verifyNoMoreInteractions(next);
         verifyNoInteractions(observer);
+    }
+
+    /** 区块首次送达前、移除后和旧世界订阅均不能改写同坐标的玻璃。 */
+    @Test
+    void masksOnlyVisibleGlassInTheBoundDimension() {
+        changeWorld(WORLD);
+        channel.readOutbound();
+        handler.bind(WORLD, pack, HASH, observer);
+        var chunk = mock(ClientboundLevelChunkWithLightPacket.class);
+        when(chunk.x()).thenReturn(-2);
+        when(chunk.z()).thenReturn(2);
+        var pos = new BlockPos(-17, -17, 35);
+        var glass = new ClientboundBlockUpdatePacket(pos, Blocks.GLASS.defaultBlockState());
+        when(observer.hideGlass(-17, -17, 35)).thenReturn(true);
+        clearInvocations(observer);
+
+        channel.write(chunk);
+        channel.writeOutbound(glass);
+        assertSame(chunk, channel.readOutbound());
+        assertSame(glass, channel.readOutbound());
+        verify(observer).chunk(-2, 2, true);
+        verifyNoMoreInteractions(observer);
+        channel.writeOutbound(glass);
+        ClientboundBlockUpdatePacket masked = channel.readOutbound();
+        assertNotSame(glass, masked);
+        assertEquals(pos, masked.getPos());
+        assertSame(Blocks.BARRIER.defaultBlockState(), masked.getBlockState());
+        assertFalse(masked.getBlockState().getValue(BarrierBlock.WATERLOGGED));
+        assertSame(Blocks.GLASS.defaultBlockState(), glass.getBlockState());
+        assertNull(channel.readOutbound());
+        verify(observer).hideGlass(-17, -17, 35);
+
+        var stone = new ClientboundBlockUpdatePacket(pos, Blocks.STONE.defaultBlockState());
+        var adjacent = new ClientboundBlockUpdatePacket(new BlockPos(-16, -17, 35), glass.getBlockState());
+        var forget = new ClientboundForgetLevelChunkPacket(new ChunkPos(-2, 2));
+        channel.writeOutbound(stone, adjacent, forget);
+        assertSame(stone, channel.readOutbound());
+        assertSame(adjacent, channel.readOutbound());
+        assertSame(forget, channel.readOutbound());
+        verify(observer).chunk(-2, 2, false);
+        channel.writeOutbound(glass);
+        assertSame(glass, channel.readOutbound());
+        changeWorld("minecraft:the_nether");
+        channel.readOutbound();
+        verify(observer).reset();
+        channel.writeOutbound(chunk, chunk);
+        channel.writeOutbound(glass);
+        assertSame(chunk, channel.readOutbound());
+        assertSame(chunk, channel.readOutbound());
+        assertSame(glass, channel.readOutbound());
+        verifyNoMoreInteractions(observer);
+    }
+
+    /** 同一区块节的共享更新只改写该观察者指定的玻璃，保留顺序、其他状态和另一连接的原包。 */
+    @Test
+    void sectionCopyKeepsUnrelatedStatesAndOtherViewersIntact() {
+        var first = new BlockPos(-17, -17, 35);
+        var second = new BlockPos(-32, -32, 47);
+        var untouched = new BlockPos(-27, -31, 36);
+        var tinted = new BlockPos(-19, -29, 41);
+        var wet = new BlockPos(-23, -28, 37);
+        var expected = new LinkedHashMap<BlockPos, BlockState>();
+        expected.put(tinted, Blocks.TINTED_GLASS.defaultBlockState());
+        expected.put(first, Blocks.GLASS.defaultBlockState());
+        expected.put(untouched, Blocks.GLASS.defaultBlockState());
+        expected.put(second, Blocks.GLASS.defaultBlockState());
+        expected.put(wet, Blocks.BARRIER.defaultBlockState().setValue(BarrierBlock.WATERLOGGED, true));
+        var states = new Short2ObjectLinkedOpenHashMap<BlockState>();
+        expected.forEach((pos, state) -> states.put(SectionPos.sectionRelativePos(pos), state));
+        var shared = new ClientboundSectionBlocksUpdatePacket(SectionPos.of(first), states);
+        var chunk = mock(ClientboundLevelChunkWithLightPacket.class);
+        when(chunk.x()).thenReturn(-2);
+        when(chunk.z()).thenReturn(2);
+        var peerHandler = new FoliaRenderChannel();
+        var peer = new EmbeddedChannel(peerHandler);
+        try {
+            changeWorld(WORLD);
+            ClientboundRespawnPacket world = channel.readOutbound();
+            peer.writeOutbound(world, chunk);
+            assertSame(world, peer.readOutbound());
+            assertSame(chunk, peer.readOutbound());
+            peerHandler.bind(WORLD, pack, HASH, mock());
+            channel.writeOutbound(chunk);
+            assertSame(chunk, channel.readOutbound());
+            handler.bind(WORLD, pack, HASH, observer);
+            when(observer.hideGlass(-17, -17, 35)).thenReturn(true);
+            when(observer.hideGlass(-32, -32, 47)).thenReturn(true);
+            clearInvocations(observer);
+            channel.writeOutbound(shared);
+            ClientboundSectionBlocksUpdatePacket masked = channel.readOutbound();
+            assertNotSame(shared, masked);
+            assertNull(channel.readOutbound());
+            verify(observer).hideGlass(-17, -17, 35);
+            verify(observer).hideGlass(-27, -31, 36);
+            verify(observer).hideGlass(-32, -32, 47);
+            verifyNoMoreInteractions(observer);
+
+            peer.writeOutbound(shared);
+            assertSame(shared, peer.readOutbound());
+            assertEquals(expected, updates(shared));
+            expected.put(first, Blocks.BARRIER.defaultBlockState());
+            expected.put(second, Blocks.BARRIER.defaultBlockState());
+            var actual = updates(masked);
+            assertEquals(expected, actual);
+            assertEquals(List.copyOf(expected.keySet()), List.copyOf(actual.keySet()));
+        } finally {
+            peer.finishAndReleaseAll();
+        }
+    }
+
+    /** 原版遍历会反复移动同一个坐标对象，比较时保存每次回调的独立快照。 */
+    private static Map<BlockPos, BlockState> updates(ClientboundSectionBlocksUpdatePacket packet) {
+        var result = new LinkedHashMap<BlockPos, BlockState>();
+        packet.runUpdates((pos, state) -> result.put(pos.immutable(), state));
+        return result;
     }
 
     @Test

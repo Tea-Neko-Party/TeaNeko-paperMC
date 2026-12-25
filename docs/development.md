@@ -17,6 +17,8 @@ spring.datasource.password=
 
 ## 本地运行与调试
 
+`runFolia` 会先校验锁定的 #31 启动包，使用 Paperclip 解包，再通过配套独立引导启动服务端。只有第二个 JVM 会接收 `--debug-jvm`。首次运行需要下载对应构建、原版依赖和引导库。离线运行须备齐 Gradle 和 run-task 缓存、原版服务端缓存。已核验的引导库也可以用 `-PrenderLibraries=<目录>` 指定。请用独立的本地存档和数据库，启动前会用本次选择的 Profile 核对存档与数据库。首次空库登记后复读。核账失败时不要改指其他库，检查 `build/tmp/runFolia/` 中的脱敏报告。旧工坊服切换前先按[升级说明](../deploy/folia/guarded/README.md#停写核对与恢复)核账。
+
 首次运行前，请阅读并接受 Minecraft EULA。
 
 ```powershell
@@ -174,7 +176,7 @@ build/resourcepack/TeaNeko-MC-1.8.0.zip.sha1
 
 单独构建客户端资源包可执行 `.\gradlew.bat resourcePack`。添加贴图和绑定注解的步骤见[资源包指南](../resourcepack/README.md)。ZIP 和校验文件独立发布，只有插件 JAR 放入服务器的 `plugins/`。
 
-需要消除服务端世界中的常驻展示实体时，另按[虚拟展示启动说明](block-rendering.md#独立引导)准备锁定构建的引导包。普通启动仍支持同版资源包，无需在客户端安装 Mod。可选的 [Fabric 客户端独立构建](../client-mod/README.md#独立构建)，仅由需要本地绘制的玩家安装到客户端 `mods/`。
+启用工坊时还需按[独立引导说明](block-rendering.md#独立引导)构建并验证 `build/distributions/TeaNeko-FoliaBootstrap-26.3-31.zip`，解压到服务器根目录。普通客户端无需安装 Mod。可选的 [Fabric 客户端独立构建](../client-mod/README.md#独立构建)，仅由需要本地绘制的玩家安装到客户端 `mods/`。
 
 已配置[启动保护](../deploy/folia/guarded/README.md)的服务器，先登记本轮计划，再在原控制台执行 `stop`。升级前正常停服，按[升级与回退](changelog/MC-1.8.0.md#升级与回退)备份全部世界、玩家、容器、插件数据和数据库，校验成功后再将旧版 TeaNeko JAR 移出 `plugins/`。以下命令只复制插件。请把占位符换成本地目标目录。
 
@@ -182,14 +184,18 @@ build/resourcepack/TeaNeko-MC-1.8.0.zip.sha1
 .\gradlew.bat deployPlugin -PserverDirectory="<本地目录>"
 ```
 
-手动安装时仅将 Shadow JAR 放入 `plugins/`。启动后用 `/teaneko` 核对版本及 Core 就绪状态。更新时正常停服，避免热重载。
+手动安装时将 Shadow JAR 复制到目标服务器的 `plugins/`，并核对同一构建的整套独立引导。版本号相同也要核对摘要。受保护的服务器在首次启动前就要准备好数据库环境或 `plugins/TeaNekoMC/application-prod.properties`，核对工坊离线报告与存档世代。启动后执行 `/teaneko` 核对版本，确认工坊恢复就绪。不要使用热重载插件替代完整重启。
 
 [版本配置](../version.properties)统一指定 Folia 的游戏版本和稳定构建号，供编译、测试、`plugin.yml` 生成和本地 `runFolia` 使用。Linux 服务器的启动、稳定版更新、离线启动和回退步骤见 [Folia 部署说明](../deploy/folia/README.md)。需要让 26.2 或 26.4 客户端加入 26.3 服务器时，可配套安装 ViaVersion 和 ViaBackwards 5.13.2。世界生成与服务端玩法仍以实际运行的 Folia 版本为准。
 
+同版维护按[现行值守流程](../deploy/folia/guarded/README.md#同版例行维护)执行。正常停服仍须核账。升级、故障或证据缺失时执行全量恢复验证。
+
 ## 延伸阅读
 
-开发入口见 [MC 模块总览](../src/main/java/org/zexnocs/teaneko/mc/README.md)、[项目结构](architecture.md)、[扩展基础 API](extension-foundations.md) 和 [工坊开发指南](workshop-development.md)。已实现的玩法与后续设计见[策划目录](schema/README.md#策划目录)。使用旧包名、任务或响应接口、平台指令适配器、数据库任务或原料匹配工厂的扩展请按[迁移表](review/MC-1.0.0/completed.md#扩展迁移)调整调用并重新编译。部署验收见 [MC-1.0.0 模块审查](review/MC-1.0.0/README.md)。
+开发入口见 [MC 模块总览](../src/main/java/org/zexnocs/teaneko/mc/README.md)、[项目结构](architecture.md)、[扩展基础 API](extension-foundations.md) 和 [工坊开发指南](workshop-development.md)。新机器按[接入示例](workshop-development.md#新机最少要做什么)声明库存和生产规则。停服、异常中断及重启后的核对方法见[工坊交付验收](workshop-delivery.md)。已实现的玩法与后续设计见[策划目录](schema/README.md#策划目录)。使用旧包名、任务或响应接口、平台指令适配器、数据库任务或原料匹配工厂的扩展请按[迁移表](review/MC-1.0.0/completed.md#扩展迁移)调整调用并重新编译。部署验收见 [MC-1.0.0 模块审查](review/MC-1.0.0/README.md)。
 
-[方块展示](block-rendering.md)支持按高度分组、独立部件、邻接收边和局部动画。原版客户端使用同版资源包即可。可选的服务端引导用于虚拟展示，详见[实机对照](block-rendering-validation.md)。默认固定 4×4，可按共边动态合并至 8×8，详见[选型与回退](block-rendering-merge-validation.md#第五批-选型与回退)和[已完成的合并计划](plan/old/block-rendering-merge.md)。
+工坊机器的玻璃外观、栽培盆放置、图鉴分类和异常停机核账见 [工坊交付与恢复验证](workshop-delivery.md)。
+
+[方块展示](block-rendering.md)支持按高度分组、独立部件、邻接收边和局部动画。原版客户端使用同版资源包即可。服务端引导可启用虚拟展示，详见[实机对照](block-rendering-validation.md)。默认固定 4×4，可按共边动态合并至 8×8，详见[选型与回退](block-rendering-merge-validation.md#第五批-选型与回退)和[已完成的合并计划](plan/old/block-rendering-merge.md)。
 
 [可选客户端渲染 Mod](../client-mod/README.md)允许原版与 Fabric 玩家同服。启用虚拟展示并下发配套资源包后，安装 Mod 的玩家可以用 `/teanekorender` 查看状态，用 `/teanekorender off` 切回原版。未安装的玩家照常用资源包。详见[联机验收](client-rendering-validation.md)、[性能对照](client-rendering-performance.md)和[分批记录](plan/old/client-rendering-mod.md)。

@@ -18,6 +18,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
+import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
+import org.zexnocs.teaneko.mc.core.block.interfaces.IFoliaBlockDeclarations;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
@@ -25,8 +27,11 @@ import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.recipe.station.FoliaStationService;
 import org.zexnocs.teaneko.mc.core.spatial.FoliaSpatialService;
+import org.zexnocs.teaneko.mc.core.storage.FoliaStorageService;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver;
+import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopMachine;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsService;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterPanel;
 
@@ -35,6 +40,7 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 /**
  * 统一接入工坊目录、实物和观察者。先注册区块事件再恢复离线目录，最后补核已经加载的区块。
@@ -47,7 +53,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @TeaNekoInitializer(dependsOn = {FoliaBlockService.class, FoliaSpatialService.class, FoliaStationService.class,
         IFoliaItemRegistry.class, FoliaMenuService.class, FoliaExecutionService.class, LogisticsService.class,
-        PlanterPanel.class})
+        PlanterPanel.class, FoliaStorageService.class})
 final class WorkshopLifecycle implements ITeaNekoInitializer, Listener {
     private final FoliaExecutionService execution;
     private final FoliaSpatialService spatial;
@@ -56,6 +62,9 @@ final class WorkshopLifecycle implements ITeaNekoInitializer, Listener {
     private final WorkshopSites sites;
     private final WorkshopStore store;
     private final WorkshopPresence presence;
+    private final FoliaStorageService storage;
+    private final IWorkshop workshop;
+    private final IFoliaBlockDeclarations declarations;
     private final List<IWorkshopObserver> observers;
     private final ILogger logger;
     private final Set<WorkshopArea> warming = ConcurrentHashMap.newKeySet();
@@ -64,7 +73,8 @@ final class WorkshopLifecycle implements ITeaNekoInitializer, Listener {
 
     WorkshopLifecycle(FoliaExecutionService execution, FoliaSpatialService spatial, IFoliaItemRegistry items,
                       WorkshopEvents events, WorkshopSites sites, WorkshopStore store, WorkshopPresence presence,
-                      List<IWorkshopObserver> observers, ILogger logger) {
+                      List<IWorkshopObserver> observers, ILogger logger, FoliaStorageService storage,
+                      IWorkshop workshop, IFoliaBlockDeclarations declarations) {
         this.execution = execution;
         this.spatial = spatial;
         this.items = items;
@@ -74,35 +84,58 @@ final class WorkshopLifecycle implements ITeaNekoInitializer, Listener {
         this.presence = presence;
         this.observers = List.copyOf(observers);
         this.logger = logger;
+        this.storage = storage;
+        this.workshop = workshop;
+        this.declarations = declarations;
     }
 
     /** 目录读取不阻塞启动执行域。恢复失败时保持入口关闭，不把缺失库存当空机。 */
     @Override
     public void initialize(JavaPlugin plugin) {
+        var machines = declarations.blockDefinitions().stream()
+                .filter(WorkshopMachine.class::isInstance)
+                .map(IFoliaBlockDefinition::key)
+                .collect(Collectors.toUnmodifiableSet());
+        store.codec().checkMachines(machines);
+        var startup = store.writers().enter("恢复目录", storage.run());
+        if (startup == null) {
+            throw new IllegalStateException("停服期间不能重新打开工坊。");
+        }
         try {
+            storage.registerDrain(workshop::drain, () ->
+                    logger.info("猫猫工坊", "停服排空完成，已受理的工坊写入已全部结束。"));
             events.start(observers);
             plugin.getServer().getPluginManager().registerEvents(this, plugin);
-            recovery = execution.supplyAsync(store::restore)
+            recovery = store.restore()
                     .thenCombine(spatial.recovery(), (records, ignored) -> records)
                     .thenCompose(records -> execution.runAsync(() -> sites.restore(records)))
                     .thenCompose(ignored -> execution.forEachLoadedChunk(sites::scan))
-                    .thenCompose(ignored -> execution.runAsync(events::scanned))
+                    .thenCompose(ignored -> sites.initialRegistrations())
+                .thenCompose(ignored -> execution.runAsync(events::scanned))
                     .toCompletableFuture();
             recovery.whenComplete((ignored, failure) -> {
                 if (closed) {
                     return;
                 }
                 if (failure != null) {
+                    startup.fail(failure);
                     // 方块定义及保护监听继续工作，关闭工坊操作和自动生产，避免残缺目录被当成空机。
                     presence.close();
                     events.close();
                     sites.close();
                     logger.error("猫猫工坊", "工坊恢复失败，已保留方块保护并关闭生产与物流。", failure);
-                } else if (presence.active()) {
-                    logger.info("猫猫工坊", "工坊恢复就绪，区块补扫和观察者初始化完成，生产与物流已开放。");
+                } else {
+                    try {
+                        if (presence.active() && store.writers().accepting()) {
+                            logger.info("猫猫工坊", "工坊恢复就绪，区块补扫和观察者初始化完成，生产与物流已开放。");
+                        }
+                    } finally {
+                        startup.close();
+                    }
                 }
             });
         } catch (RuntimeException failure) {
+            startup.fail(failure);
             close();
             throw failure;
         }
@@ -208,6 +241,7 @@ final class WorkshopLifecycle implements ITeaNekoInitializer, Listener {
             return;
         }
         closed = true;
+        store.writers().close();
         HandlerList.unregisterAll(this);
         if (recovery != null) {
             recovery.cancel(false);

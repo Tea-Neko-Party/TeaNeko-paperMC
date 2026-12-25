@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.core.render;
 
+import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.logger.ILogger;
@@ -58,10 +59,18 @@ final class FoliaVanillaRenderer implements IFoliaViewRenderer {
         if (layers != null) {
             layers.show(frame, base.model(), detail == null ? -1 : detail.model(), swing);
         }
+        var glass = output.glass();
+        boolean cover = glass != null && view.hideGlass() && block.getType() == Material.GLASS;
+        if (glass != null && !cover) {
+            glass.withdraw(block, position);
+        }
         if (grids != null) {
-            grids.update(block, position, frame.revision(), base, detail, swing != null);
+            grids.update(block, position, frame.revision(), base, detail, swing != null, cover ? frame : null);
         } else {
             output.put(block, new FoliaDisplayKey(position, FoliaGridSize.ONE, false), base.image());
+            if (glass != null && cover) {
+                glass.update(position, view.instance());
+            }
             var top = new FoliaDisplayKey(position, FoliaGridSize.ONE, true);
             if (detail == null) {
                 output.remove(block, top);
@@ -84,6 +93,10 @@ final class FoliaVanillaRenderer implements IFoliaViewRenderer {
     @Override
     public void remove(Block block, FoliaViewFrame previous, long revision) {
         var position = previous.position();
+        var glass = output.glass();
+        if (glass != null && previous.view().hideGlass()) {
+            glass.withdraw(block, position);
+        }
         motions.interrupt(position, null);
         links.remove(block, position);
         var layers = output.layers();
@@ -91,7 +104,7 @@ final class FoliaVanillaRenderer implements IFoliaViewRenderer {
             layers.remove(position);
         }
         if (grids != null) {
-            grids.update(block, position, revision, null, null, false);
+            grids.update(block, position, revision, null, null, false, null);
             return;
         }
         output.remove(block, new FoliaDisplayKey(position, FoliaGridSize.ONE, true));

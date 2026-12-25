@@ -9,6 +9,7 @@ import org.zexnocs.teaneko.mc.feature.breeding.CropRisk;
 import org.zexnocs.teaneko.mc.feature.breeding.ICropSeedItem;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopProduction;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 
 import java.util.Map;
@@ -27,7 +28,8 @@ import java.util.concurrent.ThreadLocalRandom;
  * @version MC-1.8.0
  */
 @Component
-public final class PlanterCycle {
+public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.State> {
+    static final String GROWTH = "growth";
     private static final int VERSION = 1;
     private final IFoliaItemRegistry items;
     private final CropBreeding breeding;
@@ -37,6 +39,21 @@ public final class PlanterCycle {
         this.items = items;
         this.breeding = breeding;
         this.labels = labels;
+    }
+
+    @Override
+    public NamespacedKey machine() {
+        return PlanterContent.PLANTER;
+    }
+
+    @Override
+    public String field() {
+        return GROWTH;
+    }
+
+    @Override
+    public Class<State> type() {
+        return State.class;
     }
 
     /**
@@ -151,6 +168,12 @@ public final class PlanterCycle {
         private long halfAt() {
             return start + Math.ceilDiv(duration, 2);
         }
+
+        /** 补药只改变后半轮的起算时刻。实时扣料和冷读核对沿用同一份原轮次参数。 */
+        Round resumedAt(long at) {
+            return new Round(at - Math.ceilDiv(duration, 2), duration, fertilized, extraYield, harvest, risk,
+                    damage, true);
+        }
     }
 
     /**
@@ -167,7 +190,8 @@ public final class PlanterCycle {
     public record State(int version, long at, long random, long rounds, Status status, @Nullable Mother mother,
                         @Nullable Round round, boolean stopAfterRound, Module module, @Nullable StackSample plugin,
                         boolean waitFertilizer, boolean batch, int target, int remaining,
-                        @Nullable StackSample supply, int supplyCount, @Nullable StackSample product, int productCount) {
+                        @Nullable StackSample supply, int supplyCount, @Nullable StackSample product, int productCount)
+            implements IWorkshopProduction.IState {
         /** 恢复时拒绝未知格式、悬空轮次和数量不一致的库存。 */
         public State {
             Objects.requireNonNull(module);
@@ -226,6 +250,7 @@ public final class PlanterCycle {
         }
 
         /** @return 下一半程或成熟时刻，无定时任务时为最大长整数 */
+        @Override
         public long nextAt() {
             if (status != Status.RUNNING) {
                 return Long.MAX_VALUE;
@@ -324,6 +349,7 @@ public final class PlanterCycle {
      * @param now 当前毫秒时间
      * @return 结算到当前或首个阻塞点的快照
      */
+    @Override
     public State advanceTo(State state, long now) {
         if (state.status != Status.RUNNING || now < state.nextAt()) {
             return state;
@@ -358,6 +384,7 @@ public final class PlanterCycle {
      * @return 扣减完成的来源快照
      * @throws IllegalArgumentException 非正数或实存不足
      */
+    @Override
     public State takeProduct(State state, int amount, long now) {
         var result = apply(state, Action.TAKE_PRODUCT, null, amount, now);
         if (amount <= 0 || result.amount != amount) {
@@ -484,9 +511,7 @@ public final class PlanterCycle {
         /** 药足时一次扣清。当场通过和等待补药都从实际通过时刻走完另外半轮。 */
         private void resume() {
             consume(round.risk);
-            long start = at - Math.ceilDiv(round.duration, 2);
-            round = new Round(start, round.duration, round.fertilized, round.extraYield, round.harvest, round.risk,
-                    round.damage, true);
+            round = round.resumedAt(at);
             status = Status.RUNNING;
         }
 

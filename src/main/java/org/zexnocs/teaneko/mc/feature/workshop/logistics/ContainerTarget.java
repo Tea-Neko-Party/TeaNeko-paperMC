@@ -1,5 +1,7 @@
 package org.zexnocs.teaneko.mc.feature.workshop.logistics;
 
+import org.bukkit.Material;
+import org.bukkit.block.Block;
 import org.bukkit.block.Container;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -12,12 +14,19 @@ import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryChanges;
 import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryPacking;
+import org.zexnocs.teaneko.mc.core.storage.FoliaStorageService;
+import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageRequest;
+import org.zexnocs.teaneko.mc.core.storage.bridge.IFoliaStorageBridge;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.workshop.api.Delivery;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEndpoint;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopSites;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.ContainerSeal.Ref;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Cursor;
+import org.zexnocs.teaneko.mc.feature.workshop.transfer.NativeEndpoint;
 
 import java.util.ArrayList;
 import java.util.Objects;
@@ -31,7 +40,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
-import static org.zexnocs.teaneko.mc.feature.workshop.api.Transfer.Status.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.ContainerSeal.inventory;
 
 /**
@@ -43,22 +51,29 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.ContainerSeal.in
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
-@TeaNekoInitializer(dependsOn = FoliaExecutionService.class)
+@TeaNekoInitializer(dependsOn = {FoliaExecutionService.class, FoliaStorageService.class})
 final class ContainerTarget implements ITeaNekoInitializer {
     private final FoliaExecutionService execution;
     private final ILogger logger;
+    private final FoliaStorageService storage;
+    private final IWorkshopSites sites;
     private final RegistrationSlot<ContainerEvents> events =
             new RegistrationSlot<>("工坊收货容器", ContainerEvents::close);
 
-    ContainerTarget(FoliaExecutionService execution, ILogger logger) {
+    ContainerTarget(FoliaExecutionService execution, ILogger logger, FoliaStorageService storage, IWorkshopSites sites) {
         this.execution = execution;
         this.logger = logger;
+        this.storage = storage;
+        this.sites = sites;
     }
 
     /** {@inheritDoc} */
     @Override
     public void initialize(JavaPlugin plugin) {
-        events.register(() -> new ContainerEvents(execution, logger),
+        if (!storage.available()) {
+            throw new IllegalStateException("箱桶物流需要同版原生存储保护。");
+        }
+        events.register(() -> new ContainerEvents(execution, logger, sites, storage),
                 handler -> plugin.getServer().getPluginManager().registerEvents(handler, plugin));
     }
 
@@ -121,7 +136,7 @@ final class ContainerTarget implements ITeaNekoInitializer {
     }
 
     /** 从生产侧的产品报价试装；只在确实没有足够位置时登记该品的腾位通知。 */
-    CompletionStage<Result<Transfer.Plan>> plan(MachineRef collector, Ref ref, Transfer.Offer offer) {
+    CompletionStage<Result<Quote>> plan(MachineRef collector, Ref ref, Transfer.Offer offer, UUID opId) {
         if (!offer.ref().ownerId().equals(collector.ownerId())
                 || !offer.ref().position().worldId().equals(ref.position().worldId())) {
             return CompletableFuture.completedFuture(new Result<>(null, "denied"));
@@ -136,81 +151,220 @@ final class ContainerTarget implements ITeaNekoInitializer {
             return CompletableFuture.completedFuture(new Result<>(null, reason));
         }
         return visit(collector, ref.position(), ref, (container, verified) -> {
-            var plan = pack(inventory(container), verified, offer.sample(), offer.available());
+            var inventory = inventory(container);
+            if (!inventory.getViewers().isEmpty()) {
+                handler.denied(verified.position());
+                return new Result<>(null, "container_denied");
+            }
+            var plan = ContainerEndpoint.pack(inventory, verified, offer.sample(), offer.available());
             if (!handler.prepare(collector, verified, request, plan, offer)) {
                 return new Result<>(null, "revoked");
             }
-            return plan == null ? new Result<>(null, "sink_full") : new Result<>(plan, null);
+            if (plan == null) {
+                return new Result<>(null, "sink_full");
+            }
+            var previous = ContainerSeal.receipt(container);
+            var next = ContainerSeal.next(previous, verified.instanceId(), opId, offer.ref());
+            if (next == null) {
+                throw new IllegalStateException("箱桶已有同号回执，必须先核对工坊原生证据。");
+            }
+            var bridge = storage.bridge();
+            var pos = verified.position();
+            var location = bridge.container(pos.worldId(), pos.x(), pos.y(), pos.z(),
+                    verified.type() == Material.CHEST ? "minecraft:chest" : "minecraft:barrel",
+                    ContainerSeal.ID.toString(), verified.instanceId().toString(), ContainerSeal.RECEIPT.toString());
+            var endpoint = new ContainerEndpoint(bridge, location, execution, logger, events, handler,
+                    collector, verified, plan, previous, next);
+            return new Result<>(new Quote(plan, endpoint), null);
         });
     }
 
     /**
-     * 外部执行许可由工坊账务层按操作号认领一次。进入目标区域后再看是否仍是原订阅和同一轮加载，
-     * 在所有改槽前提一致时同步提交。执行中断无法确认结果时不允许按拒绝处理。
+     * 试装的槽表和实物身份必须同时固定，避免跨区域返回后再去读取新箱的回执。
+     *
+     * @author zExNocs
+     * @date 2026/12/25
+     * @since MC-1.8.0
+     * @version MC-1.8.0
      */
-    CompletionStage<Transfer.Status> apply(MachineRef collector, Ref ref, Transfer.Plan plan,
-                                           UUID opId, MachineRef planter) {
-        var handler = events.current();
-        if (handler == null || !planter.ownerId().equals(collector.ownerId())
-                || !planter.position().worldId().equals(ref.position().worldId())) {
-            return CompletableFuture.completedFuture(REJECTED);
+    record Quote(Transfer.Plan plan, IWorkshopEndpoint endpoint) {
+    }
+
+    /**
+     * 只在目标箱桶所在的原 Region 回调中访问真实库存。重绑同一位置也不能继承旧交付资格。
+     *
+     * @author zExNocs
+     * @date 2026/12/25
+     * @since MC-1.8.0
+     * @version MC-1.8.0
+     */
+    private static final class ContainerEndpoint extends NativeEndpoint<Block> {
+        private final FoliaExecutionService execution;
+        private final ILogger logger;
+        private final RegistrationSlot<ContainerEvents> events;
+        private final ContainerEvents handler;
+        private final MachineRef collector;
+        private final Ref ref;
+        private final Transfer.Plan plan;
+        private final StackSample sample;
+        private final ContainerSeal.@Nullable Receipt previous;
+        private final ContainerSeal.Receipt next;
+        private volatile boolean partial;
+
+        private ContainerEndpoint(IFoliaStorageBridge bridge, FoliaStorageRequest.Target location,
+                                  FoliaExecutionService execution, ILogger logger, RegistrationSlot<ContainerEvents> events,
+                                  ContainerEvents handler, MachineRef collector, Ref ref, Transfer.Plan plan,
+                                  ContainerSeal.@Nullable Receipt previous, ContainerSeal.Receipt next) {
+            super(bridge, next.operation(), plan, location, ContainerSeal.raw(previous), ContainerSeal.raw(next));
+            this.execution = execution;
+            this.logger = logger;
+            this.events = events;
+            this.handler = handler;
+            this.collector = collector;
+            this.ref = ref;
+            this.plan = plan;
+            this.sample = Objects.requireNonNull(plan.slots().getFirst().after());
+            this.previous = previous;
+            this.next = next;
         }
-        return visit(collector, ref.position(), ref, (container, verified) -> {
-            var previous = ContainerSeal.receipt(container);
-            var next = ContainerSeal.next(previous, verified.instanceId(), opId, planter);
-            if (next == null) {
-                return new Result<>(UNCERTAIN, null);
+
+        /** {@inheritDoc} */
+        @Override
+        protected CompletionStage<Void> visit(Consumer<Block> callback) {
+            return execution.runAtBlock(ref.position(), callback);
+        }
+
+        /** 复查只认这一次订阅和试装，不给失效目标补签。 */
+        private @Nullable Container current(Block block) {
+            if (events.current() != handler || handler.isUnloaded(ref.position())
+                    || handler.pending(collector, ref, plan, false) == null) {
+                return null;
             }
-            var inventory = inventory(container);
-            var sample = plan.slots().getFirst().after();
-            if (sample == null || !plan.equals(pack(inventory, verified, sample, plan.amount()))) {
-                handler.changed(verified);
-                return new Result<>(REJECTED, null);
+            handler.revokePending(ref.position(), block);
+            var access = handler.access(block, ref);
+            var box = access.value();
+            if (box == null) {
+                handler.checked(ref, access.reason());
+                if ("container_denied".equals(access.reason())) {
+                    handler.denied(ref.position());
+                }
+                return null;
             }
+            if (!ref.instanceId().equals(ContainerSeal.identity(box))) {
+                handler.checked(ref, "replaced");
+                return null;
+            }
+            if (!inventory(box).getViewers().isEmpty()) {
+                handler.denied(ref.position());
+                return null;
+            }
+            return Objects.equals(previous, ContainerSeal.receipt(box)) ? box : null;
+        }
+
+        /** {@inheritDoc} */
+        @Override
+        protected boolean eligible(Block block) {
+            var box = current(block);
+            if (box == null) {
+                return false;
+            }
+            if (!plan.equals(pack(inventory(box), ref, sample, plan.amount()))) {
+                handler.changed(ref);
+                return false;
+            }
+            return true;
+        }
+
+        /** {@inheritDoc} 领票、改槽、业务回执和必要的回滚均在同一个原生授权窗口内完成。 */
+        @Override
+        protected boolean mutate(Block block, Delivery.Permit permit) {
+            var box = current(block);
+            if (box == null) {
+                return false;
+            }
+            var inventory = inventory(box);
             var changes = new FoliaInventoryChanges();
             for (var slot : plan.slots()) {
                 var before = inventory.getItem(slot.index());
                 changes.add(inventory, slot.index(), before == null ? null : before.clone(),
                         sample.item(slot.afterCount()));
             }
-            var claim = handler.claim(collector, ref, plan);
-            if (events.current() != handler || claim == null) {
-                return new Result<>(REJECTED, null);
+            var claim = handler.pending(collector, ref, plan, true);
+            if (claim == null || events.current() != handler || !permit.claim()) {
+                return false;
             }
             try {
                 changes.commit(() -> {
                     if (!matches(inventory, plan, sample, true)) {
                         throw new IllegalStateException("箱桶改槽后读回的物品或数量不符。");
                     }
-                    ContainerSeal.write(container, next);
+                    ContainerSeal.write(box, next);
                 });
+                partial = claim.partial();
+                return true;
             } catch (RuntimeException failure) {
-                var status = UNCERTAIN;
                 try {
-                    if (!Objects.equals(previous, ContainerSeal.receipt(container))) {
-                        ContainerSeal.write(container, previous);
-                    }
-                    if (failure.getSuppressed().length == 0 && matches(inventory, plan, sample, false)) {
-                        status = REJECTED;
+                    ContainerSeal.write(box, previous);
+                    if (failure.getSuppressed().length == 0 && ref.instanceId().equals(ContainerSeal.identity(box))
+                            && matches(inventory, plan, sample, false)) {
+                        logger.error("工坊物流", "箱桶交付失败并已还原，操作号 " + next.operation(), failure);
+                        return false;
                     }
                 } catch (RuntimeException restoreFailure) {
                     if (failure != restoreFailure) {
                         failure.addSuppressed(restoreFailure);
                     }
                 }
-                logger.error("工坊物流", "箱桶交付失败，操作号 " + opId + "，结果 " + status, failure);
-                return new Result<>(status, null);
+                throw new IllegalStateException("箱桶交付未能核实完整恢复，操作号 " + next.operation(), failure);
             }
-            if (claim.partial()) {
-                handler.full(verified, sample);
+        }
+
+        /** {@inheritDoc} 终态后即使线路改向仍须在原位置退还保存票。 */
+        @Override
+        protected CompletionStage<Void> releaseHeld(IFoliaStorageBridge bridge, Delivery.Ticket ticket,
+                                                    Transfer.Status status) {
+            return owned(null, block -> bridge.release(ticket.target().unit(), ticket.token()).thenRun(() -> {
+                if (partial && status == Transfer.Status.COMMITTED && events.current() == handler) {
+                    handler.full(ref, sample);
+                }
+            }));
+        }
+
+        /** 仅保存会改变的槽。先补堆后填空，旧堆通过了完整同品判定，可使用报价样品记录前后像。 */
+        private static Transfer.@Nullable Plan pack(Inventory inventory, Ref ref, StackSample sample, int maximum) {
+            var before = inventory.getStorageContents();
+            var after = before.clone();
+            int count = FoliaInventoryPacking.fitBatches(after, sample.item(1), inventory.getMaxStackSize(), 1, maximum);
+            if (count == 0) {
+                return null;
             }
-            return new Result<>(COMMITTED, null);
-        }).thenApply(result -> {
-            if (result.value() != null) {
-                return result.value();
+            var slots = new ArrayList<Transfer.Slot>();
+            for (int slot = 0; slot < before.length; slot++) {
+                if (before[slot] != after[slot]) {
+                    int original = before[slot] == null || before[slot].isEmpty() ? 0 : before[slot].getAmount();
+                    slots.add(new Transfer.Slot(slot, original == 0 ? null : sample, original,
+                            sample, after[slot].getAmount()));
+                }
             }
-            return "unsettled".equals(result.reason()) ? UNCERTAIN : REJECTED;
-        });
+            return new Transfer.Plan("container:" + ref.instanceId(), slots, count);
+        }
+
+        /** 部分写入或回滚都以逐槽复读为准，不按总量或稍后的剩余量反推。 */
+        private static boolean matches(Inventory inventory, Transfer.Plan plan, StackSample sample, boolean after) {
+            var product = sample.item(1);
+            for (var slot : plan.slots()) {
+                var actual = inventory.getItem(slot.index());
+                int count = after ? slot.afterCount() : slot.beforeCount();
+                if (actual == null || actual.isEmpty()) {
+                    if (count != 0) {
+                        return false;
+                    }
+                } else if (actual.getAmount() != count || !actual.isSimilar(product)) {
+                    return false;
+                }
+            }
+            return true;
+        }
     }
 
     /** 目标必须同高、同世界且共面相邻。调度取消只在尚未进入现场时能确定未写。 */
@@ -239,7 +393,7 @@ final class ContainerTarget implements ITeaNekoInitializer {
                 return;
             }
             handler.revokePending(position, block);
-            var access = ContainerSeal.access(block, expected);
+            var access = handler.access(block, expected);
             var container = access.value();
             if (container == null) {
                 if (expected != null) {
@@ -251,7 +405,7 @@ final class ContainerTarget implements ITeaNekoInitializer {
                 result.set(new Result<>(null, access.reason()));
                 return;
             }
-            var id = ContainerSeal.identity(container, expected == null);
+            var id = handler.identity(position, container, expected == null);
             if (id == null || expected != null && !expected.instanceId().equals(id)) {
                 if (expected != null) {
                     handler.checked(expected, "replaced");
@@ -276,42 +430,6 @@ final class ContainerTarget implements ITeaNekoInitializer {
             }
             throw new CompletionException(failure);
         });
-    }
-
-    /** 仅保存会改变的槽。先补堆后填空，旧堆通过了完整同品判定，可使用报价样品记录前后像。 */
-    private static Transfer.@Nullable Plan pack(Inventory inventory, Ref ref, StackSample sample, int maximum) {
-        var before = inventory.getStorageContents();
-        var after = before.clone();
-        int count = FoliaInventoryPacking.fitBatches(after, sample.item(1), inventory.getMaxStackSize(), 1, maximum);
-        if (count == 0) {
-            return null;
-        }
-        var slots = new ArrayList<Transfer.Slot>();
-        for (int slot = 0; slot < before.length; slot++) {
-            if (before[slot] != after[slot]) {
-                int original = before[slot] == null || before[slot].isEmpty() ? 0 : before[slot].getAmount();
-                slots.add(new Transfer.Slot(slot, original == 0 ? null : sample, original,
-                        sample, after[slot].getAmount()));
-            }
-        }
-        return new Transfer.Plan("container:" + ref.instanceId(), slots, count);
-    }
-
-    /** 部分写入或回滚都以逐槽复读为准，不按总量或稍后的剩余量反推。 */
-    private static boolean matches(Inventory inventory, Transfer.Plan plan, StackSample sample, boolean after) {
-        var product = sample.item(1);
-        for (var slot : plan.slots()) {
-            var actual = inventory.getItem(slot.index());
-            int count = after ? slot.afterCount() : slot.beforeCount();
-            if (actual == null || actual.isEmpty()) {
-                if (count != 0) {
-                    return false;
-                }
-            } else if (actual.getAmount() != count || !actual.isSimilar(product)) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /**

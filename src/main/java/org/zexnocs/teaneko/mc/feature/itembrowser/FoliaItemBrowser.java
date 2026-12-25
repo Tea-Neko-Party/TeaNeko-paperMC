@@ -49,7 +49,7 @@ public final class FoliaItemBrowser implements ITeaNekoInitializer {
     private final RegistrationSlot<Directory> directory = new RegistrationSlot<>("物品浏览目录");
 
     /**
-     * @param items 已注册物品及其模型分类
+     * @param items 已注册物品及其模型预览、配方图鉴分类
      * @param classes 初始化时发现分类外观声明
      * @param menus 负责窗口生命周期与权限复核
      * @param recipes 已发布的产物和用途索引
@@ -67,10 +67,12 @@ public final class FoliaItemBrowser implements ITeaNekoInitializer {
     public void initialize(JavaPlugin plugin) {
         directory.register(() -> {
             var resolve = FoliaMessages.references(() -> plugin.getDataFolder().toPath());
-            var categories = FoliaBrowserCategory.collect(items.modelCategories(),
+            var icons = FoliaBrowserCategory.appearances(
                     classes.getClassesWithAnnotation(FoliaItemCategory.class), resolve);
-            var publicCategories = FoliaBrowserCategory.forRecipes(categories, items.keys(), recipes.vanillaItems());
             var messages = FoliaMessages.load(plugin.getDataFolder().toPath(), "item-browser");
+            var allName = messages.text("browser.teaneko.category.all");
+            var categories = FoliaBrowserCategory.collect(items.modelCategories(), icons, allName);
+            var publicCategories = FoliaBrowserCategory.collect(items.recipeCategories(), icons, allName);
             return new Directory(messages,
                     new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS,
                             Component.text(messages.text("browser.teaneko.models"), NamedTextColor.GOLD), categories,
@@ -126,15 +128,15 @@ public final class FoliaItemBrowser implements ITeaNekoInitializer {
     }
 
     /** 从配方详情返回时只重建来源页，避免在会话中串联保留历史布局。 */
-    private FoliaPagedMenu<IFoliaRecipeItem> itemPages(FoliaBrowserCategory category, int origin, boolean preview) {
+    private FoliaPagedMenu<NamespacedKey> itemPages(FoliaBrowserCategory category, int origin, boolean preview) {
         var current = directory.requireReady();
         var categories = preview ? current.models() : current.catalog();
         var back = FoliaMenuButton.named(Material.COMPASS,
                         Component.text(current.messages().text("browser.teaneko.back.categories"), NamedTextColor.YELLOW))
                 .withAction(click -> categories.show(click, origin));
         return new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS, Component.text(category.name(), NamedTextColor.GOLD),
-                category.keys(), (item, page) -> preview
-                        ? previewButton(item.key()) : recipeButton(item, category, origin, page), back);
+                category.keys(), (key, page) -> preview
+                        ? previewButton(key) : recipeButton(key, category, origin, page), back);
     }
 
     /** 仅在实体域的普通左键动作中创建一件原始物品，满包时不掉落或覆盖已有物品。 */
@@ -161,12 +163,13 @@ public final class FoliaItemBrowser implements ITeaNekoInitializer {
     }
 
     /** 使用与实际工作站和机器共用的反向索引，按左右键选择产物或用途。 */
-    private FoliaMenuButton recipeButton(IFoliaRecipeItem item, FoliaBrowserCategory category, int origin, int page) {
+    private FoliaMenuButton recipeButton(NamespacedKey key, FoliaBrowserCategory category, int origin, int page) {
+        var item = new IFoliaRecipeItem.Registered(key);
         var outputs = recipes.producing(item);
         var uses = recipes.using(item);
         var messages = directory.requireReady().messages();
         return FoliaMenuButton.described(item.icon(items),
-                Component.text(item.key().asString(), NamedTextColor.DARK_GRAY),
+                Component.text(key.asString(), NamedTextColor.DARK_GRAY),
                 Component.text(messages.format("browser.teaneko.open.craft", Map.of("count", outputs.size())),
                         NamedTextColor.GREEN),
                 Component.text(messages.format("browser.teaneko.open.uses", Map.of("count", uses.size())),

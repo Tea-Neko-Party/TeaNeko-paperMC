@@ -4,22 +4,31 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Registry;
+import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.ItemType;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.autoconfigure.AutoConfigurationPackages;
+import org.springframework.context.support.GenericApplicationContext;
 import org.zexnocs.teaneko.core.command.api.CommandData;
+import org.zexnocs.teaneko.core.scanner.ClassScanner;
 import org.zexnocs.teaneko.core.scanner.interfaces.IClassScanner;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
+import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuActionFixture;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
 import org.zexnocs.teaneko.mc.core.menu.IFoliaInventoryMenu;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
 import org.zexnocs.teaneko.mc.feature.itembrowser.command.FoliaItemBrowserCommand;
@@ -34,6 +43,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -111,6 +121,56 @@ class FoliaItemBrowserTest {
     }
 
     @Test
+    void playerCatalogResolvesFeatureCategoriesAndCountsOnlyPublishedItems() throws Exception {
+        FoliaMenuTypeFixture.initialize();
+        try (var context = new GenericApplicationContext(); var factory = mockStatic(ItemStack.class)) {
+            AutoConfigurationPackages.register(context, "org.zexnocs.teaneko.mc.feature");
+            context.refresh();
+            var scanner = new ClassScanner(context);
+            var itemType = mock(ItemType.class);
+            for (var category : scanner.getClassesWithAnnotation(FoliaItemCategory.class).values()) {
+                doReturn(itemType).when(Registry.ITEM).get(category.icon().getKey());
+            }
+            // 图鉴首页只需要注册标识与分类。使用独立标识，避免共用模型的物品被合并。
+            Map<NamespacedKey, String> published = new HashMap<>();
+            for (var model : scanner.getClassesWithAnnotation(FoliaItemModel.class).values()) {
+                if (!model.recipeCategory().isEmpty()) {
+                    published.put(new NamespacedKey("test", "item_" + published.size()), model.recipeCategory());
+                }
+            }
+            when(items.recipeCategories()).thenReturn(published);
+            var stacks = new FoliaItemStackFixture();
+            factory.when(() -> ItemStack.of(any(Material.class)))
+                    .thenAnswer(call -> stacks.stack(call.getArgument(0), 1, new HashMap<>()));
+            factory.when(() -> ItemStack.deserializeBytes(any(byte[].class)))
+                    .thenAnswer(call -> stacks.restore(call.getArgument(0)));
+            var window = new FoliaMenuActionFixture(mock(Player.class), player, UUID.randomUUID());
+            when(menus.openForViewer(eq(player), eq(FoliaItemBrowser.RECIPE_PERMISSION), any())).thenAnswer(call -> {
+                Function<Player, ? extends IFoliaInventoryMenu> layout = call.getArgument(2);
+                var buttons = layout.apply(window.player()).buttons();
+                var names = List.of("全部物品", "机器", "材料", "栽培插件", "产物", "种子", "农用物资");
+                var counts = List.of(17, 4, 2, 4, 1, 3, 3);
+                assertEquals(names.size() + 1, buttons.size());
+                for (int slot = 0; slot < names.size(); slot++) {
+                    var meta = window.icon(buttons, slot).getItemMeta();
+                    assertEquals(Component.text(names.get(slot), NamedTextColor.GOLD), meta.itemName());
+                    assertEquals(List.of(Component.text("共 " + counts.get(slot) + " 种物品", NamedTextColor.GRAY)),
+                            meta.lore());
+                }
+                return CompletableFuture.completedFuture(null);
+            });
+            var browser = new FoliaItemBrowser(items, scanner, menus, mock());
+            try {
+                browser.initialize(plugin);
+                browser.openRecipes(player).toCompletableFuture().get(1, TimeUnit.SECONDS);
+                verify(items, never()).create(any(), anyInt());
+            } finally {
+                browser.close();
+            }
+        }
+    }
+
+    @Test
     void rejectsConflictingIconsAndAllowsExplicitRetry() {
         var first = category("same", "材料", "");
         var second = category("same", "工具", "");
@@ -128,7 +188,7 @@ class FoliaItemBrowserTest {
 
     @Test
     void emptyRegistryStillHasTheAllItemsEntry() {
-        var categories = FoliaBrowserCategory.collect(Map.of(), Map.of(), text -> text);
+        var categories = FoliaBrowserCategory.collect(Map.of(), Map.of(), "全部物品");
         assertEquals(1, categories.size());
         assertEquals("全部物品", categories.getFirst().name());
         assertTrue(categories.getFirst().keys().isEmpty());

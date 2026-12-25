@@ -14,21 +14,22 @@ import org.springframework.core.type.classreading.MetadataReaderFactory;
 import org.zexnocs.teaneko.app.TeaNekoAppApplication;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
 import org.zexnocs.teaneko.core.database.easydata.general.GeneralEasyData;
-import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.storage.FoliaStorageService;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
+import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -46,11 +47,9 @@ class WorkshopReceiptTest {
     @Test
     @Timeout(90)
     void sharedDirectoryRetainsNeitherReceiptsNorMisses(@TempDir Path directory) throws Exception {
-        var execution = mock(FoliaExecutionService.class);
-        when(execution.supplyAsync(any())).thenAnswer(call -> {
-            Supplier<?> action = call.getArgument(0);
-            return CompletableFuture.completedFuture(action.get());
-        });
+        var storage = mock(FoliaStorageService.class);
+        var key = new NamespacedKey("teaneko", "test_receipt");
+        when(storage.archive()).thenReturn(UUID.randomUUID());
         try (var context = new SpringApplicationBuilder(TeaNekoAppApplication.class)
                 .web(WebApplicationType.NONE)
                 .registerShutdownHook(false)
@@ -64,30 +63,33 @@ class WorkshopReceiptTest {
                         "--spring.jpa.hibernate.ddl-auto=create-drop",
                         "--teaneko.mc.data-directory=" + directory, "--teaneko.paper.data-directory=" + directory,
                         "--teaneko.plugin.version=MC-1.8.0");
-             var store = new WorkshopStore(context.getBean(IEasyDataService.class), List.of(), execution)) {
+             var store = new WorkshopStore(context.getBean(IEasyDataService.class), List.of(() -> Set.of(key)),
+                     storage, mock())) {
             var data = new GeneralEasyData(context.getBean(IEasyDataService.class), "teaneko.workshop");
             var registry = data.get("registry");
             var owner = UUID.randomUUID();
             var id = UUID.randomUUID();
             var ref = new MachineRef(new FoliaBlockPosition(UUID.randomUUID(), 0, 64, 0),
-                    new NamespacedKey("teaneko", "test_receipt"), id, owner);
+                    key, id, owner);
+            Function<UUID, WorkshopJournal.Identity> identity = operation -> new WorkshopJournal.Identity(
+                    owner, null, id, true, WorkshopRequest.of(operation, "register"));
             var misses = new ArrayList<UUID>();
             for (int i = 0; i < 1024; i++) {
                 var op = UUID.randomUUID();
-                assertNull(store.previous(owner, op));
+                assertNull(store.previous(identity.apply(op)));
                 misses.add(op);
             }
 
             var receipts = new ArrayList<Transfer>();
             for (int i = 0; i < 256; i++) {
                 var op = UUID.randomUUID();
-                assertNull(store.previous(owner, op));
+                assertNull(store.previous(identity.apply(op)));
                 boolean accept = i % 2 == 0;
-                var row = store.encode(ref, i / 2 + 1, Map.of());
+                var row = store.codec().encode(ref, i / 2 + 1, Map.of());
                 var batch = new WorkshopStore.Batch(owner, op, store.snapshot(owner), Map.of(id, row), null);
                 var result = accept ? new Transfer(op, 1, Transfer.Status.COMMITTED)
                         : new Transfer(op, 0, Transfer.Status.REJECTED);
-                assertEquals(result, store.finish(batch, null, result).toCompletableFuture().get(5, TimeUnit.SECONDS));
+                assertEquals(result, store.finish(batch, result).toCompletableFuture().get(5, TimeUnit.SECONDS));
                 receipts.add(result);
             }
 
@@ -95,19 +97,19 @@ class WorkshopReceiptTest {
             var rejected = receipts.getLast();
             var current = store.current(ref);
             assertNotNull(current);
-            var next = store.encode(ref, current.revision() + 1, Map.of());
+            var next = store.codec().encode(ref, current.revision() + 1, Map.of());
             var conflict = new WorkshopStore.Batch(owner, rejected.opId(),
                     store.snapshot(owner), Map.of(id, next), null);
             var changed = new Transfer(rejected.opId(), 1, Transfer.Status.COMMITTED);
-            assertThrows(ExecutionException.class, () -> store.finish(conflict, null, changed)
+            assertThrows(ExecutionException.class, () -> store.journal().internal(storage.archive(), conflict.changes(), changed)
                     .toCompletableFuture().get(5, TimeUnit.SECONDS));
-            assertEquals(rejected, store.finish(conflict, null, rejected)
+            assertEquals(rejected, store.finish(conflict, changed)
                     .toCompletableFuture().get(5, TimeUnit.SECONDS));
             registry.refresh();
             assertEquals(current.raw(), registry.get("site/" + id));
             assertEquals(current, store.current(ref));
             for (var receipt : receipts) {
-                assertEquals(receipt, store.previous(owner, receipt.opId()));
+                assertEquals(receipt, store.previous(identity.apply(receipt.opId())));
             }
 
             // 所有写入结束后第一次走共享入口。若此前驻留了命中或空查的视图，这里就会少查相应的次数。

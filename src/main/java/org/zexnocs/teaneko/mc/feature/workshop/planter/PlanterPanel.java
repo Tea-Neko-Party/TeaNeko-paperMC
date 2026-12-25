@@ -52,6 +52,7 @@ import static java.util.concurrent.CompletableFuture.completedFuture;
 import static net.kyori.adventure.text.Component.text;
 import static net.kyori.adventure.text.format.NamedTextColor.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Action.*;
+import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.GROWTH;
 
 /**
  * 基础盆的五行操作窗口。界面只读取已提交库存，确认、实际扣交和重验在同一笔工坊操作内完成。
@@ -66,7 +67,6 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Actio
 public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitializer, Listener {
     private static final FoliaMenuSkin SKIN = new FoliaMenuSkin(PlanterContent.PLANTER, 5);
     private static final FoliaMenuSkin OPTIONS = new FoliaMenuSkin(new NamespacedKey("teaneko", "planter_options"), 5);
-    private static final String GROWTH = "growth";
     private final RegistrationSlot<Listener> listener = new RegistrationSlot<>("栽培盆选物页", HandlerList::unregisterAll);
     private final FoliaChangeListeners<UUID> changes = new FoliaChangeListeners<>();
     private final FoliaChangeListeners<UUID> selectors = new FoliaChangeListeners<>();
@@ -576,9 +576,11 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
             viewer.closeInventory();
             return completedFuture(null);
         }
+        var request = PlanterRecords.request(click.clickId(), action, page.revision, display.state().rounds(),
+                click.click().name(), slot, expectedCount, sample);
         int max = click.click() == ClickType.RIGHT ? 1 : limit;
         var noSpace = new AtomicBoolean();
-        return workshop.submit(page.ref, page.player, UUID.randomUUID(), edit -> {
+        return workshop.submit(page.ref, page.player, request, edit -> {
             if (!edit.require(page.ref, page.revision, true)) {
                 return completedFuture(0);
             }
@@ -590,7 +592,9 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
             if (sample == null) {
                 planned = completedFuture(1);
             } else if (slot >= 0) {
-                planned = edit.deposit(slot, sample, expectedCount, max);
+                // 原槽已按点击样品核对，补料试装再按盆中同品验真，使计划和机内余料使用同一编码。
+                var material = action == PUT_SUPPLY && current.supply() != null ? current.supply() : sample;
+                planned = edit.deposit(slot, material, expectedCount, max);
             } else {
                 planned = edit.withdraw(sample, max);
             }

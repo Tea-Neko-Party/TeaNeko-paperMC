@@ -90,6 +90,7 @@ class FoliaItemServiceTest {
         try {
             service.initialize(plugin());
             assertEquals(Map.of(ITEM, "其他", other, "其他"), service.modelCategories());
+            assertTrue(service.recipeCategories().isEmpty());
             assertThrows(UnsupportedOperationException.class, () -> service.modelCategories().clear());
             for (var key : List.of(ITEM, other)) {
                 var copy = stacks.stack(material, 1, new HashMap<>());
@@ -168,14 +169,19 @@ class FoliaItemServiceTest {
         when(material.isItem()).thenReturn(true);
         var template = stacks.stack(material, 1, new HashMap<>());
         var categorized = new CategorizedItem(template);
-        var service = new FoliaItemService(catalog(categorized, definition(ITEM, 1, template)));
+        var preview = new NamespacedKey("test", "preview");
+        var service = new FoliaItemService(catalog(categorized, new ModeledItem(preview, template),
+                definition(ITEM, 1, template)));
         try {
             service.initialize(plugin());
-            assertEquals(Map.of(categorized.key(), "materials"), service.modelCategories());
-            assertEquals(2, service.keys().size());
+            assertEquals(Map.of(categorized.key(), "materials", preview, "其他"), service.modelCategories());
+            assertEquals(Map.of(categorized.key(), "supplies"), service.recipeCategories());
+            assertThrows(UnsupportedOperationException.class, () -> service.recipeCategories().clear());
+            assertEquals(3, service.keys().size());
         } finally {
             service.close();
         }
+        assertThrows(IllegalStateException.class, service::recipeCategories);
     }
 
     @Test
@@ -382,8 +388,8 @@ class FoliaItemServiceTest {
      * @since MC-1.0.0
      * @version MC-1.8.0
      */
-    @FoliaItemModel(value = "icons:shared/test", category = "materials", variants = "icons:shared/variant",
-            menuFallback = Material.HEART_OF_THE_SEA)
+    @FoliaItemModel(value = "icons:shared/test", category = "materials", recipeCategory = "supplies",
+            variants = "icons:shared/variant", menuFallback = Material.HEART_OF_THE_SEA)
     private record CategorizedItem(ItemStack template) implements IFoliaItemDefinition {
         @Override
         public NamespacedKey key() {

@@ -23,12 +23,12 @@ import static org.mockito.Mockito.*;
 import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalog;
 
 /**
- * 通过 Spring 扫描和物品注册表验证测试物品与分类使用同一模型。
+ * 通过 Spring 扫描和物品注册表验证测试物品仅进入模型预览，并与分类使用同一模型。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.8.0
  */
 class MatchaKittenItemTest {
     @Test
@@ -78,6 +78,7 @@ class MatchaKittenItemTest {
                 var key = new NamespacedKey("teaneko", "matcha_kitten");
                 assertEquals(key, definition.key());
                 assertEquals(category.value(), service.modelCategories().get(key));
+                assertTrue(service.recipeCategories().isEmpty());
                 assertSame(copy, service.create(key, 1));
                 verify(original, atLeastOnce()).itemName(Component.text("猫猫抹茶", NamedTextColor.GREEN));
                 verify(original, atLeastOnce()).lore(argThat(lines -> lines != null && !lines.isEmpty()));

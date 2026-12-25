@@ -65,7 +65,9 @@ public final class FoliaRenderService implements ITeaNekoInitializer {
             mode = "single";
         }
         var output = switch (mode) {
-            case "single", "grid" -> new FoliaWorldDisplays();
+            case "single", "grid" -> new FoliaWorldDisplays(
+                    pack != null && pack.getId() != null && atlas.digest().equalsIgnoreCase(pack.getHash())
+                            ? new FoliaGlassProjection(execution, players, logger, pack.getId(), null) : null);
             case "auto", "virtual" -> selectOutput(server, pack, atlas.digest(), mode.equals("virtual"));
             default -> throw new IllegalArgumentException("未知方块渲染模式：" + mode);
         };
@@ -78,6 +80,10 @@ public final class FoliaRenderService implements ITeaNekoInitializer {
             manager.registerEvents(scene, plugin);
             if (output instanceof Listener listener) {
                 manager.registerEvents(listener, plugin);
+            }
+            var glass = output.glass();
+            if (glass != null) {
+                manager.registerEvents(glass, plugin);
             }
             if (output instanceof FoliaVirtualDisplays virtual) {
                 virtual.open(plugin);
@@ -119,7 +125,7 @@ public final class FoliaRenderService implements ITeaNekoInitializer {
             throw new IllegalStateException("服务端未启用独立区块通知引导，无法启用指定的虚拟展示。");
         }
         logger.info("方块渲染", "未启用独立区块通知引导，使用同版资源包的实体组合。");
-        return new FoliaWorldDisplays();
+        return new FoliaWorldDisplays(new FoliaGlassProjection(execution, players, logger, pack.getId(), null));
     }
 
     /**

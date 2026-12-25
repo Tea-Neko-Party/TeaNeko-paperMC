@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.mc.core.content.api.IFoliaContentModule;
 import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
+import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
@@ -29,7 +30,7 @@ import static org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe.shaped;
 import static org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe.shapeless;
 
 /**
- * 在育种已声明的猫猫科技分类中加入基础盆、四款一级插件和除草剂。盆身方块由独立定义登记。
+ * 声明基础盆、四款一级插件和除草剂，分别面向玩家图鉴和管理员预览分类。盆身方块由独立定义登记。
  *
  * @author zExNocs
  * @date 2026/12/25
@@ -147,8 +148,10 @@ final class PlanterContent implements IFoliaContentModule {
      * @since MC-1.8.0
      * @version MC-1.8.0
      */
+    @FoliaItemCategory(value = "machines", name = "i18n:item-browser:browser.teaneko.category.machines",
+            icon = Material.COMPOSTER, model = "teaneko:machines/planter")
     @FoliaItemModel(value = "teaneko:machines/planter", variants = PLANTER_MODEL,
-            category = CATEGORY, menuFallback = Material.COMPOSTER)
+            category = CATEGORY, recipeCategory = "machines", menuFallback = Material.COMPOSTER)
     private static final class Planter extends Product {
         Planter(NamespacedKey key, FoliaMessages labels) {
             super(key, Material.GLASS, labels, Map.of());
@@ -164,7 +167,7 @@ final class PlanterContent implements IFoliaContentModule {
      * @version MC-1.8.0
      */
     @FoliaItemModel(value = "teaneko:machines/panel/module/planter_fertilizer", iconTemplate = CHIP,
-            category = CATEGORY, menuFallback = Material.BONE_MEAL)
+            category = CATEGORY, recipeCategory = "modules", menuFallback = Material.BONE_MEAL)
     private static final class Fertilizer extends Product {
         Fertilizer(NamespacedKey key, FoliaMessages labels) {
             super(key, Material.PAPER, labels,
@@ -181,7 +184,7 @@ final class PlanterContent implements IFoliaContentModule {
      * @version MC-1.8.0
      */
     @FoliaItemModel(value = "teaneko:machines/panel/module/planter_gleaner", iconTemplate = CHIP,
-            category = CATEGORY, menuFallback = Material.SHEARS)
+            category = CATEGORY, recipeCategory = "modules", menuFallback = Material.SHEARS)
     private static final class Gleaner extends Product {
         Gleaner(NamespacedKey key, FoliaMessages labels) {
             super(key, Material.PAPER, labels, Map.of());
@@ -197,7 +200,7 @@ final class PlanterContent implements IFoliaContentModule {
      * @version MC-1.8.0
      */
     @FoliaItemModel(value = "teaneko:machines/panel/module/planter_weeder", iconTemplate = CHIP,
-            category = CATEGORY, menuFallback = Material.IRON_HOE)
+            category = CATEGORY, recipeCategory = "modules", menuFallback = Material.IRON_HOE)
     private static final class Weeder extends Product {
         Weeder(NamespacedKey key, FoliaMessages labels) {
             super(key, Material.PAPER, labels,
@@ -213,8 +216,10 @@ final class PlanterContent implements IFoliaContentModule {
      * @since MC-1.8.0
      * @version MC-1.8.0
      */
+    @FoliaItemCategory(value = "modules", name = "i18n:item-browser:browser.teaneko.category.modules",
+            icon = Material.CLOCK, model = "teaneko:machines/panel/module/planter_counter")
     @FoliaItemModel(value = "teaneko:machines/panel/module/planter_counter", iconTemplate = CHIP,
-            category = CATEGORY, menuFallback = Material.CLOCK)
+            category = CATEGORY, recipeCategory = "modules", menuFallback = Material.CLOCK)
     private static final class Counter extends Product {
         Counter(NamespacedKey key, FoliaMessages labels) {
             super(key, Material.PAPER, labels, Map.of());
@@ -230,7 +235,7 @@ final class PlanterContent implements IFoliaContentModule {
      * @version MC-1.8.0
      */
     @FoliaItemModel(value = "teaneko:supplies/herbicide", iconTemplate = "teaneko:supplies/vial",
-            category = CATEGORY, menuFallback = Material.HONEY_BOTTLE)
+            category = CATEGORY, recipeCategory = "supplies", menuFallback = Material.HONEY_BOTTLE)
     private static final class Herbicide extends Product {
         Herbicide(NamespacedKey key, FoliaMessages labels) {
             super(key, Material.PAPER, labels,

@@ -25,9 +25,9 @@ import java.util.logging.Logger;
  * 关闭后到达的旧回调不能通过重新初始化的服务访问下一批定义。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
 final class FoliaBlockRuntime implements AutoCloseable {
     private final IFoliaItemRegistry items;
@@ -38,7 +38,7 @@ final class FoliaBlockRuntime implements AutoCloseable {
     private final ConcurrentMap<ChunkKey, ConcurrentMap<FoliaBlockPosition, FoliaBlockInstance>> active =
             new ConcurrentHashMap<>();
     private final Set<FoliaBlockPosition> changing = ConcurrentHashMap.newKeySet();
-    private final FoliaBlockField<String> identities;
+    final FoliaBlockField<String> identities;
     private final Logger logger;
     private volatile @Nullable Map<NamespacedKey, IFoliaBlockDefinition> registered;
 
@@ -138,6 +138,25 @@ final class FoliaBlockRuntime implements AutoCloseable {
     Optional<FoliaBlockInstance> find(Block block) {
         registry();
         return identities.read(block.getChunk(), FoliaBlockPosition.capture(block)).map(FoliaBlockRuntime::decode);
+    }
+
+    /** 批量核对以区块字段为准。任一身份无法辨认时不发布残缺的位置集合。 */
+    Map<FoliaBlockPosition, FoliaBlockInstance> findAll(Chunk chunk, NamespacedKey type) {
+        registry();
+        var result = new HashMap<FoliaBlockPosition, FoliaBlockInstance>();
+        for (var position : identities.positions(chunk)) {
+            try {
+                var encoded = identities.read(chunk, position)
+                        .orElseThrow(() -> new IllegalStateException("方块身份在核对时消失。"));
+                var instance = decode(encoded);
+                if (type.equals(instance.type())) {
+                    result.put(position, instance);
+                }
+            } catch (IllegalArgumentException | IllegalStateException failure) {
+                throw new IllegalStateException("无法核对持久方块身份：" + position, failure);
+            }
+        }
+        return Map.copyOf(result);
     }
 
     /** 先清除身份和唤醒，再通知该身份的所属扩展。 */
@@ -380,10 +399,10 @@ final class FoliaBlockRuntime implements AutoCloseable {
      * 不依赖世界对象的区块任务索引。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/25
      * @since MC-1.0.0
-     * @version MC-1.6.0
+     * @version MC-1.8.0
      */
-    private record ChunkKey(UUID worldId, int x, int z) {
+    record ChunkKey(UUID worldId, int x, int z) {
     }
 }

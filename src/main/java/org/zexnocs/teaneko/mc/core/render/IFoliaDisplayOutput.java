@@ -11,11 +11,16 @@ import java.util.Set;
  * 原版模型的输出端。所在区块的 Region 提交图像，输出端自行管理世界实体或每个连接的虚拟编号。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 interface IFoliaDisplayOutput extends AutoCloseable {
+    /** @return 已接入同版包的玻璃载体投影，未配置资源包时为空 */
+    default @Nullable FoliaGlassProjection glass() {
+        return null;
+    }
+
     /** @return 同批接收单格外观的索引，真实实体或未启用客户端通道时为空 */
     default @Nullable FoliaViewLayers layers() {
         return null;

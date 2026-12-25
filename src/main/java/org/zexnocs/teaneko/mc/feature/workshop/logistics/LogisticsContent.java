@@ -10,6 +10,7 @@ import org.bukkit.inventory.ItemType;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.mc.core.content.api.IFoliaContentModule;
 import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
+import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
@@ -156,8 +157,10 @@ final class LogisticsContent implements IFoliaContentModule {
      * @since MC-1.8.0
      * @version MC-1.8.0
      */
+    @FoliaItemCategory(value = "materials", name = "i18n:item-browser:browser.teaneko.category.materials",
+            icon = Material.COPPER_GRATE, model = "teaneko:machines/parts/paddle_wheel")
     @FoliaItemModel(value = "teaneko:machines/parts/paddle_wheel",
-            category = CATEGORY, menuFallback = Material.COPPER_GRATE)
+            category = CATEGORY, recipeCategory = "materials", menuFallback = Material.COPPER_GRATE)
     private static final class PaddleWheel extends Product {
         PaddleWheel(NamespacedKey key, LogisticsText language) {
             super(key, Material.PAPER, language.messages, language.render("item.teaneko.paddle_wheel.use",
@@ -176,7 +179,7 @@ final class LogisticsContent implements IFoliaContentModule {
      * @version MC-1.8.0
      */
     @FoliaItemModel(value = "teaneko:machines/parts/reed",
-            category = CATEGORY, menuFallback = Material.TRIPWIRE_HOOK)
+            category = CATEGORY, recipeCategory = "materials", menuFallback = Material.TRIPWIRE_HOOK)
     private static final class Reed extends Product {
         Reed(NamespacedKey key, FoliaMessages labels) {
             super(key, Material.PAPER, labels, text(labels.format("item.teaneko.reed.use", Map.of(
@@ -194,7 +197,7 @@ final class LogisticsContent implements IFoliaContentModule {
      * @version MC-1.8.0
      */
     @FoliaItemModel(value = "teaneko:machines/collector", variants = COLLECTOR_MODEL,
-            category = CATEGORY, menuFallback = Material.HOPPER)
+            category = CATEGORY, recipeCategory = "machines", menuFallback = Material.HOPPER)
     private static final class Collector extends Product {
         Collector(NamespacedKey key, FoliaMessages labels) {
             super(key, Material.GLASS, labels, text(labels.text("item.teaneko.collector.use")));
@@ -210,7 +213,7 @@ final class LogisticsContent implements IFoliaContentModule {
      * @version MC-1.8.0
      */
     @FoliaItemModel(value = "teaneko:machines/silo", variants = SILO_MODEL,
-            category = CATEGORY, menuFallback = Material.BARREL)
+            category = CATEGORY, recipeCategory = "machines", menuFallback = Material.BARREL)
     private static final class Silo extends Product {
         Silo(NamespacedKey key, FoliaMessages labels) {
             super(key, Material.GLASS, labels, text(labels.text("item.teaneko.silo.use")),
@@ -227,7 +230,7 @@ final class LogisticsContent implements IFoliaContentModule {
      * @version MC-1.8.0
      */
     @FoliaItemModel(value = "teaneko:machines/workshop_hub", variants = {HUB_MODEL, HUB_ONLINE},
-            category = CATEGORY, menuFallback = Material.COMPARATOR)
+            category = CATEGORY, recipeCategory = "machines", menuFallback = Material.COMPARATOR)
     private static final class Hub extends Product {
         Hub(NamespacedKey key, FoliaMessages labels) {
             super(key, Material.GLASS, labels, text(labels.format("item.teaneko.workshop_hub.use", Map.of(

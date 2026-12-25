@@ -55,12 +55,12 @@ public interface IWorkshop {
      */
     <T> T read(MachineRef ref, String key, Class<T> type, T initial);
 
-    /** @return 在线且可交付的盆产品，无货或身份未决时为空 */
+    /** @return 在线生产机器可交付的产品，无货或身份未决时为空 */
     Transfer.@Nullable Offer offer(MachineRef ref);
 
     /**
      * 方块截止唤醒。只推进已登记且仍在线的实物，重复通知不会重复结算。
-     * @param ref 需要核对到期的栽培盆
+     * @param ref 需要核对到期的生产机器
      */
     void advance(MachineRef ref);
 
@@ -69,20 +69,29 @@ public interface IWorkshop {
 
     /**
      * @param entry 自动操作的入口机器
-     * @param opId 操作号
+     * @param request 首次确认时固定的请求，重试时复用
      * @param work 计算实交量并登记同笔写入，零表示不执行
-     * @return 数据库及外部端点的最终回执
+     * @return 真实交付回执或待核状态。未开放、在途已满或停写查无原号时，以
+     *         {@link java.util.concurrent.RejectedExecutionException} 异常完成，不能据此推断原号未成交
      */
-    CompletionStage<Transfer> submit(MachineRef entry, UUID opId,
+    CompletionStage<Transfer> submit(MachineRef entry, WorkshopRequest request,
                                      Function<IWorkshopEdit, CompletionStage<Integer>> work);
 
     /**
      * @param entry 玩家实际操作的机器
      * @param actor 含本次连接的玩家引用
-     * @param opId 操作号
+     * @param request 首次确认时固定的请求，重试时复用
      * @param work 计算实交量并登记同笔写入，零表示不执行
-     * @return 重新验证连接、入口和现场后的交付结果
+     * @return 复核连接、入口和现场后的交付结果。失去查询资格或未获准入时，以
+     *         {@link java.util.concurrent.RejectedExecutionException} 异常完成，不泄露原号状态，不改用新号重发
      */
-    CompletionStage<Transfer> submit(MachineRef entry, FoliaOnlinePlayerRef actor, UUID opId,
+    CompletionStage<Transfer> submit(MachineRef entry, FoliaOnlinePlayerRef actor, WorkshopRequest request,
                                      Function<IWorkshopEdit, CompletionStage<Integer>> work);
+
+    /**
+     * 在停服请求内同步停止接收写入，等待已受理操作的真实写者和终态。重复请求共享结果。
+     *
+     * @return 完成后允许引导继续停服，异常时必须走故障路径
+     */
+    CompletionStage<Void> drain();
 }

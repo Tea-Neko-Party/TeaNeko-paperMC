@@ -34,7 +34,7 @@ import static org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils.parse;
  * @author zExNocs
  * @date 2026/12/25
  * @since MC-1.1.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 @Component
 @CropTraitScope(trait = "tillers", include = "teaneko:wheat_seedling")
@@ -168,11 +168,14 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * 每份基肥开辟一格育种田。土面作为展示变体随包校验，不注册可领取的耕地物品。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/25
      * @since MC-1.2.0
-     * @version MC-1.7.0
+     * @version MC-1.8.0
      */
-    @FoliaItemModel(value = "teaneko:crops/nitrophosphate", variants = FIELD_MODEL, category = CATEGORY)
+    @FoliaItemCategory(value = "supplies", name = "i18n:item-browser:browser.teaneko.category.supplies",
+            icon = Material.BONE_MEAL, model = "teaneko:crops/nitrophosphate")
+    @FoliaItemModel(value = "teaneko:crops/nitrophosphate", variants = FIELD_MODEL,
+            category = CATEGORY, recipeCategory = "supplies")
     @FoliaViewModel(value = FIELD_MODEL, connected = "teaneko:crops/breeding_rows")
     private record Fertilizer(NamespacedKey key, CropLabels labels) implements IFoliaItemDefinition {
         /** {@inheritDoc} */
@@ -186,11 +189,12 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * 沿用原物品身份和两种模型资源。单架标记杂交点，旧双架不再开放放置。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/25
      * @since MC-1.1.0
-     * @version MC-1.7.0
+     * @version MC-1.8.0
      */
-    @FoliaItemModel(value = "teaneko:crops/rack", variants = {SINGLE_MODEL, DOUBLE_MODEL}, category = CATEGORY)
+    @FoliaItemModel(value = "teaneko:crops/rack", variants = {SINGLE_MODEL, DOUBLE_MODEL},
+            category = CATEGORY, recipeCategory = "supplies")
     private record Rack(NamespacedKey key, CropLabels labels) implements IFoliaItemDefinition {
         /** {@inheritDoc} */
         @Override
@@ -207,7 +211,10 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * @since MC-1.1.0
      * @version MC-1.8.0
      */
-    @FoliaItemModel(value = WHEAT_MODEL, variants = LEAF_MODEL, category = CATEGORY, iconTemplate = PACKET,
+    @FoliaItemCategory(value = "seeds", name = "i18n:item-browser:browser.teaneko.category.seeds",
+            icon = Material.WHEAT_SEEDS, model = WHEAT_MODEL)
+    @FoliaItemModel(value = WHEAT_MODEL, variants = LEAF_MODEL,
+            category = CATEGORY, recipeCategory = "seeds", iconTemplate = PACKET,
             stages = CropPlant.STAGES, stageTemplate = "teaneko:crops/rows", menuFallback = Material.WHEAT_SEEDS)
     @FoliaMenuIcons(stages = {5, 7}, focus = FOCUS)
     @FoliaViewModel(lift = 15f / 16)
@@ -222,7 +229,8 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * @since MC-1.1.0
      * @version MC-1.8.0
      */
-    @FoliaItemModel(value = FLOWER_MODEL, variants = TUFT_MODEL, category = CATEGORY, iconTemplate = PACKET,
+    @FoliaItemModel(value = FLOWER_MODEL, variants = TUFT_MODEL,
+            category = CATEGORY, recipeCategory = "seeds", iconTemplate = PACKET,
             stages = CropPlant.STAGES, stageTemplate = CROSS, menuFallback = Material.DANDELION)
     @FoliaMenuIcons(stages = {5, 7}, focus = FOCUS)
     @FoliaViewModel(lift = 15f / 16)
@@ -237,7 +245,8 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * @since MC-1.1.0
      * @version MC-1.8.0
      */
-    @FoliaItemModel(value = TAIL_MODEL, variants = HEART_MODEL, category = CATEGORY, iconTemplate = PACKET,
+    @FoliaItemModel(value = TAIL_MODEL, variants = HEART_MODEL,
+            category = CATEGORY, recipeCategory = "seeds", iconTemplate = PACKET,
             stages = CropPlant.STAGES, stageTemplate = CROSS, menuFallback = Material.TORCHFLOWER_SEEDS)
     @FoliaMenuIcons(stages = {5, 7}, focus = FOCUS)
     @FoliaViewModel(lift = 15f / 16)
@@ -252,8 +261,10 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * @since MC-1.3.1
      * @version MC-1.8.0
      */
+    @FoliaItemCategory(value = "products", name = "i18n:item-browser:browser.teaneko.category.products",
+            icon = Material.WHEAT, model = "teaneko:crops/cat_tail_ear")
     @FoliaItemModel(value = "teaneko:crops/cat_tail_ear",
-            category = CATEGORY, menuFallback = Material.WHEAT)
+            category = CATEGORY, recipeCategory = "products", menuFallback = Material.WHEAT)
     private record CatTailEar(NamespacedKey key, CropLabels labels) implements IFoliaItemDefinition {
         /** {@inheritDoc} */
         @Override

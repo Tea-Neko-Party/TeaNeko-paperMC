@@ -21,7 +21,7 @@ TeaNeko MC 以 Folia 插件与资源包提供完整玩法。可选的 Fabric 客
 | `mc.core.recipe` | [统一配方声明与原料保护](extension-foundations.md#配方声明与原料保护) | 注册表编译产物和用途索引，机器按范围提交库存计划，`station` 负责工作站的注册和事件校验 |
 | `mc.feature.itembrowser` | [配方图鉴与管理员模型预览](menu.md#物品浏览器) | 合并物品分类、图标与配方检索项。通用菜单负责分页与窗口权限，领取动作单独复核权限 |
 | `mc.feature.breeding` | [田间杂交与双尾麦](crop-breeding.md) | `api` 定义物种、品系和[作物 ESC](crop-esc.md) 扩展契约，`genetics` 从配对快照计算潜力、三项补正、特性、留种和概率。`CropTutorial` 用已登记的物种与特性编排[三册手册](crop-breeding.md#杂交选育三册手册)。`CropField` 用区块字段和到期唤醒管理接粉、生长和减速。`BreedingField` 统一田块与架上的交互，`LegacyCropRacks` 迁移历史架，`CropVisuals` 按实物状态提供土面、作物和杂草快照 |
-| `mc.feature.workshop` | [低级机器与实际交付](workshop-development.md) | `api` 统一归属、实存和操作号。`planter` 负责栽培，`logistics` 负责路由、仓储和箱桶，`transfer` 管理玩家储物槽的改槽前后像。业务共享同主队列及条件写入，平台只识别通用方块准入、菜单与模型声明。 |
+| `mc.feature.workshop` | [低级机器与实际交付](workshop-development.md) | `api` 统一归属、实存和操作号。`planter` 负责栽培，`logistics` 负责路由、仓储和箱桶，`transfer` 管理玩家储物槽的改槽前后像。[新增机型](workshop-development.md#新机最少要做什么)声明持久字段和可选生产规则，复用同主队列、条件写入和同号恢复。 |
 | `mc.feature` | 具体扩展的定义、业务状态及行为 | 组合平台契约，平台不反向引用扩展 |
 | `mc.build` | 扫描生产类，生成插件描述与[物品模型资源包](../resourcepack/README.md) | 仅构建期运行。服务端映射与客户端目录同源，插件包含映射、摘要和目录，生成器和美术资源独立于运行时 |
 | [src/renderProtocol](../src/renderProtocol/java/org/zexnocs/teaneko/view) | 外观目录、控制消息与分层快照的编解码 | 两端从同一源集编译。只依赖 JDK，不包含游戏类或业务数据 |
@@ -63,8 +63,9 @@ flowchart TD
 | `mc.core.content.api`、`mc.core.item.api` | 声明内容与物品，向配方和方块提供 `IFoliaItemRegistry`。 |
 | `mc.core.block.api` | 方块定义、实例身份及交互和移除回调数据。 |
 | `mc.core.block.storage`、`mc.core.block.state` | 坐标存储只访问目标区块。实例状态写入时通过方块服务复核身份，与服务共用坐标存储。 |
-| [mc.core.render](block-rendering.md) | `api` 声明稳定外观与瞬时效果。场景按区块维护快照，原版实现按高度和水平位置建立基础网格，可按实际共边动态合并。在原版组合编码前分出单格外观，[按玩家连接选择输出](../client-mod/README.md#数据和绘制)。布局与临时展示均不写回实物。`bridge` 只对接可选引导的网络通知和展示传输。 |
-| [src/foliaBootstrap](../src/foliaBootstrap/) | 独立启动层在 Folia 加载连接类前注入区块观察器。Mixin、协议字段及服务端实现依赖留在该源集。 |
+| [mc.core.render](block-rendering.md) | `api` 声明稳定外观与瞬时效果。场景按区块维护快照，原版实现按高度和水平位置建立基础网格，可按实际共边动态合并。在原版组合编码前分出单格外观，[按玩家连接选择输出](../client-mod/README.md#数据和绘制)。布局与临时展示均不写回实物。渲染模块的 `bridge` 只处理引导的网络通知和展示传输。 |
+| [mc.core.storage](../src/main/java/org/zexnocs/teaneko/mc/core/storage/) | 连接同一运行代的执行域、停服排空和原生保存。通过 `bridge` 传递存储单元、票、槽位和实物存盘证明。停写工具可独立读取原版事实，交易结论由[工坊](workshop-development.md#做一次可靠的交付)裁定。 |
+| [src/foliaBootstrap](../src/foliaBootstrap/) | 独立启动层在世界开放前接管停服调用点、原版库存保护、玩家与区块写入和区域文件重做。区块展示通知单独接入。Mixin、协议字段及服务端实现依赖留在该源集。 |
 | `mc.core.recipe.api` | `IFoliaRecipe` 统一工作站和机器声明。`IFoliaIngredientMatcher` 约定条件与样品，`IFoliaRecipeItem` 区分注册物品与普通材料。 |
 | `mc.core.command.api`、`mc.core.command.completion.api` | [指令接入](../src/main/java/org/zexnocs/teaneko/mc/core/command/README.md)和补全扩展分别使用自己的上下文。编译后的补全定义留在 `completion.model`。 |
 | `mc.core.menu`、`mc.core.menu.api` | [库存布局](menu.md)与会话和按钮同包。模板注解和定制接口依赖公开构建器。 |
@@ -167,6 +168,10 @@ flowchart LR
 ## 当前扩展范围
 
 当前提供响应式库存菜单、铁砧输入、书本确认和前端模板管理，以及借用库存上的加工计划与提交、实例生命周期和按需唤醒。模板编辑器只编辑图标副本。[工坊](workshop-development.md)用独立的实存和交付协议处理玩家、箱桶与机器之间的移交，界面点击只发起请求。区块级批调度同样需要单独的工作量限制与实机测量。
+
+工坊以 `WorkshopMachine` 固定实物生命周期，`IWorkshopRecords` 为机型声明库存、设置和离线核验规则。可选的 `IWorkshopProduction` 按机型、字段和持久类型绑定。加载目录时校验归属与冲突，业务只在 `IWorkshop.submit` 回调中准备写集。从放置者队列退出前完成原号结案，已受理的工作由停服流程跟踪。发生不确定结果时保留原号，在开放下次写入前核清。
+
+[实物存盘与原版库存](workshop-delivery.md)共用物理区块的写入次序。先保存实物与锚点，再登记可交付机器。同区块的箱桶共享一次物理写入的排他权，各自保留封签。工坊决定库存语义，平台负责在所属执行域取得快照、持久保存及复读。区域文件的重做覆盖共享文件头及外置区块，不依赖具体机器或菜单。
 
 平台菜单按 `api`、`anvil`、`book`、`template` 分工。库存布局共用会话服务，原生输入及书本确认各自管理会话。管理员编辑流程属于 `feature.menueditor`，预览和代码绑定共享同一模板渲染入口。接口与管理流程见 [菜单文档](menu.md)。
 

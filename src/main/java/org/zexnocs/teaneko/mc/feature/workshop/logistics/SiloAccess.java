@@ -8,8 +8,10 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
+import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Membership;
 
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletionStage;
 
@@ -44,6 +46,16 @@ final class SiloAccess {
      * @version MC-1.8.0
      */
     record Access(MachineRef entry, MachineRef silo, Membership membership) {
+        /** 原仓凭证与所选样品跟随首次确认，当前库存和试装数量不参与重提。 */
+        private WorkshopRequest request(UUID opId, String action, @Nullable StackSample sample, boolean one,
+                                        @Nullable Slot source, long changeRevision) {
+            return WorkshopRequest.of(opId, action, silo.instanceId().toString(),
+                    Objects.toString(membership.hub(), ""), Objects.toString(membership.ticket(), ""),
+                    Boolean.toString(one), source == null ? "" : Integer.toString(source.index()),
+                    source == null ? "" : Integer.toString(source.count()), Long.toString(changeRevision),
+                    sample == null ? "" : Integer.toString(sample.format()), sample == null ? "" : sample.encoded(),
+                    sample == null ? "" : Integer.toString(sample.maxStackSize()));
+        }
     }
 
     /**
@@ -60,16 +72,20 @@ final class SiloAccess {
     /**
      * 仓品可能已变化，按当前品样和余位重报价。改品必须在原仓、原修订前实际交入一件。
      */
-    CompletionStage<Transfer> deposit(Access access, FoliaOnlinePlayerRef actor, Slot slot, boolean one,
+    CompletionStage<Transfer> deposit(Access access, FoliaOnlinePlayerRef actor, UUID opId, Slot slot, boolean one,
                                       boolean changeKind, long revision) {
         var entry = access.entry();
         var silo = access.silo();
-        return workshop.submit(entry, actor, UUID.randomUUID(), edit -> {
+        var request = access.request(opId, changeKind ? "silo.change_kind" : "silo.deposit",
+                slot.sample(), one, slot, changeKind ? revision : 0);
+        return workshop.submit(entry, actor, request, edit -> {
             if (!allowed(access) || changeKind && !entry.equals(silo)
                     || !edit.require(silo, changeKind ? revision : workshop.revision(silo), true)) {
                 return completedFuture(0);
             }
             var stock = edit.read(silo, SiloStock.KEY, SiloStock.class, SiloStock.EMPTY);
+            // 同品存入沿用原仓编码。实体域先核对选中物，再以原仓样品试装，异步核账无需反序列化实物。
+            var sample = changeKind || stock.sample() == null ? slot.sample() : stock.sample();
             return execution.supplyForPlayer(actor, viewer -> {
                 if (!workshop.authorized(viewer, entry)) {
                     return 0;
@@ -81,10 +97,10 @@ final class SiloAccess {
                 }
                 return Math.min(one ? 1 : slot.count(), stock.room(slot.sample(), changeKind));
             }).thenCompose(max -> max == 0 ? completedFuture(0)
-                            : edit.deposit(slot.index(), slot.sample(), slot.count(), max))
+                            : edit.deposit(slot.index(), sample, slot.count(), max))
                     .thenApply(delivered -> {
                         if (delivered > 0) {
-                            edit.write(silo, SiloStock.KEY, stock.received(slot.sample(), delivered, null));
+                            edit.write(silo, SiloStock.KEY, stock.received(sample, delivered, null));
                         }
                         return delivered;
                     });
@@ -92,11 +108,12 @@ final class SiloAccess {
     }
 
     /** 按点击时的实存和背包空间交付，异品旧图标不能取走改品后的新货。 */
-    CompletionStage<Transfer> withdraw(Access access, FoliaOnlinePlayerRef actor,
+    CompletionStage<Transfer> withdraw(Access access, FoliaOnlinePlayerRef actor, UUID opId,
                                        @Nullable StackSample expected, boolean one) {
         var entry = access.entry();
         var silo = access.silo();
-        return workshop.submit(entry, actor, UUID.randomUUID(), edit -> {
+        var request = access.request(opId, "silo.withdraw", expected, one, null, 0);
+        return workshop.submit(entry, actor, request, edit -> {
             if (expected == null || !allowed(access) || !edit.require(silo, workshop.revision(silo), true)) {
                 return completedFuture(0);
             }

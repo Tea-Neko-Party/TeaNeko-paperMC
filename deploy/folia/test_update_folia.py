@@ -83,6 +83,25 @@ class StableFoliaTest(unittest.TestCase):
         self.assertFalse(updater.RECEIPT.exists())
         self.assertEqual(31, updater.latest_stable()[0]["build"])
 
+    def test_protected_server_cannot_update_or_fall_back_to_plain(self):
+        Path("mc").mkdir()
+        os.chdir("mc")
+        updater.update(False)
+        original = updater.SERVER.read_bytes()
+        self.publish("26.4", 1)
+        with patch.object(updater, "fetch") as request:
+            for marker in (Path("teaneko-storage"), Path("../.mc-guard/state.json"),
+                           Path("plugins/TeaNekoMC/workshop-initial-v2.json"),
+                           Path("plugins/TeaNekoMC/workshop-bound-v2.json")):
+                marker.parent.mkdir(exist_ok=True, parents=True)
+                marker.touch()
+                for args in ([], ["--offline"], ["--update-only"], ["--check"]):
+                    with self.subTest(marker=marker, args=args), patch("sys.argv", ["update_folia.py", *args]):
+                        self.assertEqual(1, updater.main())
+                        self.assertEqual(original, updater.SERVER.read_bytes())
+                marker.unlink()
+            request.assert_not_called()
+
     def test_release_and_patch_upgrade_do_not_change_world(self):
         updater.update(False)
         original = updater.SERVER.read_bytes()

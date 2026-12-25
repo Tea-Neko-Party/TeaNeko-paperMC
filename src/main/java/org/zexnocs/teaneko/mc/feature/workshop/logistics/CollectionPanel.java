@@ -76,8 +76,9 @@ final class CollectionPanel extends LogisticsDisplay {
         page.link(28, button(WorkshopIcons.icon("pending", Material.FLOWER_POT, textured), tr(ALL + "pending"),
                 summary(planters)), p -> new CollectionPanel(p).pending(hub, 0));
         var collect = icon("collect_all", Material.HOPPER, tr(ALL + "collect_all"), tr(ALL + "once"));
-        page.buttons.put(30, page.act(collect, click -> panel.service.collect(page.entry, click.player(), hub)
-                .thenCompose(result -> page.show(click, p -> new CollectionPanel(p).report(result, 0)))));
+        page.buttons.put(30, page.act(collect, click ->
+                panel.service.collect(page.entry, click.player(), click.clickId(), hub)
+                        .thenCompose(result -> page.show(click, p -> new CollectionPanel(p).report(result, 0)))));
         boolean automatic = routes.hub(hub).automatic();
         var toggle = icon(automatic ? "enabled" : "disabled", Material.LEVER,
                 tr(ALL + (automatic ? "enabled" : "disabled")), tr(ALL + (automatic ? "disable" : "enable")),
@@ -85,7 +86,7 @@ final class CollectionPanel extends LogisticsDisplay {
         var request = new Request(Action.AUTOMATIC, hub, null, null, Set.of(), null, !automatic);
         var preview = panel.settings.preview(routes, request);
         page.buttons.put(32, page.act(toggle, click ->
-                panel.settings.confirm(page.entry, click.player(), preview)
+                panel.settings.confirm(page.entry, click.player(), click.clickId(), preview)
                         .thenCompose(receipt -> page.window.tell(switch (receipt.status()) {
                             case COMMITTED -> tr(ALL + (automatic ? "disabled" : "enabled")).color(GREEN);
                             case REJECTED -> tr(L + "error.changed").color(RED);

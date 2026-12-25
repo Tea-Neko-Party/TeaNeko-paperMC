@@ -19,9 +19,9 @@ import java.util.*;
  *
  * @param <T> 扩展读写的值类型
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.8.0
  */
 public final class FoliaBlockField<T> {
     private static final String PREFIX = "block/";
@@ -137,8 +137,14 @@ public final class FoliaBlockField<T> {
 
     /**
      * 核对借用位置，并把完整的有符号 Y 和区块内的 X、Z 各四位编码为定长键。
+     *
+     * @param chunk 所属 Region 内借用的区块
+     * @param position 字段位置
+     * @return 区块持久数据中的完整键，可供正式文件回读核验
+     * @throws IllegalArgumentException 位置与区块不匹配或高度越界
+     * @throws IllegalStateException 当前线程不持有已加载区块
      */
-    private NamespacedKey keyAt(Chunk chunk, FoliaBlockPosition position) {
+    public NamespacedKey keyAt(Chunk chunk, FoliaBlockPosition position) {
         if (chunk.getX() != position.chunkX() || chunk.getZ() != position.chunkZ()
                 || !chunk.getWorld().getUID().equals(position.worldId())) {
             throw new IllegalArgumentException("方块位置不属于提供的世界和区块。");

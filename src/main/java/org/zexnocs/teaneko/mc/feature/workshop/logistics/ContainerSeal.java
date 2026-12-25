@@ -12,6 +12,7 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -25,8 +26,8 @@ import java.util.UUID;
  * @version MC-1.8.0
  */
 final class ContainerSeal {
-    private static final NamespacedKey ID = new NamespacedKey("teaneko", "workshop/container");
-    private static final NamespacedKey RECEIPT = new NamespacedKey("teaneko", "workshop/receipt");
+    static final NamespacedKey ID = new NamespacedKey("teaneko", "workshop/container");
+    static final NamespacedKey RECEIPT = new NamespacedKey("teaneko", "workshop/receipt");
 
     private ContainerSeal() {
     }
@@ -68,7 +69,6 @@ final class ContainerSeal {
         if (type == Material.CHEST && container instanceof Chest chest) {
             if (!(block.getBlockData() instanceof org.bukkit.block.data.type.Chest shape)
                     || shape.getType() != org.bukkit.block.data.type.Chest.Type.SINGLE) {
-                revoke(chest);
                 return new Access(null, "double_chest");
             }
             if (chest.isBlocked() || chest.hasLootTable()) {
@@ -85,22 +85,26 @@ final class ContainerSeal {
         return container instanceof Chest chest ? chest.getBlockInventory() : container.getInventory();
     }
 
-    /** 仅在预览新目标时补签。复验遇到无签的同材质方块时绝不能自动补签。 */
-    static @Nullable UUID identity(Container container, boolean preview) {
+    /** 只读实物身份，不把损坏的封签当作尚未登记的新箱。 */
+    static @Nullable UUID identity(Container container) {
         var data = container.getPersistentDataContainer();
         var value = data.get(ID, PersistentDataType.STRING);
-        if (value != null) {
-            return UUID.fromString(value);
-        }
-        if (!preview) {
+        if (value == null && !data.has(ID)) {
             return null;
         }
+        if (value == null || !UUID.fromString(value).toString().equals(value)) {
+            throw new IllegalStateException("原版箱桶封签格式无效。");
+        }
+        return UUID.fromString(value);
+    }
+
+    /** 仅在预览新目标且已取得改签票后调用。 */
+    static void sign(Container container) {
         var id = UUID.randomUUID();
-        data.set(ID, PersistentDataType.STRING, id.toString());
-        if (!container.update(false, false)) {
+        container.getPersistentDataContainer().set(ID, PersistentDataType.STRING, id.toString());
+        if (!container.update(false, false) || !id.equals(identity(container))) {
             throw new IllegalStateException("箱桶已被替换，无法登记封签。");
         }
-        return id;
     }
 
     /** 在已确认的放置、合箱或拆箱事件内立即撤销，避免同一刻又拆回单箱而遗漏。 */
@@ -127,11 +131,12 @@ final class ContainerSeal {
 
     /** 按版本、容器 UUID、序号、操作 UUID、盆 UUID、盆的 X/Y/Z 读取原回执。 */
     static @Nullable Receipt receipt(Container container) {
-        var data = container.getPersistentDataContainer().get(RECEIPT, PersistentDataType.LONG_ARRAY);
-        if (data == null) {
+        var pdc = container.getPersistentDataContainer();
+        var data = pdc.get(RECEIPT, PersistentDataType.LONG_ARRAY);
+        if (data == null && !pdc.has(RECEIPT)) {
             return null;
         }
-        if (data.length != 11 || data[0] != 1 || data[3] <= 0) {
+        if (data == null || data.length != 11 || data[0] != 1 || data[3] <= 0) {
             throw new IllegalStateException("箱桶交付回执损坏或版本无法识别。");
         }
         return new Receipt(new UUID(data[1], data[2]), data[3], new UUID(data[4], data[5]),
@@ -152,17 +157,25 @@ final class ContainerSeal {
         return new Receipt(id, sequence, opId, planter.instanceId(), pos.x(), pos.y(), pos.z());
     }
 
+    /** 冷读和原生写者均使用有序长整数数组的完整原文，不能只比较上次操作号。 */
+    static String raw(@Nullable Receipt value) {
+        return value == null ? "" : Arrays.toString(encoded(value));
+    }
+
+    private static long[] encoded(Receipt value) {
+        return new long[]{1, value.target().getMostSignificantBits(), value.target().getLeastSignificantBits(),
+                value.sequence(), value.operation().getMostSignificantBits(), value.operation().getLeastSignificantBits(),
+                value.planter().getMostSignificantBits(), value.planter().getLeastSignificantBits(),
+                value.x(), value.y(), value.z()};
+    }
+
     /** 非快照方块只借用本次回调的活数据，避免用未改槽前的库存覆盖新结果。 */
     static void write(Container container, @Nullable Receipt value) {
         var data = container.getPersistentDataContainer();
         if (value == null) {
             data.remove(RECEIPT);
         } else {
-            data.set(RECEIPT, PersistentDataType.LONG_ARRAY, new long[]{1,
-                    value.target().getMostSignificantBits(), value.target().getLeastSignificantBits(), value.sequence(),
-                    value.operation().getMostSignificantBits(), value.operation().getLeastSignificantBits(),
-                    value.planter().getMostSignificantBits(), value.planter().getLeastSignificantBits(),
-                    value.x(), value.y(), value.z()});
+            data.set(RECEIPT, PersistentDataType.LONG_ARRAY, encoded(value));
         }
         if (!container.update(false, false) || !Objects.equals(value, receipt(container))) {
             throw new IllegalStateException("箱桶交付回执未能完整写入。");

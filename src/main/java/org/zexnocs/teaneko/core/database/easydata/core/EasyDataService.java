@@ -1,6 +1,7 @@
 package org.zexnocs.teaneko.core.database.easydata.core;
 
 import lombok.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
@@ -16,7 +17,10 @@ import org.zexnocs.teaneko.core.framework.pair.HashPair;
 import org.zexnocs.teaneko.core.framework.pair.Pair;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -72,6 +76,27 @@ public class EasyDataService implements IEasyDataService {
     @NonNull
     public IEasyDataDto createUncached(IEasyData easyData, String target) {
         return namespaceCache(easyData).create(target);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public Map<String, Map<String, String>> snapshot(IEasyData easyData, @Nullable Set<String> targets) {
+        var namespace = Objects.requireNonNull(easyData.getNamespace(), "核对持久行需要指定命名空间。");
+        if (targets != null && targets.isEmpty()) {
+            return Map.of();
+        }
+        var repository = easyDataRepositoryScanner.getRepository(easyData.getEntityClass());
+        var rows = targets == null ? repository.findByNamespace(namespace)
+                : repository.findByNamespaceAndTargetIn(namespace, Set.copyOf(targets));
+        var result = new HashMap<String, Map<String, String>>();
+        for (var row : rows) {
+            var values = result.computeIfAbsent(row.getTarget(), ignored -> new HashMap<>());
+            if (values.putIfAbsent(row.getKey(), row.getValue()) != null) {
+                throw new IllegalStateException("同一目标出现重复的持久键：" + row.getTarget() + "/" + row.getKey());
+            }
+        }
+        result.replaceAll((target, values) -> Map.copyOf(values));
+        return Map.copyOf(result);
     }
 
     /**

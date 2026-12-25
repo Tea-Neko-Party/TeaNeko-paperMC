@@ -5,11 +5,12 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.springframework.core.env.StandardEnvironment;
 import org.zexnocs.teaneko.app.TeaNekoAppApplication;
 
-import java.io.*;
-import java.nio.charset.StandardCharsets;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.Objects;
 import java.util.Properties;
 
@@ -20,9 +21,9 @@ import java.util.Properties;
  * 并在插件停用时关闭 Spring 管理的 Web 服务、数据库连接池和任务资源。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/25
  * @since paperMC-1.0.0alpha
- * @version MC-1.0.0
+ * @version MC-1.8.0
  * @see TeaNekoAppApplication
  */
 public final class TeaNekoCoreInjection implements AutoCloseable {
@@ -98,10 +99,7 @@ public final class TeaNekoCoreInjection implements AutoCloseable {
 
         // 获取当前活动的 Spring Profile，并加载对应的配置属性
         String activeProfile = getActiveProfile();
-        Properties springProperties = loadSpringProperties(pluginClassLoader, activeProfile);
-        // 在 Hikari 自动回退到嵌入式数据库前给出可操作的配置错误。
-        StandardEnvironment springEnvironment = new StandardEnvironment();
-        springEnvironment.setActiveProfiles(activeProfile);
+        var springEnvironment = FoliaSpringSettings.load(plugin.getDataFolder().toPath(), activeProfile);
 
         // 将当前线程的上下文类加载器切换为插件类加载器
         currentThread.setContextClassLoader(pluginClassLoader);
@@ -111,7 +109,6 @@ public final class TeaNekoCoreInjection implements AutoCloseable {
                     .resourceLoader(new FoliaSpringResourceLoader(pluginClassLoader))
                     // 在 Spring 准备启动日志前写入 Profile，避免嵌入式上下文误报 default。
                     .environment(springEnvironment)
-                    .properties(springProperties)
                     .web(WebApplicationType.SERVLET)
                     .registerShutdownHook(false)
                     .run(
@@ -190,86 +187,6 @@ public final class TeaNekoCoreInjection implements AutoCloseable {
         File targetFile = new File(plugin.getDataFolder(), resourcePath);
         if (!targetFile.isFile()) {
             plugin.saveResource(resourcePath, false);
-        }
-    }
-
-    /**
-     * 按基础配置优先、Profile 配置覆盖，以及外部文件覆盖插件资源的顺序合并 Spring 属性。
-     *
-     * @param pluginClassLoader 插件类加载器
-     * @param activeProfile 当前活动 Profile
-     * @return 已合并的 Spring 属性
-     */
-    private Properties loadSpringProperties(ClassLoader pluginClassLoader, String activeProfile) {
-        Properties properties = new Properties();
-        if (!loadClasspathProperties(properties, pluginClassLoader, "application.properties")) {
-            throw new IllegalStateException("插件中缺少基础 Spring 配置 application.properties。");
-        }
-        loadFileProperties(properties, new File(plugin.getDataFolder(), "application.properties"));
-
-        String profileFileName = "application-" + activeProfile + ".properties";
-        boolean classpathProfileLoaded = loadClasspathProperties(properties, pluginClassLoader, profileFileName);
-        boolean externalProfileLoaded = loadFileProperties(
-                properties,
-                new File(plugin.getDataFolder(), profileFileName)
-        );
-        if (!classpathProfileLoaded && !externalProfileLoaded) {
-            throw new IllegalStateException("找不到当前 Spring Profile 配置：" + profileFileName);
-        }
-        return properties;
-    }
-
-    /**
-     * 从插件类路径读取属性，并覆盖目标属性中的同名配置。
-     *
-     * @param target 目标属性
-     * @param pluginClassLoader 插件类加载器
-     * @param resourceName 资源名称
-     * @return 找到并加载资源时返回 {@code true}
-     */
-    private boolean loadClasspathProperties(Properties target, ClassLoader pluginClassLoader,
-                                            String resourceName) {
-        InputStream inputStream = pluginClassLoader.getResourceAsStream(resourceName);
-        if (inputStream == null) {
-            return false;
-        }
-        loadProperties(target, inputStream, "插件资源 " + resourceName);
-        return true;
-    }
-
-    /**
-     * 从插件数据目录读取属性，并覆盖目标属性中的同名配置。
-     *
-     * @param target 目标属性
-     * @param file 配置文件
-     * @return 找到并加载文件时返回 {@code true}
-     */
-    private boolean loadFileProperties(Properties target, File file) {
-        if (!file.isFile()) {
-            return false;
-        }
-        try {
-            loadProperties(target, new FileInputStream(file), "外部文件 " + file.getName());
-            return true;
-        } catch (IOException exception) {
-            throw new IllegalStateException("无法打开 Spring 配置文件：" + file.getName(), exception);
-        }
-    }
-
-    /**
-     * 使用 UTF-8 编码加载属性流，并负责关闭底层输入流。
-     *
-     * @param target 目标属性
-     * @param inputStream 属性输入流
-     * @param sourceDescription 配置来源描述
-     * @throws IllegalStateException 属性无法读取时抛出
-     */
-    private void loadProperties(Properties target, InputStream inputStream, String sourceDescription) {
-        try (InputStream stream = inputStream;
-             Reader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
-            target.load(reader);
-        } catch (IOException exception) {
-            throw new IllegalStateException("无法读取 Spring 配置：" + sourceDescription, exception);
         }
     }
 

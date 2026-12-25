@@ -162,6 +162,14 @@ def main():
     modes.add_argument("--update-only", action="store_true", help="完成更新后退出")
     modes.add_argument("--offline", action="store_true", help="跳过在线检查，仅验证本地稳定版")
     args = parser.parse_args()
+    # 受保护的世界必须先核账并使用同版引导。这里不能走下载失败时的旧核心回退。
+    root = Path.cwd()
+    guard = root.parent / ("." + root.name + "-guard") / "state.json"
+    markers = (guard, "teaneko-storage", "plugins/TeaNekoMC/workshop-initial-v2.json",
+               "plugins/TeaNekoMC/workshop-bound-v2.json")
+    if any(os.path.lexists(path) for path in markers):
+        print("本服已启用存储或启动保护，请使用配套的受保护入口。", file=sys.stderr)
+        return 1
     try:
         if args.offline:
             if not verified_local(sha256(SERVER)):

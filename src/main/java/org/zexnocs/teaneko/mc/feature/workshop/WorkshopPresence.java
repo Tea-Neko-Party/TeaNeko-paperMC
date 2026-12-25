@@ -1,13 +1,11 @@
 package org.zexnocs.teaneko.mc.feature.workshop;
 
 import org.bukkit.GameMode;
-import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
-import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
@@ -39,9 +37,11 @@ final class WorkshopPresence implements AutoCloseable {
     private final WorkshopStore store;
     private final Map<UUID, MachineRef> instances = new ConcurrentHashMap<>();
     private final Map<WorkshopArea, Map<FoliaBlockPosition, MachineRef>> positions = new ConcurrentHashMap<>();
+    private final Map<MachineRef, WorkshopAnchor> checking = new HashMap<>();
     private final Map<MachineRef, Long> loaded = new HashMap<>();
     private final Set<MachineRef> busy = new HashSet<>();
-    private final Set<MachineRef> removing = new HashSet<>();
+    private final Map<MachineRef, CompletableFuture<Void>> removing = new HashMap<>();
+    private final CompletableFuture<Void> initialScan = new CompletableFuture<>();
     private final Map<UUID, Long> changes = new HashMap<>();
     private boolean scanned;
     private boolean active;
@@ -79,9 +79,19 @@ final class WorkshopPresence implements AutoCloseable {
         return List.copyOf(positions.getOrDefault(area, Map.of()).values());
     }
 
+    /** 重叠的加载、补扫与放置只能接管一次同一标记，开始保存后暂停该机器的业务写入。 */
+    synchronized @Nullable WorkshopAnchor beginCheck(WorkshopAnchor marker) {
+        return checking.putIfAbsent(marker.ref(), marker);
+    }
+
+    /** 只归还本次核对的占位，迟到的回调不得解除另一轮保护。 */
+    synchronized void endCheck(WorkshopAnchor marker) {
+        checking.remove(marker.ref(), marker);
+    }
+
     synchronized boolean load(MachineRef ref) {
-        if (closed || loaded.containsKey(ref) || !ref.equals(find(ref.instanceId()))
-                || store.current(ref) == null || removing.contains(ref)) {
+        if (closed || checking.containsKey(ref) || loaded.containsKey(ref) || !ref.equals(find(ref.instanceId()))
+                || store.current(ref) == null || removing.containsKey(ref)) {
             return false;
         }
         loaded.put(ref, ++generation);
@@ -98,17 +108,23 @@ final class WorkshopPresence implements AutoCloseable {
     }
 
     synchronized long epoch(MachineRef ref) {
-        return !active || removing.contains(ref) ? -1 : loaded.getOrDefault(ref, -1L);
+        return !active || removing.containsKey(ref) ? -1 : loaded.getOrDefault(ref, -1L);
     }
 
     synchronized boolean pending(MachineRef ref) {
-        return closed || store.uncertain(ref) || removing.contains(ref) || store.current(ref) == null;
+        return closed || checking.containsKey(ref) || store.uncertain(ref)
+                || removing.containsKey(ref) || store.current(ref) == null;
     }
 
     /** 必须在对应玩家实体域内调用。现场权限以实际连接、建造资格、归属及可触达距离共同判定。 */
     boolean authorized(Player player, MachineRef ref) {
+        return mayQuery(player, ref) && !pending(ref);
+    }
+
+    /** 原号只读查询仍须现场验权，但不因本票的未决保护而把未知结果伪报成拒绝。 */
+    boolean mayQuery(Player player, MachineRef ref) {
         if (!player.isOnline() || !player.getUniqueId().equals(ref.ownerId())
-                || player.getGameMode() == GameMode.SPECTATOR || epoch(ref) < 0 || pending(ref)) {
+                || player.getGameMode() == GameMode.SPECTATOR || epoch(ref) < 0 || store.current(ref) == null) {
             return false;
         }
         var position = ref.position();
@@ -124,8 +140,9 @@ final class WorkshopPresence implements AutoCloseable {
 
     /** 只从目标区块借用实物，不能持有方块跨过回调。 */
     boolean matches(Block block, MachineRef ref) {
-        var expected = new FoliaBlockInstance(ref.type(), ref.instanceId(), Material.GLASS);
-        return block.getType() == expected.carrier() && blocks.find(block).filter(expected::equals).isPresent();
+        var identity = blocks.find(block).orElse(null);
+        return identity != null && ref.type().equals(identity.type()) && ref.instanceId().equals(identity.instanceId())
+                && block.getType() == identity.carrier();
     }
 
     /** 各 Region 并行核验，最终仍要在同一个临界区内比对代次。 */
@@ -150,11 +167,15 @@ final class WorkshopPresence implements AutoCloseable {
         });
     }
 
-    synchronized boolean scanned() {
-        if (closed || scanned) {
-            return false;
+    /** 所有已加载区块的旧拆机号均已登记，锁外放行关系清理，避免先扫到的机器改写后扫到的原修订。 */
+    boolean scanned() {
+        synchronized (this) {
+            if (closed || scanned) {
+                return false;
+            }
+            scanned = true;
         }
-        scanned = true;
+        initialScan.complete(null);
         return true;
     }
 
@@ -204,13 +225,16 @@ final class WorkshopPresence implements AutoCloseable {
         busy.removeAll(involved);
     }
 
+    /** 拆机可能改写其他同主成员。撤销或退役前，同一放置者不能再给另一台机器签发掉落许可。 */
     synchronized boolean breaking(MachineRecord checked) {
         var ref = checked.ref();
-        if (epoch(ref) < 0 || busy.contains(ref) || pending(ref) || store.current(ref) != checked) {
+        if (epoch(ref) < 0 || busy.contains(ref) || pending(ref) || store.current(ref) != checked
+                || removing.keySet().stream().anyMatch(other -> other.ownerId().equals(ref.ownerId()))) {
             return false;
         }
         changes.put(ref.ownerId(), ++generation);
-        return removing.add(ref);
+        removing.put(ref, new CompletableFuture<>());
+        return true;
     }
 
     /** 仅允许区块核对过的离线实例续办。锁住已验空的原修订，不重新颁发破坏许可。 */
@@ -220,18 +244,60 @@ final class WorkshopPresence implements AutoCloseable {
                 || pending(ref) || store.current(ref) != checked) {
             return false;
         }
-        return removing.add(ref);
+        removing.put(ref, CompletableFuture.completedFuture(null));
+        return true;
     }
 
     synchronized boolean breaking(MachineRef ref) {
-        return removing.contains(ref);
+        return removing.containsKey(ref);
     }
 
-    synchronized boolean cancelBreak(MachineRef ref) {
-        if (!removing.remove(ref)) {
-            return false;
+    /** 补扫遇到正在同主玩家事件中等待掉落裁定的机器时，先等它撤销或留下真实拆机标记。 */
+    synchronized CompletionStage<Void> removalReady(MachineRef ref) {
+        if (!scanned) {
+            return initialScan;
         }
-        changes.put(ref.ownerId(), ++generation);
+        for (var entry : removing.entrySet()) {
+            if (entry.getKey().ownerId().equals(ref.ownerId()) && !entry.getValue().isDone()) {
+                return entry.getValue();
+            }
+        }
+        return CompletableFuture.completedFuture(null);
+    }
+
+    /** 只有已经留下真实凭证的拆机，才可将该机的关系清理留给它自己的退役事务。 */
+    synchronized boolean confirmedRemoval(MachineRef ref) {
+        var event = removing.get(ref);
+        return event != null && event.isDone() && !event.isCompletedExceptionally()
+                && !store.uncertain(ref) && store.current(ref) != null;
+    }
+
+    /** 实物事件退出后在锁外通知等候的同主补扫；失败不能冒充撤销。 */
+    void finishBreak(MachineRef ref, @Nullable Throwable failure) {
+        CompletableFuture<Void> event;
+        synchronized (this) {
+            event = removing.get(ref);
+        }
+        if (event != null) {
+            if (failure == null) {
+                event.complete(null);
+            } else {
+                event.completeExceptionally(failure);
+            }
+        }
+    }
+
+    boolean cancelBreak(MachineRef ref) {
+        CompletableFuture<Void> event;
+        synchronized (this) {
+            event = removing.get(ref);
+            if (event == null || event.isDone()) {
+                return false;
+            }
+            removing.remove(ref);
+            changes.put(ref.ownerId(), ++generation);
+        }
+        event.complete(null);
         return true;
     }
 
@@ -251,14 +317,22 @@ final class WorkshopPresence implements AutoCloseable {
     }
 
     @Override
-    public synchronized void close() {
-        closed = true;
-        active = false;
-        loaded.clear();
-        changes.clear();
-        instances.clear();
-        positions.clear();
-        busy.clear();
-        removing.clear();
+    public void close() {
+        List<CompletableFuture<Void>> events;
+        synchronized (this) {
+            closed = true;
+            active = false;
+            checking.clear();
+            loaded.clear();
+            changes.clear();
+            instances.clear();
+            positions.clear();
+            busy.clear();
+            events = List.copyOf(removing.values());
+            removing.clear();
+        }
+        var failure = new IllegalStateException("工坊关闭，未完成的现场核对留待下次启动。");
+        initialScan.completeExceptionally(failure);
+        events.forEach(event -> event.completeExceptionally(failure));
     }
 }

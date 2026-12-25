@@ -19,20 +19,65 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Properties;
 import java.util.jar.JarFile;
 
 /**
  * 在独立类加载器中启动原版 Folia 主入口。仅读取经过校验的 Paperclip 解包结果，
- * 所有转换只发生在内存中，服务器文件和插件的正常启动方式均保持不变。
+ * 所有转换只发生在内存中，存档读写在已核验的保护层下运行。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.8.0
  */
 public final class FoliaBootstrap {
-    private static final String TARGET = "net.minecraft.network.Connection";
+    // 能力清单独立于 Mixin 配置校验，漏列、改名或另一个构建均必须在游戏读取世界前失败。
+    private static final Map<String, String> TARGETS = Map.ofEntries(
+            Map.entry("net.minecraft.world.level.block.ChestBlock", "FoliaChestMixin"),
+            Map.entry("ca.spottedleaf.moonrise.patches.chunk_system.io.datacontroller.ChunkDataController",
+                    "FoliaChunkControllerMixin"),
+            Map.entry("ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder", "FoliaChunkHolderMixin"),
+            Map.entry("ca.spottedleaf.moonrise.patches.chunk_system.scheduling.task.ChunkLoadTask$ChunkDataLoadTask", "FoliaChunkLoadMixin"),
+            Map.entry("net.minecraft.world.level.chunk.storage.SerializableChunkData", "FoliaChunkSnapshotMixin"),
+            Map.entry("net.minecraft.world.level.chunk.storage.RegionFileStorage", "FoliaChunkStorageMixin"),
+            Map.entry("net.minecraft.network.Connection", "FoliaConnectionMixin"),
+            Map.entry("net.minecraft.server.level.ServerPlayerGameMode", "FoliaContainerBreakMixin"),
+            Map.entry("net.minecraft.world.level.chunk.LevelChunk", "FoliaContainerChunkMixin"),
+            Map.entry("net.minecraft.world.level.block.entity.BlockEntity", "FoliaContainerDataMixin"),
+            Map.entry("net.minecraft.world.level.block.state.BlockBehaviour", "FoliaContainerExplosionMixin"),
+            Map.entry("org.bukkit.craftbukkit.inventory.CraftInventory", "FoliaContainerInventoryMixin"),
+            Map.entry("net.minecraft.server.commands.item.BlockItemAccessor", "FoliaContainerItemCommandMixin"),
+            Map.entry("net.minecraft.world.level.Level", "FoliaContainerLevelMixin"),
+            Map.entry("net.minecraft.world.level.block.entity.BaseContainerBlockEntity", "FoliaContainerMixin"),
+            Map.entry("net.minecraft.world.entity.ai.behavior.TransportItemsBetweenContainers", "FoliaCopperGolemMixin"),
+            Map.entry("net.minecraft.world.level.block.DropperBlock", "FoliaDropperMixin"),
+            Map.entry("net.minecraft.server.MinecraftServer", "FoliaFinalSaveMixin"),
+            Map.entry("net.minecraft.world.level.block.entity.HopperBlockEntity", "FoliaHopperMixin"),
+            Map.entry("net.minecraft.world.entity.projectile.arrow.AbstractArrow", "FoliaPlayerArrowMixin"),
+            Map.entry("org.bukkit.craftbukkit.inventory.CraftInventoryPlayer", "FoliaPlayerCraftInventoryMixin"),
+            Map.entry("org.bukkit.craftbukkit.entity.CraftPlayer", "FoliaPlayerCraftMixin"),
+            Map.entry("net.minecraft.server.commands.EnchantCommand", "FoliaPlayerEnchantMixin"),
+            Map.entry("net.minecraft.server.level.ServerPlayer", "FoliaPlayerEntityMixin"),
+            Map.entry("net.minecraft.world.entity.ExperienceOrb", "FoliaPlayerExperienceMixin"),
+            Map.entry("net.minecraft.server.commands.GiveCommand", "FoliaPlayerGiveMixin"),
+            Map.entry("net.minecraft.world.entity.player.Inventory", "FoliaPlayerInventoryMixin"),
+            Map.entry("net.minecraft.server.commands.item.EntityItemAccessor", "FoliaPlayerItemCommandMixin"),
+            Map.entry("net.minecraft.world.entity.item.ItemEntity", "FoliaPlayerItemMixin"),
+            Map.entry("net.minecraft.server.players.PlayerList", "FoliaPlayerListMixin"),
+            Map.entry("net.minecraft.world.entity.LivingEntity", "FoliaPlayerLivingMixin"),
+            Map.entry("net.minecraft.server.commands.LootCommand", "FoliaPlayerLootMixin"),
+            Map.entry("net.minecraft.world.inventory.AbstractContainerMenu", "FoliaPlayerMenuMixin"),
+            Map.entry("net.minecraft.server.network.ServerGamePacketListenerImpl", "FoliaPlayerPacketMixin"),
+            Map.entry("io.papermc.paper.threadedregions.RegionizedWorldData", "FoliaPlayerRegionMixin"),
+            Map.entry("net.minecraft.world.level.storage.PlayerDataStorage", "FoliaPlayerStorageMixin"),
+            Map.entry("net.minecraft.world.level.chunk.storage.RegionFile", "FoliaRegionFileMixin"),
+            Map.entry("org.bukkit.craftbukkit.CraftServer", "FoliaServerStopMixin"),
+            Map.entry("net.minecraft.server.commands.StopCommand", "FoliaStopCommandMixin")
+    );
 
     private FoliaBootstrap() {
     }
@@ -77,13 +122,19 @@ public final class FoliaBootstrap {
         try {
             var service = Class.forName("org.zexnocs.folia.FoliaMixinService", false, loader);
             loader.transform = MethodHandles.publicLookup().findStatic(service, "weave",
-                    MethodType.methodType(byte[].class, String.class, byte[].class));
-            Class.forName(TARGET, false, loader);
-            if (!loader.installed) {
-                throw new IllegalStateException("目标类在引导前已加载，无法确认区块通知。");
+                    MethodType.methodType(byte[].class, String.class, String.class, byte[].class));
+            for (var target : TARGETS.keySet().stream().sorted().toList()) {
+                Class.forName(target, false, loader);
+            }
+            if (!loader.installed.equals(TARGETS.keySet())) {
+                throw new IllegalStateException("部分必需目标在保护注入前已被定义。");
             }
             System.out.println("已完成 Folia " + pins.getProperty("foliaVersion") + " Build "
                     + pins.getProperty("foliaBuild") + " 的连接注入。");
+            var storage = Class.forName("org.zexnocs.folia.storage.FoliaStorageRuntime", false, loader);
+            var start = MethodHandles.publicLookup().findStatic(storage, "start", MethodType.methodType(void.class));
+            start.invokeExact();
+            System.out.println("已完成 Folia 26.3 Build 31 的存储保护注入。");
             var entry = MethodHandles.publicLookup().findStatic(Class.forName(main, false, loader), "main",
                     MethodType.methodType(void.class, String[].class));
             // 服务端主入口返回后，区域线程仍在使用此加载器，其生命周期与服务端进程相同。
@@ -134,9 +185,9 @@ public final class FoliaBootstrap {
      * 与 Paperclip 一样使用平台加载器作为父级。只拦截锁定目标，其他类走标准的 URL 加载。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/25
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.8.0
      */
     private static final class ServerLoader extends URLClassLoader {
         static {
@@ -146,7 +197,7 @@ public final class FoliaBootstrap {
 
         private final CodeSource source;
         private MethodHandle transform;
-        private boolean installed;
+        private final Set<String> installed = ConcurrentHashMap.newKeySet();
 
         private ServerLoader(URL[] paths, URL server) {
             super(paths, ClassLoader.getPlatformClassLoader());
@@ -156,23 +207,24 @@ public final class FoliaBootstrap {
         /** 目标类定义前必须收到转换结果，防止注入未命中时悄悄继续。 */
         @Override
         protected Class<?> findClass(String name) throws ClassNotFoundException {
-            if (!TARGET.equals(name)) {
+            var mixin = TARGETS.get(name);
+            if (mixin == null) {
                 return super.findClass(name);
             }
             try (InputStream input = getResourceAsStream(name.replace('.', '/') + ".class")) {
                 if (input == null) {
-                    throw new ClassNotFoundException("Folia 连接类不存在：" + name);
+                    throw new ClassNotFoundException("Folia 必需目标不存在：" + name);
                 }
                 byte[] original = input.readAllBytes();
-                byte[] bytes = (byte[]) transform.invokeExact(name, original);
+                byte[] bytes = (byte[]) transform.invokeExact(name, mixin, original);
                 if (Arrays.equals(bytes, original)) {
-                    throw new IllegalStateException("区块通知注入未命中：" + name);
+                    throw new IllegalStateException("Folia 必需注入未命中：" + name);
                 }
                 var type = defineClass(name, bytes, 0, bytes.length, source);
-                installed = true;
+                installed.add(name);
                 return type;
             } catch (Throwable failure) {
-                throw new ClassNotFoundException("Folia 连接注入失败，请停用独立引导并恢复原启动命令。", failure);
+                throw new ClassNotFoundException("Folia 必需注入失败，禁止加载存档：" + name, failure);
             }
         }
     }

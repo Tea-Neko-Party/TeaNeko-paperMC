@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.core.block;
 
+import org.bukkit.Chunk;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
@@ -31,9 +32,9 @@ import java.util.logging.Level;
  * 依赖内容目录、物品和执行域服务，在声明收集完成后校验载体并接入世界事件。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 @TeaNekoInitializer(priority = 600, dependsOn = {
         IFoliaBlockDeclarations.class, IFoliaItemRegistry.class, FoliaExecutionService.class
@@ -127,6 +128,19 @@ public final class FoliaBlockService implements ITeaNekoInitializer {
     }
 
     /**
+     * 按持久身份核对一个已加载区块，包括还未激活或激活失败的实例。只读取已登记的位置。
+     *
+     * @param chunk 所属 Region 内借用的已加载区块
+     * @param type 需要核对的方块类型
+     * @return 对应类型的位置和身份的不可变快照
+     * @throws IllegalStateException 服务未就绪、区块不可读或有身份无法辨认
+     * @since MC-1.8.0
+     */
+    public Map<FoliaBlockPosition, FoliaBlockInstance> findAll(Chunk chunk, NamespacedKey type) {
+        return current().findAll(chunk, type);
+    }
+
+    /**
      * 在所属 Region 提交状态后调用。旧实例的迟到通知不会读取或替换新实例外观。
      *
      * @param block 当前方块
@@ -176,7 +190,7 @@ public final class FoliaBlockService implements ITeaNekoInitializer {
     }
 
     /** 每次外部操作只取一次运行实例，服务未发布定义或已停用时拒绝访问世界数据。 */
-    private FoliaBlockRuntime current() {
+    FoliaBlockRuntime current() {
         return registrations.requireReady().runtime;
     }
 

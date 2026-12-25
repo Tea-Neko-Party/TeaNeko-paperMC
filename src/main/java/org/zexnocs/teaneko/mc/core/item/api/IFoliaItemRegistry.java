@@ -71,6 +71,13 @@ public interface IFoliaItemRegistry extends IFoliaInitializerDependency {
     Map<NamespacedKey, String> modelCategories();
 
     /**
+     * @return 显式声明了 {@link FoliaItemModel#recipeCategory()} 的已注册物品及其图鉴分类，只读快照
+     * @throws IllegalStateException 服务尚未就绪或已经关闭
+     * @since MC-1.8.0
+     */
+    Map<NamespacedKey, String> recipeCategories();
+
+    /**
      * @param key 需要查询的物品标识
      * @return 当前注册定义的数据格式版本
      * @throws IllegalArgumentException 标识未注册时抛出

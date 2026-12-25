@@ -18,7 +18,7 @@ import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import java.util.UUID;
 
 /**
- * 四种单格机器共同的实物准入。各机只提供交互、外观和能否拆除的业务条件。
+ * 单格机器共同的实物准入。各机只提供交互、外观和能否拆除的业务条件。
  *
  * @author zExNocs
  * @date 2026/12/25
@@ -97,10 +97,13 @@ public abstract class WorkshopMachine implements IFoliaBlockDefinition, IFoliaBl
         return true;
     }
 
-    /** @return 本机已有库存或仍需确认拆网时返回假 */
-    public boolean removable(MachineRef ref) {
-        return true;
-    }
+    /**
+     * 公共层先按持久记录核对每个库存字段。机型还须明确生产与关系是否允许拆除。
+     *
+     * @param ref 同一修订和放置人的机器
+     * @return 所有机型特有条件均满足时为真
+     */
+    public abstract boolean removable(MachineRef ref);
 
     /**
      * @param ref 已授权的机器

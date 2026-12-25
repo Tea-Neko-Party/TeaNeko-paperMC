@@ -8,6 +8,8 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.jspecify.annotations.Nullable;
 import org.mockito.MockedStatic;
+import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
+import org.zexnocs.teaneko.mc.core.block.FoliaBlockPersistence;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
@@ -21,22 +23,23 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /**
- * 替代工坊公共账务和游戏借用边界，按一次提交同时发布盆、仓、玩家实交和关系。
- * 物流主流程、匹配、路由、轮转和交付使用生产入口。
+ * 用内存账本模拟同号重提、端点前后像和排空。物流主流程、匹配、路由、轮转和交付使用生产入口。
  *
  * @author zExNocs
  * @date 2026/12/25
@@ -48,6 +51,7 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
     final UUID owner = UUID.randomUUID();
     final FoliaOnlinePlayerRef actor = new FoliaOnlinePlayerRef(owner, "Felix", UUID.randomUUID());
     final FoliaExecutionService execution = mock(FoliaExecutionService.class);
+    final FoliaBlockPersistence persistence = new FoliaBlockPersistence(mock(), execution, mock());
     final ContainerTarget containers = mock(ContainerTarget.class);
     final IFoliaItemRegistry items = mock(IFoliaItemRegistry.class);
     final Player player = mock(Player.class);
@@ -66,9 +70,16 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
     final List<DeliveryRound.Line> feedback = new ArrayList<>();
     final LogisticsSettings settings = new LogisticsSettings(this, containers, execution, items);
     final SiloAccess access = new SiloAccess(this, execution);
-    final DeliveryRound round = new DeliveryRound(this, execution, containers, items,
+    final DeliveryRound round = new DeliveryRound(this, execution, containers, items, persistence,
             feedback::add, target -> {});
     final MockedStatic<ItemStack> factory;
+    private final UUID archive = UUID.randomUUID();
+    private final UUID run = UUID.randomUUID();
+    private final Map<UUID, Edit> attempts = new HashMap<>();
+    private final Map<String, Long> sequences = new HashMap<>();
+    private final Map<String, Long> committed = new HashMap<>();
+    private volatile @Nullable CompletionStage<Void> draining;
+    private String playerReceipt = "";
     int room = 64;
     int carried;
     boolean permitted = true;
@@ -202,44 +213,69 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
     }
 
     @Override
-    public CompletionStage<Transfer> submit(MachineRef entry, FoliaOnlinePlayerRef actor, UUID opId,
+    public CompletionStage<Transfer> submit(MachineRef entry, FoliaOnlinePlayerRef actor, WorkshopRequest request,
                                              Function<IWorkshopEdit, CompletionStage<Integer>> work) {
         if (!this.actor.equals(actor) || !authorized(player, entry)) {
-            return completedFuture(new Transfer(opId, 0, Transfer.Status.REJECTED));
+            return completedFuture(new Transfer(request.opId(), 0, Transfer.Status.REJECTED));
         }
-        return submit(entry, opId, work);
+        return submitOnce(entry, actor.uuid(), request, work);
     }
 
     @Override
-    public CompletionStage<Transfer> submit(MachineRef entry, UUID opId,
+    public CompletionStage<Transfer> submit(MachineRef entry, WorkshopRequest request,
                                              Function<IWorkshopEdit, CompletionStage<Integer>> work) {
-        beforeSubmit.run();
-        beforeSubmit = () -> {};
-        var edit = new Edit(opId, entry.ownerId());
-        if (!edit.require(entry, revision(entry), true)) {
-            return completedFuture(new Transfer(opId, 0, Transfer.Status.REJECTED));
-        }
-        return work.apply(edit).thenCompose(amount -> {
-            var change = beforeCommit;
-            beforeCommit = () -> {};
-            change.run();
-            if (rejectNext || amount <= 0 || edit.invalid || edit.expired
-                    || edit.unloaded != null && (!ready || !edit.unloaded.equals(offline))) {
-                rejectNext = false;
-                return completedFuture(new Transfer(opId, 0, Transfer.Status.REJECTED));
+        return submitOnce(entry, null, request, work);
+    }
+
+    /** 对同一原始请求只执行一次工作，重提不消费后续场景的拦截器。 */
+    private CompletionStage<Transfer> submitOnce(MachineRef entry, @Nullable UUID actorId, WorkshopRequest request,
+                                                  Function<IWorkshopEdit, CompletionStage<Integer>> work) {
+        Edit edit;
+        synchronized (this) {
+            if (draining != null) {
+                return completedFuture(new Transfer(request.opId(), 0, Transfer.Status.REJECTED));
             }
-            return edit.external.get().thenApply(status -> {
-                if (status == Transfer.Status.COMMITTED) {
-                    edit.changes.forEach(Runnable::run);
-                    for (var ref : edit.modified) {
-                        revisions.merge(ref, 1L, Long::sum);
-                    }
-                } else if (status == Transfer.Status.UNCERTAIN) {
-                    held.addAll(edit.modified);
+            var previous = attempts.get(request.opId());
+            if (previous != null) {
+                if (!entry.equals(previous.entry) || !Objects.equals(actorId, previous.actorId)
+                        || !request.equals(previous.request)) {
+                    return CompletableFuture.failedStage(new IllegalStateException("同号工坊请求身份发生变化。"));
                 }
-                return new Transfer(opId, status == Transfer.Status.COMMITTED ? amount : 0, status);
-            });
+                return previous.result.minimalCompletionStage();
+            }
+            edit = new Edit(entry, actorId, request);
+            attempts.put(request.opId(), edit);
+        }
+        completedFuture(edit).thenCompose(current -> {
+            var change = beforeSubmit;
+            beforeSubmit = () -> {};
+            change.run();
+            if (!current.require(entry, revision(entry), true)) {
+                return completedFuture(new Transfer(request.opId(), 0, Transfer.Status.REJECTED));
+            }
+            return work.apply(current).thenCompose(current::commit);
+        }).whenComplete((receipt, failure) -> {
+            if (failure == null) {
+                edit.result.complete(receipt);
+            } else {
+                edit.result.completeExceptionally(failure);
+            }
         });
+        return edit.result.minimalCompletionStage();
+    }
+
+    /** 停止准入后等待实际结案和端点释放，未核清的交付不能作为正常排空。 */
+    @Override
+    public synchronized CompletionStage<Void> drain() {
+        if (draining == null) {
+            var pending = attempts.values().stream().map(edit -> edit.result.thenAccept(receipt -> {
+                if (receipt.status() == Transfer.Status.UNCERTAIN) {
+                    throw new IllegalStateException("模拟交付仍待核实：" + receipt.opId());
+                }
+            })).toArray(CompletableFuture<?>[]::new);
+            draining = CompletableFuture.allOf(pending).minimalCompletionStage();
+        }
+        return draining;
     }
 
     /**
@@ -250,24 +286,28 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
      * @since MC-1.8.0
      * @version MC-1.8.0
      */
-    final class Edit implements IWorkshopEdit {
-        final UUID id;
-        final UUID owner;
+    private final class Edit implements IWorkshopEdit {
+        final MachineRef entry;
+        final @Nullable UUID actorId;
+        final WorkshopRequest request;
+        final CompletableFuture<Transfer> result = new CompletableFuture<>();
         boolean invalid;
         boolean expired;
         @Nullable Set<MachineRef> unloaded;
         final List<Runnable> changes = new ArrayList<>();
         final Set<MachineRef> modified = new HashSet<>();
-        Supplier<CompletionStage<Transfer.Status>> external = () -> completedFuture(Transfer.Status.COMMITTED);
+        Transfer.@Nullable Plan plan;
+        @Nullable IWorkshopEndpoint endpoint;
 
-        Edit(UUID id, UUID owner) {
-            this.id = id;
-            this.owner = owner;
+        Edit(MachineRef entry, @Nullable UUID actorId, WorkshopRequest request) {
+            this.entry = entry;
+            this.actorId = actorId;
+            this.request = request;
         }
 
         @Override
         public UUID opId() {
-            return id;
+            return request.opId();
         }
 
         @Override
@@ -279,7 +319,7 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
 
         @Override
         public boolean require(MachineRef ref, long version, boolean loaded) {
-            invalid |= !ref.ownerId().equals(owner) || !data.containsKey(ref) || revision(ref) != version
+            invalid |= !ref.ownerId().equals(entry.ownerId()) || !data.containsKey(ref) || revision(ref) != version
                     || loaded && !online(ref) || pending(ref);
             return !invalid;
         }
@@ -324,26 +364,151 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
                 return completedFuture(0);
             }
             int moved = Math.min(max, carried);
-            changes.add(() -> carried -= moved);
+            if (moved > 0) {
+                int rest = expectedCount - moved;
+                backpack(new Transfer.Slot(slot, sample, expectedCount, rest == 0 ? null : sample, rest));
+            }
             return completedFuture(moved);
         }
 
         @Override
         public CompletionStage<Integer> withdraw(StackSample sample, int max) {
             int moved = Math.min(max, room);
-            changes.add(() -> carried += moved);
+            if (moved > 0) {
+                backpack(new Transfer.Slot(0, null, 0, sample, moved));
+            }
             return completedFuture(moved);
         }
 
+        /** 测试背包以总数模拟实物，只有取得前像并认领成功才能改变总数。 */
+        private void backpack(Transfer.Slot slot) {
+            int delta = slot.afterCount() - slot.beforeCount();
+            int original = carried;
+            String playerId = "player:" + owner;
+            var target = new Delivery.Target(playerId, playerId, playerId, playerReceipt, opId().toString());
+            external(new Transfer.Plan(playerId, List.of(slot), Math.abs(delta)), new IWorkshopEndpoint() {
+                @Override
+                public Delivery.Target target() {
+                    return target;
+                }
+
+                @Override
+                public CompletionStage<Optional<Delivery.Proof>> capture(Delivery.Ticket ticket, BooleanSupplier valid) {
+                    if (!valid.getAsBoolean() || carried != original || !target.beforeReceipt().equals(playerReceipt)) {
+                        return completedFuture(Optional.empty());
+                    }
+                    return completedFuture(Optional.of(new Delivery.Proof(ticket, Delivery.Phase.BEFORE,
+                            ticket.sequence() * 2 - 1, Integer.toString(original), Integer.toString(original + delta))));
+                }
+
+                @Override
+                public CompletionStage<Optional<Delivery.Proof>> apply(Delivery.Permit permit) {
+                    if (carried != original || !target.beforeReceipt().equals(playerReceipt) || !permit.claim()) {
+                        return completedFuture(Optional.empty());
+                    }
+                    carried += delta;
+                    playerReceipt = target.afterReceipt();
+                    var before = permit.before();
+                    return completedFuture(Optional.of(new Delivery.Proof(permit.ticket(), Delivery.Phase.AFTER,
+                            before.generation() + 1, before.before(), Integer.toString(carried))));
+                }
+
+                @Override
+                public CompletionStage<Void> release(Delivery.Ticket ticket, Transfer.Status status) {
+                    assertEquals(target, ticket.target());
+                    assertNotEquals(Transfer.Status.UNCERTAIN, status);
+                    return completedFuture(null);
+                }
+            });
+        }
+
         @Override
-        public void external(Transfer.Plan plan, Supplier<CompletionStage<Transfer.Status>> execute) {
-            external = execute;
+        public void external(Transfer.Plan plan, IWorkshopEndpoint endpoint) {
+            assertNull(this.plan, "一笔操作只能登记一次外部交付。");
+            this.plan = plan;
+            this.endpoint = endpoint;
+        }
+
+        /** 认领前仍须复核当前操作。已认领后不因停服取消实存变动。 */
+        private boolean current() {
+            return draining == null && !invalid && !expired && online(entry) && !pending(entry)
+                    && (actorId == null || authorized(player, entry))
+                    && (unloaded == null || ready && unloaded.equals(offline));
+        }
+
+        /** 先取得前像，再交由端点认领一次。端点结果不明时保留占用，明确终态才释放。 */
+        private CompletionStage<Transfer> commit(int amount) {
+            var change = beforeCommit;
+            beforeCommit = () -> {};
+            change.run();
+            if (rejectNext || amount <= 0 || !current()) {
+                rejectNext = false;
+                return completedFuture(new Transfer(opId(), 0, Transfer.Status.REJECTED));
+            }
+            var adapter = endpoint;
+            if (adapter == null) {
+                return completedFuture(publish(Transfer.Status.COMMITTED, amount));
+            }
+            var transfer = Objects.requireNonNull(plan, "端点缺少对应的试装计划。");
+            assertEquals(amount, transfer.amount());
+            assertFalse(modified.isEmpty(), "外部交付必须包含机器库存变化。");
+            var target = adapter.target();
+            var unit = target.unit();
+            var ticket = new Delivery.Ticket(archive, run, opId(), UUID.randomUUID(),
+                    sequences.merge(unit, 1L, Long::sum), committed.getOrDefault(unit, 0L), target, transfer);
+            return completedFuture(ticket).thenCompose(value -> adapter.capture(value, this::current))
+                    .thenCompose(before -> {
+                        if (before.isEmpty() || !current()) {
+                            return completedFuture(Transfer.Status.REJECTED);
+                        }
+                        var proof = before.orElseThrow();
+                        assertEquals(ticket, proof.ticket());
+                        assertEquals(Delivery.Phase.BEFORE, proof.phase());
+                        var permit = new Delivery.Permit(proof, this::current);
+                        return completedFuture(permit).thenCompose(adapter::apply)
+                                .whenComplete((ignored, failure) -> permit.revoke())
+                                .thenApply(after -> {
+                                    if (after.isEmpty()) {
+                                        return Transfer.Status.REJECTED;
+                                    }
+                                    var written = after.orElseThrow();
+                                    assertTrue(permit.claimed(), "端点未认领却返回了持久后像。");
+                                    assertEquals(ticket, written.ticket());
+                                    assertEquals(Delivery.Phase.AFTER, written.phase());
+                                    assertTrue(written.generation() > proof.generation());
+                                    assertEquals(proof.before(), written.before());
+                                    assertEquals(proof.after(), written.after());
+                                    committed.put(unit, ticket.sequence());
+                                    return Transfer.Status.COMMITTED;
+                                });
+                    }).thenCompose(status -> {
+                        var receipt = publish(status, amount);
+                        return adapter.release(ticket, status).thenApply(ignored -> receipt);
+                    }).exceptionally(failure -> {
+                        if (TaskFuture.unwrapException(failure) instanceof Error error) {
+                            throw error;
+                        }
+                        held.addAll(modified);
+                        return new Transfer(opId(), 0, Transfer.Status.UNCERTAIN);
+                    });
+        }
+
+        /** 内部成交或外部后像确认后一次发布全部机器变更。 */
+        private Transfer publish(Transfer.Status status, int amount) {
+            if (status == Transfer.Status.COMMITTED) {
+                changes.forEach(Runnable::run);
+                for (var ref : modified) {
+                    revisions.merge(ref, 1L, Long::sum);
+                }
+            }
+            return new Transfer(opId(), status == Transfer.Status.COMMITTED ? amount : 0, status);
         }
     }
 
     @Override
     public void close() {
         round.close();
+        persistence.close();
         factory.close();
     }
 }

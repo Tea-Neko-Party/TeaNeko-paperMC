@@ -155,7 +155,7 @@ record ExampleItem(NamespacedKey key) implements IFoliaItemDefinition {
 
 ## 分类与图标
 
-在物品实现类上使用 `@FoliaItemModel(value = "teaneko:icons/example", category = "materials")`。分类标识可直接使用中文，按原文精确匹配，不能留空或带首尾空白。省略 `category` 时归入「其他」。物品注册方式和持久标识不变。
+在物品实现类上使用 `@FoliaItemModel(value = "teaneko:icons/example", category = "neko_tech", recipeCategory = "materials")`。同一物品在管理员预览中归入「猫猫科技」，在玩家图鉴中归入「材料」。省略 `category` 时预览归入「其他」。省略 `recipeCategory` 或使用空字符串时，玩家图鉴的分类和「全部物品」均不收录。分类标识按原文精确匹配，不能带首尾空白。物品注册方式和持久标识不变。
 
 用 [`@FoliaItemCategory`](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaItemCategory.java) 在 `org.zexnocs` 扫描范围内的具体类上声明图标。可以标在内容模块、物品定义或独立类上。每个分类标识只登记一次。图标声明无需创建 Bean，嵌套声明类应为静态类。
 
@@ -164,11 +164,12 @@ import org.bukkit.Material;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 
 /** 使用原版铁锭作为材料分类图标。 */
-@FoliaItemCategory(value = "materials", name = "材料", icon = Material.IRON_INGOT)
+@FoliaItemCategory(value = "materials", name = "i18n:item-browser:browser.teaneko.category.materials",
+        icon = Material.IRON_INGOT)
 final class MaterialCategory {}
 
 /** 在纸上应用资源包模型。 */
-@FoliaItemCategory(value = "machines", name = "机器",
+@FoliaItemCategory(value = "machines", name = "i18n:item-browser:browser.teaneko.category.machines",
         icon = Material.PAPER, model = "teaneko:icons/machine")
 final class MachineCategory {}
 ```

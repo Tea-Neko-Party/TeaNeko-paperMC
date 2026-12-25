@@ -12,10 +12,15 @@ import java.util.UUID;
  * @param sessionId 本次打开产生的会话标识
  * @param slot 菜单内的按钮槽位
  * @param click 左键或右键
+ * @param clickId 受理一次点击时分配的标识，同一次动作重提时沿用
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/25
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.8.0
  */
-public record FoliaMenuClick(FoliaOnlinePlayerRef player, UUID sessionId, int slot, ClickType click) {
+public record FoliaMenuClick(FoliaOnlinePlayerRef player, UUID sessionId, int slot, ClickType click, UUID clickId) {
+    /** 同一会话连续点击同一槽位也属于独立动作。 */
+    public FoliaMenuClick(FoliaOnlinePlayerRef player, UUID sessionId, int slot, ClickType click) {
+        this(player, sessionId, slot, click, UUID.randomUUID());
+    }
 }
