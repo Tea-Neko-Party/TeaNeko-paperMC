@@ -1,6 +1,6 @@
 # 随机传送与玩家传送请求
 
-2026/12/23 已完成。新增玩家使用的 `/rtp`、`/tpa <ID>`、`/tpa here <ID>`、`/tpa accept` 和 `/tpa deny`，未变更 Home 数据。用法和配置见[玩家传送](../../../README.md#玩家传送)。
+2026/12/23 已完成。新增玩家使用的 `/rtp`、`/tpa <ID>`、`/tpa here <ID>`、`/tpa accept` 和 `/tpa deny`，未变更 Home 数据。用法和配置见[玩家传送](../../player-commands.md#玩家传送)。
 
 1. [执行域服务](../../../src/main/java/org/zexnocs/teaneko/mc/core/execution/FoliaExecutionService.java)按需异步加载目标区块，在所属区域检查地面、净空和边界。[配置文件](../../../src/main/resources/config.yml)默认半径 1000 格，成功后冷却 60 秒。
 2. 复用[在线玩家参数处理器](../../../src/main/java/org/zexnocs/teaneko/mc/core/command/completion/handler/OnlinePlayerArgumentTypeHandler.java)，实现双向传送请求、确认与拒绝。请求按登录连接索引，确认时读取目的玩家位置。

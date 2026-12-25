@@ -36,22 +36,84 @@ out/
 ### VS Code ###
 .vscode/
 
-### application-dev ###
-/src/main/resources/application-dev.properties
 /src/main/java/org/zexnocs/**/test/
-gradle.properties
 
-### file config ###
-/config/
-
-### temp file ###
-temp/
-
-### local Paper development server ###
-/run/
-
-### agent properties ###
+### 本地环境、凭据与个人工具 ###
 AGENTS.md
+gradle.properties
+application-dev.*
+application-local.*
+*.local.properties
+*.local.json
+*.local.yml
+*.local.yaml
+*.local.toml
+*.local.conf
+*.local.sh
+*.local.ps1
+*.local.cmd
+.env
+.env.*
+*.env
+!.env.example
+!*.env.example
+.secrets/
+secrets/
+.ssh/
+known_hosts
+id_rsa
+id_ecdsa
+id_ed25519
+*.ppk
+*.pem
+*.p12
+*.pfx
+*.key
+*.jks
+/.codex/
+/.agents/
 
-### temp
+### 运行目录与私有部署文件 ###
+/config/
+/run/
 /temp/
+/deploy/**/private/
+/deploy/local/
+/deploy/folia/local/
+server.properties
+spigot.yml
+bukkit.yml
+jvm_args.txt
+ops.json
+whitelist.json
+usercache.json
+banned-ips.json
+banned-players.json
+/.folia*
+.*-guard/
+/plugins/
+/world/
+/world_nether/
+/world_the_end/
+/teaneko-storage/
+/logs/
+/crash-reports/
+*.log
+*.log.gz
+*.hprof
+hs_err_pid*.log
+
+### 数据库与备份 ###
+/backups/
+*.sql
+!**/src/**/resources/db/migration/*.sql
+*.sql.gz
+*.sql.zst
+*.db
+*.sqlite
+*.sqlite3
+*.bak
+*.bundle
+*.dump
+__pycache__/
+*.pyc
