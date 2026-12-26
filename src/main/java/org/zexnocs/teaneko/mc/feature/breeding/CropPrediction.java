@@ -24,9 +24,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropText.percent;
  * 一次接粉检测的面板快照。候选共用真实配对权重，排序与精度只影响显示。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.3.1
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 final class CropPrediction {
     private static final int COLUMNS = 3;
@@ -110,7 +110,7 @@ final class CropPrediction {
             if (!selected) {
                 bag = bag.withPlayerAction((click, player) -> {
                     if (click.click() == ClickType.LEFT) {
-                    selection.choose(candidates, index);
+                        selection.choose(candidates, index);
                     }
                 });
             }
@@ -263,9 +263,9 @@ final class CropPrediction {
      * 亲本变化后按物种身份找回选择，原候选不再可用时回到首项。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/27
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.9.0
      */
     static final class Selection {
         private final Runnable refresh;
@@ -279,6 +279,7 @@ final class CropPrediction {
             this.refresh = refresh;
         }
 
+        /** 多目标规则按未舍入的每检概率降序排列，同率保留登记顺序。排序后再定位原选中的物种。 */
         private void update(CropBreeding breeding, List<CropParent> mature) {
             var snapshot = breeding.snapshot();
             if (generation == snapshot.generation() && parents.equals(mature)) {
@@ -286,22 +287,17 @@ final class CropPrediction {
             }
             var previous = candidates.isEmpty() ? null : candidates.get(index).species().initial().species();
             var forecast = breeding.forecast(mature, snapshot);
-            var next = new ArrayList<Candidate>(forecast.size());
-            int selected = 0;
-            for (var key : breeding.seedKeys()) {
-                var odds = forecast.get(key);
-                if (odds != null) {
-                    if (key.equals(previous)) {
-                        selected = next.size();
-                    }
-                    next.add(new Candidate(breeding.species(key), odds));
-                }
+            var keys = breeding.seedKeys().stream().filter(forecast::containsKey);
+            if (snapshot.config().rules().diversity()) {
+                keys = keys.sorted(Comparator.comparingDouble(key -> -forecast.get(key).perCheck()));
             }
+            var ordered = keys.toList();
+            var next = ordered.stream().map(key -> new Candidate(breeding.species(key), forecast.get(key))).toList();
             parents = List.copyOf(mature);
             generation = snapshot.generation();
-            candidates = List.copyOf(next);
+            candidates = next;
             total = candidates.stream().mapToDouble(candidate -> candidate.odds().perCheck()).sum();
-            index = selected;
+            index = previous == null ? 0 : Math.max(0, ordered.indexOf(previous));
         }
 
         private void choose(List<Candidate> expected, int target) {

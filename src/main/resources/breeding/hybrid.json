@@ -1,6 +1,6 @@
 {
-  "schema": "teaneko.hybrid/1",
-  "release": "MC-1.8.0-crops-29",
+  "schema": "teaneko.hybrid/2",
+  "release": "MC-1.9.0-diversity-35",
   "channel": "official",
   "components": [
     "GRAIN",
@@ -11,7 +11,8 @@
     "NECTAR",
     "SPORE",
     "GLOW",
-    "SHADE"
+    "SHADE",
+    "WOOD"
   ],
   "labels": {
     "zh_cn": {
@@ -50,29 +51,61 @@
       "teaneko:float_wheat": "浮囊麦",
       "teaneko:air_bladder": "浮囊",
       "teaneko:spider_orchid": "蛛瞳兰",
-      "teaneko:dream_cocoon": "梦丝茧"
+      "teaneko:dream_cocoon": "梦丝茧",
+      "teaneko:wood_grass": "木芯草",
+      "teaneko:spruce_core": "云杉木芯",
+      "teaneko:bamboo_grass": "竹节草",
+      "teaneko:jungle_core": "丛林木芯",
+      "teaneko:oak_sapling": "橡树苗",
+      "teaneko:oak_core": "橡木芯",
+      "teaneko:birch_sapling": "白桦树苗",
+      "teaneko:birch_core": "白桦木芯",
+      "teaneko:cherry_sapling": "樱花树苗",
+      "teaneko:cherry_core": "樱花木芯",
+      "teaneko:willow_sapling": "柳树苗",
+      "teaneko:poplar_core": "杨木芯"
     }
   },
   "rules": {
     "maxTierStep": 1,
-    "threshold": 50,
     "shareCap": 0.3,
-    "firstShare": 0.5,
+    "sameSpecies": 0.25,
     "pools": {
       "intro": 0.1,
       "first": 0.04,
       "upper": 0.008
+    },
+    "expansion": {
+      "GRAIN": {"GRAIN":80,"FLUFF":10,"NECTAR":10},
+      "FLUFF": {"FLUFF":80,"GRAIN":10,"GLOW":10},
+      "RED": {"RED":80,"PULP":10,"SHADE":10},
+      "PULP": {"PULP":80,"RED":10,"TIDE":10},
+      "TIDE": {"TIDE":80,"PULP":10,"NECTAR":10},
+      "NECTAR": {"NECTAR":80,"GRAIN":10,"TIDE":10},
+      "SPORE": {"SPORE":80,"SHADE":10,"TIDE":10},
+      "GLOW": {"GLOW":80,"FLUFF":10,"NECTAR":10},
+      "SHADE": {"SHADE":80,"SPORE":10,"RED":10},
+      "WOOD": {"WOOD":80,"GRAIN":10,"FLUFF":10}
     },
     "formula": {
       "x": ["if",["<=","L",3],"L",["if",["<=","L",11],["+",3,["*",0.75,["-","L",3]]],["-","L",2]]],
       "r0": ["+",0.08,["/",0.42,["+",1,["*",20,["pow",["/","x",9],["/",["ln",13.6],["ln",3]]]]]]],
       "r": ["min",1,["*",["*",["*","r0",["+",1,["*",0.1,"A"]]],["if","poor",0.85,1]],["if","bloom",1.2,1]]],
       "B": ["if",["<=","t",1],0.08,["/",["*",0.096,["+","t",2]],["+",["-",["*",["*",7,"t"],"t"],["*",9,"t"]],14]]],
-      "F": ["pow",["/",["-","S","threshold"],["-",100,"threshold"]],2],
       "U": ["/",["*",0.1,"E"],"N"],
       "q": ["*",["+",["+","H",["*","B","D"]],["*","B","U"]],"F"],
-      "R": ["if","higherGap",["/","F",["+","F",["pow",["/","d",2],["/",["ln",9],["ln",1.5]]]]],1],
-      "h": ["if","bloom",0.7,1]
+      "h": ["if","bloom",0.7,1],
+      "intro": ["+",0.001,["*",0.999,["pow","s",6]]],
+      "direct": ["pow",["-",1,["min",1,["/","gap",0.2]]],2],
+      "explore": ["+",0.1,["pow","s",2]],
+      "focus": ["*",0.75,["pow","best",6]],
+      "search": ["-",0.5,["*",0.25,["pow","best",6]]],
+      "reserve": ["+",2,["*",2,["pow","best",6]]],
+      "same": ["if",["<=","down",-1],1,["*",0.8,["pow",0.1,"down"]]],
+      "adjacent": ["if",["<=","down",0],0.8,["*",0.4,["pow",0.1,["-","down",1]]]],
+      "width": ["if",["<=","d",3],1,["+",1,["/",["pow",["-","d",3],3],["+",3,["*",2,["pow",["-","d",3],3]]]]]],
+      "middle": ["/",["+",1.5,["/",["*",0.5,"z"],["+",1,["pow","z",2]]]],["+",1,["*",40,["pow","z",8]]]],
+      "highShare": ["/",1,["+",1,["pow",20,"d"]]]
     }
   },
   "relations": {
@@ -494,6 +527,138 @@
           "id": "teaneko:dream_cocoon",
           "model": "teaneko:crops/dream_cocoon",
           "menuFallback": "minecraft:string"
+        }
+      }
+    },
+    {
+      "id": "teaneko:wood_grass",
+      "tier": 2,
+      "pool": "upper",
+      "target": {"GRAIN": 35, "FLUFF": 30, "RED": 15, "PULP": 20},
+      "pollen": {"GRAIN": 40, "WOOD": 60},
+      "model": "teaneko:crops/wood_grass",
+      "binding": {
+        "kind": "standard",
+        "shape": "cross",
+        "specialModel": "teaneko:crops/wood_grass_variant",
+        "menuFallback": "minecraft:fern",
+        "starter": null,
+        "initial": {"seconds": 240, "growth": 4, "yield": 4, "resistance": 3, "difficulty": 1.50},
+        "product": {
+          "kind": "paper",
+          "id": "teaneko:spruce_core",
+          "model": "teaneko:crops/spruce_core",
+          "menuFallback": "minecraft:spruce_log"
+        }
+      }
+    },
+    {
+      "id": "teaneko:bamboo_grass",
+      "tier": 2,
+      "pool": "upper",
+      "target": {"GRAIN": 35, "RED": 15, "TIDE": 35, "NECTAR": 15},
+      "pollen": {"FLUFF": 20, "PULP": 20, "WOOD": 60},
+      "model": "teaneko:crops/bamboo_grass",
+      "binding": {
+        "kind": "standard",
+        "shape": "cross",
+        "specialModel": "teaneko:crops/bamboo_grass_variant",
+        "menuFallback": "minecraft:bamboo",
+        "starter": null,
+        "initial": {"seconds": 240, "growth": 4, "yield": 4, "resistance": 3, "difficulty": 1.50},
+        "product": {
+          "kind": "paper",
+          "id": "teaneko:jungle_core",
+          "model": "teaneko:crops/jungle_core",
+          "menuFallback": "minecraft:jungle_log"
+        }
+      }
+    },
+    {
+      "id": "teaneko:oak_sapling",
+      "tier": 3,
+      "pool": "upper",
+      "target": {"GRAIN": 40, "WOOD": 60},
+      "pollen": {"GRAIN": 30, "WOOD": 70},
+      "model": "teaneko:crops/oak_sapling",
+      "binding": {
+        "kind": "standard",
+        "shape": "cross",
+        "specialModel": "teaneko:crops/oak_sapling_variant",
+        "menuFallback": "minecraft:oak_sapling",
+        "starter": null,
+        "initial": {"seconds": 280, "growth": 4, "yield": 4, "resistance": 3, "difficulty": 1.50},
+        "product": {
+          "kind": "paper",
+          "id": "teaneko:oak_core",
+          "model": "teaneko:crops/oak_core",
+          "menuFallback": "minecraft:oak_log"
+        }
+      }
+    },
+    {
+      "id": "teaneko:birch_sapling",
+      "tier": 3,
+      "pool": "upper",
+      "target": {"FLUFF": 40, "RED": 20, "PULP": 10, "WOOD": 30},
+      "pollen": {"FLUFF": 30, "WOOD": 70},
+      "model": "teaneko:crops/birch_sapling",
+      "binding": {
+        "kind": "standard",
+        "shape": "cross",
+        "specialModel": "teaneko:crops/birch_sapling_variant",
+        "menuFallback": "minecraft:birch_sapling",
+        "starter": null,
+        "initial": {"seconds": 280, "growth": 4, "yield": 4, "resistance": 3, "difficulty": 1.50},
+        "product": {
+          "kind": "paper",
+          "id": "teaneko:birch_core",
+          "model": "teaneko:crops/birch_core",
+          "menuFallback": "minecraft:birch_log"
+        }
+      }
+    },
+    {
+      "id": "teaneko:cherry_sapling",
+      "tier": 3,
+      "pool": "upper",
+      "target": {"GRAIN": 20, "FLUFF": 30, "RED": 20, "WOOD": 30},
+      "pollen": {"RED": 30, "WOOD": 70},
+      "model": "teaneko:crops/cherry_sapling",
+      "binding": {
+        "kind": "standard",
+        "shape": "cross",
+        "specialModel": "teaneko:crops/cherry_sapling_variant",
+        "menuFallback": "minecraft:cherry_sapling",
+        "starter": null,
+        "initial": {"seconds": 280, "growth": 4, "yield": 4, "resistance": 3, "difficulty": 1.50},
+        "product": {
+          "kind": "paper",
+          "id": "teaneko:cherry_core",
+          "model": "teaneko:crops/cherry_core",
+          "menuFallback": "minecraft:cherry_log"
+        }
+      }
+    },
+    {
+      "id": "teaneko:willow_sapling",
+      "tier": 3,
+      "pool": "upper",
+      "target": {"GRAIN": 20, "FLUFF": 10, "PULP": 10, "WOOD": 60},
+      "pollen": {"PULP": 30, "WOOD": 70},
+      "model": "teaneko:crops/willow_sapling",
+      "binding": {
+        "kind": "standard",
+        "shape": "cross",
+        "specialModel": "teaneko:crops/willow_sapling_variant",
+        "menuFallback": "minecraft:poplar_sapling",
+        "starter": null,
+        "initial": {"seconds": 280, "growth": 4, "yield": 4, "resistance": 3, "difficulty": 1.50},
+        "product": {
+          "kind": "paper",
+          "id": "teaneko:poplar_core",
+          "model": "teaneko:crops/poplar_core",
+          "menuFallback": "minecraft:poplar_log"
         }
       }
     }

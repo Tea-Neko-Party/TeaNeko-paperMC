@@ -80,9 +80,9 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * 通过菜单打开、库存事件与受控 Entity 回调验证会话隔离、按钮高亮同步和异步操作生命周期。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class FoliaMenuServiceTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
@@ -1922,8 +1922,9 @@ class FoliaMenuServiceTest {
         when(material.isItem()).thenReturn(true);
         doReturn(material).when(entry).icon();
         var scanner = mock(IBeanScanner.class);
+        var tutorial = new FoliaModelTutorial(plugin.getDataFolder().getPath());
         when(scanner.getBeansWithAnnotation(FoliaMainMenuEntry.class))
-                .thenReturn(Map.of("模型预览", IndependentPair.of(entry, new FoliaModelTutorial())));
+                .thenReturn(Map.of("模型预览", IndependentPair.of(entry, tutorial)));
         var actor = mock(FoliaCommandActor.class);
         when(actor.player()).thenReturn(Optional.of(reference));
         itemStacks.when(() -> ItemStack.of(any(Material.class))).thenReturn(icon);

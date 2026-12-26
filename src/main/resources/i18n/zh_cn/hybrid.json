@@ -5,12 +5,16 @@
   "hybrid.ready": "可检查或重载。",
   "hybrid.stopped": "育种规则管理已停用。",
   "hybrid.busy": "已有育种配置操作正在进行，请稍后再试。",
-  "hybrid.shared": "可用同一文件核对计算器结果。",
-  "hybrid.extended": "含额外 Java 扩展，计算器无法仅靠文件复现。",
+  "hybrid.shared": "计算器可用同一份配置核对结果。",
+  "hybrid.extended": "含额外 Java 扩展，仅用配置文件无法复现结果。",
   "hybrid.checked": "候选 {release}（SHA-256 {digest}）校验通过，尚未应用。",
   "hybrid.same": "文件与当前规则一致，未切换。",
   "hybrid.applied": "已应用新规则。",
   "hybrid.invalid": "校验失败，仍使用上方规则。请修复文件后再重载。{reason}",
+  "hybrid.invalid.field": "请检查 {path}。",
+  "hybrid.invalid.binding": "实物或名称已变，需重新构建并重启。请先核对 {id}。",
+  "hybrid.invalid.json": "请检查第 {line} 行第 {column} 列附近的 JSON 语法和重复键。",
+  "hybrid.invalid.other": "请核对文件格式和育种规则。",
   "hybrid.unreadable": "无法读取 breeding/hybrid.json，仍使用上方规则。请检查文件。",
   "hybrid.failed": "操作未完成，请核对当前版本并查阅日志。"
 }

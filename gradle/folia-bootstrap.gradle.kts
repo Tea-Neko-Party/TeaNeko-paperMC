@@ -91,7 +91,7 @@ val bootstrapJar = tasks.register<Jar>("foliaBootstrapJar") {
     from(bootstrap.output)
     from(mainOutput) {
         include("org/zexnocs/teaneko/mc/core/render/bridge/**", "org/zexnocs/teaneko/mc/core/storage/bridge/**",
-            "org/zexnocs/teaneko/view/EarlyPack*.class")
+            "org/zexnocs/teaneko/mc/core/placement/bridge/**", "org/zexnocs/teaneko/view/EarlyPack*.class")
     }
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
@@ -101,7 +101,8 @@ tasks.register<Zip>("foliaBootstrap") {
     dependsOn(verifyBootstrap)
     group = "构建"
     description = "构建锁定版本的独立 Folia 启动层，不含服务端、插件或存档。"
-    archiveFileName.set("TeaNeko-FoliaBootstrap-${serverVersion}-${pins.getProperty("foliaBuild")}.zip")
+    // 发行包按插件版本区分，启动脚本使用的包内入口和 Folia 锁定值不变。
+    archiveFileName.set("TeaNeko-FoliaBootstrap-${serverVersion}-${pins.getProperty("foliaBuild")}-${project.version}.zip")
     destinationDirectory.set(layout.buildDirectory.dir("distributions"))
     from(bootstrapJar) { into("bootstrap") }
     from(libraries) { into("bootstrap/lib") }

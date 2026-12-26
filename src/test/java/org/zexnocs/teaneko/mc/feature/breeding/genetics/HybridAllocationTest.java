@@ -4,8 +4,9 @@ import org.bukkit.NamespacedKey;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.zexnocs.teaneko.mc.feature.breeding.HybridBaseline;
 import org.zexnocs.teaneko.mc.feature.breeding.config.HybridConfig;
-import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridReader;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -24,12 +25,13 @@ import static org.junit.jupiter.api.Assertions.*;
  * 将策划给出的合成分数和定向系数直接送入实际公式与两级限额，避免虚构已登记的高阶作物。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class HybridAllocationTest {
-    private final HybridConfig config = HybridFile.bundled();
+    private static final HybridConfig LEGACY = HybridReader.parse(
+            JsonMapper.builder().build().writeValueAsBytes(HybridBaseline.legacy29()));
 
     @TestFactory
     List<DynamicTest> candidateLayers() throws IOException {
@@ -46,10 +48,10 @@ class HybridAllocationTest {
 
     private void compare(JsonNode sample) {
         // X01～X18 的历史组限与本轮不同。共用相同的分层算法和阶位公式，隔离输入额度。
-        var current = config.rules();
+        var current = LEGACY.rules();
         var rules = new HybridConfig.Rules(current.maxTierStep(), current.threshold(), current.shareCap(),
                 current.firstShare(), current.pools(), Map.of("intro", 0.10, "first", 0.05, "upper", 0.01),
-                current.formula());
+                1, Map.of(), current.formula());
         var formula = rules.formula();
         var effects = sample.get("effects");
         int first = sample.get("tiers").get(0).asInt();
@@ -61,7 +63,7 @@ class HybridAllocationTest {
         double rate = formula.sprout(effects.path("L").asInt(0), affinity, false, bloom);
         var expected = sample.get("candidate");
         assertEquals(expected.get("empty").asDouble(), 1 - rate, 1e-12);
-        var allocation = new HybridAllocation(rate, rules);
+        var allocation = new HybridAllocation(rate, rules, false);
         var targets = new ArrayList<Target>();
         for (var entry : sample.get("targets").properties()) {
             int tier = entry.getValue().get(0).asInt();
@@ -71,7 +73,7 @@ class HybridAllocationTest {
             }
             var key = entry.getKey().contains(":") ? NamespacedKey.fromString(entry.getKey())
                     : new NamespacedKey("test", entry.getKey());
-            var type = config.species().get(key);
+            var type = LEGACY.species().get(key);
             targets.add(new Target(key, tier, score, entry.getValue().get(2).asDouble(),
                     type == null ? formula.base(tier) : type.base(),
                     type == null ? (tier == 1 ? "first" : "upper") : type.pool()));
@@ -104,8 +106,8 @@ class HybridAllocationTest {
     }
 
     @Test
-    void currentFirstAndUpperPoolsShareTiesAndReduceOnlyHigherCrossTierTargets() {
-        var rules = config.rules();
+    void legacyFirstAndUpperPoolsShareTiesAndReduceOnlyHigherCrossTierTargets() {
+        var rules = LEGACY.rules();
         var formula = rules.formula();
         var left = new NamespacedKey("test", "left");
         var right = new NamespacedKey("test", "right");
@@ -115,7 +117,7 @@ class HybridAllocationTest {
         assertEquals(0.016, formula.base(2), 1e-12);
         for (int tier : List.of(1, 2)) {
             String pool = tier == 1 ? "first" : "upper";
-            var allocation = new HybridAllocation(rate, rules);
+            var allocation = new HybridAllocation(rate, rules, false);
             for (var target : List.of(left, right)) {
                 allocation.add(target, pool, 100, formula.base(tier), 1, 1);
             }
@@ -124,7 +126,7 @@ class HybridAllocationTest {
             assertEquals(expected, shares.get(left) * rate, 1e-12);
             assertEquals(expected, shares.get(right) * rate, 1e-12);
         }
-        var gap = new HybridAllocation(rate, rules);
+        var gap = new HybridAllocation(rate, rules, false);
         gap.add(left, "upper", 100, formula.base(2), formula.retention(true, 1, 1), 1);
         assertEquals(0.007817287713791523, gap.distribute().get(left) * rate, 1e-12);
     }
@@ -136,9 +138,9 @@ class HybridAllocationTest {
         var c = new NamespacedKey("test", "right");
         var last = new NamespacedKey("test", "last");
         for (boolean grouped : List.of(true, false)) {
-            var rules = new HybridConfig.Rules(1, 50, grouped ? 0.3 : 0.1, 0.5, config.rules().pools(),
-                    grouped ? Map.of("first", 0.05) : Map.of(), config.rules().formula());
-            var allocation = new HybridAllocation(0.5, rules);
+            var rules = new HybridConfig.Rules(1, 50, grouped ? 0.3 : 0.1, 0.5, LEGACY.rules().pools(),
+                    grouped ? Map.of("first", 0.05) : Map.of(), 1, Map.of(), LEGACY.rules().formula());
+            var allocation = new HybridAllocation(0.5, rules, false);
             allocation.add(a, "first", 100, 0.03, 1, 1);
             allocation.add(b, "first", 75, 0.01, 1, 1);
             allocation.add(c, "first", 75, 0.06, 1, 1);
@@ -149,9 +151,9 @@ class HybridAllocationTest {
 
     @Test
     void residualCorrectionKeepsEveryTiedRatioAndNeverTrimsUnrelatedSmallValues() {
-        var rules = new HybridConfig.Rules(1, 50, 0.3, 0.5, config.rules().pools(),
-                Map.of("first", 0.1), config.rules().formula());
-        var tied = new HybridAllocation(0.6, rules);
+        var rules = new HybridConfig.Rules(1, 50, 0.3, 0.5, LEGACY.rules().pools(),
+                Map.of("first", 0.1), 1, Map.of(), LEGACY.rules().formula());
+        var tied = new HybridAllocation(0.6, rules, false);
         for (int i = 0; i < 1024; i++) {
             tied.add(new NamespacedKey("test", "a" + i), "first", 80, 0.2, 1, 1);
         }
@@ -165,7 +167,7 @@ class HybridAllocationTest {
         assertTrue(accumulated <= 0.1);
         assertEquals(0.1, accumulated, 1e-12);
 
-        var tiny = new HybridAllocation(0.5, rules);
+        var tiny = new HybridAllocation(0.5, rules, false);
         var id = new NamespacedKey("test", "small");
         tiny.add(id, "first", 60, 1e-21, 1, 1);
         assertEquals(1e-21, tiny.distribute().get(id));

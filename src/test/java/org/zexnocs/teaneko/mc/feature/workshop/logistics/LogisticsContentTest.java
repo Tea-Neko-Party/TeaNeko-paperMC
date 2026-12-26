@@ -2,7 +2,6 @@ package org.zexnocs.teaneko.mc.feature.workshop.logistics;
 
 import io.papermc.paper.registry.keys.tags.ItemTypeTagKeys;
 import net.kyori.adventure.text.TextComponent;
-import net.kyori.adventure.text.TranslatableComponent;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Registry;
@@ -26,7 +25,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -37,9 +35,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
  * 通过正式物品注册、配方编译与图鉴索引核对物流五件成品及其原料边界。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class LogisticsContentTest {
     private static final NamespacedKey EAR = new NamespacedKey("teaneko", "cat_tail_ear");
@@ -55,8 +53,6 @@ class LogisticsContentTest {
             var type = mock(ItemType.class);
             doReturn(type).when(Registry.ITEM).get(material.getKey());
         }
-        when(Material.HOPPER.asItemType().translationKey()).thenReturn("block.minecraft.hopper");
-        when(Material.BARREL.asItemType().translationKey()).thenReturn("block.minecraft.barrel");
         var signs = SIGNS.stream().map(material -> {
             var type = mock(ItemType.class);
             when(type.getKey()).thenReturn(material.getKey());
@@ -122,11 +118,11 @@ class LogisticsContentTest {
             assertEquals(labels.messages.text("item.teaneko." + key.getKey() + ".name"),
                     assertInstanceOf(TextComponent.class, meta.itemName()).content());
             assertEquals(key.equals(SILO) ? 3 : 2, meta.lore().size());
+            if (part) {
+                assertEquals(labels.messages.text("item.teaneko." + key.getKey() + ".use"),
+                        assertInstanceOf(TextComponent.class, meta.lore().getLast()).content());
+            }
         }
-        var usage = items.create(PADDLE_WHEEL, 1).getItemMeta().lore().getLast();
-        assertEquals(Set.of("block.minecraft.hopper", "block.minecraft.barrel"), usage.children().stream()
-                .filter(TranslatableComponent.class::isInstance).map(TranslatableComponent.class::cast)
-                .map(TranslatableComponent::key).collect(Collectors.toSet()));
         var capacity = items.create(SILO, 1).getItemMeta().lore().getLast();
         assertEquals(labels.messages.format("item.teaneko.silo.capacity", Map.of("stacks", 64)),
                 assertInstanceOf(TextComponent.class, capacity).content());

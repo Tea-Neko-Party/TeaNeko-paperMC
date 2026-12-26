@@ -11,9 +11,9 @@ import java.util.concurrent.CompletionStage;
  * 为 Folia 指令提供统一的 help 子指令反馈。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.9.0
  * @see IHelpSubCommandHandler
  */
 public final class FoliaHelpSubCommandHandler implements IHelpSubCommandHandler {
@@ -40,16 +40,10 @@ public final class FoliaHelpSubCommandHandler implements IHelpSubCommandHandler 
             CommandData<?> commandData,
             CommandMapData mapData,
             String[] args) {
-        String description = context.minecraftMetadata().description();
-        String usage = context.minecraftMetadata().usage();
-        if (!description.isBlank()) {
-            return context.actor().sendMessage(description)
-                    .thenCompose(ignored -> context.actor().sendMessage(
-                            "用法：" + (usage.isBlank() ? "/" + context.label() : usage)
-                    ));
+        String description = context.display().description();
+        if (description.isBlank()) {
+            return context.sendUsage();
         }
-        return context.actor().sendMessage(
-                "用法：" + (usage.isBlank() ? "/" + context.label() : usage)
-        );
+        return context.actor().sendMessage(description).thenCompose(ignored -> context.sendUsage());
     }
 }

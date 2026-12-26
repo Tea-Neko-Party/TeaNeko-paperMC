@@ -18,9 +18,9 @@ import java.util.regex.Pattern;
  * 在共享文件边界校验类型与字段，不允许宽松转换。路径从根节点随每一次取值传递。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 record HybridNode(JsonNode node, String path) {
     private static final JsonMapper JSON = JsonMapper.builder()
@@ -186,6 +186,6 @@ record HybridNode(JsonNode node, String path) {
     }
 
     IllegalArgumentException error(String message) {
-        return new IllegalArgumentException(RESOURCE + " " + path + " " + message);
+        return new HybridValidationException(RESOURCE, path, message, null);
     }
 }

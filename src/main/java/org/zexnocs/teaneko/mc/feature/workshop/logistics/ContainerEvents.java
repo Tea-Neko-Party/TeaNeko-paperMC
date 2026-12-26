@@ -36,6 +36,7 @@ import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryPacking;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementEvents;
 import org.zexnocs.teaneko.mc.core.storage.FoliaStorageService;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopSites;
@@ -62,9 +63,9 @@ import java.util.function.Consumer;
  * 订阅表的短临界区不访问世界，不触发交付队列。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 final class ContainerEvents implements Listener, AutoCloseable {
     private final FoliaExecutionService execution;
@@ -331,9 +332,11 @@ final class ContainerEvents implements Listener, AutoCloseable {
     /** @param event 确认放置后，同材质新箱及合箱的另一半都不能继承原封签 */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void placed(BlockPlaceEvent event) {
-        if (event.canBuild()) {
-            replaced(event.getBlockPlaced());
-        }
+        FoliaPlacementEvents.after(event, placed -> {
+            if (!placed.isCancelled() && placed.canBuild()) {
+                replaced(placed.getBlockPlaced());
+            }
+        });
     }
 
     /** @param event 在双箱拆开前即可确定其曾发生合并 */

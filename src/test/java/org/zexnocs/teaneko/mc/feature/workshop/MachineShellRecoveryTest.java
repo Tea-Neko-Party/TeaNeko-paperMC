@@ -1,0 +1,62 @@
+package org.zexnocs.teaneko.mc.feature.workshop;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
+import org.springframework.context.support.GenericApplicationContext;
+import org.springframework.core.type.filter.AssignableTypeFilter;
+import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopRecords;
+import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopPlots.Admission.ACCEPTED;
+import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopPlots.Admission.LIMIT;
+import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopPlots.PLANTER;
+
+/**
+ * 从停服核对实际能扫描到的记录入口回读空机，验证无库存机器仍保留占位与归属。
+ *
+ * @author zExNocs
+ * @date 2026/12/27
+ * @since MC-1.9.0
+ * @version MC-1.9.0
+ */
+final class MachineShellRecoveryTest {
+    @Test
+    void coldRecordsKeepIdentityAndClaimWithoutConsumingProductivePlanterSlots() {
+        try (var context = new GenericApplicationContext()) {
+            var scanner = new ClassPathBeanDefinitionScanner(context, false);
+            scanner.addIncludeFilter(new AssignableTypeFilter(IWorkshopRecords.class));
+            scanner.scan(WorkshopCodec.class.getPackageName() + ".machine");
+            context.refresh();
+            var shells = context.getBean(IWorkshopRecords.class);
+            var codec = new WorkshopCodec(List.of(shells));
+            var world = UUID.randomUUID();
+            var owner = UUID.randomUUID();
+            var plots = new WorkshopPlots();
+            assertFalse(shells.machines().isEmpty());
+            int height = 64;
+            for (var key : shells.machines()) {
+                var pos = new FoliaBlockPosition(world, 3, height++, 4);
+                var ref = new MachineRef(pos, key, UUID.randomUUID(), owner);
+                var row = codec.initial(ref);
+                assertEquals(Map.of(), row.fields());
+                var restored = codec.decode(ref.instanceId().toString(), row.raw());
+                assertEquals(row, restored);
+                assertTrue(codec.removable(restored));
+                assertTrue(plots.restore(restored.ref()));
+                assertFalse(plots.restore(restored.ref()));
+                assertEquals(new WorkshopPlots.Claim(ref.instanceId(), owner, key), plots.claim(pos));
+                assertThrows(IllegalStateException.class, () -> codec.encode(ref, 2, Map.of("stock", 1)));
+            }
+            for (int x = 4; x <= 6; x++) {
+                var claim = new WorkshopPlots.Claim(UUID.randomUUID(), owner, PLANTER);
+                assertEquals(x == 6 ? LIMIT : ACCEPTED, plots.reserve(new FoliaBlockPosition(world, x, 64, 4), claim));
+            }
+        }
+    }
+}

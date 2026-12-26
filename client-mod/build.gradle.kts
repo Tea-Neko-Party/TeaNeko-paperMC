@@ -1,3 +1,4 @@
+import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -15,7 +16,6 @@ val versions = Properties().apply {
     file("../version.properties").inputStream().use { load(it) }
 }
 val game = providers.gradleProperty("clientGame").getOrElse(versions.getProperty("foliaVersion"))
-version = if (game == "26.2") "1.2.1-beta.1" else "1.2.1"
 val loader = "0.20.1"
 val (api, gameHash, apiHash) = when (game) {
     "26.2" -> Triple(
@@ -29,6 +29,9 @@ val (api, gameHash, apiHash) = when (game) {
         "b09d2387498d66f1abaf68a88ad7d26e9f59d2a3eb75e6f7c4cd25b4972ce63b"
     )
     else -> error("不支持的客户端版本：$game。请选择 26.2 或 26.3。")
+}
+version = requireNotNull(versions.getProperty("renderVersion.$game")?.takeIf { it.isNotBlank() }) {
+    "version.properties 缺少客户端版本 renderVersion.$game。"
 }
 // 两个版本分别编译，避免切换时复用另一版的 API、字节码或着色器。
 layout.buildDirectory.set(layout.projectDirectory.dir("build/$game"))
@@ -53,6 +56,7 @@ val pack = file(providers.gradleProperty("clientPack").getOrElse(
     "../build/resourcepack/TeaNeko-${versions.getProperty("version")}.zip"
 ))
 val checksum = pack.resolveSibling(pack.name + ".sha1")
+val starters = pack.resolveSibling(pack.name + ".starters")
 val readerRoot = "assets/teaneko/textures/reader/"
 val plates = Properties().apply {
     file("src/main/resources/assets/teaneko/reader/plates.properties").reader(Charsets.UTF_8).use { load(it) }
@@ -120,7 +124,14 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.add("-proc:none")
 }
 tasks.processResources {
-    val metadata = mapOf("version" to project.version.toString(), "game" to game, "loader" to loader, "api" to api)
+    val language = file("src/main/resources/assets/teaneko/i18n/zh_cn/render.properties")
+    val messages = Properties().apply { language.reader(Charsets.UTF_8).use { load(it) } }
+    val description = requireNotNull(messages.getProperty("render.mod.description")?.takeIf { it.isNotBlank() }) {
+        "缺少 Mod 介绍文案 render.mod.description。"
+    }
+    // 模板保留 JSON 引号，只插入编码后的正文，避免引号、换行或反斜杠破坏元数据。
+    val metadata = mapOf("version" to project.version.toString(), "game" to game, "loader" to loader, "api" to api,
+        "description" to JsonOutput.toJson(description).removeSurrounding("\""))
     inputs.properties(metadata)
     inputs.property("readerImages", readerImages)
     filesMatching("fabric.mod.json") { expand(metadata) }
@@ -128,8 +139,20 @@ tasks.processResources {
     val currentAssets = readerImages.toMutableSet()
     filesMatching("assets/**") { currentAssets.add(path) }
     inputs.files(pack, checksum)
+    inputs.file(starters).withPropertyName("原版播种材料清单")
     duplicatesStrategy = DuplicatesStrategy.FAIL
     doFirst {
+        val lines = starters.readText(Charsets.UTF_8).split('\n')
+        val ids = lines.dropLast(1)
+        // 按育种配置 HybridNode 的标识语法校验，不解析成文件路径。
+        val itemKey = Regex("minecraft:[a-z0-9._-]+(?:/[a-z0-9._-]+)*")
+        require(lines.last().isEmpty() && ids.isNotEmpty() && ids.all(itemKey::matches)) {
+            "原版播种材料清单须以 UTF-8 和 LF 逐行记录完整的 minecraft: 物品标识。"
+        }
+        require(ids.all { id -> id.substringAfter(':').split('/').none { it == "." || it == ".." } }) {
+            "原版播种材料标识中不可包含单独的 . 或 .. 段。"
+        }
+        require(ids.zipWithNext().all { (a, b) -> a < b }) { "原版播种材料清单存在重复标识或未按升序排列。" }
         val sha1 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(pack.readBytes()))
         require(sha1 == checksum.readText().trim()) { "客户端资源包摘要不符，请先执行主工程 resourcePack。" }
         ZipFile(pack).use { zip ->
@@ -150,6 +173,7 @@ tasks.processResources {
             }
         }
     }
+    from(starters) { rename { "teaneko-starters.txt" } }
     // 只共用素材。两版使用各自的 Fabric 元数据，不加载服务端 ZIP 的 pack.mcmeta。
     from(zipTree(pack)) { include("assets/**", "teaneko-assets.index") }
     from(zipTree(pack)) {

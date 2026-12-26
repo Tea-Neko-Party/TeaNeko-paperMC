@@ -15,9 +15,9 @@ import java.lang.annotation.Target;
  * 仅玩家入口会加入公共教程目录。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.4.0
+ * @version MC-1.9.0
  */
 @Documented
 @Target(ElementType.TYPE)
@@ -52,5 +52,5 @@ public @interface FoliaMainMenuEntry {
     String command() default "";
 
     /** @return 左键操作提示，纯教程入口自动使用阅读提示 */
-    String actionLabel() default "进入功能";
+    String actionLabel() default "i18n:menu-navigation:menu.teaneko.default_action";
 }

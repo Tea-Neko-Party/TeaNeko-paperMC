@@ -33,9 +33,9 @@ import java.util.random.RandomGenerator;
  * 计算只依赖传入的邻格快照，跨区域不共享随机数状态。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @Component
 public final class CropBreeding implements AutoCloseable {
@@ -223,8 +223,11 @@ public final class CropBreeding implements AutoCloseable {
                 var first = a.active().species();
                 var second = b.active().species();
                 var routes = snapshot.routes(first, second);
-                var left = routes.isEmpty() || routes.getFirst().cross().first().equals(first) ? a : b;
-                var right = left == a ? b : a;
+                // 跨阶时直接抽取较小的高亲份额，不能用 1 减去几乎为 1 的低亲份额倒推。
+                boolean firstOnLeft = snapshot.config.rules().diversity() && a.tier() != b.tier()
+                        ? a.tier() > b.tier() : routes.isEmpty() || routes.getFirst().cross().first().equals(first);
+                var left = firstOnLeft ? a : b;
+                var right = firstOnLeft ? b : a;
                 double sprout = snapshot.sprout(left.active(), right.active(), a.tier() == b.tier());
                 var odds = CropMutation.calculate(left.active(), right.active(), mature.size(), snapshot, systems, sprout);
                 pairs.add(new Pair(left, right, odds, sprout));
@@ -317,18 +320,15 @@ public final class CropBreeding implements AutoCloseable {
      * 每对亲本使用自己的出苗率和物种分布，未分配份额只进入回交。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/27
      * @since MC-1.1.0
-     * @version MC-1.8.0
+     * @version MC-1.9.0
      */
     private record Pair(Parent left, Parent right, CropMutation chances, double sprout) {
         /** 新物种共用一次抽取，未命中沿用原回交选择。 */
         NamespacedKey draw(RandomGenerator random) {
             var a = left.active().species();
             var b = right.active().species();
-            if (a.equals(b)) {
-                return a;
-            }
             if (!chances.targets().isEmpty()) {
                 double roll = random.nextDouble();
                 for (var entry : chances.targets().entrySet()) {
@@ -338,6 +338,9 @@ public final class CropBreeding implements AutoCloseable {
                     }
                 }
             }
+            if (a.equals(b)) {
+                return a;
+            }
             boolean pickFirst = chances.first() == 0.5 ? random.nextBoolean() : random.nextDouble() < chances.first();
             return pickFirst ? a : b;
         }
@@ -346,20 +349,24 @@ public final class CropBreeding implements AutoCloseable {
         Map<NamespacedKey, Double> outcomes() {
             var a = left.active().species();
             var b = right.active().species();
-            if (a.equals(b)) {
-                return Map.of(a, 1.0);
-            }
             var outcomes = new LinkedHashMap<>(chances.targets());
             double allocated = 0;
             for (double value : chances.targets().values()) {
                 allocated += value;
             }
             double remaining = 1 - allocated;
-            if (chances.first() > 0) {
-                outcomes.put(a, remaining * chances.first());
-            }
-            if (chances.first() < 1) {
-                outcomes.put(b, remaining * (1 - chances.first()));
+            if (a.equals(b)) {
+                if (remaining > 0) {
+                    outcomes.put(a, remaining);
+                }
+            } else {
+                double first = remaining * chances.first();
+                if (first > 0) {
+                    outcomes.put(a, first);
+                }
+                if (remaining > first) {
+                    outcomes.put(b, remaining - first);
+                }
             }
             return outcomes;
         }

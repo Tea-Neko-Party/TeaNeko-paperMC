@@ -19,9 +19,9 @@ import java.util.Objects;
  * 处理菜单 JSON 的格式、文件名校验和带版本检查的原子替换。仅由模板服务在异步队列中调用。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 final class FoliaMenuTemplateFiles {
     private static final JsonMapper MAPPER = JsonMapper.builder()
@@ -63,7 +63,7 @@ final class FoliaMenuTemplateFiles {
      * @param expected 编辑开始时的版本，新建时为空
      * @param beforeCommit 替换前由服务确认本次操作仍属于当前生命周期
      * @throws IOException 读写或原子替换失败
-     * @throws IllegalStateException 磁盘内容已改变
+     * @throws FoliaMenuTemplateConflictException 磁盘内容已改变
      */
     static void save(Path directory, FoliaMenuTemplate template, @Nullable FoliaMenuTemplate expected,
                      Runnable beforeCommit) throws IOException {
@@ -73,8 +73,7 @@ final class FoliaMenuTemplateFiles {
             Files.write(temporary, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(template));
             FoliaMenuTemplate actual = Files.exists(target) ? read(target) : null;
             if (!Objects.equals(actual, expected)) {
-                throw new IllegalStateException("菜单模板已被其他编辑者或外部文件修改，请重新打开后编辑："
-                        + template.id());
+                throw new FoliaMenuTemplateConflictException(template.id());
             }
             beforeCommit.run();
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

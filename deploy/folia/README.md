@@ -4,7 +4,7 @@
 
 项目按 [version.properties](../../version.properties) 中的 Folia 26.3 稳定版 #31 编译和测试。运行目录使用 [start.sh](start.sh) 启动，核心更新逻辑在 [update_folia.py](update_folia.py)。启动时查询 [PaperMC 下载服务](https://docs.papermc.io/misc/downloads-service/)，不会安排定时任务或重启运行中的服务端。
 
-这里的脚本使用普通 Folia 启动。配置同版资源包后，默认启用实体组合。新版工坊的存储保护要求[配套独立引导](../../docs/block-rendering.md#独立引导)。检测到服务器目录内的 `teaneko-storage`、插件数据目录的工坊初始化或绑定凭据，或同级保护目录内的 `state.json` 时，通用脚本在检查更新、替换核心或启动前退出。此时使用[受保护入口](guarded/README.md)，包括离线启动和升级。不得删除保护记录来运行旧程序。
+这里的脚本使用普通 Folia 启动。配置同版资源包后，默认启用实体组合。工坊的存储保护与建筑手杖的玩家放置均需要[配套独立引导](../../docs/block-rendering.md#独立引导)。检测到服务器目录内的 `teaneko-storage`、插件数据目录的工坊初始化或绑定凭据，或同级保护目录内的 `state.json` 时，通用脚本在检查更新、替换核心或启动前退出。此时使用[受保护入口](guarded/README.md)，包括离线启动和升级。不得删除保护记录来运行旧程序。
 
 ## 安装
 
@@ -18,7 +18,7 @@ chmod 600 update_folia.py
 ./start.sh
 ```
 
-把已验证的 [Shadow JAR](../../README.md#构建与部署) 放到 `plugins/`，每个插件只保留一个可加载版本。需要跨版本连接时可参考 [ViaVersion 5.13.2](https://github.com/ViaVersion/ViaVersion/releases/tag/5.13.2) 和 [ViaBackwards 5.13.2](https://github.com/ViaVersion/ViaBackwards/releases/tag/5.13.2)。
+安装前按[发布前核对](../../docs/development.md#发布前核对)验明插件、引导、资源包与客户端版本。把已验证的 [Shadow JAR](../../README.md#构建与部署) 放到 `plugins/`，每个插件只保留一个可加载版本。`deployPlugin` 只复制新文件。从 r3 升级须先停服、备份并核验，再将 `plugins/` 和 `plugins/update/` 下的旧版及待替换包移到加载目录之外。不得同时留下 `TeaNeko-MC-1.8.0.jar` 和 `TeaNeko-MC-1.9.0.jar`。需要跨版本连接时可参考 [ViaVersion 5.13.2](https://github.com/ViaVersion/ViaVersion/releases/tag/5.13.2) 和 [ViaBackwards 5.13.2](https://github.com/ViaVersion/ViaBackwards/releases/tag/5.13.2)。
 
 TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启动前将 `TEANEKO_ENV_FILE` 指向受信任的私有 Bash 文件，在其中用 `export` 设置下列环境变量。私有目录和文件权限分别设为 `0700`、`0600`。不要把实例配置放入仓库。
 
@@ -51,7 +51,7 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 
 ## 同机分发资源包
 
-> MC-1.8.0 的虚拟展示仍锁定 Folia 26.3 Build 31。单品仓的[私有标牌](../../docs/block-rendering.md#私有标牌)需要支持缩放的新引导，ZIP 文件名未变，请停服后同步更新引导、插件和资源包。启用工坊时只能使用[受保护入口](guarded/README.md)。不得自动更新核心或用普通入口启动受保护的存档。客户端可选装 [Fabric Mod](../../client-mod/README.md)。
+> 虚拟展示仍锁定 Folia 26.3 Build 31。本批构建的独立引导为 `TeaNeko-FoliaBootstrap-26.3-31-MC-1.9.0.zip`。停服后按同批校验值更新引导、插件和资源包，保留 `bootstrap/TeaNeko-FoliaBootstrap.jar` 和 `bootstrap/lib/` 的路径。启用工坊时只能使用[受保护入口](guarded/README.md)。不得自动更新核心或用普通入口启动受保护的存档。客户端可选装 [Fabric Mod](../../client-mod/README.md)。
 >
 > [MC-1.4.0](../../docs/changelog/MC-1.4.0.md#升级与回退) 会更新田块与种子存档。正常停服后，先备份并验证全部世界、玩家与容器、插件目录、数据库、旧插件和分发配置。备份未通过校验时保留旧版。重新开启旧程序前须恢复同一时间点的完整数据。
 
@@ -68,7 +68,7 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 
 客户端由[独立公开仓库](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render)的 GitHub Releases 分发。每个发布页都有中文安装说明、JAR 和 SHA-256。[玩家安装表](../../client-mod/README.md#给玩家)列出配套 Fabric API。资源包按上节独立分发。客户端仓库只分发选装 Mod、校验文件和安装说明。
 
-下表对应 [MC-1.8.0-r3](../../docs/changelog/MC-1.8.0.md#同版修订-r3)。启用推荐前，分别下载两个版本的 JAR 和校验文件并验证 SHA-256。
+下表对应 [MC-1.8.0-r3](../../docs/changelog/MC-1.8.0.md#同版修订-r3)。候选号和成品须在创建新标签、填入正式发布链接前核对。新包发布后，确认两个公开地址均可匿名下载并逐个核对 SHA-256，才更新表格与对应的 `render.clients` 推荐地址。升级时同时核对外置覆盖，已有配置不会被新 JAR 改写。
 
 | 客户端 | 协议号 | 安装指南 | 下载文件 |
 | --- | --- | --- | --- |

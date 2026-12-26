@@ -46,6 +46,7 @@ import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementEvents;
 import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageFact;
 import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageRequest;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
@@ -82,9 +83,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.api.Transfer.Status.*;
  * 通过实际的目标区域回调、箱桶订阅和槽位提交入口核对身份、容量、恢复及部分写入失败。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class ContainerTargetTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
@@ -274,6 +275,33 @@ class ContainerTargetTest {
         assertEquals(REJECTED, await(deliver(replaced)));
         assertNotEquals(ref.instanceId(), await(target.preview(collector, position)).value().instanceId());
         verify(inventory, never()).setItem(anyInt(), any());
+    }
+
+    @Test
+    void finalNativeVetoCannotRetireTheAdjacentChestSeal() throws Exception {
+        var ref = select();
+        target.unwatch(collector);
+        var partner = partnerPlacement();
+        var cancelled = new AtomicBoolean();
+        doAnswer(call -> {
+            cancelled.set(call.getArgument(0));
+            return null;
+        }).when(partner).setCancelled(anyBoolean());
+        when(partner.isCancelled()).thenAnswer(call -> cancelled.get());
+        when(partner.callEvent()).thenAnswer(call -> {
+            events.placed(partner);
+            assertTrue(tasks.isEmpty());
+            return true;
+        });
+        var checks = new AtomicInteger();
+        try (var ignored = mockStatic(Bukkit.class)) {
+            assertFalse(FoliaPlacementEvents.dispatch(partner, () -> checks.incrementAndGet() == 1));
+        }
+        assertTrue(cancelled.get());
+        verify(partner).callEvent();
+        assertTrue(tasks.isEmpty());
+        assertEquals(ref, await(target.confirm(collector, ref)).value());
+        verifyNoInteractions(inventory);
     }
 
     @Test

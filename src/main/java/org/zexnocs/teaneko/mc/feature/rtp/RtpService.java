@@ -10,17 +10,21 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockSupport;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.springframework.beans.factory.annotation.Value;
 import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
 import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
 import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.world.FoliaLocationSnapshot;
 
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -33,9 +37,9 @@ import java.util.concurrent.TimeUnit;
  * 在当前世界逐个检查随机落点。同一玩家只有一次查找可以进行，冷却从实际传送成功时开始。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.9.0
  */
 @TeaNekoInitializer(priority = 150, dependsOn = {FoliaExecutionService.class, FoliaPlayerDirectory.class})
 public final class RtpService implements ITeaNekoInitializer {
@@ -43,15 +47,19 @@ public final class RtpService implements ITeaNekoInitializer {
     private static final int MAX_ATTEMPTS = 8;
     private final FoliaExecutionService execution;
     private final FoliaPlayerDirectory players;
+    private final FoliaMessages messages;
     private final RegistrationSlot<State> runtime = new RegistrationSlot<>("随机传送", State::close);
 
     /**
      * @param execution 区域查询与玩家传送执行域
      * @param players 本次登录的连接目录
+     * @param dataDirectory 插件数据目录，用于启动时加载文案覆盖
      */
-    public RtpService(FoliaExecutionService execution, FoliaPlayerDirectory players) {
+    public RtpService(FoliaExecutionService execution, FoliaPlayerDirectory players,
+                       @Value("${teaneko.mc.data-directory}") String dataDirectory) {
         this.execution = execution;
         this.players = players;
+        this.messages = FoliaMessages.load(Path.of(dataDirectory), "rtp");
     }
 
     /**
@@ -87,18 +95,18 @@ public final class RtpService implements ITeaNekoInitializer {
     public CompletionStage<String> randomTeleport(FoliaOnlinePlayerRef player, FoliaLocationSnapshot origin) {
         var state = runtime.current();
         if (state == null) {
-            return CompletableFuture.completedFuture("随机传送暂不可用，请联系管理员检查配置。");
+            return CompletableFuture.completedFuture(messages.text("rtp.unavailable"));
         }
         var id = player.uuid();
         if (!state.searching.add(id)) {
-            return CompletableFuture.completedFuture("正在为你寻找落点，请稍候。");
+            return CompletableFuture.completedFuture(messages.text("rtp.searching"));
         }
         var until = state.cooldowns.getIfPresent(id);
         long remaining = until == null ? 0 : until - System.nanoTime();
         if (remaining > 0) {
             state.searching.remove(id);
             long seconds = Math.ceilDiv(remaining, TimeUnit.SECONDS.toNanos(1));
-            return CompletableFuture.completedFuture("随机传送冷却中，还需等待 " + seconds + " 秒。");
+            return CompletableFuture.completedFuture(messages.format("rtp.cooldown", Map.of("seconds", seconds)));
         }
         var work = new StageScope();
         try {
@@ -119,11 +127,11 @@ public final class RtpService implements ITeaNekoInitializer {
     private CompletionStage<String> search(State state, StageScope work, FoliaOnlinePlayerRef player,
                                            RtpArea area, int attempts) {
         if (work.isClosed() || runtime.current() != state || !players.isOnline(player)) {
-            return CompletableFuture.completedFuture("玩家连接已失效，随机传送已取消。");
+            return CompletableFuture.completedFuture(messages.text("rtp.disconnected"));
         }
         var candidate = attempts > 0 ? area.sample() : Optional.<FoliaLocationSnapshot>empty();
         if (candidate.isEmpty()) {
-            return CompletableFuture.completedFuture("范围内未找到安全落点，请稍后重试。本次不计冷却。");
+            return CompletableFuture.completedFuture(messages.text("rtp.no_landing"));
         }
         var query = execution.supplyAtChunk(candidate.get(),
                 location -> !work.isClosed() && runtime.current() == state && players.isOnline(player)
@@ -139,13 +147,13 @@ public final class RtpService implements ITeaNekoInitializer {
                     && entity.getWorld().getName().equals(area.origin().worldName()));
             return ScopedStage.from(work.track(transfer)).thenApply(success -> {
                 if (!success) {
-                    return "随机传送未完成，本次不计冷却。";
+                    return messages.text("rtp.failed");
                 }
                 if (runtime.current() == state && state.cooldownNanos > 0) {
                     state.cooldowns.put(player.uuid(), System.nanoTime() + state.cooldownNanos);
                 }
-                return "已随机传送到 " + (int) Math.floor(target.x()) + " " + (int) target.y()
-                        + " " + (int) Math.floor(target.z()) + "。";
+                return messages.format("rtp.success", Map.of(
+                        "x", (int) Math.floor(target.x()), "y", (int) target.y(), "z", (int) Math.floor(target.z())));
             });
         });
     }

@@ -8,17 +8,17 @@ import java.util.function.ToDoubleBiFunction;
 import java.util.random.RandomGenerator;
 
 /**
- * 一对不同物种形成新物种的规则。概率函数始终按声明顺序接收亲本，剩余概率默认由双方平分。
+ * 两株亲本形成新物种的规则。概率函数按声明顺序接收亲本，能否同种配对及回交比例由本次快照决定。
  *
  * @param first 第一亲本物种
  * @param second 第二亲本物种
  * @param child 新物种
  * @param chance 可选的配对基础率覆盖，默认使用目标物种的基础率
- * @param score 两株达到本目标的吻合度，取零至一百分，五十分及以下不参与。仅用于后台
+ * @param score 两株达到本目标的吻合度，取零至一百分。旧版按门槛筛选，新版允许零分探索，仅用于后台
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.7.0
+ * @version MC-1.9.0
  */
 public record CropCross(NamespacedKey first, NamespacedKey second, NamespacedKey child,
                         @Nullable ToDoubleBiFunction<CropStrain, CropStrain> chance,
@@ -34,11 +34,11 @@ public record CropCross(NamespacedKey first, NamespacedKey second, NamespacedKey
         this(first, second, child, chance, (a, b) -> 100);
     }
 
-    /** @throws IllegalArgumentException 亲本重复或子代与亲本相同 */
+    /** @throws IllegalArgumentException 子代与任一亲本相同 */
     public CropCross {
         Objects.requireNonNull(score, "配对必须声明吻合度计算方式。");
-        if (first.equals(second) || first.equals(child) || second.equals(child)) {
-            throw new IllegalArgumentException("新物种配对必须使用三个不同的物种标识。");
+        if (first.equals(child) || second.equals(child)) {
+            throw new IllegalArgumentException("新物种不能与本次配对的任一亲本相同。");
         }
     }
 
@@ -50,22 +50,22 @@ public record CropCross(NamespacedKey first, NamespacedKey second, NamespacedKey
      * @param count 本轮成熟亲本总数
      * @param first 当前实体是否为这对亲本的第一株
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/27
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.9.0
      */
     public record Partner(CropStrain other, @Nullable NamespacedKey target, int count, boolean first) {
     }
 
     /**
-     * 异种配对的两步抽取。第二步只影响物种归属，三项点数仍由两株亲本共同决定。
+     * 出苗后的两步抽取。第二步只影响物种归属，三项点数仍由两株亲本共同决定。
      *
      * @param hybrid 得到已声明新品种的概率，未登记新品种的组合必须为零
      * @param first 未得到新品种时，子代属于第一株物种的条件概率
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/27
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.9.0
      */
     public record Chances(double hybrid, double first) {
         /** @throws IllegalArgumentException 任意一项不是零至一之间的有限概率 */
@@ -85,9 +85,9 @@ public record CropCross(NamespacedKey first, NamespacedKey second, NamespacedKey
      * @param count 本轮成熟亲本总数
      * @param random 本次出苗的随机源，预测不会调用
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/27
      * @since MC-1.3.2
-     * @version MC-1.4.0
+     * @version MC-1.9.0
      */
     public record Parents(CropStrain first, CropStrain second, int count, RandomGenerator random) {
     }

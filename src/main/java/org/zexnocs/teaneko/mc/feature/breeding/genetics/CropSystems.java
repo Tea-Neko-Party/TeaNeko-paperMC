@@ -28,9 +28,9 @@ import java.util.random.RandomGenerator;
  * 只有真正出苗和收获时才将随机源交给系统。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 public final class CropSystems {
     private final Map<NamespacedKey, CropSpecies> species;
@@ -111,7 +111,7 @@ public final class CropSystems {
     CropCross.Chances chances(CropStrain first, CropStrain second, @Nullable NamespacedKey target,
                               int count, double hybrid, double firstShare) {
         var base = new CropCross.Chances(hybrid, firstShare);
-        if (chances.isEmpty() || first.species().equals(second.species())) {
+        if (chances.isEmpty()) {
             return base;
         }
         var left = chances.run(first, new CropCross.Partner(second, target, count, true), base);

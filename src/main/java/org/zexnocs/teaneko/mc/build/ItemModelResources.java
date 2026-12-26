@@ -29,17 +29,17 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * 将静态物品贴图与可选的立体几何按同名路径配对。构建时校验声明、几何与纹理引用，统一生成物品入口。
+ * 将静态物品贴图与可选的手持变换或立体几何按同名路径配对。构建时校验模型，统一生成物品入口。
  * 只在构建期读取 PNG，不依赖运行中的服务器或 Spring 容器。
  *
  * @param textures 已校验的物品贴图路径
- * @param geometry 与贴图一一对应的独立立体模型
+ * @param geometry 与贴图一一对应的独立模型
  * @param templates 阶段及静态外观可共享的几何模板
  * @param icons 可由多个主图和变体共用的图标模板
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, Path> geometry,
                           Map<NamespacedKey, Path> templates, Map<NamespacedKey, ItemIconTemplate> icons) {
@@ -47,6 +47,8 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
     private static final Pattern ICON = Pattern.compile("([^/]+)/textures/templates/(.+)\\.(png|json)");
     private static final Pattern GEOMETRY = Pattern.compile("([^/]+)/models/(item|templates)/(.+)\\.json");
     private static final Set<String> FACES = Set.of("north", "south", "east", "west", "up", "down");
+    private static final Set<String> HANDS = Set.of("firstperson_righthand", "firstperson_lefthand",
+            "thirdperson_righthand", "thirdperson_lefthand");
 
     /**
      * 对实际文件名做区分大小写的检查，使不同构建系统生成相同的客户端路径。
@@ -290,13 +292,19 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
         }
     }
 
-    /** 独立几何的主图与模型同名，阶段模板逐份绑定主图。额外的面可以复用资源包中已验证的贴图。 */
+    /** 仅声明手持变换时保留原版自动挤出的图标。独立几何和阶段模板仍须逐面校验。 */
     private JsonNode readGeometry(JsonMapper json, Path source, @Nullable String texture) throws IOException {
         JsonNode model;
         try {
             model = json.readTree(Files.readString(source));
         } catch (JacksonException failure) {
             throw new IllegalArgumentException("立体模型 JSON 无法解析：" + source, failure);
+        }
+        if (texture != null && model instanceof ObjectNode flat && flat.size() == 1 && flat.has("display")) {
+            validateHandDisplay(flat.path("display"), source);
+            flat.put("parent", "minecraft:item/generated");
+            flat.putObject("textures").put("layer0", texture);
+            return flat;
         }
         var elements = model.path("elements");
         if (!elements.isArray() || elements.isEmpty()) {
@@ -348,8 +356,33 @@ record ItemModelResources(Map<NamespacedKey, Path> textures, Map<NamespacedKey, 
         return model;
     }
 
+    /** 只允许手持视角。原版位移以像素为单位，除以 16 后限制在 ±5，缩放限制在 ±4。 */
+    private static void validateHandDisplay(JsonNode display, Path source) {
+        if (!display.isObject() || display.isEmpty()) {
+            throw new IllegalArgumentException("物品手持变换不能为空：" + source);
+        }
+        for (var hand : display.properties()) {
+            var pose = hand.getValue();
+            if (!HANDS.contains(hand.getKey()) || !pose.isObject() || pose.isEmpty()) {
+                throw new IllegalArgumentException("物品手持视角无效：" + hand.getKey() + "，来源：" + source);
+            }
+            for (var field : pose.properties()) {
+                boolean valid = switch (field.getKey()) {
+                    case "rotation" -> vector(field.getValue(), 3, -Float.MAX_VALUE, Float.MAX_VALUE);
+                    case "translation" -> vector(field.getValue(), 3, -80, 80);
+                    case "scale" -> vector(field.getValue(), 3, -4, 4);
+                    default -> false;
+                };
+                if (!valid) {
+                    throw new IllegalArgumentException("物品手持变换无效：" + hand.getKey() + "." + field.getKey()
+                            + "，来源：" + source);
+                }
+            }
+        }
+    }
+
     /** 模型坐标可在方块外延伸，纹理坐标使用图集内的像素边界。 */
-    private static boolean vector(JsonNode values, int size, int min, int max) {
+    private static boolean vector(JsonNode values, int size, double min, double max) {
         if (!values.isArray() || values.size() != size) {
             return false;
         }

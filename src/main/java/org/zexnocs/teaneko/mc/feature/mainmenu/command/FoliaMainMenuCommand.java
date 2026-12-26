@@ -18,14 +18,16 @@ import java.util.concurrent.CompletionStage;
  * 为玩家打开由各功能模块共同声明的主菜单。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.1.0
+ * @version MC-1.9.0
  */
 @Command(value = "/menu", permission = CommandPermission.ALL, scope = CommandScope.ALL,
         supportedClients = FoliaCommandClient.class, taskNamespace = "mc-menu-command")
-@TeaNekoMCCommand(description = "打开主菜单。", usage = "/menu",
-        permission = FoliaMenuLinks.MENU_PERMISSION, permissionDescription = "允许打开主菜单。")
+@TeaNekoMCCommand(description = "i18n:commands:command.menu.description",
+        usage = "i18n:commands:command.menu.usage",
+        permission = FoliaMenuLinks.MENU_PERMISSION,
+        permissionDescription = "i18n:commands:command.menu.permission")
 public final class FoliaMainMenuCommand {
     private final FoliaMainMenuService menus;
 
@@ -41,9 +43,10 @@ public final class FoliaMainMenuCommand {
      */
     @DefaultCommand
     public CompletionStage<Void> open(CommandData<FoliaCommandContext> data, List<String> args) {
-        var actor = data.getRawData().actor();
+        var context = data.getRawData();
+        var actor = context.actor();
         if (!args.isEmpty()) {
-            return actor.sendMessage("用法：/menu");
+            return context.sendUsage();
         }
         return menus.open(actor, false);
     }

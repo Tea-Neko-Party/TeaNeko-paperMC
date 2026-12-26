@@ -11,6 +11,7 @@ import org.zexnocs.teaneko.core.command.metadata.CommandMapData;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
 import org.zexnocs.teaneko.mc.core.command.FoliaCommandConverter;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandFixture;
 import org.zexnocs.teaneko.mc.core.command.api.*;
 import org.zexnocs.teaneko.mc.core.command.completion.api.CommandComplete;
 import org.zexnocs.teaneko.mc.core.command.completion.api.FoliaCommandCompletionContext;
@@ -32,9 +33,9 @@ import static org.mockito.Mockito.*;
  * 验证 Folia 自动补全服务对注解、类型、权限和前缀的统一处理。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/27
  * @since paperMC-1.0.0alpha
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 class FoliaCommandCompletionServiceTest {
     private final TestValueTypeHandler typeHandler = new TestValueTypeHandler();
@@ -202,7 +203,8 @@ class FoliaCommandCompletionServiceTest {
                 permissions,
                 List.of(),
                 List.of(),
-                "MC-1.0.0"
+                "MC-1.0.0",
+                FoliaCommandFixture.display(TestCommand.class)
         );
         return completionService.complete(context, commandMapData);
     }

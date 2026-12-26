@@ -2,6 +2,6 @@
   "required": false,
   "minVersion": "0.8",
   "package": "org.zexnocs.teaneko.client.outline.mixin",
-  "client": ["OutlineMixin"],
+  "client": ["OutlineMixin", "AgriculturePickMixin", "AgricultureUseMixin"],
   "injectors": {"defaultRequire": 0}
 }

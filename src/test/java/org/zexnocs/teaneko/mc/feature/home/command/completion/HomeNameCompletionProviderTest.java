@@ -6,6 +6,7 @@ import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.command.api.CommandPermission;
 import org.zexnocs.teaneko.core.command.api.CommandScope;
 import org.zexnocs.teaneko.core.logger.ILogger;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandFixture;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandClient;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
@@ -27,9 +28,9 @@ import static org.mockito.Mockito.*;
  * 验证 Home 名称补全只读取内存快照，并在关闭时清理缓存。
  *
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/27
  * @since paperMC-1.0.0alpha
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 class HomeNameCompletionProviderTest {
     /**
@@ -87,7 +88,8 @@ class HomeNameCompletionProviderTest {
                 Set.of(),
                 List.of(),
                 List.of(),
-                "MC-1.0.0"
+                "MC-1.0.0",
+                FoliaCommandFixture.display(TestCommand.class)
         );
         Method method = TestCommand.class.getDeclaredMethod(
                 "execute",

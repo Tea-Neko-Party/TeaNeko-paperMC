@@ -15,9 +15,9 @@ import java.util.TreeSet;
  * 一次解析所得的完整育种输入。静态实物投影随构建固定，配对和数值由同一份输入编译。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 public record HybridConfig(String release, String channel, String rulesSha256, Rules rules,
                            Map<NamespacedKey, String> labels, Map<NamespacedKey, Species> species, List<Extra> extra) {
@@ -37,7 +37,7 @@ public record HybridConfig(String release, String channel, String rulesSha256, R
      */
     public void requireBindings(HybridConfig expected) {
         if (!expected.channel.equals(channel)) {
-            throw new IllegalArgumentException(RESOURCE + " $.channel 与构建渠道 " + expected.channel + " 不同。");
+            throw new HybridValidationException(RESOURCE, "$.channel", "与构建渠道 " + expected.channel + " 不同。", null);
         }
         var changed = new TreeSet<String>();
         for (var key : expected.species.keySet()) {
@@ -56,24 +56,43 @@ public record HybridConfig(String release, String channel, String rulesSha256, R
             }
         });
         if (!changed.isEmpty()) {
-            throw new IllegalArgumentException(RESOURCE + " $.species / $.labels 实物或名称已变化，需重新构建并重启："
-                    + String.join("、", changed));
+            throw new HybridValidationException(RESOURCE, changed);
         }
     }
 
     /**
-     * 未设上限的组也要出现在组名集合中，仅有明确数值的组进入限额表。
+     * 与公式同代的准入规则和分配参数。旧版未设上限的组只进入组名集合。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/27
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.9.0
      */
     public record Rules(int maxTierStep, double threshold, double shareCap, double firstShare,
-                        Set<String> pools, Map<String, Double> limits, HybridFormula formula) {
+                        Set<String> pools, Map<String, Double> limits, double sameSpecies,
+                        Map<String, Map<String, Integer>> expansion, HybridFormula formula) {
         public Rules {
             pools = Set.copyOf(pools);
             limits = Map.copyOf(limits);
+            var rows = new LinkedHashMap<String, Map<String, Integer>>();
+            expansion.forEach((source, row) -> rows.put(source, Map.copyOf(row)));
+            expansion = Map.copyOf(rows);
+        }
+
+        /** @return 是否采用多目标分配和逐阶育种规则 */
+        public boolean diversity() {
+            return formula.diversity;
+        }
+
+        /**
+         * @param leftTier 第一株物种阶位
+         * @param rightTier 第二株物种阶位
+         * @param childTier 候选物种阶位
+         * @return 仅就阶位而言能否产生该目标，首粒和亲本身份由路线装配另行判断
+         */
+        public boolean reachable(int leftTier, int rightTier, int childTier) {
+            int step = diversity() && leftTier != rightTier ? 0 : maxTierStep;
+            return childTier > 0 && childTier - Math.max(leftTier, rightTier) <= step;
         }
     }
 

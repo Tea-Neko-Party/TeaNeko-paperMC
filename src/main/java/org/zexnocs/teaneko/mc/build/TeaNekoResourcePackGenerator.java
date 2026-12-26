@@ -1,6 +1,7 @@
 package org.zexnocs.teaneko.mc.build;
 
 import org.bukkit.NamespacedKey;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.view.ViewAssets;
 import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
@@ -19,9 +20,9 @@ import java.util.TreeMap;
  * 生成客户端资源包的描述、模型与最终贴图。所有源素材都只读，Gradle 只打包生成目录。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 public final class TeaNekoResourcePackGenerator {
     private static final JsonMapper JSON = JsonMapper.builder()
@@ -57,8 +58,9 @@ public final class TeaNekoResourcePackGenerator {
         }
 
         Map<String, Object> documents = new TreeMap<>();
+        var description = FoliaMessages.bundled("render").text("render.teaneko.pack.description");
         documents.put("pack.mcmeta", Map.of("pack", Map.of(
-                "description", "TeaNeko MC 服务器资源包", "min_format", format, "max_format", format)));
+                "description", description, "min_format", format, "max_format", format)));
         models.addModels(JSON, documents, stages);
         grids.addModels(documents);
         menuIcons.addModels(documents);
@@ -71,8 +73,8 @@ public final class TeaNekoResourcePackGenerator {
         files.put(ViewAssets.FILE, ViewAssets.index(files));
         writePack(Path.of(args[1]), files);
         System.out.println("已校验并生成资源包，包含 " + models.textures().size()
-                + " 个物品模型，其中 " + (models.geometry().size() + stages.size())
-                + " 个为立体模型，包含 " + stages.size() + " 个阶段模型，套印图标 " + prints.size() + " 个。");
+                + " 个物品模型，其中 " + models.geometry().size() + " 个单独定义手持姿势或几何，"
+                + stages.size() + " 个复用几何模板，" + prints.size() + " 个套印图标。");
     }
 
     /**

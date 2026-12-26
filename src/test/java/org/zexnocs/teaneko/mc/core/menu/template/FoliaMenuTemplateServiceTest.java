@@ -35,9 +35,9 @@ import static org.mockito.Mockito.*;
  * 通过模板服务入口验证文件保存、编辑冲突、完整快照重载与资源关闭。
  *
  * @author zExNocs
- * @date 2026/12/21
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 class FoliaMenuTemplateServiceTest {
     @TempDir
@@ -142,8 +142,9 @@ class FoliaMenuTemplateServiceTest {
         var winner = new FoliaMenuTemplate("shared", "第一位编辑者", Map.of());
         templates.save(winner, original).toCompletableFuture().get(3, TimeUnit.SECONDS);
         var loser = new FoliaMenuTemplate("shared", "第二位编辑者", Map.of());
-        assertThrows(ExecutionException.class,
+        var failure = assertThrows(ExecutionException.class,
                 () -> templates.save(loser, original).toCompletableFuture().get(3, TimeUnit.SECONDS));
+        assertEquals("shared", assertInstanceOf(FoliaMenuTemplateConflictException.class, failure.getCause()).id());
         assertThrows(ExecutionException.class,
                 () -> templates.save(loser, null).toCompletableFuture().get(3, TimeUnit.SECONDS));
         assertEquals(winner, templates.find("shared").orElseThrow());

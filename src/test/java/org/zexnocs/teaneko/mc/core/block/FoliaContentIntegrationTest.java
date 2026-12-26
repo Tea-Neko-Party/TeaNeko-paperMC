@@ -18,6 +18,7 @@ import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
 import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
 import org.zexnocs.teaneko.mc.core.block.state.FoliaBlockState;
@@ -36,6 +37,7 @@ import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredientMatchers;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaInventorySlots;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaProcessingRecipe;
 
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -51,9 +53,9 @@ import static org.mockito.Mockito.*;
  * Bukkit 库存、PDC 与调度器使用受控替身，服务之间不互相模拟。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.5.0
+ * @version MC-1.9.0
  */
 class FoliaContentIntegrationTest {
     private static final NamespacedKey TYPE = new NamespacedKey("test", "fixture");
@@ -63,7 +65,7 @@ class FoliaContentIntegrationTest {
     private final FoliaItemStackFixture stacks = new FoliaItemStackFixture();
 
     @Test
-    void identityPlacementProcessingAndUnloadRecoverySharePersistentState() throws Exception {
+    void identityPlacementProcessingAndUnloadRecoverySharePersistentState(@TempDir Path directory) throws Exception {
         try (var fixture = new FoliaChunkDataFixture(-1, 2);
              var materials = mockStatic(Material.class, CALLS_REAL_METHODS)) {
             Material carrier = mock(Material.class);
@@ -75,6 +77,7 @@ class FoliaContentIntegrationTest {
             var globalQueue = new ArrayDeque<Dispatch>();
             var regionQueue = new ArrayDeque<Dispatch>();
             JavaPlugin plugin = plugin(fixture, block, globalQueue, regionQueue);
+            when(plugin.getDataFolder()).thenReturn(directory.toFile());
             var execution = new FoliaExecutionService(mock(FoliaPlayerDirectory.class));
             var catalog = new FoliaContentCatalog();
             var items = new FoliaItemService(catalog);

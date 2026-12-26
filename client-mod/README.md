@@ -16,6 +16,14 @@ Java 版的可选客户端 Mod。配套版本自带物品、字体、菜单和�
 3. 进服时，同一批素材已经生效且协商成功，会自动省去本服可选资源包。若仍收到提示，请照常接受。强制包、其他包、旧版本、资源被替换或协商失败都可能触发正常推包。
 4. `/teanekorender` 显示当前状态。本地网格接管后可查看部件数和顶点缓冲。`/teanekorender off` 关闭本地网格，配套服仍保留模型选框。`/teanekorender on` 允许重新接管。希望默认关闭网格可给客户端 JVM 设置 `-Dteaneko.render.client=false`。
 
+### 预览暮铃手杖的放置位置
+
+本地候选版 26.3 的 `1.3.0` 和 26.2 的 `1.3.0-beta.1` 配合 MC-1.9.0 使用。上表保留已发布版本的下载入口。
+
+主手拿暮铃手杖，副手拿可由玩家正常放置的原版方块，例如石头、台阶、楼梯或火把。对准真实方块的一面，半透明模型会显示预计的位置和方向。箱子、旗帜等没有普通模型的方块会显示浅蓝色轮廓，缺少形状时只标出所在格。门和床可以一次显示两格，每批最多预览 128 个位置，对应最多 64 次放置。只有你能看见，其他玩家的碰撞和瞄准不受影响。移开准星或换手即可取消预览。右键时服务器会重新检查，实际放置可能随周围方块、权限或剩余材料而变化。
+
+`/teanekorender off` 会隐藏虚影。未安装配套 Mod 时仍可使用手杖。技术细节见[方块虚影](../docs/block-rendering.md#本人可见的方块虚影)。
+
 ### 开光影与查看教程
 
 - 开启 Iris 光影时，Mod 把已烘焙的图层交给游戏的物品渲染流程。关闭光影时，直接绘制已上传的网格。开关共用同一份逐格数据和模型选框。单装 Sodium 继续使用网格。若无法识别光影状态或本地绘制失败，服务器恢复虚拟展示，有效的配套连接仍能订阅选框。
@@ -24,7 +32,7 @@ Java 版的可选客户端 Mod。配套版本自带物品、字体、菜单和�
 
 ### 使用 26.2 测试版
 
-26.2 连接 26.3 需要服主提供跨版本支持。本轮隔离服使用 ViaVersion 和 ViaBackwards 5.13.2。旧版自动收包和新版协商分开验证。手工加载 ZIP 时，26.2 可能提示版本不匹配。命令文案在[简体中文语言文件](src/main/resources/assets/teaneko/i18n/zh_cn/render.properties)中。
+26.2 连接 26.3 需要服主提供跨版本支持。本轮隔离服使用 ViaVersion 和 ViaBackwards 5.13.2。旧版自动收包和新版协商分开验证。手工加载 ZIP 时，26.2 可能提示版本不匹配。Mod 列表介绍和客户端命令文案在[简体中文语言文件](src/main/resources/assets/teaneko/i18n/zh_cn/render.properties)中。 `render.mod.description` 由构建器写入 `fabric.mod.json`，修改后重新构建两版 Mod。
 
 ## 给服主
 
@@ -37,14 +45,15 @@ Java 版的可选客户端 Mod。配套版本自带物品、字体、菜单和�
 
 ## 独立构建
 
-当前源码对应 [MC-1.8.0-r3](../docs/changelog/MC-1.8.0.md#同版修订-r3)，分别构建 26.3 的 `1.2.1` 和 26.2 的 `1.2.1-beta.1`。两版均需使用同一批资源包。
+本批源码使用 [version.properties](../version.properties) 中的插件版本 `MC-1.9.0`。客户端按游戏版本分别读取 `renderVersion.26.3` 和 `renderVersion.26.2`，本地构建为 `1.3.0` 和 `1.3.0-beta.1`。两版均需使用同一批资源包。上方[玩家下载表](#给玩家)保留已发布的 r3 配套版，待新文件公开可下载并回读验证后再更新。
 
 根工程的 `test processResources resourcePack shadowJar` 不依赖客户端安装。Mod 独立使用[此工程](build.gradle.kts)和[共享的数据定义](../src/renderProtocol/java/org/zexnocs/teaneko/view)，不打包游戏、加载器、Fabric API 或服务端代码。用 JDK 25 从仓库根目录执行以下命令。
 
 ```powershell
 .\gradlew.bat resourcePack
 $game = "26.3"
-$version = if ($game -eq "26.2") { "1.2.1-beta.1" } else { "1.2.1" }
+$versions = ConvertFrom-StringData -StringData (Get-Content -Raw -Encoding UTF8 -LiteralPath .\version.properties)
+$version = $versions["renderVersion.$game"]
 .\gradlew.bat -p client-mod "-PclientGame=$game" "-PclientHome=$env:APPDATA\.minecraft" clean test jar
 Get-FileHash -Algorithm SHA256 -LiteralPath "client-mod/build/$game/libs/TeaNeko-Render-$game-$version.jar"
 ```
@@ -59,7 +68,13 @@ Get-FileHash -Algorithm SHA256 -LiteralPath "client-mod/build/$game/libs/TeaNeko
 | `libraries/net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar` | 可以用 `-PclientMixin` 指向同一文件 |
 | `mods/iris-fabric-1.11.4+mc26.2.jar` 或 `mods/iris-fabric-1.12.3+mc26.3.jar` | 编译时引用 Iris 的公开查询接口。可用 `-PclientIris` 指定对应 JAR，不打入成品 |
 
-默认读取主工程 `build/resourcepack/TeaNeko-MC-1.8.0.zip` 和紧邻的 `.zip.sha1`，也可用 `-PclientPack` 指向同批 ZIP。构建会比对 ZIP 的 SHA-1、逐项校验 `teaneko-assets.index`，复制正式资源和清单，不复制 `pack.mcmeta`。图文页的小图由 [plates.properties](src/main/resources/assets/teaneko/reader/plates.properties) 引用，从同名正式物品图自动生成。只保留明确登记的布局、收集器和联网宽图。两版都从干净目录构建，26.2 的产物为 `client-mod/build/26.2/libs/TeaNeko-Render-26.2-1.2.1-beta.1.jar`。
+默认使用主工程的 `build/resourcepack/TeaNeko-MC-1.9.0.zip`。也可传入 `"-PclientPack=<同批 ZIP 路径>"`，相对路径以 `client-mod/` 为基准。构建会在所选 ZIP 同目录读取两份文件，文件名分别在 ZIP 完整文件名后追加 `.sha1` 和 `.starters`。例如使用 `pack.zip` 时，一起提供 `pack.zip.sha1` 和 `pack.zip.starters`。三者均由根工程 `resourcePack` 生成。
+
+原版播种材料清单让准星纠正能识别蒲公英等可以播种的方块物品。清单缺失、为空、标识非法、重复或未按升序排列时构建失败。两版 JAR 均按原始字节写入根目录的 `teaneko-starters.txt`。清单不含育种数值，玩家无需另装。
+
+构建会比对 ZIP 的 SHA-1、逐项校验 `teaneko-assets.index`，复制正式资源和清单，不复制 `pack.mcmeta`。图文页的小图由 [plates.properties](src/main/resources/assets/teaneko/reader/plates.properties) 引用，从同名正式物品图自动生成。只保留明确登记的布局、收集器和联网宽图。两版都从干净目录构建，26.2 的产物为 `client-mod/build/26.2/libs/TeaNeko-Render-26.2-1.3.0-beta.1.jar`。
+
+发布前先按[版本与成品核对](../docs/development.md#发布前核对)检查候选号。完成 JAR 构建后在根目录执行 `.\gradlew.bat --offline verifyRelease "-PreleaseTargets=$game"`，核对所选游戏线的文件名、`fabric.mod.json`、共享素材清单和同批原版播种材料。两条游戏线的标签分别按各自的 `v<版本>` 生成。
 
 构建校验游戏、加载器和 API 的锁定摘要。首次运行还要能从 Maven Central 取得 JUnit 测试依赖。输出目录为 `client-mod/build/<游戏版本>/libs/`。两版共用目录格式 1 和传输协议 2。物品图层写入、材质管线、绘制通道和着色器分别放在 [26.2](src/26.2) 与 [26.3](src/26.3) 目录。模型声明、连接协商、世界状态、网格构建和显存释放共用[主源码](src/main/java/org/zexnocs/teaneko/client)。
 

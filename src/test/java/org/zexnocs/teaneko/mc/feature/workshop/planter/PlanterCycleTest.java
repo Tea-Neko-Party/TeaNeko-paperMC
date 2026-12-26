@@ -44,9 +44,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Statu
  * 用真实育种物品、身份服务和可恢复的物品副本核对基础盆的生命周期、结算与库存。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class PlanterCycleTest extends PlanterTestFixture {
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -209,6 +209,37 @@ class PlanterCycleTest extends PlanterTestFixture {
         assertEquals(harvest.productCount(), taken.productCount());
         assertFalse(taken.removable());
         assertTrue(cycle.takeProduct(taken, taken.productCount(), duration + 2).removable());
+    }
+
+    /** 逐种核对真实品系、落盘恢复和库存。育种时间与三维不同不拆分同种木芯。 */
+    @ParameterizedTest
+    @CsvSource({
+            "wood_grass,228,spruce_core",
+            "bamboo_grass,252,jungle_core",
+            "oak_sapling,266,oak_core",
+            "birch_sapling,280,birch_core",
+            "cherry_sapling,294,cherry_core",
+            "willow_sapling,266,poplar_core"
+    })
+    void woodPacketsKeepTheirStrainAndDeliverOnlyTheNamedCore(String id, int seconds, String core) {
+        var key = new NamespacedKey("teaneko", id);
+        var strain = new CropStrain(key, 1, seconds, 8, 1, 7, Map.of("locked", 1, "reserve", 1));
+        var ready = seed(strain);
+        var packet = cycle.seed(ready);
+        var active = restore(act(ready, START, 0));
+        var harvested = restore(cycle.advanceTo(active, active.round().duration()));
+        assertEquals(strain, cycle.strain(harvested));
+        assertEquals(packet, cycle.seed(harvested));
+        var stored = harvested.product();
+        assertEquals(new NamespacedKey("teaneko", core), items.keyOf(stored.item(1)).orElseThrow());
+        assertFalse(stored.item(1).getPersistentDataContainer().has(ICropSeedItem.STRAIN));
+        assertEquals(PlanterProduct.SEEDS.get(key), PlanterProduct.identify(items, stored));
+        assertTrue(stored.similar(sample(core)));
+        assertEquals(0, cycle.apply(EMPTY, PUT_SEED, stored, 1, 0).amount());
+        var taken = restore(act(harvested, ABORT_SEED, active.round().duration() + 1));
+        assertFalse(taken.removable());
+        var empty = cycle.takeProduct(taken, taken.productCount(), taken.at() + 1);
+        assertTrue(restore(empty).removable());
     }
 
     @Test

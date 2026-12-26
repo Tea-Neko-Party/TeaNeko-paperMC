@@ -6,15 +6,16 @@ import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletionStage;
 
 /**
  * 提供 TeaNeko MC 插件状态查询指令。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/27
  * @since paperMC-1.0.0alpha
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 @Command(
         value = "/teaneko",
@@ -23,10 +24,10 @@ import java.util.concurrent.CompletionStage;
         supportedClients = FoliaCommandClient.class
 )
 @TeaNekoMCCommand(
-        description = "显示 TeaNeko MC 插件状态。",
-        usage = "/teaneko",
+        description = "i18n:commands:command.teaneko.description",
+        usage = "i18n:commands:command.teaneko.usage",
         permission = "teaneko.command.status",
-        permissionDescription = "允许查看 TeaNeko MC 插件状态。"
+        permissionDescription = "i18n:commands:command.teaneko.permission"
 )
 public final class TeaNekoStatusCommand {
     /**
@@ -41,10 +42,8 @@ public final class TeaNekoStatusCommand {
             CommandData<FoliaCommandContext> commandData, List<String> args) {
         FoliaCommandContext context = commandData.getRawData();
         if (!args.isEmpty()) {
-            return context.actor().sendMessage("用法：/teaneko");
+            return context.sendUsage();
         }
-        return context.actor().sendMessage(
-                "TeaNeko MC v" + context.pluginVersion() + " — Core 已就绪。"
-        );
+        return context.reply("command.teaneko.ready", Map.of("version", context.pluginVersion()));
     }
 }

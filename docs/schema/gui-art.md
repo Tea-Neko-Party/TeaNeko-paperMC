@@ -1,5 +1,7 @@
 # 工坊、田间、玩家菜单与配方图鉴原图
 
+MC-1.9.0 本地候选共有 15 张界面底图，均只覆盖箱子上半部。[回收机四页](sketches/machines/previews/recycler/ui/README.md)单独记录尺寸、槽位和入包名称。以下图册保留原有 11 张底图及其校样。
+
 11 张背景只覆盖箱子上半部。接入时从 [menu-skins](sketches/menu-skins/) 根目录取同名 PNG，保持原尺寸和透明通道。物品、按钮、标题、进度和数字由客户端分层绘制。[预览目录](sketches/menu-skins/previews/)只用于核对，不打入资源包。
 
 [工坊与田间六张面板](sketches/menu-skins/previews/overview.png) · [玩家菜单与图鉴](sketches/menu-skins/previews/menu_trays.png) · [定量、选物与确认](sketches/menu-skins/previews/workshop_trays.png) · [同一底图的状态变化](sketches/menu-skins/previews/states.png) · [三种行数与背包接缝](sketches/menu-skins/previews/inventory.png) · [页面布局与刷新约定](gui-layouts.md) · [标题字体与回退](../plan/old/gui-architecture.md)

@@ -6,6 +6,7 @@ import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.command.api.CommandPermission;
 import org.zexnocs.teaneko.core.command.api.CommandScope;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandFixture;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandClient;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
@@ -31,9 +32,9 @@ import static org.mockito.Mockito.when;
  * 验证在线玩家与历史玩家安全引用的解析和可见性补全。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/12/27
  * @since paperMC-1.0.0alpha
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 class PlayerArgumentTypeHandlerTest {
     private FoliaPlayerDirectory directory;
@@ -74,7 +75,8 @@ class PlayerArgumentTypeHandlerTest {
                 Set.of(),
                 List.of("Online"),
                 List.of("Hidden", "Online"),
-                "MC-1.0.0"
+                "MC-1.0.0",
+                FoliaCommandFixture.display(PlayerTestCommand.class)
         );
     }
 

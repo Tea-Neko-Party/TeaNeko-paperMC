@@ -15,6 +15,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -23,6 +24,8 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.world.FoliaLocationSnapshot;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -40,16 +43,16 @@ import static org.mockito.Mockito.*;
  * 通过随机传送入口验证世界范围、净空、异步回执和按玩家独立的冷却。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.9.0
  */
 class RtpServiceTest {
     private final JavaPlugin plugin = mock();
     private final YamlConfiguration config = new YamlConfiguration();
     private final FoliaExecutionService execution = mock();
     private final FoliaPlayerDirectory players = mock();
-    private final RtpService service = new RtpService(execution, players);
+    private RtpService service;
     private final FoliaOnlinePlayerRef user = new FoliaOnlinePlayerRef(UUID.randomUUID(), "茶猫", UUID.randomUUID());
     private final FoliaLocationSnapshot origin = new FoliaLocationSnapshot("生存", -32.4, 74, 30.8, 80, -15);
     private final World world = mock();
@@ -61,7 +64,8 @@ class RtpServiceTest {
     private CompletableFuture<Boolean> result = CompletableFuture.completedFuture(true);
 
     @BeforeEach
-    void prepare() {
+    void prepare(@TempDir Path dataDirectory) {
+        service = new RtpService(execution, players, dataDirectory.toString());
         when(plugin.getConfig()).thenReturn(config);
         when(players.isOnline(any())).thenReturn(true);
         when(entity.getWorld()).thenReturn(world);
@@ -140,6 +144,24 @@ class RtpServiceTest {
             assertEquals(origin.pitch(), target.pitch());
             assertEquals(origin.worldName(), target.worldName());
         }
+    }
+
+    @Test
+    void translatedCoordinatesUseTheRealLandingAndDoNotAffectCooldown(@TempDir Path root) throws Exception {
+        var file = Files.createDirectories(root.resolve("i18n/zh_cn")).resolve("rtp.json");
+        Files.writeString(file, """
+                {"rtp.success":"高度 {y}，南北 {z}，东西 {x}", "rtp.cooldown":"等待 {seconds}"}
+                """);
+        service.close();
+        service = new RtpService(execution, players, root.toString());
+        service.initialize(plugin);
+        Files.writeString(file, "不应在玩家请求时加载");
+        var response = run(user);
+        var landing = transfers.getFirst();
+        assertEquals("高度 66，南北 " + (int) Math.floor(landing.z())
+                + "，东西 " + (int) Math.floor(landing.x()), response);
+        assertEquals("等待 60", run(user));
+        assertEquals(1, transfers.size());
     }
 
     @Test

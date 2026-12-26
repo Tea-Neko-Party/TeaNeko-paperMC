@@ -19,12 +19,16 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.menu.template.FoliaMenuTemplate;
 import org.zexnocs.teaneko.mc.core.menu.template.FoliaMenuTemplateService;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -43,14 +47,14 @@ import static org.mockito.Mockito.*;
  * 经由公开编辑入口、库存事件和保存边界验证物品副本、授权及草稿生命周期。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 class FoliaMenuEditorServiceTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
     private final FoliaMenuTemplateService templates = mock(FoliaMenuTemplateService.class);
-    private final FoliaMenuEditorService editor = new FoliaMenuEditorService(execution, templates);
+    private FoliaMenuEditorService editor;
     private final Player player = mock(Player.class);
     private final FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "管理员");
     private final AtomicReference<Inventory> displayed = new AtomicReference<>(mock(Inventory.class));
@@ -61,7 +65,12 @@ class FoliaMenuEditorServiceTest {
     private MockedStatic<ItemStack> items;
 
     @BeforeEach
-    void prepare() {
+    void prepare(@TempDir Path directory) throws IOException {
+        var language = Files.createDirectories(directory.resolve("i18n/zh_cn")).resolve("menu-editor.json");
+        Files.writeString(language, """
+                {"editor.teaneko.failed":"请查询日志。","editor.teaneko.selected":"已选第 {slot} 格。"}
+                """);
+        editor = new FoliaMenuEditorService(execution, templates, directory.toString());
         when(player.getUniqueId()).thenReturn(reference.uuid());
         when(player.hasPermission(FoliaMenuEditorService.PERMISSION)).thenReturn(true);
         InventoryView view = mock(InventoryView.class);
@@ -157,6 +166,7 @@ class FoliaMenuEditorServiceTest {
         for (var event : List.of(selection, inventoryCopy, cursorCopy)) {
             verify(event).setCancelled(true);
         }
+        verify(player).sendMessage("已选第 6 格。");
         player.closeInventory();
         await(editor.setName(reference, "<gold>图标"));
         await(editor.setLore(reference, List.of("第一行", "第二行")));
@@ -216,7 +226,8 @@ class FoliaMenuEditorServiceTest {
         assertFalse(save.isDone());
         var edit = editor.setTitle(reference, "不应写入").toCompletableFuture();
         drain();
-        assertThrows(ExecutionException.class, () -> edit.get(1, TimeUnit.SECONDS));
+        var rejected = assertThrows(ExecutionException.class, () -> edit.get(1, TimeUnit.SECONDS));
+        assertEquals("菜单模板正在保存，请等待本次保存结束。", editor.feedback(rejected.getCause()));
         writing.completeExceptionally(new IllegalStateException("模板已经被外部修改。"));
         drain();
         assertThrows(ExecutionException.class, () -> save.get(1, TimeUnit.SECONDS));
@@ -230,6 +241,17 @@ class FoliaMenuEditorServiceTest {
         await(editor.setTitle(reference, "再编辑"));
         await(editor.save(reference));
         verify(templates).save(argThat(template -> template.title().equals("再编辑")), eq(firstSaved));
+    }
+
+    @Test
+    void failedIconCaptureDoesNotExposeSerializationErrors() throws Exception {
+        await(editor.create(reference, "example", 1));
+        var original = mock(ItemStack.class);
+        when(original.serializeAsBytes()).thenThrow(new IllegalStateException("内部序列化详情"));
+        editor.onClick(click(displayed.get(), ClickType.LEFT, 10, null, original));
+        drain();
+        verify(player).sendMessage("请查询日志。");
+        verify(player, never()).sendMessage(contains("内部序列化详情"));
     }
 
     @Test

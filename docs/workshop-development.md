@@ -1,6 +1,6 @@
 # 工坊开发指南
 
-适用 MC-1.8.0。玩法见[首玩指南](workshop-quickstart.md)，规则见[生产](schema/neko-pilot.md)和[物流](schema/neko-pilot-logistics.md)，验证见[实施记录](plan/old/neko-pilot-implementation.md)。本版无供电前置，不模拟电量。
+原四机适用 MC-1.8.0。MC-1.9.0 本地候选另接入两台加工机、回收机和 14 款可放置的机身。玩法见[首玩指南](workshop-quickstart.md)，规则见[生产](schema/neko-pilot.md)和[物流](schema/neko-pilot-logistics.md)，验证见[实施记录](plan/old/neko-pilot-implementation.md)。本版无供电前置，不模拟电量。
 
 ## 从哪一层接入
 
@@ -14,6 +14,13 @@
 | 读写库存或设置 | `api/IWorkshop`、`api/IWorkshopEdit`、`WorkshopTransactions` | 预览读快照，真正的修改必须重新校验。同主队列内禁止等待另一笔同主操作 |
 | 连接外部容器 | `transfer/PlayerSlots`、`logistics/ContainerTarget` | 先试算并保存槽位前后像，持久预留后在实际端点复核和改槽 |
 | 显示进度或仓牌 | `planter/PlanterPanel`、`planter/PlanterDisplay`、`logistics/LogisticsBlock` | 菜单只投影库存。姿态、贴图和网络消息均不能决定存量 |
+
+## 从机身接入到开放生产
+
+- **只有机身。** [机身声明](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/machine/MachineContent.java)登记物品及方块，[记录声明](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/machine/MachineRecords.java)取同一组标识。没有库存字段和工作台配方。保留管理员浏览分类，空置 `recipeCategory`，避免未开放的物品出现在玩家配方页。工作态只作为同一实物的附加模型。
+- **开始生产。** 碾磨机和提取机用一套[加工流程](workshop-quickstart.md#碾磨机和提取机)。从机身列表移交时同时移走旧物品、方块、模型和记录声明，沿用原来的物品和机器标识。可缺省的库存字段能读取无字段的旧记录，第一次投料时建立库存。若必须让旧机器一开始就有数据，先做实际迁移，再要求字段必填。
+- **按确认即时结算。** [回收机](schema/recycler.md#结算与取回)把规则版本、未满一枚的余量和出口样品及数量保存在同一库存字段。预览锁定原槽、整叠数量、单件样品和机器修订。确认时重新识别并复核，足量扣料后在同一次提交中写入全部进度和产出，领取另走工坊交付。重启核账依据这笔操作固定的三维或阶位重算，不能套用新物种表。无定时进度。拆机条件包括余量为零，机主放弃零头必须另行确认。
+- **开放合成。** 工作台的原料与成品同时进入公开配方和用途索引。机器内部按机型区分加工配方，不能放在工作台直接合成。重启恢复只续完先前已确认的批次，不能自动把余料排入下一批。菜单、实物外观和已登记的库存应显示同一批次的状态。
 
 ## 新机最少要做什么
 
@@ -69,6 +76,12 @@ public Map<String, Field<?>> fields(NamespacedKey type) {
 未受理或当前无权查询时，`submit` 的完成阶段可能以 `RejectedExecutionException` 结束。此时无法判断原交易是否成交，不显示“已拒绝”或“已返还”，不自动换号重做。恢复查询资格后沿用原号及相同参数核对。仅观察者失去资格时，原交易照常结案。
 
 同一机器的观察者在提交后读取新快照。`removing` 是例外，它只用当前编辑对象清理同主关系。变更任一库存字段都会阻止拆机结算，不能访问世界或另起提交。界面刷新走已有会话，选物页和确认页绑定打开时的修订，关闭、换页和断开后注销旧订阅。
+
+### 让第一次可见的点击就生效
+
+工坊面板用 `openSession` 或 `replaceForViewer` 开窗后再调用 `watchForViewer` 时，首次订阅刷新完成前，菜单服务会拦截点击。开窗先在玩家执行域校验权限，设置标题、皮肤和行数。布局留空，或只显示没有动作的核验提示。等订阅生效，再检查权限和最新修订，一次绘出内容与可用按钮。加工倒计时也从这一帧开始预约。
+
+换页后不重放旧槽位的点击。验收时在真实按钮首次出现后立即单击，核对扣料、库存和返回页面。若操作来得过早，尚未开放的按钮不应出现在界面上。
 
 ### 只按实际取出的件数扣货
 

@@ -4,6 +4,8 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.extract.LevelExtractor;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -17,7 +19,7 @@ import org.zexnocs.teaneko.client.TeaNekoRenderClient;
  * @author zExNocs
  * @date 2026/12/26
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.8.1
  */
 @Mixin(LevelExtractor.class)
 abstract class OutlineMixin {
@@ -31,8 +33,9 @@ abstract class OutlineMixin {
         }
         var client = Minecraft.getInstance();
         var level = client.level;
-        var hit = client.hitResult;
-        if (level != null && hit != null) {
+        if (level != null && client.hitResult instanceof BlockHitResult hit
+                && hit.getType() == HitResult.Type.BLOCK && !hit.isWorldBorderHit()
+                && original.pos().equals(hit.getBlockPos())) {
             var eye = camera.isDetached() ? camera.entity().getEyePosition() : camera.position();
             frame.blockOutlineRenderState = outline.select(original, eye, hit.getLocation(),
                     pos -> level.getBlockState(pos).getShape(level, pos, CollisionContext.of(camera.entity())).isEmpty());

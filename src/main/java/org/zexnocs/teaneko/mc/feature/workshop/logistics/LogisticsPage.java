@@ -34,9 +34,9 @@ import static net.kyori.adventure.text.format.NamedTextColor.*;
  * 实体域内的一帧物流页面。槽位只保存展示和操作快照，玩家物品变动仍须经过工坊提交。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 final class LogisticsPage extends LogisticsDisplay {
     private static final FoliaMenuSkin DELIVERY = new FoliaMenuSkin(new NamespacedKey("teaneko", "delivery"), 6);
@@ -179,14 +179,15 @@ final class LogisticsPage extends LogisticsDisplay {
                 viewer.closeInventory();
                 throw new CancellationException("已离开物流设备或失去权限。");
             }
-            var page = new LogisticsPage(target, home, viewer);
-            if (candidate == null) {
-                draw.accept(page, viewer);
-            } else {
-                page.overview(page.tr(L + "preview.verifying"));
-            }
-            var title = page.tr(target.back == null ? "item.teaneko." + target.entry.type().value() + ".name" : P + "title");
+            var key = target.back == null ? "item.teaneko." + target.entry.type().value() + ".name" : P + "title";
+            var title = text(panel.labels.messages.text(key));
             var skin = target.back != null ? DELIVERY : target.listing ? LIST : new FoliaMenuSkin(target.entry.type(), 6);
+            // 订阅首刷之前只保留异步核验提示，普通页的路线和操作均由首刷生成。
+            if (candidate == null) {
+                return new FoliaMenu(skin.title(title, 6, panel.menus.hasMenuResources(viewer)), 6, Map.of());
+            }
+            var page = new LogisticsPage(target, home, viewer);
+            page.overview(page.tr(L + "preview.verifying"));
             return new FoliaMenu(skin.title(title, 6, page.textured), 6, page.buttons);
         };
         var opened = source == null ? panel.menus.openSession(target.player, "", layout)

@@ -17,6 +17,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
@@ -40,6 +41,7 @@ import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaChunkCheckpoint;
 import org.zexnocs.teaneko.mc.core.storage.bridge.IFoliaStorageBridge;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -56,9 +58,9 @@ import static org.mockito.Mockito.*;
  * 通过注册、持久字段恢复及受控区域任务验证实例生命周期，不依赖真实服务器 tick。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class FoliaBlockServiceTest {
     private static final NamespacedKey TYPE = new NamespacedKey("test", "component");
@@ -78,7 +80,8 @@ class FoliaBlockServiceTest {
     private Block block;
 
     @BeforeEach
-    void prepare() {
+    void prepare(@TempDir Path directory) {
+        when(plugin.getDataFolder()).thenReturn(directory.toFile());
         fixture = new FoliaChunkDataFixture(-1, 2);
         when(carrier.name()).thenReturn("STONE");
         when(carrier.isBlock()).thenReturn(true);

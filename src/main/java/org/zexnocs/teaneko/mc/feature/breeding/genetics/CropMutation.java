@@ -12,20 +12,21 @@ import java.util.Map;
  * @param targets 每个新物种最终占比
  * @param first 未突变时回到第一亲本的条件概率
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.6.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 record CropMutation(Map<NamespacedKey, Double> targets, double first) {
-    /** 同种配对只保留原种。异种没有合格路线时，仍允许附加系统调整回交。 */
+    /** 按这一次选中的两株判定锁变。新版的同种配对也先分配新种，再合并剩余回亲。 */
     static CropMutation calculate(CropStrain a, CropStrain b, int count, HybridSnapshot snapshot,
                                   CropSystems systems, double sprout) {
-        if (a.species().equals(b.species())) {
+        var rules = snapshot.config.rules();
+        if (!rules.diversity() && a.species().equals(b.species())) {
             return new CropMutation(Map.of(), 1);
         }
-        var rules = snapshot.config.rules();
+        double share = snapshot.parentShare(a.species(), b.species());
         if (sprout == 0) {
-            return new CropMutation(Map.of(), rules.firstShare());
+            return new CropMutation(Map.of(), share);
         }
         var candidates = new ArrayList<HybridSnapshot.Candidate>();
         double first = -1;
@@ -41,18 +42,20 @@ record CropMutation(Map<NamespacedKey, Double> targets, double first) {
                     if (!Double.isFinite(score) || score < 0 || score > 100) {
                         throw new IllegalArgumentException("配对吻合度必须在零至一百之间：" + cross.child());
                     }
-                    if (score <= rules.threshold()) {
+                    if (!rules.diversity() && score <= rules.threshold()) {
                         continue;
                     }
                     var override = cross.chance();
                     double rate = override == null ? route.target().base() : override.applyAsDouble(left, right);
-                    match = snapshot.match(cross, score, rate);
+                    match = snapshot.match(cross, rules.diversity() ? score * 200 : score, rate);
                     if (match == null) {
                         continue;
                     }
                 }
-                var odds = systems.chances(left, right, cross.child(), count, match.base(), rules.firstShare());
-                double backcross = forward ? odds.first() : 1 - odds.first();
+                double declared = forward ? share : 1 - share;
+                var odds = systems.chances(left, right, cross.child(), count, match.base(), declared);
+                // 回调未更改回交时保留原始高亲比例，避免反向声明造成两次相减。
+                double backcross = odds.first() == declared ? share : forward ? odds.first() : 1 - odds.first();
                 if (first >= 0 && Math.abs(first - backcross) > 1e-12) {
                     throw new IllegalArgumentException("同一对亲本的不同目标不能指定相互矛盾的回交比例：" + cross.child());
                 }
@@ -64,7 +67,7 @@ record CropMutation(Map<NamespacedKey, Double> targets, double first) {
             }
         }
         if (first < 0) {
-            first = systems.chances(a, b, null, count, 0, rules.firstShare()).first();
+            first = systems.chances(a, b, null, count, 0, share).first();
         }
         if (candidates.isEmpty()) {
             return new CropMutation(Map.of(), first);

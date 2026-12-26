@@ -5,6 +5,7 @@
   "package": "org.zexnocs.folia.mixin",
   "target": "@env(PREINIT)",
   "mixins": [
+    "FoliaBlockItemMixin",
     "FoliaChestMixin",
     "FoliaChunkControllerMixin",
     "FoliaChunkHolderMixin",
@@ -25,6 +26,8 @@
     "FoliaFinalSaveMixin",
     "FoliaHopperMixin",
     "FoliaPackConfigurationMixin",
+    "FoliaPlacementEventMixin",
+    "FoliaPlacementStackMixin",
     "FoliaPlayerArrowMixin",
     "FoliaPlayerCraftInventoryMixin",
     "FoliaPlayerCraftMixin",
@@ -44,6 +47,7 @@
     "FoliaPlayerStorageMixin",
     "FoliaRegionFileMixin",
     "FoliaServerStopMixin",
+    "FoliaSolidBucketPlacementMixin",
     "FoliaStopCommandMixin"
   ],
   "injectors": {"defaultRequire": 1}

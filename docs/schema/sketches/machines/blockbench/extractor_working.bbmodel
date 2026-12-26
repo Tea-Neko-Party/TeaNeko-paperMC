@@ -1,0 +1,770 @@
+{
+  "meta": {
+    "format_version": "5.0",
+    "model_format": "java_block",
+    "box_uv": false
+  },
+  "name": "extractor_working",
+  "model_identifier": "machines/extractor/working",
+  "ambientocclusion": false,
+  "front_gui_light": false,
+  "box_uv": false,
+  "texture_width": 16,
+  "texture_height": 16,
+  "resolution": {
+    "width": 16,
+    "height": 16
+  },
+  "elements": [
+    {
+      "name": "琥珀色提取颗粒",
+      "type": "cube",
+      "uuid": "a245498a-04a6-4d1d-814c-2279784c0662",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [
+        5.665,
+        7.785,
+        10.725
+      ],
+      "to": [
+        6.215,
+        8.335,
+        11.275
+      ],
+      "origin": [
+        8,
+        8,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            1,
+            4,
+            3
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            2,
+            2,
+            3,
+            3
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            1,
+            1,
+            2,
+            2
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            0,
+            1,
+            4,
+            3
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            1,
+            0,
+            2,
+            1
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            0,
+            3,
+            4,
+            4
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "薄荷色提取颗粒",
+      "type": "cube",
+      "uuid": "839d3efc-d7b1-4686-80e4-3d7734d97248",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [
+        8.445,
+        7.685,
+        10.575
+      ],
+      "to": [
+        9.055,
+        8.295,
+        11.185
+      ],
+      "origin": [
+        8,
+        8,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [
+            4,
+            1,
+            8,
+            3
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            6,
+            2,
+            7,
+            3
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            5,
+            1,
+            6,
+            2
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            4,
+            1,
+            8,
+            3
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            5,
+            0,
+            6,
+            1
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            4,
+            3,
+            8,
+            4
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "琥珀色提取颗粒",
+      "type": "cube",
+      "uuid": "62769010-0d2b-4faf-8e22-06d807856fb5",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [
+        6.985,
+        7.205,
+        10.145
+      ],
+      "to": [
+        7.595,
+        7.815,
+        10.755
+      ],
+      "origin": [
+        8,
+        8,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            1,
+            4,
+            3
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            2,
+            2,
+            3,
+            3
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            1,
+            1,
+            2,
+            2
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            0,
+            1,
+            4,
+            3
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            1,
+            0,
+            2,
+            1
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            0,
+            3,
+            4,
+            4
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "薄荷色提取颗粒",
+      "type": "cube",
+      "uuid": "a52176f3-10d5-4c54-b8c6-30b7fc2cf9f8",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [
+        5.87,
+        6.59,
+        9.94
+      ],
+      "to": [
+        6.43,
+        7.15,
+        10.5
+      ],
+      "origin": [
+        8,
+        8,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [
+            4,
+            1,
+            8,
+            3
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            6,
+            2,
+            7,
+            3
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            5,
+            1,
+            6,
+            2
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            4,
+            1,
+            8,
+            3
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            5,
+            0,
+            6,
+            1
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            4,
+            3,
+            8,
+            4
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "薄荷色提取颗粒",
+      "type": "cube",
+      "uuid": "5e20598d-2482-4ed5-abcf-5838d4740023",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [
+        8.065,
+        6.535,
+        10.045
+      ],
+      "to": [
+        8.635,
+        7.105,
+        10.615
+      ],
+      "origin": [
+        8,
+        8,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [
+            4,
+            1,
+            8,
+            3
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            6,
+            2,
+            7,
+            3
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            5,
+            1,
+            6,
+            2
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            4,
+            1,
+            8,
+            3
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            5,
+            0,
+            6,
+            1
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            4,
+            3,
+            8,
+            4
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "琥珀色提取颗粒",
+      "type": "cube",
+      "uuid": "3e062625-f22e-4d41-8052-aba02af0ab5d",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [
+        7.075,
+        5.675,
+        9.885
+      ],
+      "to": [
+        7.585,
+        6.185,
+        10.395
+      ],
+      "origin": [
+        8,
+        8,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            1,
+            4,
+            3
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            2,
+            2,
+            3,
+            3
+          ],
+          "texture": 0
+        },
+        "south": {
+          "uv": [
+            1,
+            1,
+            2,
+            2
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            0,
+            1,
+            4,
+            3
+          ],
+          "texture": 0
+        },
+        "up": {
+          "uv": [
+            1,
+            0,
+            2,
+            1
+          ],
+          "texture": 0
+        },
+        "down": {
+          "uv": [
+            0,
+            3,
+            4,
+            4
+          ],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "筛下微光",
+      "type": "cube",
+      "uuid": "ba5aaa9b-c302-4027-b44b-6cc040540cfe",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [
+        4.255,
+        6.7663,
+        10.758
+      ],
+      "to": [
+        5.285,
+        8.0538,
+        10.782
+      ],
+      "origin": [
+        8,
+        8,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            5,
+            7,
+            12
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "texture": null
+        },
+        "south": {
+          "uv": [
+            0,
+            5,
+            7,
+            12
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "texture": null
+        },
+        "up": {
+          "uv": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "texture": null
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "筛下微光",
+      "type": "cube",
+      "uuid": "34cad626-c9fe-49b6-bac5-16f26939d10a",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [
+        9.545,
+        6.6813,
+        10.548
+      ],
+      "to": [
+        10.535,
+        7.9188,
+        10.572
+      ],
+      "origin": [
+        8,
+        8,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            5,
+            7,
+            12
+          ],
+          "texture": 0
+        },
+        "east": {
+          "uv": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "texture": null
+        },
+        "south": {
+          "uv": [
+            0,
+            5,
+            7,
+            12
+          ],
+          "texture": 0
+        },
+        "west": {
+          "uv": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "texture": null
+        },
+        "up": {
+          "uv": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "texture": null
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "texture": null
+        }
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "提取中",
+      "uuid": "dec35134-fe8c-4be4-88d3-603a13a9b9dd",
+      "origin": [
+        8,
+        8,
+        8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": 0,
+      "export": true,
+      "visibility": true,
+      "locked": false
+    }
+  ],
+  "outliner": [
+    {
+      "uuid": "dec35134-fe8c-4be4-88d3-603a13a9b9dd",
+      "isOpen": false,
+      "children": [
+        "a245498a-04a6-4d1d-814c-2279784c0662",
+        "839d3efc-d7b1-4686-80e4-3d7734d97248",
+        "62769010-0d2b-4faf-8e22-06d807856fb5",
+        "a52176f3-10d5-4c54-b8c6-30b7fc2cf9f8",
+        "5e20598d-2482-4ed5-abcf-5838d4740023",
+        "3e062625-f22e-4d41-8052-aba02af0ab5d",
+        "ba5aaa9b-c302-4027-b44b-6cc040540cfe",
+        "34cad626-c9fe-49b6-bac5-16f26939d10a"
+      ]
+    }
+  ],
+  "textures": [
+    {
+      "name": "working.png",
+      "folder": "item/machines/extractor",
+      "namespace": "teaneko",
+      "id": "layer0",
+      "uuid": "d8fe50b8-6de2-411c-9b4e-4dd7800c15f2",
+      "width": 16,
+      "height": 16,
+      "uv_width": 16,
+      "uv_height": 16,
+      "particle": true,
+      "visible": true,
+      "internal": true,
+      "mode": "bitmap",
+      "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAA9UlEQVR42q1TvQrCMBDOI7g4uvQZBEcXcc7k4Ca4O4nPoY4OfQvF0dWhc2eXIogidCh0OPmuvXgBY5YWPgr5fpLcXQxVOVGZNrit6UknxqXeMmSdkVmPO9xXZISg85AhBLC5Ljyu2CVuXf5Gk1oATPfW447LxOMAo0kRCAm49dGAobn+bE6m0w/1iGlQo3BAmUYD0IXfZrSzbWnI/KI3AV4ItxG9hrl+uBB9HRwbJpihkRDvOi6kyunf8eUU3deAAzIbDeDx7bz3Mu+YSHkLbpRVUaHTBWwekzJjZLUZo8pmvJdWBzM03wBl5nlX5t54QqENRPcBoauz9eX+D9MAAAAASUVORK5CYII="
+    }
+  ]
+}

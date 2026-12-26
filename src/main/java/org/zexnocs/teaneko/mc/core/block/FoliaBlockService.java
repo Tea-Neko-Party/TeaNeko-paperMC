@@ -17,6 +17,7 @@ import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
 import org.zexnocs.teaneko.mc.core.block.interfaces.IFoliaBlockDeclarations;
 import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
@@ -32,9 +33,9 @@ import java.util.logging.Level;
  * 依赖内容目录、物品和执行域服务，在声明收集完成后校验载体并接入世界事件。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @TeaNekoInitializer(priority = 600, dependsOn = {
         IFoliaBlockDeclarations.class, IFoliaItemRegistry.class, FoliaExecutionService.class
@@ -66,7 +67,8 @@ public final class FoliaBlockService implements ITeaNekoInitializer {
         registrations.register(() -> prepare(plugin), binding -> {
             var started = binding.runtime;
             if (!started.registry().isEmpty() || !items.keys().isEmpty()) {
-                binding.listener = new FoliaBlockListener(started, items);
+                var messages = FoliaMessages.load(plugin.getDataFolder().toPath(), "block");
+                binding.listener = new FoliaBlockListener(started, items, messages);
                 plugin.getServer().getPluginManager().registerEvents(binding.listener, plugin);
             }
             if (!started.registry().isEmpty()) {

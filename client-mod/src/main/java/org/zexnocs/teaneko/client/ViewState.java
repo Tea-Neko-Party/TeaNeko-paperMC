@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.client;
 
+import net.minecraft.core.BlockPos;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.view.IViewChange.ViewCell;
@@ -20,7 +21,7 @@ import java.util.Set;
  * @author zExNocs
  * @date 2026/12/26
  * @since MC-1.4.0
- * @version MC-1.8.0
+ * @version MC-1.8.1
  */
 final class ViewState {
     /**
@@ -83,6 +84,27 @@ final class ViewState {
         this.catalog = catalog;
     }
 
+    /** @return 本轮订阅索引对应的外观，选层、动作和层次校验共用同一版目录 */
+    ViewCatalog.Model model(int index) {
+        return catalog.models().get(index);
+    }
+
+    /** 未收到外观或目标区块正在等待纠偏时，保留原版准星。 */
+    boolean canPick(BlockPos pos) {
+        return !rows.isEmpty() && !repairing.contains(chunk(pos.getX() >> 4, pos.getZ() >> 4));
+    }
+
+    /** 选取只接受当前格的有效快照。区块正在等候纠偏时，旧网格不得参与交互。 */
+    @Nullable ViewCell cell(BlockPos pos) {
+        int x = pos.getX() >> 4;
+        int z = pos.getZ() >> 4;
+        var row = rows.get(new Key(x, pos.getY(), z));
+        if (row == null || repairing.contains(chunk(x, z))) {
+            return null;
+        }
+        return row.cells().get((pos.getZ() & 15) * 16 + (pos.getX() & 15));
+    }
+
     private static long chunk(int x, int z) {
         return ((long) x << 32) | Integer.toUnsignedLong(z);
     }
@@ -125,8 +147,8 @@ final class ViewState {
                 cells.remove(index);
                 motions.remove(index);
             } else {
-                if (catalog.models().get(next.base()).key().detail()
-                        || next.detail() >= 0 && !catalog.models().get(next.detail()).key().detail()) {
+                if (model(next.base()).key().detail()
+                        || next.detail() >= 0 && !model(next.detail()).key().detail()) {
                     throw new IllegalArgumentException("外观目录的模型层次不匹配。");
                 }
                 if (old != null && (old.revision() > next.revision() || old.revision() == next.revision()
@@ -137,7 +159,7 @@ final class ViewState {
                 if (old == null || old.revision() != next.revision()) {
                     motions.remove(index);
                     if (next.ticks() > 0) {
-                        var model = catalog.models().get(next.detail());
+                        var model = model(next.detail());
                         motions.put(index, new Motion(now, next.ticks() * 50_000_000L, next.radians(),
                                 model.lift(), model.key().rotation()));
                     }

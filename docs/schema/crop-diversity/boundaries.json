@@ -1,0 +1,276 @@
+{
+  "release": "MC-1.9.0-diversity-29",
+  "poolOrder": ["intro","first","upper"],
+  "cases29": [
+    {
+      "id": "P1",
+      "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{"mutable":3}},{"id":"teaneko:night_moss","potential":0,"traits":{"mutable":2}}],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "mutableTargets": ["teaneko:fire_wheat","teaneko:gel_flower","teaneko:float_wheat"],
+      "pools": [0.0016609375,0.0223106587458164,0],
+      "results": {
+        "teaneko:fire_wheat": {"fresh":0.00505097540132681,"retained":0,"perCheck":0.00505097540132681,"perSprout":0.0101019508026536},
+        "teaneko:gel_flower": {"fresh":0.00505097540132681,"retained":0,"perCheck":0.00505097540132681,"perSprout":0.0101019508026536},
+        "teaneko:float_wheat": {"fresh":0.00505097540132681,"retained":0,"perCheck":0.00505097540132681,"perSprout":0.0101019508026536},
+        "teaneko:cat_tail": {"fresh":0.0016609375,"retained":0,"perCheck":0.0016609375,"perSprout":0.003321875}
+      }
+    },
+    {
+      "id": "P2",
+      "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{"mutable":3}},{"id":"teaneko:potato_seedling","potential":0,"traits":{}}],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "mutableTargets": ["teaneko:cat_tail"],
+      "pools": [0.00589249597305224,0.0181317765450839,0],
+      "results": {
+        "teaneko:cat_tail": {"fresh":0.00589249597305224,"retained":0,"perCheck":0.00589249597305224,"perSprout":0.0117849919461045},
+        "teaneko:float_wheat": {"fresh":0.00509435416682957,"retained":0,"perCheck":0.00509435416682957,"perSprout":0.0101887083336591}
+      }
+    },
+    {
+      "id": "P3",
+      "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{"mutable":3}},{"id":"teaneko:dandelion_seedling","potential":0,"traits":{}}],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "mutableTargets": ["teaneko:cat_tail"],
+      "beforeCaps": [0.13,0.0207228314892578,0],
+      "pools": [0.1,0.0207228314892578,0],
+      "results": {
+        "teaneko:cat_tail": {"fresh":0.1,"retained":0,"perCheck":0.1,"perSprout":0.2},
+        "teaneko:wheat_seedling": {"fresh":0,"retained":0.189638584255371,"perCheck":0.189638584255371,"perSprout":0.379277168510742}
+      }
+    },
+    {
+      "id": "P4",
+      "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{"mutable":3}},{"id":"teaneko:beetroot_seedling","potential":0,"traits":{}}],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "mutableTargets": ["teaneko:fire_wheat"],
+      "beforeCaps": [0.0016609375,0.0471230625,0],
+      "pools": [0.0016609375,0.04,0],
+      "results": {
+        "teaneko:fire_wheat": {"fresh":0.036139416872577,"retained":0,"perCheck":0.036139416872577,"perSprout":0.072278833745154},
+        "teaneko:cat_tail": {"fresh":0.0016609375,"retained":0,"perCheck":0.0016609375,"perSprout":0.003321875}
+      }
+    },
+    {
+      "id": "P5",
+      "plants": [{"id":"teaneko:wheat_seedling","potential":3,"traits":{"mutable":3}},{"id":"teaneko:dandelion_seedling","potential":0,"traits":{}}],
+      "sprout": 0.25,
+      "empty": 0.75,
+      "mutableTargets": ["teaneko:cat_tail"],
+      "beforeCaps": [0.065,0.0103614157446289,0],
+      "pools": [0.064688275184738,0.010311724815262,0],
+      "results": {
+        "teaneko:cat_tail": {"fresh":0.064688275184738,"retained":0,"perCheck":0.064688275184738,"perSprout":0.258753100738952},
+        "teaneko:wheat_seedling": {"fresh":0,"retained":0.0875,"perCheck":0.0875,"perSprout":0.35},
+        "teaneko:dandelion_seedling": {"fresh":0,"retained":0.0875,"perCheck":0.0875,"perSprout":0.35}
+      }
+    },
+    {
+      "id": "P6",
+      "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{"mutable":3,"bloom":1}},{"id":"teaneko:dandelion_seedling","potential":0,"traits":{"fluff":3,"pollen_poor":1}}],
+      "sprout": 0.51,
+      "empty": 0.49,
+      "intervalSeconds": 7,
+      "mutableTargets": ["teaneko:cat_tail"],
+      "pools": [0.09282,0.0147961016833301,0],
+      "results": {
+        "teaneko:cat_tail": {"fresh":0.09282,"retained":0,"perCheck":0.09282,"perSprout":0.182}
+      }
+    },
+    {
+      "id": "P7",
+      "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{}},{"id":"teaneko:cat_tail","potential":3,"traits":{"locked":1}}],
+      "sprout": 0.25,
+      "empty": 0.75,
+      "pools": [0,0,0],
+      "results": {
+        "teaneko:wheat_seedling": {"fresh":0,"retained":0.238095238095238,"perCheck":0.238095238095238,"perSprout":0.952380952380952},
+        "teaneko:cat_tail": {"fresh":0,"retained":0.0119047619047619,"perCheck":0.0119047619047619,"perSprout":0.0476190476190476}
+      }
+    },
+    {
+      "id": "P8",
+      "plants": [{"id":"teaneko:cat_tail","potential":0,"traits":{"spring":3,"mutable":3}},{"id":"teaneko:gel_flower","potential":0,"traits":{}}],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "mutableTargets": ["teaneko:dusk_lily"],
+      "pools": [0,0.0178392574465674,0],
+      "results": {
+        "teaneko:cat_tail": {"fresh":0,"retained":0.241080371276716,"perCheck":0.241080371276716,"perSprout":0.482160742553433},
+        "teaneko:gel_flower": {"fresh":0,"retained":0.241080371276716,"perCheck":0.241080371276716,"perSprout":0.482160742553433},
+        "teaneko:spider_orchid": {"fresh":0,"retained":0,"perCheck":0,"perSprout":0}
+      }
+    },
+    {
+      "id": "P9",
+      "plants": [{"id":"teaneko:cat_tail","potential":0,"traits":{}},{"id":"teaneko:cat_tail","potential":0,"traits":{}}],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": [0,0.00411690090951006,0],
+      "results": {
+        "teaneko:cat_tail": {"fresh":0,"retained":0.49588309909049,"perCheck":0.49588309909049,"perSprout":0.99176619818098}
+      }
+    },
+    {
+      "id": "M1",
+      "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{}},{"id":"teaneko:wheat_seedling","potential":0,"traits":{}},{"id":"teaneko:dandelion_seedling","potential":0,"traits":{}}],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": [0.0670634112,0.0152128652570332,0],
+      "pairs": [[0.5,0.0011902336,0],[0.5,0.1,0],[0.5,0.1,0]],
+      "results": {
+        "teaneko:cat_tail": {"fresh":0.0670634112,"retained":0,"perCheck":0.0670634112,"perSprout":0.1341268224}
+      }
+    },
+    {
+      "id": "M2",
+      "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{}},{"id":"teaneko:dandelion_seedling","potential":0,"traits":{}},{"id":"teaneko:beetroot_seedling","potential":0,"traits":{"locked":1}}],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": [0.0333333333333333,0.00690761049641927,0],
+      "pairs": [[0.5,0.1,0],[0.5,0,0],[0.5,0,0]],
+      "results": {
+        "teaneko:cat_tail": {"fresh":0.0333333333333333,"retained":0,"perCheck":0.0333333333333333,"perSprout":0.0666666666666667},
+        "teaneko:beetroot_seedling": {"fresh":0,"retained":0.166666666666667,"perCheck":0.166666666666667,"perSprout":0.333333333333333}
+      }
+    },
+    {
+      "id": "M3",
+      "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{}},{"id":"teaneko:dandelion_seedling","potential":0,"traits":{}},{"id":"teaneko:cat_tail","potential":0,"traits":{}}],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": [0.0333333333333333,0.0176639447507121,0],
+      "pairs": [[0.5,0.1,0],[0.5,0,0.0230570762321506],[0.5,0,0.0230253522077124]],
+      "results": {
+        "teaneko:cat_tail": {"fresh":0.0333333333333333,"retained":0.0153608094799543,"perCheck":0.0486941428132876,"perSprout":0.0973882856265753}
+      }
+    },
+    {
+      "id": "M4",
+      "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{}},{"id":"teaneko:dandelion_seedling","potential":0,"traits":{}},{"id":"teaneko:cat_tail","potential":3,"traits":{}}],
+      "sprout": 0.333333333333333,
+      "empty": 0.666666666666667,
+      "pools": [0.0333333333333333,0.0122857776235657,0],
+      "pairs": [[0.5,0.1,0],[0.25,0,0.0115285381160753],[0.25,0,0.0115126761038562]],
+      "results": {
+        "teaneko:cat_tail": {"fresh":0.0333333333333333,"retained":0.00768040473997715,"perCheck":0.0410137380733105,"perSprout":0.123041214219931}
+      }
+    }
+  ],
+  "testOnly": {
+    "expansion": {"WOOD":{"WOOD":80,"GRAIN":10,"FLUFF":10}},
+    "extraSpecies": [
+      {"id":"teaneko:spinning_flower","tier":2,"target":{"GRAIN":30,"FLUFF":50,"PULP":20},"pollen":{"FLUFF":60,"RED":40}},
+      {"id":"teaneko:wood_grass","tier":2,"target":{"GRAIN":35,"FLUFF":30,"RED":15,"PULP":20},"pollen":{"GRAIN":40,"WOOD":60}},
+      {"id":"teaneko:bamboo_grass","tier":2,"target":{"GRAIN":35,"RED":15,"TIDE":35,"NECTAR":15},"pollen":{"FLUFF":20,"PULP":20,"WOOD":60}},
+      {"id":"teaneko:oak_sapling","tier":3,"target":{"GRAIN":40,"WOOD":60},"pollen":{"GRAIN":30,"WOOD":70}},
+      {"id":"teaneko:birch_sapling","tier":3,"target":{"FLUFF":40,"RED":20,"PULP":10,"WOOD":30},"pollen":{"FLUFF":30,"WOOD":70}},
+      {"id":"teaneko:cherry_sapling","tier":3,"target":{"GRAIN":20,"FLUFF":30,"RED":20,"WOOD":30},"pollen":{"RED":30,"WOOD":70}},
+      {"id":"teaneko:willow_sapling","tier":3,"target":{"GRAIN":20,"FLUFF":10,"PULP":10,"WOOD":60},"pollen":{"PULP":30,"WOOD":70}}
+    ],
+    "copies": [
+      {"id":"sample:spinning_flower_4","tier":4,"copy":"teaneko:spinning_flower"},
+      {"id":"sample:wood_grass_4","tier":4,"copy":"teaneko:wood_grass"},
+      {"id":"sample:bamboo_grass_4","tier":4,"copy":"teaneko:bamboo_grass"},
+      {"id":"sample:spinning_flower_5","tier":5,"copy":"teaneko:spinning_flower"},
+      {"id":"sample:wood_grass_5","tier":5,"copy":"teaneko:wood_grass"},
+      {"id":"sample:bamboo_grass_5","tier":5,"copy":"teaneko:bamboo_grass"},
+      {"id":"sample:spinning_flower_6","tier":6,"copy":"teaneko:spinning_flower"},
+      {"id":"sample:wood_grass_6","tier":6,"copy":"teaneko:wood_grass"},
+      {"id":"sample:bamboo_grass_6","tier":6,"copy":"teaneko:bamboo_grass"}
+    ],
+    "cases45": [
+      {
+        "id": "H0",
+        "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{}},{"id":"teaneko:cat_tail","potential":0,"traits":{"spring":3}}],
+        "sprout": 0.5,
+        "empty": 0.5,
+        "pools": [0,0.0158013991248384,0],
+        "newByTier": [0.0158013991248384,0,0,0,0,0],
+        "results": {
+          "teaneko:cat_tail": {"fresh":0,"retained":0.0230570762321506,"perCheck":0.0230570762321506,"perSprout":0.0461141524643011},
+          "teaneko:wheat_seedling": {"fresh":0,"retained":0.461141524643011,"perCheck":0.461141524643011,"perSprout":0.922283049286022}
+        }
+      },
+      {
+        "id": "H1",
+        "plants": [{"id":"teaneko:cat_tail","potential":0,"traits":{"spring":3,"mutable":3}},{"id":"teaneko:gel_flower","potential":0,"traits":{}}],
+        "sprout": 0.5,
+        "empty": 0.5,
+        "mutableTargets": ["teaneko:spinning_flower"],
+        "beforeCaps": [0,0.0166259190677321,0.0163009903451149],
+        "pools": [0,0.0166259190677321,0.008],
+        "newByTier": [0.0166259190677321,0.008,0,0,0,0],
+        "results": {
+          "teaneko:spinning_flower": {"fresh":0.0074687399855742,"retained":0,"perCheck":0.0074687399855742,"perSprout":0.0149374799711484},
+          "teaneko:wood_grass": {"fresh":0.000396992415487387,"retained":0,"perCheck":0.000396992415487387,"perSprout":0.000793984830974773},
+          "teaneko:bamboo_grass": {"fresh":0.000134267598938411,"retained":0,"perCheck":0.000134267598938411,"perSprout":0.000268535197876823}
+        }
+      },
+      {
+        "id": "H2",
+        "plants": [{"id":"teaneko:spinning_flower","potential":0,"traits":{"affinity":2}},{"id":"teaneko:wood_grass","potential":0,"traits":{}}],
+        "sprout": 0.6,
+        "empty": 0.4,
+        "beforeCaps": [0.000305377329374823,0.00198584917871808,0.00962427403410816],
+        "pools": [0.000305377329374823,0.00198584917871808,0.008],
+        "newByTier": [0.0022912265080929,0.00321210640546043,0.00478789359453957,0,0,0],
+        "results": {
+          "teaneko:cherry_sapling": {"fresh":0.00396786067670324,"retained":0,"perCheck":0.00396786067670324,"perSprout":0.00661310112783873},
+          "teaneko:spinning_flower": {"fresh":0,"retained":0.294854386745954,"perCheck":0.294854386745954,"perSprout":0.491423977909923}
+        }
+      },
+      {
+        "id": "H3",
+        "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{}},{"id":"teaneko:oak_sapling","potential":0,"traits":{}}],
+        "sprout": 0.5,
+        "empty": 0.5,
+        "pools": [0.00535283435243243,0.0179290911301578,0.00593105069171591],
+        "newByTier": [0.0232819254825902,0.00592674963214236,0.0000043010595735513,0,0,0],
+        "results": {
+          "teaneko:oak_sapling": {"fresh":0,"retained":0.0000588410228503554,"perCheck":0.0000588410228503554,"perSprout":0.000117682045700711},
+          "teaneko:wheat_seedling": {"fresh":0,"retained":0.470728182802844,"perCheck":0.470728182802844,"perSprout":0.941456365605687}
+        }
+      },
+      {
+        "id": "H4",
+        "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{"mutable":3}},{"id":"sample:spinning_flower_4","potential":0,"traits":{}}],
+        "sprout": 0.5,
+        "empty": 0.5,
+        "mutableTargets": ["teaneko:wood_grass","sample:wood_grass_4"],
+        "beforeCaps": [0.00319992831285624,0.00272091557276244,0.00911653392780332],
+        "pools": [0.00319992831285624,0.00272091557276244,0.008],
+        "newByTier": [0.00592084388561868,0.0075728411955854,0.000425667486250745,0.00000149131816384923,0,0],
+        "results": {
+          "teaneko:wood_grass": {"fresh":0.00496477023367548,"retained":0,"perCheck":0.00496477023367548,"perSprout":0.00992954046735097},
+          "sample:wood_grass_4": {"fresh":0.00000120860707846011,"retained":0,"perCheck":0.00000120860707846011,"perSprout":0.00000241721415692021},
+          "sample:spinning_flower_4": {"fresh":0,"retained":0.00000303797573836652,"perCheck":0.00000303797573836652,"perSprout":0.00000607595147673304}
+        }
+      },
+      {
+        "id": "H5",
+        "plants": [{"id":"teaneko:wheat_seedling","potential":0,"traits":{}},{"id":"sample:spinning_flower_6","potential":0,"traits":{}}],
+        "sprout": 0.5,
+        "empty": 0.5,
+        "pools": [0.0000718695297945256,0.0000611110324063763,0.00798610621346476],
+        "newByTier": [0.000132980562200902,0.00238356053344197,0.0042937197428736,0.00130287077315388,0.00000578374357982175,1.71420415477851e-7],
+        "results": {
+          "sample:spinning_flower_6": {"fresh":0,"retained":7.68563914904211e-9,"perCheck":7.68563914904211e-9,"perSprout":1.53712782980842e-8},
+          "teaneko:wheat_seedling": {"fresh":0,"retained":0.491880905538695,"perCheck":0.491880905538695,"perSprout":0.98376181107739}
+        }
+      }
+    ]
+  },
+  "limitsOnly": {
+    "sprout": 0.25,
+    "groups": ["intro","first","first","upper","upper"],
+    "beforeCaps": [0.12,0.045,0.015,0.009,0.003],
+    "afterPoolCaps": [0.1,0.03,0.01,0.006,0.002],
+    "totalFactor": 0.506756756756757,
+    "afterTotalCap": [0.0506756756756757,0.0152027027027027,0.00506756756756757,0.00304054054054054,0.00101351351351351],
+    "retained": 0.175
+  }
+}

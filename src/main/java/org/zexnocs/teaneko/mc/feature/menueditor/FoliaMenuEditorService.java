@@ -13,18 +13,22 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Value;
 import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
 import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuListener;
 import org.zexnocs.teaneko.mc.core.menu.template.FoliaMenuTemplate;
+import org.zexnocs.teaneko.mc.core.menu.template.FoliaMenuTemplateConflictException;
 import org.zexnocs.teaneko.mc.core.menu.template.FoliaMenuTemplateItem;
 import org.zexnocs.teaneko.mc.core.menu.template.FoliaMenuTemplateService;
 import org.zexnocs.teaneko.mc.core.menu.template.FoliaMenuTemplateText;
 
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -37,9 +41,9 @@ import java.util.logging.Level;
  * 关闭窗口后可继续通过指令修改和保存；退出、替换草稿或停服时丢弃未保存内容。
  *
  * @author zExNocs
- * @date 2026/12/21
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 @TeaNekoInitializer(priority = 450,
         dependsOn = {FoliaExecutionService.class, FoliaMenuTemplateService.class})
@@ -48,6 +52,7 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
 
     private final FoliaExecutionService execution;
     private final FoliaMenuTemplateService templates;
+    private final FoliaMessages messages;
     private final UUID serviceId = UUID.randomUUID();
     private final ConcurrentMap<UUID, FoliaMenuDraft> drafts = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Window> windows = new ConcurrentHashMap<>();
@@ -57,8 +62,11 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
     /**
      * @param execution 实体域执行入口
      * @param templates 模板快照与文件服务
+     * @param dataDirectory 存放编辑器文案覆盖项的插件数据目录
      */
-    public FoliaMenuEditorService(FoliaExecutionService execution, FoliaMenuTemplateService templates) {
+    public FoliaMenuEditorService(FoliaExecutionService execution, FoliaMenuTemplateService templates,
+                                  @Value("${teaneko.mc.data-directory}") String dataDirectory) {
+        messages = FoliaMessages.load(Path.of(dataDirectory), "menu-editor");
         this.execution = Objects.requireNonNull(execution, "编辑器执行域服务不能为空。");
         this.templates = Objects.requireNonNull(templates, "编辑器模板服务不能为空。");
     }
@@ -73,9 +81,15 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
      */
     public CompletionStage<Void> create(FoliaOnlinePlayerRef player, String id, int rows) {
         return perform(player, borrowed -> {
-            var template = new FoliaMenuTemplate(id, id, rows, Map.of());
+            FoliaMenuTemplate template;
+            try {
+                template = new FoliaMenuTemplate(id, id, rows, Map.of());
+            } catch (IllegalArgumentException failure) {
+                throw new FoliaMenuEditException(rows < 1 || rows > FoliaMenu.DEFAULT_ROWS
+                        ? "editor.teaneko.invalid_rows" : "editor.teaneko.invalid_id");
+            }
             if (templates.find(id).isPresent()) {
-                throw new IllegalArgumentException("模板已存在，请使用 /menutemplate edit " + id + "。");
+                throw new FoliaMenuEditException("editor.teaneko.exists", Map.of("id", id));
             }
             replaceDraft(player, borrowed, new FoliaMenuDraft(template, null));
             return CompletableFuture.completedFuture(null);
@@ -91,8 +105,13 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
      */
     public CompletionStage<Void> edit(FoliaOnlinePlayerRef player, String id) {
         return perform(player, borrowed -> {
-            var template = templates.find(id)
-                    .orElseThrow(() -> new IllegalArgumentException("找不到菜单模板：" + id));
+            FoliaMenuTemplate template;
+            try {
+                template = templates.find(id)
+                        .orElseThrow(() -> new FoliaMenuEditException("editor.teaneko.missing", Map.of("id", id)));
+            } catch (IllegalArgumentException failure) {
+                throw new FoliaMenuEditException("editor.teaneko.invalid_id");
+            }
             replaceDraft(player, borrowed, new FoliaMenuDraft(template, template));
             return CompletableFuture.completedFuture(null);
         });
@@ -128,7 +147,7 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
                         if (failure != null) {
                             throw new CompletionException(failure);
                         }
-                        currentPlayer.sendMessage("菜单模板已保存：" + id + "。");
+                        currentPlayer.sendMessage(messages.format("editor.teaneko.saved", Map.of("id", id)));
                     }));
         });
     }
@@ -141,7 +160,8 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
     public CompletionStage<Void> setName(FoliaOnlinePlayerRef player, @Nullable String name) {
         return change(player, (borrowed, draft) -> {
             draft.setName(name);
-            borrowed.sendMessage(name == null ? "已恢复选中图标的原名称。" : "已更新选中图标的名称。");
+            borrowed.sendMessage(messages.text(name == null
+                    ? "editor.teaneko.name_reset" : "editor.teaneko.name_changed"));
         });
     }
 
@@ -154,7 +174,7 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
         List<String> snapshot = List.copyOf(lore);
         return change(player, (borrowed, draft) -> {
             draft.setLore(snapshot);
-            borrowed.sendMessage("已更新选中图标的描述，共 " + snapshot.size() + " 行。");
+            borrowed.sendMessage(messages.format("editor.teaneko.lore_changed", Map.of("lines", snapshot.size())));
         });
     }
 
@@ -170,7 +190,7 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
             if (window != null && current(window, borrowed)) {
                 show(player, borrowed, draft);
             }
-            borrowed.sendMessage("已更新菜单标题，使用 /menutemplate save 保存。");
+            borrowed.sendMessage(messages.text("editor.teaneko.title_changed"));
         });
     }
 
@@ -181,7 +201,7 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
     public CompletionStage<Void> clear(FoliaOnlinePlayerRef player) {
         return change(player, (borrowed, draft) -> {
             draft.replaceSelected(null);
-            borrowed.sendMessage("已清除槽位 " + (draft.selected() + 1) + " 的图标。");
+            borrowed.sendMessage(messages.format("editor.teaneko.cleared", Map.of("slot", draft.selected() + 1)));
         });
     }
 
@@ -257,8 +277,8 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
                 }
                 throw new CancellationException("菜单编辑窗口未能打开。");
             }
-            player.sendMessage("编辑 " + draft.current().id() + "：空手左键选槽，左键背包物品或持光标物品点上格复制，右键清除。");
-            player.sendMessage("关闭窗口保留草稿；/menutemplate edit 重开，save 保存。退出或 create/edit <ID> 会丢弃未保存内容。");
+            player.sendMessage(messages.format("editor.teaneko.editing", Map.of("id", draft.current().id())));
+            player.sendMessage(messages.text("editor.teaneko.draft_hint"));
         } catch (RuntimeException exception) {
             windows.remove(reference.uuid(), window);
             window.retire();
@@ -279,7 +299,7 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
     private FoliaMenuDraft requireDraft(UUID playerId) {
         FoliaMenuDraft draft = drafts.get(playerId);
         if (draft == null) {
-            throw new IllegalStateException("没有菜单草稿，请先使用 /menutemplate create <ID> 或 edit <ID>。");
+            throw new FoliaMenuEditException("editor.teaneko.no_draft");
         }
         return draft;
     }
@@ -303,7 +323,7 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
             return;
         }
         if (!player.hasPermission(PERMISSION)) {
-            player.sendMessage("你已没有菜单模板管理权限。");
+            player.sendMessage(messages.text("editor.teaneko.denied"));
             return;
         }
         ClickType click = event.getClick();
@@ -335,12 +355,30 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
                     draft.replaceSelected(copied);
                 }
                 render(borrowed.getOpenInventory().getTopInventory(), draft.current());
-                borrowed.sendMessage("已选槽位 " + (draft.selected() + 1) + "；使用 name/lore 修改文字，save 保存。");
+                borrowed.sendMessage(messages.format("editor.teaneko.selected",
+                        Map.of("slot", draft.selected() + 1)));
                 return CompletableFuture.completedFuture(null);
             }).whenComplete((ignored, failure) -> reportClickFailure(holder.window, failure));
         } catch (RuntimeException exception) {
             reportClickFailure(holder.window, exception);
         }
+    }
+
+    /**
+     * 指令和点击共用可公开的拒绝原因。其他异常交由调用入口记录，避免将内部细节发给玩家。
+     *
+     * @param cause 已解包的失败原因
+     * @return 可直接发送的反馈，未知故障返回空值
+     */
+    public @Nullable String feedback(Throwable cause) {
+        return switch (cause) {
+            case FoliaMenuEditException rejection -> messages.format(rejection.key, rejection.arguments);
+            case FoliaMenuTemplateConflictException conflict ->
+                    messages.format("editor.teaneko.conflict", Map.of("id", conflict.id()));
+            case SecurityException ignored -> messages.text("editor.teaneko.denied");
+            case CancellationException ignored -> messages.text("editor.teaneko.cancelled");
+            default -> null;
+        };
     }
 
     /** 事件没有返回阶段，集中观察并记录其异步失败，再在实体域反馈。 */
@@ -352,11 +390,14 @@ public final class FoliaMenuEditorService extends FoliaMenuListener {
         if (cause instanceof CancellationException) {
             return;
         }
-        logger().log(Level.WARNING, "菜单模板编辑操作失败。", cause);
+        String reason = feedback(cause);
+        if (reason == null) {
+            logger().log(Level.WARNING, "菜单模板编辑操作失败，异常类型：{0}", cause.getClass().getName());
+        }
         try {
             execution.runForPlayer(window.player, player -> {
                 if (current(window, player)) {
-                    player.sendMessage("编辑未完成：" + cause.getMessage());
+                    player.sendMessage(reason != null ? reason : messages.text("editor.teaneko.failed"));
                 }
             }).whenComplete((ignored, dispatchFailure) -> {
                 if (dispatchFailure != null) {

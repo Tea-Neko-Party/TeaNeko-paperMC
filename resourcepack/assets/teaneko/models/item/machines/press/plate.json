@@ -1,0 +1,61 @@
+{
+  "ambientocclusion": false,
+  "gui_light": "side",
+  "textures": {
+    "particle": "#layer0",
+    "layer0": "teaneko:item/machines/press/plate"
+  },
+  "elements": [
+    {
+      "name": "控制板坯", "from": [5.67,4.64,6.14], "to": [10.33,4.99,9.86],
+      "faces": {
+        "south": {"uv":[12,5,15,7],"texture":"#layer0"},
+        "east": {"uv":[12,5,16,7],"texture":"#layer0"},
+        "north": {"uv":[12,5,16,7],"texture":"#layer0"},
+        "west": {"uv":[12,5,16,7],"texture":"#layer0"},
+        "up": {"uv":[0,0,10,9],"texture":"#layer0"},
+        "down": {"uv":[12,7,16,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "簧片触点", "from": [5.9,4.99,6.35], "to": [6.68,5.2,7.1],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[5,12,7,13],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "簧片触点", "from": [5.9,4.99,8.89], "to": [6.68,5.2,9.64],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[5,12,7,13],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "簧片触点", "from": [9.32,4.99,6.35], "to": [10.1,5.2,7.1],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[5,12,7,13],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "簧片触点", "from": [9.32,4.99,8.89], "to": [10.1,5.2,9.64],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[5,12,7,13],"texture":"#layer0"}
+      }
+    }
+  ]
+}

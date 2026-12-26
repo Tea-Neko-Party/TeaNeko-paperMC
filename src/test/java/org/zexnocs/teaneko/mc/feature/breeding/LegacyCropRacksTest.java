@@ -20,6 +20,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
@@ -43,6 +44,7 @@ import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -59,9 +61,9 @@ import static org.mockito.Mockito.*;
  * 使用真实方块服务验证按区块恢复、放置实例切换、下一刻结算与再次启动。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/27
  * @since MC-1.2.0
- * @version MC-1.6.0
+ * @version MC-1.9.0
  */
 class LegacyCropRacksTest {
     private static final String EMPTY =
@@ -114,7 +116,8 @@ class LegacyCropRacksTest {
     }
 
     @BeforeEach
-    void prepare() {
+    void prepare(@TempDir Path directory) {
+        when(plugin.getDataFolder()).thenReturn(directory.toFile());
         region = new FoliaChunkDataFixture(0, 0);
         var world = region.chunk.getWorld();
         var air = mock(Block.class);

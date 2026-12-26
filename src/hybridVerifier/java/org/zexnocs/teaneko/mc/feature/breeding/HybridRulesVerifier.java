@@ -1,7 +1,6 @@
 package org.zexnocs.teaneko.mc.feature.breeding;
 
 import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
-import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFormula;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
 
@@ -16,22 +15,25 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
- * 在打包前用真实种袋、文案和亲本计算验证内置规则。额外输出与计算器相同的原图清单摘要。
+ * 用实际登记的种袋、文案和亲本验证规则，输出原图清单摘要及供客户端构建的原版播种材料。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 final class HybridRulesVerifier {
     private HybridRulesVerifier() {
     }
 
     /**
-     * @param args 原图根和构建临时目录
-     * @throws IOException 原图缺失或不可读
+     * @param args 原图根、构建临时目录和原版播种材料清单的输出路径
+     * @throws IllegalArgumentException 构建渠道、原图或原版播种材料登记无效
+     * @throws IllegalStateException 配对概率不守恒或缺少原版播种材料
+     * @throws IOException 无法读取原图或写入清单
      * @throws NoSuchAlgorithmException 运行环境不提供 SHA-256
      */
     public static void main(String[] args) throws IOException, NoSuchAlgorithmException {
@@ -41,6 +43,7 @@ final class HybridRulesVerifier {
         }
         var root = Path.of(args[0]).toRealPath();
         var images = new TreeMap<String, String>();
+        var starters = new TreeSet<String>();
         var digest = MessageDigest.getInstance("SHA-256");
         var hex = HexFormat.of();
         var crops = new NekoCrops(new CropLabels(args[1]));
@@ -48,6 +51,14 @@ final class HybridRulesVerifier {
             var types = crops.species();
             for (int i = 0; i < types.size(); i++) {
                 var species = types.get(i);
+                // 旧作物由代码登记，通用作物取自配置。客户端只需要实际能播种的原版物品键。
+                var starter = species.starter();
+                if (starter != null) {
+                    var key = starter.getKey().asString();
+                    if (!key.matches("minecraft:[a-z0-9_./-]+") || !starters.add(key)) {
+                        throw new IllegalArgumentException("原版播种材料标识无效或重复：" + key);
+                    }
+                }
                 var model = species.form().normalModel();
                 var path = model.getNamespace() + "/textures/item/" + model.getKey() + "/7.png";
                 var source = root.resolve(path).toRealPath();
@@ -76,9 +87,13 @@ final class HybridRulesVerifier {
                 }
             }
         }
+        if (starters.isEmpty()) {
+            throw new IllegalStateException("未登记原版播种材料。");
+        }
+        Files.writeString(Path.of(args[2]), String.join("\n", starters) + "\n", StandardCharsets.UTF_8);
         images.forEach((path, hash) -> digest.update((hash + "  " + path + "\n").getBytes(StandardCharsets.UTF_8)));
         System.out.printf("育种规则 %s / %s，共 %d 种，算法 %s，规则 SHA-256 %s，原图 SHA-256 %s。%n",
-                rules.channel(), rules.release(), rules.species().size(), HybridFormula.ALGORITHM, rules.rulesSha256(),
-                hex.formatHex(digest.digest()));
+                rules.channel(), rules.release(), rules.species().size(), rules.rules().formula().algorithm(),
+                rules.rulesSha256(), hex.formatHex(digest.digest()));
     }
 }

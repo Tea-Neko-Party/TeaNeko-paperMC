@@ -2,6 +2,7 @@ package org.zexnocs.teaneko.mc.feature.breeding.config;
 
 import org.bukkit.NamespacedKey;
 
+import java.math.BigDecimal;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -11,19 +12,21 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 一次读取的规则装配。按原字节计算摘要，在进入运行期之前校验关联、血统及实物声明。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 public final class HybridReader {
     private static final List<String> COMPONENTS = List.of("GRAIN", "FLUFF", "RED", "PULP",
-            "TIDE", "NECTAR", "SPORE", "GLOW", "SHADE");
+            "TIDE", "NECTAR", "SPORE", "GLOW", "SHADE", "WOOD");
     private static final List<String> ORIGINAL_COMPONENTS = COMPONENTS.subList(0, 4);
+    private static final List<String> NINE_COMPONENTS = COMPONENTS.subList(0, 9);
 
     private HybridReader() {
     }
@@ -59,19 +62,26 @@ public final class HybridReader {
     /** 物种、语言键和产品共用同一份身份校验。 */
     private static HybridConfig document(HybridNode root, String digest) {
         root.fields("schema", "release", "channel", "components", "labels", "rules", "relations", "species");
-        root.get("schema").oneOf("teaneko.hybrid/1");
+        boolean diversity = root.get("schema").oneOf("teaneko.hybrid/1", "teaneko.hybrid/2").equals("teaneko.hybrid/2");
         String release = root.get("release").text();
         String channel = root.get("channel").oneOf("official", "proposal", "fixture");
         var names = root.get("components");
         // 旧输入不能借用新列。按声明选择全套词表，漏填的比例仍按零处理。
-        var components = names.node().size() == ORIGINAL_COMPONENTS.size() ? ORIGINAL_COMPONENTS : COMPONENTS;
-        if (!names.node().isArray() || names.node().size() != components.size()) {
-            throw names.error("成分表须按契约顺序给出原四项或扩展后的完整九项。");
+        // 按版本限定列数。旧文件不能借用新增列，也不能用新版公式解释旧版列。
+        var components = switch (names.node().size()) {
+            case 4 -> !diversity ? ORIGINAL_COMPONENTS : null;
+            case 9 -> NINE_COMPONENTS;
+            case 10 -> diversity ? COMPONENTS : null;
+            default -> null;
+        };
+        if (!names.node().isArray() || components == null) {
+            throw names.error(diversity ? "多目标规则须按契约顺序给出完整九项或十项成分。"
+                    : "成分表须按契约顺序给出原四项或扩展后的完整九项。");
         }
         for (int i = 0; i < components.size(); i++) {
             names.at(i).oneOf(components.get(i));
         }
-        var rules = rules(root.get("rules"));
+        var rules = rules(root.get("rules"), diversity, components);
         var language = root.get("labels");
         language.fields("zh_cn");
         var labels = new LinkedHashMap<NamespacedKey, String>();
@@ -135,29 +145,45 @@ public final class HybridReader {
         return new HybridConfig(release, channel, digest, rules, labels, species, routes);
     }
 
-    private static HybridConfig.Rules rules(HybridNode root) {
-        root.fields("maxTierStep", "threshold", "shareCap", "firstShare", "pools", "formula");
-        var step = root.get("maxTierStep").integer(0, Integer.MAX_VALUE);
-        double threshold = root.get("threshold").number();
-        if (threshold >= 100) {
-            throw root.get("threshold").error("吻合门槛必须小于 100。");
-        }
-        double shareCap = root.get("shareCap").probability();
-        double first = root.get("firstShare").probability();
-        if (first != 0.5) {
-            throw root.get("firstShare").error("当前规则要求两亲平分回交份额。");
-        }
+    /** 两版仅共用语义相同的字段，展开行沿用供需成分的整数校验。 */
+    private static HybridConfig.Rules rules(HybridNode root, boolean diversity, List<String> components) {
         var pools = root.get("pools");
+        double threshold = 0;
+        double sameSpecies = 1;
+        var expansion = new LinkedHashMap<String, Map<String, Integer>>();
+        if (diversity) {
+            root.fields("maxTierStep", "shareCap", "sameSpecies", "pools", "expansion", "formula");
+            sameSpecies = root.get("sameSpecies").probability();
+            pools.fields("intro", "first", "upper");
+            var table = root.get("expansion");
+            for (var source : table.keys()) {
+                if (!components.contains(source)) {
+                    throw table.get(source).error("未知的展开来源：" + source);
+                }
+                expansion.put(source, lineage(table.get(source), components));
+            }
+        } else {
+            root.fields("maxTierStep", "threshold", "shareCap", "firstShare", "pools", "formula");
+            threshold = root.get("threshold").number();
+            if (threshold >= 100) {
+                throw root.get("threshold").error("吻合门槛必须小于 100。");
+            }
+            if (root.get("firstShare").probability() != 0.5) {
+                throw root.get("firstShare").error("旧版要求两亲平分回交份额。");
+            }
+        }
+        int step = root.get("maxTierStep").integer(0, diversity ? 1 : Integer.MAX_VALUE);
+        double shareCap = root.get("shareCap").probability();
         var limits = new HashMap<String, Double>();
-        var names = pools.keys();
+        var names = diversity ? Set.of("intro", "first", "upper") : pools.keys();
         for (String name : names) {
             var value = pools.get(name);
-            if (!value.node().isNull()) {
+            if (diversity || !value.node().isNull()) {
                 limits.put(name, value.probability());
             }
         }
-        var formula = new HybridFormula(root.get("formula"));
-        return new HybridConfig.Rules(step, threshold, shareCap, first, names, limits, formula);
+        var formula = new HybridFormula(root.get("formula"), diversity);
+        return new HybridConfig.Rules(step, threshold, shareCap, 0.5, names, limits, sameSpecies, expansion, formula);
     }
 
     /** 所有基础率在装配时求出，热更后不读旧物品声明中的数值。 */
@@ -175,6 +201,9 @@ public final class HybridReader {
             pool = root.get("pool").text();
             if (!rules.pools().contains(pool)) {
                 throw root.get("pool").error("未知的分配组：" + pool);
+            }
+            if (rules.diversity() && (tier > 1) != pool.equals("upper")) {
+                throw root.get("pool").error("一阶只能使用 intro 或 first，二阶及以上必须使用 upper。");
             }
             base = rules.formula().base(tier);
             if (root.node().has("base")) {
@@ -248,6 +277,7 @@ public final class HybridReader {
                 root.node().has("firstRecipe") ? root.get("firstRecipe").id() : null, initial, product);
     }
 
+    /** 固定配对遵守当前版本的阶位与精度限制，装配时再与自动路线核对重复项。 */
     private static HybridConfig.Extra route(HybridNode root, Map<NamespacedKey, HybridConfig.Species> species,
                                             HybridConfig.Rules rules) {
         root.fields("parents", "child", "score", "base");
@@ -259,21 +289,32 @@ public final class HybridReader {
         var second = parents.at(1).id();
         var child = root.get("child").id();
         if (!species.keySet().containsAll(List.of(first, second, child))
-                || first.equals(second) || first.equals(child) || second.equals(child)) {
-            throw root.error("路线必须引用三个不同的已登记物种。");
+                || first.equals(child) || second.equals(child)) {
+            throw root.error("路线必须引用已登记物种，目标不能是亲本。");
+        }
+        if (!rules.diversity() && first.equals(second)) {
+            throw root.error("旧版固定路线需要两种不同的亲本。");
         }
         if (species.get(child).binding().firstRecipe() != null) {
             throw root.get("child").error("首粒只能合成的物种不能作为附加路线目标：" + child);
         }
         int tier = species.get(child).tier();
-        if (tier == 0 || tier - Math.max(species.get(first).tier(), species.get(second).tier()) > rules.maxTierStep()) {
+        if (!rules.reachable(species.get(first).tier(), species.get(second).tier(), tier)) {
             throw root.get("child").error("路线违反阶位限制。");
         }
-        var score = root.get("score").number();
-        if (score <= rules.threshold() || score > 100 || score * 2 != Math.rint(score * 2)) {
-            throw root.get("score").error("分数应超过门槛且不高于 100，步长为半分。");
+        var points = root.get("score");
+        double score = points.number();
+        if (rules.diversity()) {
+            // 十进制原文中的一个分子单位是 0.005 分，转为双精度后再乘 200 可能偏离整数。
+            var numerator = points.node().decimalValue().multiply(BigDecimal.valueOf(200));
+            if (score > 100 || numerator.stripTrailingZeros().scale() > 0) {
+                throw points.error("分数应在 0 至 100 之间，步长为 0.005 分。");
+            }
+        } else if (score <= rules.threshold() || score > 100 || score * 2 != Math.rint(score * 2)) {
+            throw points.error("分数应超过门槛且不高于 100，步长为半分。");
         }
-        return new HybridConfig.Extra(first, second, child, score, root.node().has("base") ? root.get("base").probability() : null);
+        return new HybridConfig.Extra(first, second, child, score,
+                root.node().has("base") ? root.get("base").probability() : null);
     }
 
 }

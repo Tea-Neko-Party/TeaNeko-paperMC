@@ -6,14 +6,24 @@ import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ServerboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerPlayerGameMode;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.BlockHitResult;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.zexnocs.folia.placement.FoliaPlacementSequence;
 import org.zexnocs.folia.storage.player.FoliaPlayerActions;
 import org.zexnocs.folia.storage.player.FoliaPlayerStorage;
 import org.zexnocs.folia.storage.player.IFoliaPlayerDeferred;
@@ -27,14 +37,16 @@ import static net.minecraft.network.protocol.game.ServerboundPlayerActionPacket.
  * 在网络包已切入玩家实体域后拒绝库存操作，避免只在 Netty 收包时检查造成排队漏洞。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @Mixin(value = ServerGamePacketListenerImpl.class, remap = false)
 abstract class FoliaPlayerPacketMixin {
     @Shadow
     public ServerPlayer player;
+    @Unique
+    private final FoliaPlacementSequence teaneko$sequence = new FoliaPlacementSequence();
 
     /** 在任何一端修改前取消，结案时一次同步真实背包。 */
     @Inject(method = {"handleBundleItemSelectedPacket", "handlePickItemFromBlock", "handlePickItemFromEntity",
@@ -55,6 +67,7 @@ abstract class FoliaPlayerPacketMixin {
     @Inject(method = "handleSetCarriedItem", at = @At(value = "NEW",
             target = "org/bukkit/event/player/PlayerItemHeldEvent"), cancellable = true, require = 1, allow = 1)
     private void teaneko$select(CallbackInfo callback) {
+        teaneko$sequence.reset();
         if (FoliaPlayerStorage.held(player)) {
             player.connection.send(new ClientboundSetHeldSlotPacket(player.getInventory().getSelectedSlot()));
             player.resetLastActionTime();
@@ -67,7 +80,12 @@ abstract class FoliaPlayerPacketMixin {
             target = "Lnet/minecraft/server/level/ServerPlayer;resetLastActionTime()V"),
             cancellable = true, require = 1, allow = 1)
     private void teaneko$place(ServerboundUseItemOnPacket packet, CallbackInfo callback) {
-        if (FoliaPlayerStorage.held(player)) {
+        boolean consumed = teaneko$sequence.follows(player, packet);
+        if (consumed || FoliaPlayerStorage.held(player)) {
+            if (consumed) {
+                player.containerMenu.forceHeldSlot(InteractionHand.MAIN_HAND);
+                player.containerMenu.forceHeldSlot(InteractionHand.OFF_HAND);
+            }
             var hit = packet.hitResult();
             var pos = hit.getBlockPos();
             player.connection.send(new ClientboundBlockUpdatePacket(player.level(), pos));
@@ -76,12 +94,28 @@ abstract class FoliaPlayerPacketMixin {
         }
     }
 
+    /** 只在原版即将分派真实交互时关联预测序号，不重放任何网络包或交互事件。 */
+    @Redirect(method = "handleUseItemOn", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/server/level/ServerPlayerGameMode;useItemOn("
+                    + "Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/world/level/Level;"
+                    + "Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/InteractionHand;"
+                    + "Lnet/minecraft/world/phys/BlockHitResult;)Lnet/minecraft/world/InteractionResult;"),
+            require = 1, allow = 1)
+    private InteractionResult teaneko$useItemOn(ServerPlayerGameMode mode, ServerPlayer actor, Level level,
+                                                ItemStack stack, InteractionHand hand, BlockHitResult hit,
+                                                ServerboundUseItemOnPacket packet) {
+        return teaneko$sequence.useItemOn(mode, actor, level, stack, hand, hit, packet.sequence());
+    }
+
     /** 直接使用物品也有客户端预测，先由原版检查限流并登记序号。 */
     @Inject(method = "handleUseItem", at = @At(value = "INVOKE", shift = At.Shift.AFTER,
             target = "Lnet/minecraft/server/network/ServerGamePacketListenerImpl;ackBlockChangesUpTo(I)V"),
             cancellable = true, require = 1, allow = 1)
-    private void teaneko$use(CallbackInfo callback) {
-        if (FoliaPlayerStorage.held(player)) {
+    private void teaneko$use(ServerboundUseItemPacket packet, CallbackInfo callback) {
+        if (teaneko$sequence.follows(player, packet)) {
+            player.containerMenu.forceHeldSlot(packet.hand());
+            callback.cancel();
+        } else if (FoliaPlayerStorage.held(player)) {
             callback.cancel();
         }
     }
@@ -91,6 +125,7 @@ abstract class FoliaPlayerPacketMixin {
             target = "Lnet/minecraft/network/protocol/game/ServerboundPlayerActionPacket;"
                     + "getPos()Lnet/minecraft/core/BlockPos;"), cancellable = true, require = 1, allow = 1)
     private void teaneko$action(ServerboundPlayerActionPacket packet, CallbackInfo callback) {
+        teaneko$sequence.reset();
         if (!FoliaPlayerStorage.held(player)) {
             return;
         }

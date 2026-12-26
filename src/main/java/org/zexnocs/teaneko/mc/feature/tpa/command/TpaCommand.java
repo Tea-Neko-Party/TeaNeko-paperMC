@@ -20,15 +20,16 @@ import java.util.concurrent.CompletionStage;
  * 玩家传送请求的指令入口，使用平台在线玩家参数解析与可见名称补全。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.9.0
  */
 @Command(value = "/tpa", permission = CommandPermission.ALL, scope = CommandScope.ALL,
         supportedClients = FoliaCommandClient.class, taskNamespace = "mc-tpa-command")
-@TeaNekoMCCommand(description = "申请前往在线玩家身边，或邀请对方传送过来。",
-        usage = "/tpa <在线玩家>、/tpa here <在线玩家>，收到请求后点击接受或拒绝",
-        permission = TpaService.PERMISSION, permissionDescription = "允许发起和处理玩家传送请求。")
+@TeaNekoMCCommand(description = "i18n:commands:command.tpa.description",
+        usage = "i18n:commands:command.tpa.usage",
+        permission = TpaService.PERMISSION,
+        permissionDescription = "i18n:commands:command.tpa.permission")
 public final class TpaCommand {
     private final TpaService service;
 
@@ -70,14 +71,14 @@ public final class TpaCommand {
                                         List<String> extra, boolean here) {
         var actor = context.actor();
         if (!extra.isEmpty()) {
-            return actor.sendMessage(here ? "用法：/tpa here <在线玩家>" : "用法：/tpa <在线玩家>");
+            return context.reply(here ? "command.tpa.here.usage" : "command.tpa.request.usage");
         }
         var sender = actor.player();
         if (sender.isEmpty()) {
-            return actor.sendMessage("该指令只能由玩家执行。");
+            return context.reply("command.player_only");
         }
         if (!context.visibleOnlinePlayerNames().contains(receiver.name())) {
-            return actor.sendMessage("找不到该在线玩家。");
+            return context.reply("command.tpa.not_found");
         }
         return actor.replyAfter(service.request(sender.get(), receiver, here));
     }
@@ -95,20 +96,20 @@ public final class TpaCommand {
         var actor = context.actor();
         var receiver = actor.player();
         if (receiver.isEmpty()) {
-            return actor.sendMessage("该指令只能由玩家执行。");
+            return context.reply("command.player_only");
         }
         boolean accept = "accept".equalsIgnoreCase(context.args()[0]);
         if (extra.isEmpty()) {
             return actor.replyAfter(service.respond(receiver.get(), accept));
         }
         if (extra.size() != 1) {
-            return actor.sendMessage("传送请求参数无效，请点击请求消息中的按钮。");
+            return context.reply("command.tpa.invalid_arguments");
         }
         UUID requestId;
         try {
             requestId = UUID.fromString(extra.getFirst());
         } catch (IllegalArgumentException invalid) {
-            return actor.sendMessage("传送请求标识无效，请点击请求消息中的按钮。");
+            return context.reply("command.tpa.invalid_id");
         }
         return actor.replyAfter(service.respond(receiver.get(), accept, requestId));
     }

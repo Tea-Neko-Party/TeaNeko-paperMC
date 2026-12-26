@@ -38,9 +38,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * 在临时源目录中执行构建入口，检查生产类发现、资源路径、生成文档和重复构建结果。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class TeaNekoResourcePackGeneratorTest {
     private static final JsonMapper JSON = new JsonMapper();
@@ -202,6 +202,57 @@ class TeaNekoResourcePackGeneratorTest {
         generate();
         assertEquals(entry, JSON.readTree(item.toFile()));
         assertEquals("minecraft:item/generated", JSON.readTree(output.toFile()).path("parent").asString());
+    }
+
+    @Test
+    void handTransformsKeepTheFlatTextureAndEveryOtherDisplayContext() throws Exception {
+        var original = writeTexture("icons/textures/item/tools/test.png");
+        writeTexture("icons/textures/item/other.png");
+        generate();
+        var assets = root.resolve("output/assets/icons");
+        var model = assets.resolve("models/item/tools/test.json");
+        var entry = assets.resolve("items/tools/test.json");
+        var other = assets.resolve("models/item/other.json");
+        var expected = (ObjectNode) JSON.readTree(model.toFile());
+        var before = Files.readAllBytes(entry);
+        var unchanged = Files.readAllBytes(other);
+        var source = root.resolve("assets/icons/models/item/tools/test.json");
+        Files.createDirectories(source.getParent());
+        var display = expected.putObject("display");
+        for (var hand : List.of("firstperson_righthand", "firstperson_lefthand",
+                "thirdperson_righthand", "thirdperson_lefthand")) {
+            display.putObject(hand).putArray("rotation").add(0).add(90).add(25);
+        }
+        Files.writeString(source, JSON.writeValueAsString(Map.of("display", display)));
+        generate();
+        assertEquals(expected, JSON.readTree(model.toFile()));
+        assertArrayEquals(before, Files.readAllBytes(entry));
+        assertArrayEquals(unchanged, Files.readAllBytes(other));
+        assertArrayEquals(Files.readAllBytes(original), Files.readAllBytes(assets.resolve("textures/item/tools/test.png")));
+    }
+
+    @Test
+    void handOverridesCannotReplaceGuiTexturesOrBypassGeometryChecks() throws Exception {
+        writeTexture("icons/textures/item/tool.png");
+        var source = root.resolve("assets/icons/models/item/tool.json");
+        Files.createDirectories(source.getParent());
+        String valid = """
+                {"display":{"firstperson_righthand":{"translation":[0,4,-3],"scale":[0.68,0.68,0.68]}}}
+                """;
+        Files.writeString(source, valid);
+        generate();
+        var output = root.resolve("output/assets/icons/models/item/tool.json");
+        var before = Files.readAllBytes(output);
+        for (var invalid : List.of("{\"display\":{}}", valid.replace("firstperson_righthand", "gui"),
+                valid.replace("translation", "offset"), valid.replace("[0,4,-3]", "[0,4]"),
+                valid.replace("0.68", "5"), valid.replace("-3", "81"),
+                valid.replace("\"display\"", "\"elements\":[],\"display\""),
+                valid.replace("\"display\"", "\"textures\":{},\"display\""))) {
+            Files.writeString(source, invalid);
+            var failure = assertThrows(IllegalArgumentException.class, this::generate);
+            assertTrue(failure.getMessage().contains("tool.json"));
+            assertArrayEquals(before, Files.readAllBytes(output));
+        }
     }
 
     @Test

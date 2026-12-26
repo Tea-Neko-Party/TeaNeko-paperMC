@@ -28,9 +28,9 @@ import java.util.TreeMap;
  * 单次授粉、预测或手册使用的规则代。只缓存静态血统、路线与有限取值的出苗率，不保存植株。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 public final class HybridSnapshot {
     private final long generation;
@@ -39,6 +39,7 @@ public final class HybridSnapshot {
     private final Map<String, Set<Double>> directed;
     private final double[][] sprouts;
     private final double smallestRate;
+    private final Map<Integer, Double> highShares;
     final HybridConfig config;
     final Registry registry;
 
@@ -57,7 +58,7 @@ public final class HybridSnapshot {
             var boosts = new TreeMap<String, Double>();
             type.traits().boosts().forEach((id, bonus) -> boosts.put(id, bonus / 100.0));
             double rate = type.mutationRate();
-            String pool = null;
+            String pool = config.rules().diversity() ? (type.tier() == 1 ? "first" : "upper") : null;
             if (registry.managed().contains(key)) {
                 var row = config.species().get(key);
                 if (row == null || row.tier() != type.tier() || !row.model().equals(type.form().normalModel())) {
@@ -87,14 +88,34 @@ public final class HybridSnapshot {
         directed = Map.copyOf(enabled);
         var formula = config.rules().formula();
         sprouts = new double[CropStrain.Cultivation.MAX + 1][(registry.affinity() + 1) * 4];
+        var rules = config.rules();
+        var shares = new HashMap<Integer, Double>();
+        if (rules.diversity()) {
+            var tiers = registry.types().values().stream().map(CropSpecies::tier).distinct().toList();
+            for (int left : tiers) {
+                for (int right : tiers) {
+                    shares.computeIfAbsent(Math.abs(left - right), formula::highShare);
+                }
+            }
+        }
+        highShares = Map.copyOf(shares);
         double minimum = 1;
         for (int level = 0; level < sprouts.length; level++) {
             for (int mask = 0; mask < sprouts[level].length; mask++) {
                 boolean flowering = (mask & 1) != 0;
                 double rate = formula.sprout(level, mask >>> 2, (mask & 2) != 0, flowering);
-                if (rate > 0 && rate * config.rules().firstShare() == 0) {
-                    throw new IllegalArgumentException(HybridConfig.RESOURCE
-                            + " $.rules.formula.r 潜力 " + level + " 的亲本回交概率下溢。");
+                if (rate > 0) {
+                    if (rate * rules.firstShare() == 0 || rules.diversity()
+                            && rules.shareCap() > 0 && rate * rules.shareCap() == 0) {
+                        throw new IllegalArgumentException(HybridConfig.RESOURCE
+                                + " $.rules.formula.r 潜力 " + level + " 的回亲概率或总限下溢。");
+                    }
+                    for (double share : highShares.values()) {
+                        if (share > 0 && rate * share == 0) {
+                            throw new IllegalArgumentException(HybridConfig.RESOURCE
+                                    + " $.rules.formula.highShare 高阶亲本的每检回交概率下溢。");
+                        }
+                    }
                 }
                 double retain = formula.bloom(flowering);
                 if (rate > 0 && retain > 0) {
@@ -190,8 +211,25 @@ public final class HybridSnapshot {
         return (affinity << 2) | poor | bloom;
     }
 
+    /** 同种仍有两株实际亲本，只是配对索引中只有一个物种键。 */
+    private static Set<NamespacedKey> pair(NamespacedKey a, NamespacedKey b) {
+        return a.equals(b) ? Set.of(a) : Set.of(a, b);
+    }
+
     List<Route> routes(NamespacedKey a, NamespacedKey b) {
-        return a.equals(b) ? List.of() : routes.getOrDefault(Set.of(a, b), List.of());
+        return routes.getOrDefault(pair(a, b), List.of());
+    }
+
+    /** 返回第一亲本的回亲份额。实际检测把跨阶高亲放在前面，保留极小的高亲概率。 */
+    double parentShare(NamespacedKey a, NamespacedKey b) {
+        var rules = config.rules();
+        if (!rules.diversity()) {
+            return rules.firstShare();
+        }
+        int left = registry.types().get(a).tier();
+        int right = registry.types().get(b).tier();
+        double high = highShares.get(Math.abs(left - right));
+        return left >= right ? high : 1 - high;
     }
 
     private static Map<CropLineage.Component, Integer> components(Map<String, Integer> values) {
@@ -213,7 +251,11 @@ public final class HybridSnapshot {
         var formula = rules.formula();
         double mutable = formula.mutable(Math.max(a.level("mutable"), b.level("mutable")), leaders);
         double bloom = formula.bloom(a.level("bloom") + b.level("bloom") > 0);
-        var allocation = new HybridAllocation(sprout, rules);
+        // 纯配置路线已在装配时算完 F。扩展可以按品系增减本对的候选，需按实际入选集合重算分母。
+        boolean dynamic = rules.diversity() && (registry.customChances()
+                || candidates.stream().anyMatch(candidate -> candidate.route.fixed() == null));
+        var shares = dynamic ? factors(candidates) : Map.<NamespacedKey, Double>of();
+        var allocation = new HybridAllocation(sprout, rules, a.species().equals(b.species()));
         for (var candidate : candidates) {
             var match = candidate.match;
             double boost = 0;
@@ -222,9 +264,10 @@ public final class HybridSnapshot {
                 boost += effect.getValue() * level;
             }
             double bonus = match.score() == best ? mutable : 0;
-            double weight = formula.weight(candidate.hybrid, match.base(), boost, bonus, match.factor());
-            allocation.add(candidate.route.cross().child(), candidate.route.target().pool(), match.score(), weight,
-                    match.retain(), bloom);
+            var child = candidate.route.cross().child();
+            double factor = dynamic ? shares.get(child) : match.factor();
+            double weight = formula.weight(candidate.hybrid, match.base(), boost, bonus, factor);
+            allocation.add(child, candidate.route.target().pool(), match.score(), weight, match.retain(), bloom);
         }
         return allocation.distribute();
     }
@@ -232,6 +275,7 @@ public final class HybridSnapshot {
     /** 保留旧版自动路线的亲本记录方向，额外 Java 路线的回调仍按声明方向执行。 */
     private Map<Set<NamespacedKey>, List<Route>> compile(Map<NamespacedKey, CropLineage> source,
                                                         Map<NamespacedKey, Target> targets) {
+        var rules = config.rules();
         var index = new HashMap<Set<NamespacedKey>, List<Route>>();
         for (var cross : registry.extra()) {
             if (!targets.containsKey(cross.child())) {
@@ -244,39 +288,55 @@ public final class HybridSnapshot {
                 var cross = new CropCross(extra.first(), extra.second(), extra.child());
                 var target = targets.get(extra.child());
                 double rate = extra.base() == null ? target.base() : extra.base();
-                register(index, cross, target, match(cross, extra.score(), rate));
+                double score = rules.diversity() ? Math.rint(extra.score() * 200) : extra.score();
+                register(index, cross, target, match(cross, score, rate));
             }
         }
+        var lineages = new HashMap<NamespacedKey, HybridLineage>();
+        source.forEach((key, lineage) -> lineages.put(key, new HybridLineage(lineage, rules)));
         var parents = source.keySet().stream().sorted(Comparator.reverseOrder()).toList();
         for (int i = 0; i < parents.size(); i++) {
             var a = parents.get(i);
-            for (int j = i + 1; j < parents.size(); j++) {
+            for (int j = rules.diversity() ? i : i + 1; j < parents.size(); j++) {
                 var b = parents.get(j);
-                int highest = Math.max(registry.types().get(a).tier(), registry.types().get(b).tier());
+                int left = registry.types().get(a).tier();
+                int right = registry.types().get(b).tier();
                 for (var child : parents) {
                     var target = targets.get(child);
-                    if (target == null) {
+                    if (target == null || child.equals(a) || child.equals(b)
+                            || !rules.reachable(left, right, registry.types().get(child).tier())) {
                         continue;
                     }
-                    int tier = registry.types().get(child).tier();
-                    if (child.equals(a) || child.equals(b) || tier == 0 || tier - highest > config.rules().maxTierStep()) {
-                        continue;
-                    }
-                    int score2 = scoreTwice(source.get(a), source.get(b), source.get(child));
-                    if (score2 > 2 * config.rules().threshold()) {
+                    double score = lineages.get(child).score(lineages.get(a), lineages.get(b));
+                    if (rules.diversity() ? target.base() > 0 : score > rules.threshold()) {
                         var cross = new CropCross(a, b, child);
-                        register(index, cross, target, match(cross, score2 / 2.0, target.base()));
+                        register(index, cross, target, match(cross, score, target.base()));
                     }
                 }
             }
         }
         index.replaceAll((pair, list) -> {
-            int highest = pair.stream().mapToInt(key -> registry.types().get(key).tier()).max().orElseThrow();
             var sorted = list.stream().filter(route -> {
-                // 代码扩展的分数和覆盖率可能依赖实际品系。不可达阶位连回调也不执行。
-                int tier = registry.types().get(route.cross().child()).tier();
-                return tier > 0 && tier - highest <= config.rules().maxTierStep();
-            }).sorted(Comparator.comparing(r -> r.cross().child().toString())).toList();
+                // 不可达的扩展不执行回调。未登记血统的额外亲本也必须受相同阶位约束。
+                var cross = route.cross();
+                return (rules.diversity() || !cross.first().equals(cross.second()))
+                        && rules.reachable(registry.types().get(cross.first()).tier(),
+                        registry.types().get(cross.second()).tier(), registry.types().get(cross.child()).tier());
+            }).sorted(Comparator.comparing(r -> r.cross().child().asString())).toList();
+            if (rules.diversity()) {
+                var fixed = fixedCandidates(sorted);
+                fixed.sort(Comparator.comparingDouble((Candidate c) -> c.match.score()).reversed());
+                var shares = factors(fixed);
+                sorted = sorted.stream().map(route -> {
+                    var match = route.fixed();
+                    if (match == null || match.base() == 0) {
+                        return route;
+                    }
+                    double factor = shares.get(route.cross().child());
+                    return new Route(route.cross(), route.target(),
+                            new Match(match.score(), match.base(), factor, match.retain()));
+                }).toList();
+            }
             validateWeights(sorted);
             return sorted;
         });
@@ -318,24 +378,33 @@ public final class HybridSnapshot {
         return Map.copyOf(index);
     }
 
-    /** 供粉不足任一项即淘汰。分数以整数半分累计，严格超过阈值才入表。 */
-    private static int scoreTwice(CropLineage first, CropLineage second, CropLineage child) {
-        int overlap = 0;
-        for (var entry : child.target().entrySet()) {
-            var component = entry.getKey();
-            int combined = first.pollen().getOrDefault(component, 0) + second.pollen().getOrDefault(component, 0);
-            int required = entry.getValue();
-            if (combined < required) {
-                return 0;
+    /** 入门独立。其余目标在各自阶内分配，普通一阶的探索余量不会影响高阶。 */
+    private Map<NamespacedKey, Double> factors(List<Candidate> ranked) {
+        var formula = config.rules().formula();
+        var result = new HashMap<NamespacedKey, Double>();
+        var tiers = new HashMap<Integer, List<Candidate>>();
+        for (var candidate : ranked) {
+            var child = candidate.route.cross().child();
+            if ("intro".equals(candidate.route.target().pool())) {
+                result.put(child, formula.introduction(candidate.match.score() / 20000.0));
+            } else {
+                int tier = registry.types().get(child).tier();
+                tiers.computeIfAbsent(tier, ignored -> new ArrayList<>()).add(candidate);
             }
-            overlap += Math.min(combined, 2 * required);
         }
-        return overlap;
+        tiers.forEach((tier, group) -> {
+            double[] scores = group.stream().mapToDouble(candidate -> candidate.match.score()).toArray();
+            double[] shares = formula.shares(tier, scores);
+            for (int i = 0; i < group.size(); i++) {
+                result.put(group.get(i).route.cross().child(), shares[i]);
+            }
+        });
+        return result;
     }
 
     private static void register(Map<Set<NamespacedKey>, List<Route>> index, CropCross cross, Target target,
                                  @Nullable Match fixed) {
-        var list = index.computeIfAbsent(Set.of(cross.first(), cross.second()), ignored -> new ArrayList<>());
+        var list = index.computeIfAbsent(pair(cross.first(), cross.second()), ignored -> new ArrayList<>());
         if (list.stream().anyMatch(row -> row.cross().child().equals(cross.child()))) {
             throw new IllegalArgumentException(HybridConfig.RESOURCE + " $.relations 作物配对的目标重复："
                     + cross.first() + " × " + cross.second() + " → " + cross.child());
@@ -345,18 +414,24 @@ public final class HybridSnapshot {
 
     /** 固定路线在装配期计算一次，依赖实际品系的代码回调在结算期计算。 */
     @Nullable Match match(CropCross cross, double score, double base) {
-        if (!Double.isFinite(score) || score < 0 || score > 100 || !Double.isFinite(base) || base < 0 || base > 1) {
+        var rules = config.rules();
+        if (!Double.isFinite(score) || score < 0 || score > (rules.diversity() ? 20000 : 100)
+                || !Double.isFinite(base) || base < 0 || base > 1) {
             throw new IllegalArgumentException("配对吻合度或基础率超出范围：" + cross.child());
         }
         int left = registry.types().get(cross.first()).tier();
         int right = registry.types().get(cross.second()).tier();
         int tier = registry.types().get(cross.child()).tier();
-        int highest = Math.max(left, right);
-        if (tier == 0 || tier - highest > config.rules().maxTierStep() || score <= config.rules().threshold()) {
+        if (!rules.reachable(left, right, tier) || !rules.diversity() && score <= rules.threshold()) {
             return null;
         }
-        var formula = config.rules().formula();
-        double factor = formula.fitness(score, config.rules().threshold());
+        var formula = rules.formula();
+        if (rules.diversity()) {
+            // 尚未看到本阶其余目标，此时只能计算阶位倍率。
+            return new Match(score, base, 0, formula.tierMultiplier(left, right, tier));
+        }
+        int highest = Math.max(left, right);
+        double factor = formula.fitness(score, rules.threshold());
         double retain = formula.retention(tier > highest && left != right, factor, Math.abs(left - right));
         return new Match(score, base, factor, retain);
     }
@@ -418,10 +493,12 @@ public final class HybridSnapshot {
                         throw new IllegalArgumentException(failure.getMessage() + " 亲本 " + cross.first() + " × "
                                 + cross.second() + "，目标 " + cross.child() + "。", failure);
                     }
-                    peak = Math.max(peak, weight);
-                    if (weight > 0 && fixed.retain() > 0) {
-                        smallest = Math.min(smallest, weight * fixed.retain());
+                    double same = a == b ? config.rules().sameSpecies() : 1;
+                    double demand = weight * fixed.retain() * same;
+                    if (weight > 0 && fixed.retain() > 0 && same > 0) {
+                        smallest = Math.min(smallest, demand);
                     }
+                    peak = Math.max(peak, config.rules().diversity() ? demand : weight);
                 }
             }
             maxima.merge(fixed.score(), peak, Double::sum);
@@ -429,11 +506,14 @@ public final class HybridSnapshot {
         if (maxima.isEmpty()) {
             return;
         }
-        // 单层用最大需求保守估计两次缩放后的下界。它只决定是否复算，不参与概率或排名。
-        if (maxima.size() == 1) {
-            double peak = maxima.values().iterator().next();
+        // 等比分配不存在逐层耗尽。按所有目标同时达到峰值估计缩放下界，极端输入才穷举真实组合。
+        if (config.rules().diversity() || maxima.size() == 1) {
+            double peak = 0;
+            for (double maximum : maxima.values()) {
+                peak += maximum;
+            }
             double cap = config.rules().shareCap();
-            if (peak == 0 || Double.isFinite(peak) && smallest * smallestRate * Math.min(1, limit / peak)
+            if (peak == 0 && smallest > 0 || Double.isFinite(peak) && smallest * smallestRate * Math.min(1, limit / peak)
                     * (cap == 0 ? 1 : Math.min(1, cap / peak)) >= Double.MIN_NORMAL) {
                 return;
             }
@@ -594,12 +674,12 @@ public final class HybridSnapshot {
     }
 
     /**
-     * 与亲本状态无关的匹配结果在装配时预先计算。
+     * 固定路线的份额与阶位倍率在装配时算好。score 在旧版为百分制，新版为未归一化的吻合分子。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/27
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.9.0
      */
     record Match(double score, double base, double factor, double retain) {
     }

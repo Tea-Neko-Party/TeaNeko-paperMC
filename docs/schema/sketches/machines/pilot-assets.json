@@ -1,0 +1,121 @@
+{
+  "source": "docs/schema/sketches/machines/assets/teaneko/",
+  "target": "resourcepack/assets/teaneko/",
+  "format": "java_block",
+  "machines": [
+    {
+      "id": "planter",
+      "display": "猫尾栽培盆",
+      "colour": "茶园绿",
+      "accent": "#67BD5B",
+      "icon": "teaneko:machines/planter",
+      "models": [
+        {
+          "key": "teaneko:machines/planter/block",
+          "editor": "blockbench/planter.bbmodel",
+          "cubes": 41,
+          "faces": 201
+        }
+      ],
+      "background": "planter",
+      "front": "+Z"
+    },
+    {
+      "id": "collector",
+      "display": "收集器",
+      "colour": "钴蓝",
+      "accent": "#2875CC",
+      "icon": "teaneko:machines/collector",
+      "models": [
+        {
+          "key": "teaneko:machines/collector/block",
+          "editor": "blockbench/collector.bbmodel",
+          "cubes": 77,
+          "faces": 400
+        }
+      ],
+      "background": "collector",
+      "front": "+Z"
+    },
+    {
+      "id": "silo",
+      "display": "单品仓",
+      "colour": "赤陶橙",
+      "accent": "#F9802C",
+      "icon": "teaneko:machines/silo",
+      "models": [
+        {
+          "key": "teaneko:machines/silo/block",
+          "editor": "blockbench/silo.bbmodel",
+          "cubes": 42,
+          "faces": 212
+        }
+      ],
+      "background": "silo",
+      "front": "+Z"
+    },
+    {
+      "id": "workshop_hub",
+      "display": "工坊中枢",
+      "colour": "紫靛",
+      "accent": "#9968D3",
+      "icon": "teaneko:machines/workshop_hub",
+      "models": [
+        {
+          "key": "teaneko:machines/workshop_hub/block",
+          "editor": "blockbench/workshop_hub.bbmodel",
+          "cubes": 42,
+          "faces": 203
+        },
+        {
+          "key": "teaneko:machines/workshop_hub/online",
+          "editor": "blockbench/workshop_hub_online.bbmodel",
+          "cubes": 10,
+          "faces": 57
+        }
+      ],
+      "background": "workshop_hub",
+      "front": "+Z"
+    }
+  ],
+  "files": {
+    "textures/item/machines/planter.png": "f1a7a326551ce1856e9d00135718c188f2f17c0f972c6486d7e50e8a5147bf11",
+    "models/item/machines/planter/block.json": "fe27b534812988c5688af0c1b0bd858d14e2237396b2c28fa8686dc0ad7b9dd0",
+    "textures/item/machines/planter/block.png": "5ed02123dd8c1defc219ca8c0091a0668209711fe78acb93fe907773b7ebee6d",
+    "textures/item/machines/planter/front.png": "3b67c8a4506567b78144ed86bce5490c3b9f30e4a18556660bda7615f35ac1a0",
+    "textures/item/machines/planter/right.png": "0717f9f92dfca3ecd799d20f8260a3b647075d6ef6b2f3fe3dcee94884c71207",
+    "textures/item/machines/planter/back.png": "3b0f5978fbd9c253b7fb4dce940ebc03629ee29a8b71476075aebc6b96cff848",
+    "textures/item/machines/planter/left.png": "ae8286de03d1f61ce48b350a0f6adc32c68f9a2c4ebb0ea59f1e7fc79d9709b2",
+    "textures/item/machines/planter/top.png": "e800fbddb4508dc31b34ce8d861287fe972bab0d32df5bdd4666b3e966eeaa5a",
+    "textures/item/machines/planter/bottom.png": "2a060022834eb5e8b3fb6ba738de5742f28150cf5e59fd5bb0433367dd30cf83",
+    "textures/item/machines/collector.png": "44b7ccd27b842f02fecfec8945f609c83e483593e0066c3e220b9eb7f0f6597a",
+    "models/item/machines/collector/block.json": "277c8459bf5cde876a80ac7db185f22cdd245b25e9e2fb11ad527b36528fa9e3",
+    "textures/item/machines/collector/block.png": "82147e548d0a1447534397f26767a355aa5f841f3f6e2eb730e9b0a21713d789",
+    "textures/item/machines/collector/front.png": "0204b2ec63822d662df4a08c5f547f96606461364f3817f786910ecc3dfaf923",
+    "textures/item/machines/collector/right.png": "857616d28871ad4d47178d0f103e16c2379afde34399c12ff13bd7b0568baef8",
+    "textures/item/machines/collector/back.png": "857616d28871ad4d47178d0f103e16c2379afde34399c12ff13bd7b0568baef8",
+    "textures/item/machines/collector/left.png": "857616d28871ad4d47178d0f103e16c2379afde34399c12ff13bd7b0568baef8",
+    "textures/item/machines/collector/top.png": "944a4791c4e75955ee2d3c0478703799e12444fb815ffd355180d3f3c084e7f7",
+    "textures/item/machines/collector/bottom.png": "148756c5d87dca7e03234168b5046bfae3b967452a48a51ba615a797d3e4a054",
+    "textures/item/machines/silo.png": "5aa40b106884707114f8b2b49f5cf1388b21e936a7444e5b2ad80713f3d5e911",
+    "models/item/machines/silo/block.json": "15440bcdfc5fa9ca5ad8daa1e5e6b72a56be93e7f422135b679a2ebfcaa28562",
+    "textures/item/machines/silo/block.png": "a092e6fcf26a5424568521ac331a307fdd5fa29536335e1fe92e39ab4509b67b",
+    "textures/item/machines/silo/front.png": "53364fba45e8e639bcceefbbdfc3eeb3e32ac173ba34439978b1dacc5a168170",
+    "textures/item/machines/silo/right.png": "b01f394bb6e78600b01f5ef293aa70ebc79031e351b009ee80c257916d6c31a7",
+    "textures/item/machines/silo/back.png": "7ad1ff5e302d4f227b43da0bb321710f30c4dfa215f87cbd00fb56be111caa37",
+    "textures/item/machines/silo/left.png": "0ae66c8475bd47aef6382bddb3ea4b0f988606c3f47517f7666981e1e737bd47",
+    "textures/item/machines/silo/top.png": "33ae25b106fc94ad5a5dcdd53d18b744cb80e143a9552196571901811b71edb6",
+    "textures/item/machines/silo/bottom.png": "e984dd655360e6c2fecf2c5ae918dbd206b1f0cdc3416a4a970ba71d52b24cd1",
+    "textures/item/machines/workshop_hub.png": "93c88062129975c27697acc0cb3bd26ddab18e0f05303fd4b28121476885de7b",
+    "models/item/machines/workshop_hub/block.json": "9560bfafc8358754d2d4ec7a3734016196f49dd0a538d9faae2cdfe075e19459",
+    "textures/item/machines/workshop_hub/block.png": "034142fcb19ad3433d565d1eca1bc2b34f4f7b655a400e7bc995e8c98cd268a0",
+    "textures/item/machines/workshop_hub/front.png": "2c34e0d825a87584aa1740c3652f91543fcf1703e71ac711edcdf956346cfa65",
+    "textures/item/machines/workshop_hub/right.png": "cadd4329eb2c9fa57a980c3e788010099afc04ad6ba9f4d33ccb20551d8b613a",
+    "textures/item/machines/workshop_hub/back.png": "c3d3c2fe9d68790015171793a32d79cbdb31e03c9ff6557bfa65033a24d8a78f",
+    "textures/item/machines/workshop_hub/left.png": "cadd4329eb2c9fa57a980c3e788010099afc04ad6ba9f4d33ccb20551d8b613a",
+    "textures/item/machines/workshop_hub/top.png": "827c5377176713f0dffdfa3784dbcbf05bda040daf2fea79e35f9b301bf4ef54",
+    "textures/item/machines/workshop_hub/bottom.png": "2b980bc85552c451e24eca400757f99ce97dea071af86452ae29b79afdef8644",
+    "models/item/machines/workshop_hub/online.json": "7edc8305024a93b5f5bee8388ae00d9d2fe34c28af658c792d2ca42c37e46560",
+    "textures/item/machines/workshop_hub/online.png": "db8452aab54d1f72b20c66664794603d694ce6bb84f86484010f51e51a8c12c5"
+  }
+}

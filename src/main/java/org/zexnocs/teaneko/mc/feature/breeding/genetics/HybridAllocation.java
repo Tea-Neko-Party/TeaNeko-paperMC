@@ -14,23 +14,25 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 每对亲本独用的两级分配。组限作用于每检概率，总限作用于出苗后原始权重。
- * 目标按分数降序、同分按完整标识升序进入。两次分配共用顺序和同分层。
+ * 每对亲本独用的两级分配。新版先折算全部倍率，再按每检概率对三池及总和分别等比缩放。
+ * 旧版仍分层消耗额度。两版都按分数降序、同分按完整标识升序累加。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 final class HybridAllocation {
     private final double sprout;
     private final HybridConfig.Rules rules;
+    private final double speciesMultiplier;
     private final List<Share> all = new ArrayList<>();
     private final Map<String, List<Share>> groups = new LinkedHashMap<>();
 
-    HybridAllocation(double sprout, HybridConfig.Rules rules) {
+    HybridAllocation(double sprout, HybridConfig.Rules rules, boolean sameSpecies) {
         this.sprout = sprout;
         this.rules = rules;
+        speciesMultiplier = sameSpecies ? rules.sameSpecies() : 1;
     }
 
     /** 无组限的目标也加入总限，不与其他组互借额度。 */
@@ -42,20 +44,32 @@ final class HybridAllocation {
         }
     }
 
-    /** 两次裁量都只缩放原始权重，保留系数在结算时才真正乘入。 */
+    /** 预览与抽取都使用最终的出苗后份额。分组只引用同一批对象，不能用旧权重再次计算总额。 */
     Map<NamespacedKey, Double> distribute() {
-        groups.forEach((key, members) -> allocate(members, rules.limits().get(key), key));
-        allocate(all, rules.shareCap(), null);
-        correct(all, rules.shareCap(), 1);
+        if (!rules.diversity()) {
+            groups.forEach((key, members) -> allocate(members, rules.limits().get(key), key));
+            allocate(all, rules.shareCap(), null);
+            correct(all, rules.shareCap(), 1);
+        }
         for (var entry : all) {
-            double chance = entry.amount * entry.retain * entry.bloom;
-            if (entry.amount > 0 && entry.retain > 0 && entry.bloom > 0 && sprout > 0 && chance * sprout == 0) {
+            double chance = entry.amount * entry.retain * speciesMultiplier * entry.bloom;
+            if (!Double.isFinite(chance)) {
+                throw new IllegalArgumentException(HybridConfig.RESOURCE
+                        + " $.rules.formula 目标 " + entry.child + " 的权重溢出。");
+            }
+            if (entry.amount > 0 && entry.retain > 0 && speciesMultiplier > 0 && entry.bloom > 0
+                    && sprout > 0 && chance * sprout == 0) {
                 throw new IllegalArgumentException(HybridConfig.RESOURCE
                         + " $.rules.formula 目标 " + entry.child + " 的最终每检概率下溢。");
             }
             entry.amount = chance;
         }
-        groups.forEach((key, members) -> correct(members, rules.limits().get(key), sprout));
+        if (rules.diversity()) {
+            groups.forEach((key, members) -> proportional(members, rules.limits().get(key)));
+            proportional(all, rules.shareCap() * sprout);
+        } else {
+            groups.forEach((key, members) -> correct(members, rules.limits().get(key), sprout));
+        }
         var result = new LinkedHashMap<NamespacedKey, Double>();
         for (var entry : all) {
             if (entry.amount > 0) {
@@ -63,6 +77,32 @@ final class HybridAllocation {
             }
         }
         return Collections.unmodifiableMap(result);
+    }
+
+    /** 不按分数抢占额度。最后一位舍入越限时统一下调系数，保留每个正概率目标和并列关系。 */
+    private void proportional(List<Share> entries, double limit) {
+        double total = sum(entries, 0, entries.size(), 0, sprout, 1);
+        if (!Double.isFinite(total)) {
+            throw new IllegalArgumentException(HybridConfig.RESOURCE + " $.rules.formula.q 每检概率之和溢出。");
+        }
+        if (total <= limit) {
+            return;
+        }
+        double scale = limit / total;
+        if (sum(entries, 0, entries.size(), 0, sprout, scale) > limit) {
+            scale = Math.nextDown(scale);
+            if (sum(entries, 0, entries.size(), 0, sprout, scale) > limit) {
+                scale = fittingScale(entries, 0, entries.size(), 0, sprout, scale, limit);
+            }
+        }
+        for (var entry : entries) {
+            double reduced = entry.amount * scale;
+            if (limit > 0 && entry.amount > 0 && reduced * sprout == 0) {
+                throw new IllegalArgumentException(HybridConfig.RESOURCE
+                        + " $.rules 目标 " + entry.child + " 等比缩放后下溢。");
+            }
+            entry.amount = reduced;
+        }
     }
 
     /** 多层分配逐项核对最短十进制的余额。仅仲裁是否耗尽，正常正余额的比例仍按原次序计算。 */
@@ -145,17 +185,7 @@ final class HybridAllocation {
                 double scale = Math.nextDown(left == 0 ? 1 : Math.min(1, left / total));
                 if (sum(entries, start, end, used, multiplier, scale) > limit) {
                     // 正有限数的原始位序与数值序相同。按位二分，避免大同分层反复逐位递减。
-                    long low = 0;
-                    long high = Double.doubleToRawLongBits(scale);
-                    while (low + 1 < high) {
-                        long mid = low + (high - low) / 2;
-                        if (sum(entries, start, end, used, multiplier, Double.longBitsToDouble(mid)) <= limit) {
-                            low = mid;
-                        } else {
-                            high = mid;
-                        }
-                    }
-                    scale = Double.longBitsToDouble(low);
+                    scale = fittingScale(entries, start, end, used, multiplier, scale, limit);
                 }
                 for (int i = start; i < end; i++) {
                     var entry = entries.get(i);
@@ -173,6 +203,22 @@ final class HybridAllocation {
             used = sum;
             start = end;
         }
+    }
+
+    /** 正双精度数的位表示单调递增，二分找到整批不超限的最大缩放值。 */
+    private static double fittingScale(List<Share> entries, int start, int end, double used, double multiplier,
+                                       double scale, double limit) {
+        long low = 0;
+        long high = Double.doubleToRawLongBits(scale);
+        while (low + 1 < high) {
+            long mid = low + (high - low) / 2;
+            if (sum(entries, start, end, used, multiplier, Double.longBitsToDouble(mid)) <= limit) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        return Double.longBitsToDouble(low);
     }
 
     private static int layerEnd(List<Share> entries, int start) {

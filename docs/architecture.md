@@ -63,6 +63,7 @@ flowchart TD
 | `mc.core.content.api`、`mc.core.item.api` | 声明内容与物品，向配方和方块提供 `IFoliaItemRegistry`。 |
 | `mc.core.block.api` | 方块定义、实例身份及交互和移除回调数据。 |
 | `mc.core.block.storage`、`mc.core.block.state` | 坐标存储只访问目标区块。实例状态写入时通过方块服务复核身份，与服务共用坐标存储。 |
+| [mc.core.placement](../src/main/java/org/zexnocs/teaneko/mc/core/placement/) | 在玩家所属执行域借用当前右键事件。手杖通过同批独立引导预判落点并执行原生放置，保护插件可拒绝每次单格或多格放置。[铲子还田](crop-breeding.md#铲子快速还田)在事件返回后复核许可，接管成功时拦下同次点击的副手操作。 |
 | [mc.core.render](block-rendering.md) | `api` 声明稳定外观与瞬时效果。场景按区块维护快照，原版实现按高度和水平位置建立基础网格，可按实际共边动态合并。在原版组合编码前分出单格外观，[按玩家连接选择输出](../client-mod/README.md#数据和绘制)。布局与临时展示均不写回实物。渲染模块的 `bridge` 只处理引导的网络通知和展示传输。 |
 | [mc.core.storage](../src/main/java/org/zexnocs/teaneko/mc/core/storage/) | 连接同一运行代的执行域、停服排空和原生保存。通过 `bridge` 传递存储单元、票、槽位和实物存盘证明。停写工具可独立读取原版事实，交易结论由[工坊](workshop-development.md#做一次可靠的交付)裁定。 |
 | [src/foliaBootstrap](../src/foliaBootstrap/) | 独立启动层在世界开放前接管停服调用点、原版库存保护、玩家与区块写入和区域文件重做。区块展示通知单独接入。Mixin、协议字段及服务端实现依赖留在该源集。 |
@@ -80,6 +81,7 @@ flowchart TD
 
 | 扩展模块 | 模块内部职责 | 复用的底层能力 |
 |---|---|---|
+| [wand](../src/main/java/org/zexnocs/teaneko/mc/feature/wand/) | [暮铃手杖](schema/building-wand.md)的配方、同面相连位置、放置上限和整批结算 | 物品身份、工作台配方、[仅本人可见的预览](block-rendering.md#本人可见的方块虚影)、玩家原生放置 |
 | [mainmenu](../src/main/java/org/zexnocs/teaneko/mc/feature/mainmenu/FoliaMainMenuService.java) | [玩家主菜单与教程](menu.md#主菜单与教程)和[管理员菜单](menu.md#管理员菜单)共用注解，按入口归属和各自权限分开展示 | 启动扫描、不可变快照、库存会话、玩家实体域权限复核 |
 | [home](../src/main/java/org/zexnocs/teaneko/mc/feature/home/README.md) | 位置、名称规则、数量限制和名称补全 | 玩家引用、串行队列、EasyData |
 | [modeltest](../src/main/java/org/zexnocs/teaneko/mc/feature/modeltest/MatchaKittenItem.java) | 猫猫抹茶样品和模型测试分类 | 独立物品定义、分类图标、[资源包生成](../resourcepack/README.md#猫猫抹茶) |
@@ -170,6 +172,10 @@ flowchart LR
 当前提供响应式库存菜单、铁砧输入、书本确认和前端模板管理，以及借用库存上的加工计划与提交、实例生命周期和按需唤醒。模板编辑器只编辑图标副本。[工坊](workshop-development.md)用独立的实存和交付协议处理玩家、箱桶与机器之间的移交，界面点击只发起请求。区块级批调度同样需要单独的工作量限制与实机测量。
 
 工坊以 `WorkshopMachine` 固定实物生命周期，`IWorkshopRecords` 为机型声明库存、设置和离线核验规则。可选的 `IWorkshopProduction` 按机型、字段和持久类型绑定。加载目录时校验归属与冲突，业务只在 `IWorkshop.submit` 回调中准备写集。从放置者队列退出前完成原号结案，已受理的工作由停服流程跟踪。发生不确定结果时保留原号，在开放下次写入前核清。
+
+[普通机身和加工机](workshop-development.md#从机身接入到开放生产)分别使用机型登记和可缺省的库存。加工机按已确认批次逐份结算，菜单和工作态由库存变化更新。木芯与原木的对应关系供单格合成和机器提取共用，二者各有独立的配方标识。
+
+[回收机](schema/recycler.md)复用工坊的库存和玩家交付。启动时从登记物种取得主产物及阶位，种袋按本粒品系读取，回收时按原槽确认。余量与芽珀一同保存，计分和发放不依赖定时任务。
 
 [实物存盘与原版库存](workshop-delivery.md)共用物理区块的写入次序。先保存实物与锚点，再登记可交付机器。同区块的箱桶共享一次物理写入的排他权，各自保留封签。工坊决定库存语义，平台负责在所属执行域取得快照、持久保存及复读。区域文件的重做覆盖共享文件头及外置区块，不依赖具体机器或菜单。
 

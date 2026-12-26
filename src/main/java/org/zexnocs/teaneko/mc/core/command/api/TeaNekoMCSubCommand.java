@@ -10,13 +10,14 @@ import java.lang.annotation.Target;
 /**
  * 为 Core 子指令声明独立的 Minecraft 权限元数据。
  * <p>
+ * 展示文案使用 {@code i18n:commands:文案键}。节点、名称、参数和授权策略不参与翻译。
  * 该注解必须与 {@link SubCommand} 同时使用。
  * 未标注时，子指令沿用顶级 {@link TeaNekoMCCommand} 的 Bukkit 权限。
  *
  * @author zExNocs
- * @date 2026/09/13
+ * @date 2026/12/27
  * @since paperMC-1.0.0alpha
- * @version MC-1.0.0
+ * @version MC-1.9.0
  * @see TeaNekoMCCommand
  * @see SubCommand
  */

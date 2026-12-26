@@ -20,7 +20,7 @@
 
 真实实体由原版追踪，无法按玩家过滤。未加载匹配资源包的客户端可能看到缺失模型。虚拟模式会在玩家拒绝、加载失败、移除资源包时撤下展示。仅在本地勾选 ZIP 不会提供对应的服务端回执，手动验证请选择 `grid`。两种路径都保留原版交互和观察手册的替代图标。
 
-**单品仓的私有标牌需要虚拟模式、MC-1.8.0 配套引导和本次连接已确认的同版资源。** 机身上的空牌对所有人相同。满足条件后，只有获准的放置人看得到物品图标和十进制实存。未定品时留空，定品后即便取空仍显示原图标和 0。配套引导下的实体模式只显示公开机身，获准的玩家可在面板查看完整数量。缺少存储保护时不能读写工坊。
+**单品仓的私有标牌需要虚拟模式、MC-1.9.0 配套引导和本次连接已确认的同版资源。** 机身上的空牌对所有人相同。满足条件后，只有获准的放置人看得到物品图标和十进制实存。未定品时留空，定品后即便取空仍显示原图标和 0。配套引导下的实体模式只显示公开机身，获准的玩家可在面板查看完整数量。缺少存储保护时不能读写工坊。
 
 ## 机器的玻璃载体
 
@@ -45,9 +45,25 @@
 
 ### 模型选框
 
-[轮廓几何](../client-mod/src/main/java/org/zexnocs/teaneko/client/OutlineGeometry.java)使用网格提交前的同一批顶点，包含机身朝向、部件抬升和局部变换。静态贴图按实际取用的 UV 范围保留可见像素，单面数量牌、斜杆和双面叶片均可独立成形。动画贴图按面边界处理。首次选中时合并共线重叠区间并缓存，每帧由原版的 `forAllEdges` 绘制实际线段。`bounds()` 仅表示外部范围，不能据此判断孔洞和斜面是否正确。
+育种田、杂交架、田间和栽培盆里的植株各用一个长方体选框。幼苗按当前阶段的可见高度画框，生长后随模型变化。框的横向范围限制在本格内，连架伸入邻田的部分不会把框撑到邻格。机身、盆口和机器状态部件仍按模型的实际轮廓画线。
 
-[选层](../client-mod/src/main/java/org/zexnocs/teaneko/client/SelectionOutline.java)只在原版已命中方块后执行。不可见的整格载体可能挡在盆口之前，视觉比较最多延伸到该格远侧。可见田土仍会遮挡背面的部件。按视线比较机身或田面、附层和正上方可穿过的架子，只有最近的可见层显示轮廓。植株阶段和机器方向沿用外观目录。原版命中结果、碰撞、可交互范围、权限和存档不受影响。
+[轮廓几何](../client-mod/src/main/java/org/zexnocs/teaneko/client/OutlineGeometry.java)沿用绘制网格的顶点、朝向与抬升。静态贴图按实际 UV 裁去透明像素，动画贴图采用面边界。[田间视线](../client-mod/src/main/java/org/zexnocs/teaneko/client/FieldSight.java)先把射线裁到每块田的横向范围内，再比较田面、植株和正上方可穿透的杂交架。只有最近的可见面决定选层，长方体内的空白不拦截视线。瞄准裸土侧面时保留原版框。栽培盆仍按机身和植株的真实表面比较，只有机器会把视线延伸到不可见载体的格内远端，盆口仍能遮住盆内植株。
+
+[准星复核](../client-mod/src/main/java/org/zexnocs/teaneko/client/SelectionOutline.java)解决斜看密植作物时点到后排或低一层田地的问题。原版比较完方块和实体后，若已命中方块，客户端只在这段视线经过的已加载田地里寻找更近的可见植株或架子。先命中前排麦叶时，再从同一视点朝交点下方的真实耕地顶面检测一次。只有原版先命中该田上表面、途中没有可选实体且仍在原命中距离和玩家交互距离内，才沿用这次原版命中进行挖掘和使用。选框保留首次看见的那层。叶隙、架缝、遮挡、机器、实体、世界边界、未命中及订阅失效都保留原版目标。
+
+主手拿普通建材或按取物键时保留原版操作。副手火把不影响主手选田。主手已对纠正后的田面完成一次方块使用且原版返回 `PASS` 时，本次不再沿旧方向用物或继续尝试副手。长按时若目标已收获、换株或卸载，松键后再操作。客户端不增加交互距离，不修改碰撞、网络协议、物品身份或服务端权限判定。
+
+两版 Mod 在构建时都将服务端登记的原版播种物标识放入 JAR 根目录的 `teaneko-starters.txt`。清单只用于区分建材和播种物，不含血统，不随服务器资源包下发。指定自定义 `-PclientPack` 时，将同一次生成的 `.zip.sha1` 和 `.zip.starters` 放在 ZIP 旁。见[客户端构建说明](../client-mod/README.md)。
+
+### 本人可见的方块虚影
+
+MC-1.9.0 配套 Render 26.3 的 `1.3.0` 和 26.2 的 `1.3.0-beta.1` 支持预览。主手拿暮铃手杖，副手拿可由玩家正常放置的原版方块，瞄准真实方块的一面即可看到拟放位置。虚影只对本人可见。它没有碰撞和选框，也不会遮住准星的真实目标。右键时服务端重新核对实物、材料和权限，最终放置结果以服务端为准。
+
+其他功能可在玩家 Entity 执行域借用 [FoliaBlockPreview](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaBlockPreview.java)。先用 `available(player)` 判断本次连接是否支持预览。在调用方已核对的当前区域内，向 `show(player, anchor, face, tool, targets)` 传入真实命中格、面、主手物品键及按顺序排列的目标格到拟放 `BlockData` 的映射。目标格是计划填入的位置，不能再沿命中面偏移。每次复核后重交有效计划，离手、目标失效或执行时调用 `clear(player)`。服务不保留玩家、方块及可变的 `BlockData`，也不创建轮询任务。
+
+[预览帧](../src/renderProtocol/java/org/zexnocs/teaneko/view/BlockPreviewFrame.java)只往已登记 `teaneko:preview/v1` 的连接发送，与世界展示协议 2 独立。每帧包含递增序号和最多 128 个物理位置。手杖每批最多尝试 64 次放置，门、床等一次可占两个位置。每格保留自己的拟放状态，同一状态只编码一次。计划变化立即替换，相同内容每 10 个玩家刻续发一次，空计划撤销。客户端不上传候选格。原版、旧 Mod 或通道受阻的玩家可正常使用工具，服务器资源包本身不提供这一层动态虚影。
+
+[客户端](../client-mod/src/main/java/org/zexnocs/teaneko/client/preview/BlockPreview.java)核对连接、维度、命中格和面、双手及已加载区块。[绘制](../client-mod/src/main/java/org/zexnocs/teaneko/client/preview/BlockGhost.java)按拟放状态取得当前资源栈中的方块模型，用原版半透明通道提交，保留深度遮挡。半砖可在原格合并，楼梯、栅栏、附墙火把和门的各部分按收到的属性选模型。床头、床尾和木桶可按模型绘制。箱子、旗帜等需要专用渲染或缺少模型时，用带深度遮挡的浅蓝色线框标明形状。没有可用形状时只标出格界。邻接变化、额外放置和权限检查以服务端实际执行为准，预览不能阻止放置。换槽、换手、移开准星、实物变化、卸载、换世界、资源重载、退出或关闭本地绘制会撤销画面。连续 30 个客户端刻未续期也会清除。
 
 ### 光影切换核对
 
@@ -82,7 +98,7 @@
 ## 部署和回退
 
 1. 按[构建与部署](../README.md#构建与部署)从同一次构建取得 Shadow JAR、资源包 ZIP 和 `.zip.sha1`。正常停服并备份世界、插件数据、旧包地址及摘要、启动命令和旧版产物。
-2. 在 `plugins/` 中只安装一个 `TeaNeko-MC-1.8.0.jar`。将 `TeaNeko-MC-1.8.0.zip` 放到客户端可下载的位置，设置 `server.properties` 的 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。见[同机分发资源包](../deploy/folia/README.md#同机分发资源包)。
+2. 在 `plugins/` 中只安装一个 `TeaNeko-MC-1.9.0.jar`。将 `TeaNeko-MC-1.9.0.zip` 放到客户端可下载的位置，设置 `server.properties` 的 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。见[同机分发资源包](../deploy/folia/README.md#同机分发资源包)。
 3. 启用工坊或使用受保护存档时，按[启动保护手册](../deploy/folia/guarded/README.md)核验存档并使用同批独立引导。仅未受保护的普通测试服可直接启动 Folia，此时不支持虚拟组合和工坊存取。
 4. 分别使用原版和配套客户端进服。原版接受资源包，内置资源匹配时核对本服可选包没有重复推送。检查孤立田、相邻田、原版耕地、栅栏门与不同朝向的架子。确认收获后仍有土面，离开视距或重新连接后显示最新状态。
 5. 只回退合并策略时，正常停服，去掉 `teaneko.render.merge` 和 `teaneko.render.width` 两个参数，或显式使用 `-Dteaneko.render.merge=fixed -Dteaneko.render.width=4`。保留同一套插件、ZIP、摘要及引导方式，重启并核实日志为固定 4×4。
@@ -106,9 +122,9 @@ java -Dpaperclip.patchonly=true -jar folia-26.3-31.jar
 
 打包会先执行 `testFoliaBootstrap`，用锁定版本的协议和 Netty 队列核对展示元数据类型、写入失败、换世界、解绑与资源包确认。可用相同的 `-PfoliaHome` 单独运行该任务，无需启动服务器。
 
-MC-1.8.0 为私有标牌增加了独立的三轴缩放。机器玻璃修复还更新了按连接观察方块重发的逻辑。Folia 仍为 26.3 Build 31，引导 ZIP 文件名相同。升级虚拟展示时须停服并同步替换同一次构建的插件和引导。原有展示继续使用单位缩放。
+MC-1.8.0 为私有标牌增加了独立的三轴缩放。机器玻璃修复还更新了按连接观察方块重发的逻辑。从 MC-1.8.1 起，引导 ZIP 文件名包含插件版本。MC-1.9.0 增加玩家原生放置入口，仍锁定 Folia 26.3 Build 31。启用建筑手杖或升级虚拟展示时须停服并同步替换同一次构建的插件和引导。原有展示继续使用单位缩放。
 
-产物为 `build/distributions/TeaNeko-FoliaBootstrap-26.3-31.zip`。将 ZIP 解压到服务器根目录，保持 `bootstrap/TeaNeko-FoliaBootstrap.jar` 和 `bootstrap/lib/` 的相对位置。它们不放入 `plugins/`。依赖为 `sponge-mixin-0.17.5+mixin.0.8.7`、`asm-analysis-9.11.1`、`asm-util-9.11.1`，离线构建可用 `-PrenderLibraries=本机目录` 提供这三个文件。[构建任务](../gradle/folia-bootstrap.gradle.kts)校验摘要。Mixin 原包附带许可，另在引导 JAR 中保留 [ASM 许可](https://asm.ow2.io/LICENSE.txt)。
+产物为 `build/distributions/TeaNeko-FoliaBootstrap-26.3-31-MC-1.9.0.zip`。将 ZIP 解压到服务器根目录，保持 `bootstrap/TeaNeko-FoliaBootstrap.jar` 和 `bootstrap/lib/` 的相对位置。它们不放入 `plugins/`。依赖为 `sponge-mixin-0.17.5+mixin.0.8.7`、`asm-analysis-9.11.1`、`asm-util-9.11.1`，离线构建可用 `-PrenderLibraries=本机目录` 提供这三个文件。[构建任务](../gradle/folia-bootstrap.gradle.kts)校验摘要。Mixin 原包附带许可，另在引导 JAR 中保留 [ASM 许可](https://asm.ow2.io/LICENSE.txt)。
 
 本地开发用 [`runFolia`](../README.md) 完成启动前核账和首次初始化。受保护的服务器使用[值守入口](../deploy/folia/guarded/README.md)，首次升级旧档需要先核账、备份和迁移。保留生产环境变量和原工作目录。值守脚本使用 `auto`，启用固定宽度 4 的合并和客户端协商。不能直接启动引导 JAR 跳过存档核验。
 
@@ -163,7 +179,7 @@ renderer.show(block, view, null);
 
 仅使用 `@FoliaViewModel(lift = 15f / 16)` 时，构建器从同类型的 `@FoliaItemModel` 读取全部形态和阶段。`Detail.form` 提供形态键，`stage` 传从零开始的阶段，静态部件传 `null`。未声明的模型、阶段或朝向会报告错误。空位只来源于没有部件或明确的移除。
 
-[育种扩展](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropVisuals.java)根据田间状态发布土面、植株可见形态与阶段。[作物架](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropRack.java)通过定义上的 `@FoliaViewModel` 绑定自身的方块生命周期。双尾麦成熟时附带 `new FoliaViewSwing(0.22f, 4)`，每段插值 4 刻。组合路径暂时抽出这一株，摆动后按原实例和修订合回。边缘变动只改基础层，替换、收获和区块卸载会撤销旧动作。恢复时传空，授粉轨迹和音效由业务事件控制。作物架的载体与拆还由实物定义处理。展示层只读取邻接关系，不决定能否穿行或接粉。
+[育种扩展](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropVisuals.java)根据田间状态发布土面、植株可见形态与阶段。[杂交架](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropRack.java)通过定义上的 `@FoliaViewModel` 绑定自身的方块生命周期。双尾麦成熟时附带 `new FoliaViewSwing(0.22f, 4)`，每段插值 4 刻。组合路径暂时抽出这一株，摆动后按原实例和修订合回。边缘变动只改基础层，替换、收获和区块卸载会撤销旧动作。恢复时传空，授粉轨迹和音效由业务事件控制。杂交架的载体与拆还由实物定义处理。展示层只读取邻接关系，不决定能否穿行或接粉。
 
 ### 派生植株模型
 

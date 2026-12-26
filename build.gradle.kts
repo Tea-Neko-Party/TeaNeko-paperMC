@@ -89,7 +89,9 @@ val cropGenerator = sourceSets.create("cropGenerator") {
     compileClasspath = sourceSets.main.get().compileClasspath
     java.srcDir("src/main/java")
     java.include("GenerateCropItems.java")
-    java.include(listOf("HybridConfig", "HybridReader", "HybridFormula", "HybridMath", "HybridNode").map {
+    java.include(listOf(
+        "HybridConfig", "HybridReader", "HybridFormula", "HybridMath", "HybridNode", "HybridValidationException"
+    ).map {
         "org/zexnocs/teaneko/mc/feature/breeding/config/$it.java"
     })
 }
@@ -102,6 +104,7 @@ val generateCropItems = tasks.register<JavaExec>("generateCropItems") {
     description = "按育种登记生成通用种袋、收成的模型声明和语言键。"
     classpath = files(cropGenerator.output, cropGenerator.compileClasspath)
     mainClass.set("GenerateCropItems")
+    jvmArgs("-Dstderr.encoding=UTF-8")
     inputs.file(hybridRules)
     inputs.files(cropBundles.map { file("src/main/resources/$it") })
     outputs.dirs(cropSources, cropMessages)
@@ -135,15 +138,20 @@ tasks.withType<JavaCompile>().configureEach {
 
 val mainClasses = sourceSets.main.get().output.classesDirs
 
-// 生成器共用生产目录和 Folia 编译类路径，不启动插件，也不扫描测试源集。
-fun JavaExec.configureFoliaGenerator(entryPoint: String) {
+// 生成器先于 processResources 运行，直接读取内置语言表，不依赖服主覆盖或上次构建的输出。
+fun JavaExec.configureFoliaGenerator(entryPoint: String, bundle: String) {
     group = "构建"
     dependsOn(tasks.compileJava)
-    classpath = files(mainClasses, sourceSets.main.get().compileClasspath, configurations.runtimeClasspath)
+    classpath = files(mainClasses, "src/main/resources", sourceSets.main.get().compileClasspath,
+        configurations.runtimeClasspath)
     mainClass.set("org.zexnocs.teaneko.mc.build.$entryPoint")
     jvmArgs("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8")
     inputs.files(mainClasses)
+    inputs.file("src/main/resources/i18n/zh_cn/$bundle.json").withPathSensitivity(PathSensitivity.RELATIVE)
 }
+
+val packDirectory = layout.buildDirectory.dir("resourcepack")
+val packFileName = "TeaNeko-${project.version}.zip"
 
 // 验证器和运行时共用装配入口，但验证代码、输出和测试目录都不随插件分发。
 val hybridVerifier = sourceSets.create("hybridVerifier") {
@@ -152,7 +160,7 @@ val hybridVerifier = sourceSets.create("hybridVerifier") {
 val verifyHybridRules = tasks.register<JavaExec>("verifyHybridRules") {
     group = "构建"
     mainClass.set("org.zexnocs.teaneko.mc.feature.breeding.HybridRulesVerifier")
-    description = "使用实际物种和内置文案校验共享育种配置。"
+    description = "校验共享育种配置，按实际登记的物种导出客户端构建用的原版播种材料清单。"
     inputs.dir("resourcepack/assets")
     inputs.file(hybridRules)
     val channel = providers.gradleProperty("hybridChannel").getOrElse("official")
@@ -160,14 +168,16 @@ val verifyHybridRules = tasks.register<JavaExec>("verifyHybridRules") {
     systemProperty("teaneko.hybrid.channel", channel)
     classpath = files(hybridVerifier.output, hybridVerifier.compileClasspath,
         configurations.runtimeClasspath, cropMessages, "src/main/resources")
-    jvmArgs("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Djava.awt.headless=true")
-    args(file("resourcepack/assets"), temporaryDir)
+    jvmArgs("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Djava.awt.headless=true")
+    val starters = packDirectory.get().file("$packFileName.starters").asFile
+    outputs.file(starters)
+    args(file("resourcepack/assets"), temporaryDir, starters)
 }
 
 val generatedPluginResourcesDirectory = layout.buildDirectory.dir("generated/resources/pluginYml")
 val generatedPluginYmlFile = generatedPluginResourcesDirectory.map { it.file("plugin.yml") }
 val generatePluginYml = tasks.register<JavaExec>("generatePluginYml") {
-    configureFoliaGenerator("TeaNekoPluginDescriptorGenerator")
+    configureFoliaGenerator("TeaNekoPluginDescriptorGenerator", "commands")
     description = "扫描 @TeaNekoMCCommand 并自动生成 Folia plugin.yml。"
     inputs.property("version", project.version)
     inputs.property("foliaVersion", foliaVersion)
@@ -184,7 +194,7 @@ val resourcePackAssets = layout.projectDirectory.dir("resourcepack/assets")
 val generatedPackDirectory = layout.buildDirectory.dir("generated/resourcepack")
 val packFormat: String = versionProperties.getProperty("resourcePackFormat")
 val generateResourcePack = tasks.register<JavaExec>("generateResourcePack") {
-    configureFoliaGenerator("TeaNekoResourcePackGenerator")
+    configureFoliaGenerator("TeaNekoResourcePackGenerator", "render")
     description = "校验物品模型和贴图，按模板合成图标，生成资源包描述、物品入口和模型。"
     inputs.files(resourcePackAssets.asFileTree).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.property("resourcePackFormat", packFormat)
@@ -199,8 +209,8 @@ val generateResourcePack = tasks.register<JavaExec>("generateResourcePack") {
 val resourcePackZip = tasks.register<Zip>("resourcePackZip") {
     group = "构建"
     description = "将生成目录内的最终贴图和模型打成可复现的客户端资源包。"
-    archiveFileName.set("TeaNeko-${project.version}.zip")
-    destinationDirectory.set(layout.buildDirectory.dir("resourcepack"))
+    archiveFileName.set(packFileName)
+    destinationDirectory.set(packDirectory)
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
     includeEmptyDirs = false
@@ -214,7 +224,8 @@ val resourcePackZip = tasks.register<Zip>("resourcePackZip") {
 val packChecksum = resourcePackZip.flatMap { it.archiveFile }.map { it.asFile.resolveSibling(it.asFile.name + ".sha1") }
 val resourcePack = tasks.register("resourcePack") {
     group = "构建"
-    description = "生成客户端资源包并计算供服务器配置使用的 SHA-1。"
+    description = "生成客户端资源包、SHA-1 和同批原版播种材料清单。"
+    dependsOn(verifyHybridRules)
     val archive = resourcePackZip.flatMap { it.archiveFile }
     inputs.file(archive)
     outputs.file(packChecksum)
@@ -234,7 +245,7 @@ tasks.check {
 }
 
 tasks.processResources {
-    dependsOn(generatePluginYml, resourcePack, verifyHybridRules)
+    dependsOn(generatePluginYml, resourcePack)
     inputs.property("version", project.version)
     // 本地开发数据库配置可能包含凭据，禁止将其写入可部署的插件包。
     exclude("application-dev.properties")
@@ -359,6 +370,7 @@ val prepareLocalSpringProfile = tasks.register("prepareLocalSpringProfile") {
 }
 
 apply(from = "gradle/folia-bootstrap.gradle.kts")
+apply(from = "gradle/release.gradle.kts")
 
 // run-task 在启动前才解析官方包。在执行任何 Paperclip 代码之前先校验本项目锁定的摘要。
 abstract class UnpackFolia : AbstractRun() {
@@ -520,6 +532,12 @@ tasks.register<Copy>("deployPlugin") {
 tasks.test {
     useJUnitPlatform()
     inputs.dir("docs/plan/hybrid-probabilities")
+    inputs.files(
+        "docs/schema/crop-diversity/adopted-29.csv",
+        "docs/schema/crop-diversity/boundaries.json",
+        "docs/schema/crop-diversity/wood-35.csv",
+        "docs/schema/crop-diversity/wood-35-best.csv"
+    )
     outputs.dir(layout.buildDirectory.dir("reports/hybrid"))
     // 合版全测在同一进程装载游戏注册表、模拟对象和多轮 Spring 恢复上下文，默认测试堆会耗尽。
     maxHeapSize = "1g"

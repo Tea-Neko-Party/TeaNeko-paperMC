@@ -19,9 +19,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropText.percent;
  * 已占用田格的只读说明。只用观察时可见的进度和概率，不提前展示变草、收获或退化抽取结果。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.6.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding,
                    Map<Integer, CropPlant> neighbors, long now) {
@@ -131,8 +131,12 @@ record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding
     private String plantName(CropSpecies type, CropPlant plant) {
         var strain = plant.strain();
         var birth = plant.pedigree();
-        String origin = birth == null ? "origin.planted"
-                : birth.first().strain().species().equals(birth.second().strain().species()) ? "origin.rack" : "origin.hybrid";
+        String origin = "origin.planted";
+        if (birth != null) {
+            boolean same = strain.species().equals(birth.first().strain().species())
+                    && strain.species().equals(birth.second().strain().species());
+            origin = same ? "origin.rack" : "origin.hybrid";
+        }
         return labels.field("center.name", of("species", type.name(), "tier", type.tier(),
                 "origin", labels.field(origin), "form", type.appearance(strain)));
     }

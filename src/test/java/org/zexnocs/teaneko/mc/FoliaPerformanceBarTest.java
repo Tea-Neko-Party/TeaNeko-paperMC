@@ -28,6 +28,7 @@ import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.api.CommandPermission;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.command.FoliaCommandConverter;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandFixture;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
@@ -59,9 +60,9 @@ import static org.mockito.Mockito.*;
  * 分别推进全局、异步和实体调度器，验证从全局性能采样到各连接状态条的完整路径。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.6.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class FoliaPerformanceBarTest {
     private final JavaPlugin plugin = mock();
@@ -485,7 +486,8 @@ class FoliaPerformanceBarTest {
         var context = new FoliaCommandContext(actor, null, "/tpsbar", "tpsbar", args,
                 FoliaTpsBarCommand.class.getAnnotation(Command.class),
                 FoliaTpsBarCommand.class.getAnnotation(TeaNekoMCCommand.class), "mc@测试", CommandPermission.ALL,
-                Set.of("teaneko.tpsbar.use"), List.of(), List.of(), "MC-1.7.0");
+                Set.of("teaneko.tpsbar.use"), List.of(), List.of(), "MC-1.7.0",
+                FoliaCommandFixture.display(FoliaTpsBarCommand.class));
         return command.execute(new FoliaCommandConverter().__parse(context), List.of(args)).toCompletableFuture();
     }
 

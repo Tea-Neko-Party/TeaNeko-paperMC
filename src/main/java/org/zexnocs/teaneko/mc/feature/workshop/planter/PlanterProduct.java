@@ -21,9 +21,9 @@ import java.util.stream.Collectors;
  * 归类只认登记身份或无身份的原版材料，实际入仓和补货另按完整组件比较。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 public enum PlanterProduct {
     EAR("cat_tail", "cat_tail_ear"),
@@ -54,7 +54,13 @@ public enum PlanterProduct {
     DUSK_LILY,
     FOLDSTAR_POD,
     FLOAT_WHEAT,
-    SPIDER_ORCHID;
+    SPIDER_ORCHID,
+    WOOD_GRASS,
+    BAMBOO_GRASS,
+    OAK_SAPLING,
+    BIRCH_SAPLING,
+    CHERRY_SAPLING,
+    WILLOW_SAPLING;
 
     static final Map<NamespacedKey, PlanterProduct> SEEDS = Arrays.stream(values())
             .collect(Collectors.toUnmodifiableMap(product -> product.seed, Function.identity()));

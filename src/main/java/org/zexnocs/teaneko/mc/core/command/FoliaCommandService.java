@@ -1,9 +1,11 @@
 package org.zexnocs.teaneko.mc.core.command;
 
 import lombok.RequiredArgsConstructor;
+import net.kyori.adventure.text.Component;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.command.TabCompleter;
+import org.bukkit.permissions.Permission;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.command.CommandScanner;
@@ -11,6 +13,7 @@ import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.interfaces.ICommandDispatcher;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandText;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionService;
 import org.zexnocs.teaneko.mc.core.command.interfaces.IFoliaCommandService;
@@ -18,12 +21,16 @@ import org.zexnocs.teaneko.mc.core.command.utils.FoliaCommandIntrospectionUtils;
 import org.zexnocs.teaneko.mc.core.command.utils.FoliaCommandUtils;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -36,9 +43,9 @@ import java.util.concurrent.CompletionStage;
  * 再统一绑定执行器，并在失败或关闭时恢复原绑定。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.9.0
  * @see CommandScanner
  * @see TeaNekoMCCommand
  */
@@ -77,12 +84,19 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
         }
         var bound = new ArrayList<CommandBinding>();
         try {
-            var prepared = prepareBindings(plugin, next);
+            var messages = FoliaMessages.load(plugin.getDataFolder().toPath(), "commands");
+            var prepared = prepareBindings(plugin, next, messages);
             for (var binding : prepared) {
                 if (runtime != next) {
                     throw new IllegalStateException("指令注册已被关闭流程中止。");
                 }
                 bound.add(binding);
+                var display = binding.installed();
+                binding.command().setDescription(display.description());
+                binding.command().setUsage(display.usage());
+                // Folia 在调用执行器前就会检查主权限，拒绝提示必须随绑定一同安装。
+                binding.command().permissionMessage(display.denial());
+                display.permissions().forEach(Permission::setDescription);
                 binding.command().setExecutor(binding.adapter());
                 binding.command().setTabCompleter(binding.adapter());
             }
@@ -157,9 +171,17 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
      *
      * @param plugin Folia 插件实例
      * @param target 本次注册独享的分发入口
+     * @param messages 注册前读入的指令语言快照
      * @return 已验证的指令绑定计划
      */
-    private List<CommandBinding> prepareBindings(JavaPlugin plugin, FoliaCommandRuntime target) {
+    private List<CommandBinding> prepareBindings(JavaPlugin plugin, FoliaCommandRuntime target,
+                                                  FoliaMessages messages) {
+        var denial = Component.text(messages.text("command.denied"));
+        // 只认本插件描述中的权限对象，不从全局注册表借用同名权限。共享节点只绑定、恢复一次。
+        var owned = new HashMap<String, Permission>();
+        for (var permission : plugin.getPluginMeta().getPermissions()) {
+            owned.put(permission.getName(), permission);
+        }
         List<CommandBinding> bindings = new ArrayList<>();
         Set<String> primaryNames = new HashSet<>();
         for (var commandMapData : commandScanner.getCommands()) {
@@ -186,13 +208,23 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
 
             var subCommandMetadata =
                     FoliaCommandIntrospectionUtils.getMinecraftSubCommandMetadata(commandClass);
-            // 准备指令补全器，确保在注册时可以正确绑定参数补全器。
+            var display = FoliaCommandText.resolve(messages, minecraftMetadata, subCommandMetadata.values());
+            var previousPermissions = new HashMap<Permission, String>();
+            var installedPermissions = new HashMap<Permission, String>();
+            for (var declaration : display.permissions()) {
+                var permission = owned.remove(declaration.node());
+                if (permission != null) {
+                    previousPermissions.put(permission, permission.getDescription());
+                    installedPermissions.put(permission, declaration.description());
+                }
+            }
             completionService.prepareCommand(commandMapData, subCommandMetadata);
             FoliaBukkitCommandAdapter adapter = new FoliaBukkitCommandAdapter(
                     plugin,
                     target,
                     coreMetadata,
                     minecraftMetadata,
+                    display,
                     subCommandMetadata,
                     completionService,
                     commandMapData,
@@ -203,14 +235,18 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
                     pluginCommand,
                     adapter,
                     pluginCommand.getExecutor(),
-                    pluginCommand.getTabCompleter()
+                    pluginCommand.getTabCompleter(),
+                    new Presentation(pluginCommand.getDescription(), pluginCommand.getUsage(),
+                            pluginCommand.permissionMessage(), Map.copyOf(previousPermissions)),
+                    new Presentation(display.description(), display.usage(primaryName), denial,
+                            Map.copyOf(installedPermissions))
             ));
         }
         return List.copyOf(bindings);
     }
 
     /**
-     * 按相反顺序恢复一组 Bukkit 指令原有的执行器和补全器。
+     * 按相反顺序恢复一组 Bukkit 指令原有的回调和展示信息。
      *
      * @param bindings 需要回滚的绑定
      */
@@ -230,17 +266,34 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
     }
 
     /**
-     * 仅在执行器仍属于本服务时恢复一次指令绑定，避免覆盖外部的后续修改。
+     * 逐项比较本轮安装的回调和文案，避免覆盖其他组件的后续修改。
      *
      * @param binding 指令绑定
      */
     private void restoreBinding(CommandBinding binding) {
-        if (binding.command().getTabCompleter() == binding.adapter()) {
-            binding.command().setTabCompleter(binding.previousTabCompleter());
+        var command = binding.command();
+        var installed = binding.installed();
+        var previous = binding.previous();
+        if (command.getTabCompleter() == binding.adapter()) {
+            command.setTabCompleter(binding.previousTabCompleter());
         }
-        if (binding.command().getExecutor() == binding.adapter()) {
-            binding.command().setExecutor(binding.previousExecutor());
+        if (command.getExecutor() == binding.adapter()) {
+            command.setExecutor(binding.previousExecutor());
         }
+        if (Objects.equals(command.getDescription(), installed.description())) {
+            command.setDescription(previous.description());
+        }
+        if (Objects.equals(command.getUsage(), installed.usage())) {
+            command.setUsage(previous.usage());
+        }
+        if (Objects.equals(command.permissionMessage(), installed.denial())) {
+            command.permissionMessage(previous.denial());
+        }
+        installed.permissions().forEach((permission, description) -> {
+            if (description.equals(permission.getDescription())) {
+                permission.setDescription(previous.permissions().get(permission));
+            }
+        });
     }
 
     /**
@@ -292,14 +345,34 @@ public final class FoliaCommandService implements IFoliaCommandService, ITeaNeko
      * @param adapter 当前服务创建的适配器
      * @param previousExecutor 原执行器
      * @param previousTabCompleter 原参数补全器
+     * @param previous 接管前的展示信息
+     * @param installed 本次绑定的展示信息
      * @author zExNocs
-     * @date 2026/09/12
+     * @date 2026/12/27
      * @since MC-1.0.0
-     * @version MC-1.0.0
+     * @version MC-1.9.0
      */
     private record CommandBinding(PluginCommand command,
                                   FoliaBukkitCommandAdapter adapter,
                                   CommandExecutor previousExecutor,
-                                  TabCompleter previousTabCompleter) {
+                                  @Nullable TabCompleter previousTabCompleter,
+                                  Presentation previous,
+                                  Presentation installed) {
+    }
+
+    /**
+     * 仅由全局注册与关闭流程持有的展示字段，不进入指令异步链。
+     *
+     * @param description 指令简介
+     * @param usage 用法提示
+     * @param denial 主权限检查在调用执行器前发送的拒绝信息
+     * @param permissions 本插件声明的权限对象和对应说明
+     * @author zExNocs
+     * @date 2026/12/27
+     * @since MC-1.9.0
+     * @version MC-1.9.0
+     */
+    private record Presentation(String description, String usage, @Nullable Component denial,
+                                Map<Permission, String> permissions) {
     }
 }

@@ -36,6 +36,7 @@ import org.zexnocs.teaneko.core.framework.pair.Pair;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.scanner.BeanScanner;
 import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandFixture;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
@@ -89,9 +90,9 @@ import static org.mockito.Mockito.*;
  * 通过 Spring 发现实际功能入口，验证玩家和管理员目录隔离、权限过滤、书页跳转与子菜单操作。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class FoliaMainMenuTest {
     private final Player player = mock(Player.class);
@@ -360,11 +361,11 @@ class FoliaMainMenuTest {
         var pages = crop.pages();
         assertEquals(9, pages.size());
         assertTrue(text(pages.get(1)).contains("做两次，共得六份"));
-        assertTrue(text(pages.get(2)).replace("\n", "").contains("任意栅栏门加一份硝磷基肥，合成作物架"));
+        assertTrue(text(pages.get(2)).replace("\n", "").contains("任意栅栏门加一份硝磷基肥，合成杂交架"));
         assertTrue(text(pages.get(2)).contains("/recipes"));
         assertTrue(text(pages.get(3)).contains("花  麦"));
         assertTrue(text(pages.get(3)).contains("第二副架"));
-        assertTrue(text(pages.get(3)).contains("第三格放作物架"));
+        assertTrue(text(pages.get(3)).contains("第三格放杂交架"));
         assertTrue(text(pages.get(4)).contains("50% 出苗"));
         assertTrue(text(pages.get(4)).contains("双尾麦占 20%"));
         assertTrue(text(pages.get(5)).contains("右键"));
@@ -454,10 +455,10 @@ class FoliaMainMenuTest {
         var latest = tutorial.volumes();
         assertTrue(latest.getFirst().chapters().get(3).body().contains("目前无法出苗"));
         assertTrue(latest.getLast().chapters().stream().anyMatch(page -> page.title().equals("双尾麦 · 1 阶")
-                && page.body().contains("无法育出这个品种") && !page.body().contains("%")));
+                && page.body().replace("\n", "").contains("暂时没有能育出该品种的配对") && !page.body().contains("%")));
         var notes = latest.get(1).chapters();
         assertTrue(notes.stream().anyMatch(page -> page.title().equals("繁花")
-                && !page.body().contains("×") && page.body().contains("作物架")));
+                && !page.body().contains("×") && page.body().contains("杂交架")));
         assertFalse(notes.stream().anyMatch(page -> page.body().contains("按基础率增")));
         verify(scanner, times(1)).getBeansWithAnnotation(FoliaMainMenuEntry.class);
     }
@@ -542,12 +543,32 @@ class FoliaMainMenuTest {
         assertTrue(orchid.contains("首粒只在工作台合成") && orchid.contains("猫尾穗和发酵蜘蛛眼"), orchid);
         assertTrue(orchid.contains("复种用蜘蛛种子") && orchid.contains("产物为梦丝茧"), orchid);
         String mirror = plants.get("镜盘葵 · 1 阶");
-        assertTrue(mirror.contains("每次检测有 4% 机会") && mirror.contains("并列最高"), mirror);
+        assertTrue(mirror.contains("每次检测有 3.28% 机会") && mirror.contains("并列最高"), mirror);
         assertTrue(mirror.contains("金蒲公英") && mirror.contains("向日葵")
                 && mirror.contains("萤石苗") && mirror.contains("铃兰"), mirror);
         String wheat = plants.get("浮囊麦 · 1 阶");
-        assertTrue(wheat.contains("每次检测有 4% 机会") && wheat.contains("另试") && wheat.contains("3.24%"), wheat);
+        assertTrue(wheat.contains("海带 × 小麦\n每次检测有 3.28% 机会"), wheat);
+        assertTrue(wheat.contains("另试海带×马铃薯 2.57%"), wheat);
+        verifyWoodPage(plants, "木芯草", 2, "云杉木芯", "火绒麦 × 凝胶花", "0.74%");
+        verifyWoodPage(plants, "竹节草", 2, "丛林木芯", "蜜潮芦 × 火绒麦", "0.74%");
+        verifyWoodPage(plants, "橡树苗", 3, "橡木芯", "柳树苗 × 木芯草", "0.16%");
+        verifyWoodPage(plants, "白桦树苗", 3, "白桦木芯", "樱花树苗 × 柳树苗", "0.11%");
+        verifyWoodPage(plants, "樱花树苗", 3, "樱花木芯", "橡树苗 × 柳树苗", "0.11%");
+        verifyWoodPage(plants, "柳树苗", 3, "杨木芯", "竹节草 × 木芯草", "0.4%");
         verify(player, never()).performCommand(anyString());
+    }
+
+    /** 核对书页上玩家实际读到的种源和收成。推荐应在全部合法亲本中取每检最高的一对。 */
+    private static void verifyWoodPage(Map<String, String> plants, String species, int tier, String product,
+                                       String parents, String chance) {
+        var title = species + " · " + tier + " 阶";
+        var page = plants.get(title);
+        assertNotNull(page, title);
+        assertTrue(page.contains(parents + "\n每次检测有 " + chance + " 机会"), page);
+        assertTrue(page.contains("基础 " + (tier == 2 ? 240 : 280) + " 秒，可浮动\n三项由亲本决定"), page);
+        assertTrue(page.contains("复种用" + species + "种子"), page);
+        assertTrue(page.contains("产物为" + product), page);
+        assertFalse(page.contains("teaneko:") || page.contains("WOOD"), page);
     }
 
     /** 按玩家看到的次序核对目录、前后翻页、正文返回和选册动作，同时校验图文阅读用的页标。 */
@@ -632,8 +653,10 @@ class FoliaMainMenuTest {
         var main = new FoliaMainMenuCommand(service);
         var admin = new FoliaAdminMenuCommand(service);
         var guide = context.getBean(FoliaGuideCommand.class);
-        admin.open(data(), List.of("参数")).toCompletableFuture().get(1, TimeUnit.SECONDS);
-        main.open(data(), List.of("参数")).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        admin.open(FoliaCommandFixture.data(FoliaAdminMenuCommand.class, actor), List.of("参数"))
+                .toCompletableFuture().get(1, TimeUnit.SECONDS);
+        main.open(FoliaCommandFixture.data(FoliaMainMenuCommand.class, actor), List.of("参数"))
+                .toCompletableFuture().get(1, TimeUnit.SECONDS);
         guide.open(data(), List.of("参数")).toCompletableFuture().get(1, TimeUnit.SECONDS);
         when(actor.player()).thenReturn(Optional.empty());
         admin.open(data(), List.of()).toCompletableFuture().get(1, TimeUnit.SECONDS);

@@ -57,17 +57,20 @@ import static org.mockito.Mockito.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopEncoding.JSON;
 
 /**
- * 真实 H2、正式单品仓格式与停写命令组合验证。原生层只提供可控事实，不能代替游戏存档或物理断电验收。
+ * 真实 H2、正式单品仓和回收机格式与停写命令组合验证。原生层只提供可控事实，不能代替游戏存档或物理断电验收。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Timeout(90)
 class WorkshopRecoveryTest {
     private static final StackSample ITEM = new StackSample(1, "c3RvbmU=", 64);
+    private static final StackSample SEED = new StackSample(1, "c2VlZA==", 64);
+    private static final StackSample CANE = new StackSample(1, "Y2FuZQ==", 64);
+    private static final StackSample AMBER = new StackSample(1, "YW1iZXI=", 64);
     private static final String STOCK = "silo_stock";
     private final UUID archive = UUID.randomUUID();
     private final UUID owner = UUID.randomUUID();
@@ -75,6 +78,8 @@ class WorkshopRecoveryTest {
     private final String unit = "player/" + owner;
     private final MachineRef silo = new MachineRef(new FoliaBlockPosition(UUID.randomUUID(), 48, 64, 8),
             new NamespacedKey("teaneko", "silo"), instance, owner);
+    private final MachineRef recycler = new MachineRef(new FoliaBlockPosition(UUID.randomUUID(), 49, 64, 8),
+            new NamespacedKey("teaneko", "recycler"), UUID.randomUUID(), owner);
     private ConfigurableApplicationContext context;
     private WorkshopCodec codec;
     private WorkshopJournal journal;
@@ -185,6 +190,145 @@ class WorkshopRecoveryTest {
 
     private WorkshopInspection inspect() {
         return WorkshopInspection.check(journal.snapshot(), storage, codec);
+    }
+
+    /** 从独立算例给出期望原文，交由离线目录选取实际库存类型，避免复用计分实现计算期望。 */
+    private MachineRecord recyclerState(long revision, long progress, int count, @Nullable StackSample sample) {
+        var type = Objects.requireNonNull(codec.inventoryType(recycler.type(), "recycler"));
+        var body = JSON.createObjectNode().put("version", 1).put("progress", progress).put("productCount", count);
+        body.set("product", JSON.valueToTree(sample));
+        return codec.encode(recycler, revision, Map.of("recycler", JSON.treeToValue(body, type)));
+    }
+
+    private WorkshopJournal.Changes recyclerChanges(MachineRecord before, MachineRecord after,
+                                                    WorkshopRequest request) {
+        var identity = new WorkshopJournal.Identity(owner, owner, recycler.instanceId(), false, request);
+        var key = recycler.instanceId().toString();
+        return new WorkshopJournal.Changes(identity, Map.of(key, before.raw()), Map.of(key, after.raw()), null);
+    }
+
+    /** 只交给核账层数据库快照和盘面事实。结案时使用重新读出的原票，不沿用内存中的预留。 */
+    private MachineRecord recoverRecycler(WorkshopJournal.Changes changes, Transfer.Slot slot,
+                                          String stage, String mark) throws Exception {
+        var identity = changes.identity();
+        var id = identity.request().opId();
+        var previous = storage.inspect(unit)
+                .map(fact -> fact.applied() ? fact.afterReceipt() : fact.beforeReceipt()).orElse("");
+        var target = new Delivery.Target(unit, "player:" + owner, "playerdata/" + owner, previous, id.toString());
+        int amount = Math.abs(slot.beforeCount() - slot.afterCount());
+        var plan = new Transfer.Plan(target.endpoint(), List.of(slot), amount);
+        codec.verify(changes, plan);
+        var pending = await(journal.prepare(archive, UUID.randomUUID(), changes, target, plan));
+        if (stage.equals("ARMED")) {
+            pending = await(journal.arm(pending, proof(pending, false)));
+        }
+        boolean applied = mark.equals("AFTER");
+        if (!mark.equals("NONE")) {
+            disk(fact(proof(pending, applied), true));
+        }
+        var check = inspect();
+        var key = recycler.instanceId().toString();
+        assertEquals(List.of(id), check.ids());
+        assertEquals(changes.before().get(key), check.machines().get(recycler.instanceId()).raw());
+        assertEquals(Transfer.Status.UNCERTAIN, journal.previous(identity, archive).status());
+        var decision = check.decisions().getFirst();
+        var receipt = await(journal.finish(decision.pending(), decision.evidence()));
+        assertEquals(new Transfer(id, applied ? amount : 0,
+                applied ? Transfer.Status.COMMITTED : Transfer.Status.REJECTED), receipt);
+        assertEquals(receipt, journal.previous(identity, archive));
+        var settled = inspect();
+        assertTrue(settled.decisions().isEmpty());
+        var actual = settled.machines().get(recycler.instanceId());
+        assertEquals((applied ? changes.after() : changes.before()).get(key), actual.raw());
+        return actual;
+    }
+
+    /** 整叠高值种袋后只扣一根甘蔗，再按背包实际容纳量领货。扣料与领货各在相同阶段中断。 */
+    @ParameterizedTest
+    @CsvSource({"PREPARED,NONE", "PREPARED,BEFORE", "ARMED,BEFORE", "ARMED,AFTER"})
+    void recyclerRestartPreservesProgressAndSettlesOnlyDeliveredAmber(String stage, String mark) throws Exception {
+        var initial = codec.initial(recycler);
+        assertTrue(codec.removable(initial));
+        var register = WorkshopRequest.of(UUID.randomUUID(), "register");
+        var identity = new WorkshopJournal.Identity(owner, null, recycler.instanceId(), true, register);
+        var installation = new WorkshopJournal.Changes(identity, Map.of(),
+                Map.of(recycler.instanceId().toString(), initial.raw()), null);
+        await(journal.internal(archive, installation, new Transfer(register.opId(), 1, Transfer.Status.COMMITTED)));
+
+        var seeds = WorkshopRequest.of(UUID.randomUUID(), "recycler.put", "1", "1", "4", "64", "64",
+                SEED.encoded(), "64", "-1", "200", "200", "200", AMBER.encoded(), "64");
+        var first = recyclerChanges(initial, recyclerState(2, 998_400, 8, AMBER), seeds);
+        var stocked = recoverRecycler(first, new Transfer.Slot(4, SEED, 64, null, 0), "ARMED", "AFTER");
+        var cane = WorkshopRequest.of(UUID.randomUUID(), "recycler.put", "2", "1", "5", "64", "1",
+                CANE.encoded(), "64", "0", "0", "0", "0", AMBER.encoded(), "64");
+        var single = recyclerChanges(stocked, recyclerState(3, 8_400, 9, AMBER), cane);
+        var ready = recoverRecycler(single, new Transfer.Slot(5, CANE, 64, CANE, 63), stage, mark);
+        assertFalse(codec.removable(ready));
+
+        boolean applied = mark.equals("AFTER");
+        var take = WorkshopRequest.of(UUID.randomUUID(), "recycler.take", Long.toString(ready.revision()), "1",
+                AMBER.encoded(), "64", applied ? "9" : "8");
+        var partial = applied ? recyclerState(4, 8_400, 6, AMBER) : recyclerState(3, 998_400, 5, AMBER);
+        var remaining = recoverRecycler(recyclerChanges(ready, partial, take),
+                new Transfer.Slot(7, AMBER, 61, AMBER, 64), stage, mark);
+        if (applied) {
+            var last = WorkshopRequest.of(UUID.randomUUID(), "recycler.take", "4", "1", AMBER.encoded(), "64", "6");
+            var empty = recoverRecycler(recyclerChanges(remaining, recyclerState(5, 8_400, 0, null), last),
+                    new Transfer.Slot(8, null, 0, AMBER, 6), "ARMED", "AFTER");
+            assertFalse(codec.removable(empty));
+        }
+        assertEquals(new Transfer(seeds.opId(), 64, Transfer.Status.COMMITTED),
+                journal.previous(first.identity(), archive));
+        var reused = new WorkshopRequest(seeds.opId(), cane.action(), cane.arguments());
+        var conflict = new WorkshopJournal.Identity(owner, owner, recycler.instanceId(), false, reused);
+        assertThrows(WorkshopJournal.Conflict.class, () -> journal.previous(conflict, archive));
+    }
+
+    /** 逐件累加独立验证整叠边界。非整叠只准一件，旧库存不能连同请求一起换成另一份出口样品。 */
+    @Test
+    void recyclerRejectsAlteredFactsPartialDebitsAndTruncatedOutputs() {
+        var before = recyclerState(7, 10_000, 55, AMBER);
+        var endpoint = "player:" + owner;
+        long total = 10_000;
+        for (int amount = 1; amount <= 64; amount++) {
+            total += 140_600;
+            var size = Integer.toString(amount);
+            var request = WorkshopRequest.of(UUID.randomUUID(), "recycler.put", "7", "1", "3", size, size,
+                    SEED.encoded(), "64", "-1", "200", "200", "200", AMBER.encoded(), "64");
+            var plan = new Transfer.Plan(endpoint, List.of(new Transfer.Slot(3, SEED, amount, null, 0)), amount);
+            var after = recyclerState(8, total % 1_000_000, 55 + (int) (total / 1_000_000), AMBER);
+            codec.verify(recyclerChanges(before, after, request), plan);
+        }
+        var partial = WorkshopRequest.of(UUID.randomUUID(), "recycler.put", "7", "1", "3", "64", "2",
+                SEED.encoded(), "64", "-1", "200", "200", "200", AMBER.encoded(), "64");
+        var split = new Transfer.Plan(endpoint, List.of(new Transfer.Slot(3, SEED, 64, SEED, 62)), 2);
+        assertFalse(codec.supports(recyclerChanges(before, recyclerState(8, 291_200, 55, AMBER), partial), split));
+
+        var request = WorkshopRequest.of(UUID.randomUUID(), "recycler.put", "7", "1", "3", "64", "64",
+                SEED.encoded(), "64", "-1", "200", "200", "200", AMBER.encoded(), "64");
+        var plan = new Transfer.Plan(endpoint, List.of(new Transfer.Slot(3, SEED, 64, null, 0)), 64);
+        var full = recyclerState(8, 8_400, 64, AMBER);
+        codec.verify(recyclerChanges(before, full, request), plan);
+        assertFalse(codec.supports(recyclerChanges(recyclerState(7, 10_000, 56, AMBER), full, request), plan));
+        assertFalse(codec.supports(recyclerChanges(before, recyclerState(8, 8_401, 64, AMBER), request), plan));
+        assertFalse(codec.supports(recyclerChanges(before, recyclerState(8, 8_400, 63, AMBER), request), plan));
+        var altered = List.of("6", "2", "4", "63", "1", CANE.encoded(), "16", "0",
+                "199", "199", "199", ITEM.encoded(), "16");
+        for (int i = 0; i < altered.size(); i++) {
+            var args = new ArrayList<>(request.arguments());
+            args.set(i, altered.get(i));
+            var forged = new WorkshopRequest(request.opId(), request.action(), args);
+            var result = i == 11 ? recyclerState(8, 8_400, 64, ITEM) : full;
+            assertFalse(codec.supports(recyclerChanges(before, result, forged), plan), "被篡改的参数序号 " + i);
+        }
+        var cane = WorkshopRequest.of(UUID.randomUUID(), "recycler.put", "8", "1", "5", "1", "1",
+                CANE.encoded(), "64", "0", "0", "0", "0", AMBER.encoded(), "64");
+        var debit = new Transfer.Plan(endpoint, List.of(new Transfer.Slot(5, CANE, 1, null, 0)), 1);
+        assertFalse(codec.supports(recyclerChanges(full, recyclerState(9, 18_400, 64, AMBER), cane), debit));
+        var take = WorkshopRequest.of(UUID.randomUUID(), "recycler.take", "8", "1", AMBER.encoded(), "64", "1");
+        var one = new Transfer.Plan(endpoint, List.of(new Transfer.Slot(9, null, 0, AMBER, 1)), 1);
+        codec.verify(recyclerChanges(full, recyclerState(9, 8_400, 63, AMBER), take), one);
+        assertFalse(codec.supports(recyclerChanges(full, recyclerState(9, 0, 63, AMBER), take), one));
     }
 
     /** 核对两种方向的原号拒绝、成交、晚到结果、再次核对和旧号重提。 */

@@ -49,6 +49,7 @@ import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.ItemType;
 import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.loot.LootTable;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
@@ -60,6 +61,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
@@ -82,6 +84,7 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuSession;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeItem;
@@ -103,6 +106,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -130,9 +134,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropExtensionFixture.LOCUS
  * 在模拟区域内通过真实物品注册、育种田回调、区块字段和库存提交走完施肥、两类收获和复种。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class BreedingFieldTest {
     private static final NamespacedKey SPIDER_ORCHID = new NamespacedKey("teaneko", "spider_orchid");
@@ -273,6 +277,7 @@ class BreedingFieldTest {
         when(player.getWorld()).thenReturn(world);
         when(player.getPersistentDataContainer()).thenReturn(mock(PersistentDataContainer.class));
         when(player.getGameMode()).thenReturn(GameMode.SURVIVAL);
+        when(player.isOnline()).thenReturn(true);
         when(player.getInventory()).thenReturn(inventory);
         when(inventory.getMaxStackSize()).thenReturn(64);
         when(inventory.getStorageContents()).thenAnswer(call -> slots.clone());
@@ -607,7 +612,7 @@ class BreedingFieldTest {
         }
         for (var volume : volumes) {
             for (var page : volume.chapters()) {
-                for (var hidden : List.of("血统", "吻合度", "阈值", "纺线花", "木芯草")) {
+                for (var hidden : List.of("血统", "吻合度", "阈值", "纺线花", "嫁接", "留桩")) {
                     assertFalse(page.body().contains(hidden), page.title());
                 }
             }
@@ -971,11 +976,12 @@ class BreedingFieldTest {
         slots[1] = items.create(NekoCrops.RACK, 4);
         slots[2] = items.create(NekoCrops.CAT_TAIL_EAR, 8);
         slots[3] = items.create(NekoCrops.FERTILIZER, 6);
-        for (int slot = 0; slot <= 3; slot++) {
-            slots[slot].editMeta(meta -> meta.lore(List.of(Component.text("原说明"))));
+        for (var stack : List.of(slots[0], slots[2], slots[3])) {
+            stack.editMeta(meta -> meta.lore(List.of(Component.text("原说明"))));
         }
         slots[0].editMeta(meta -> meta.displayName(custom));
-        slots[1].editMeta(meta -> meta.itemName(Component.text("杂交架")));
+        // 上一版的架子只改了名称，说明、模型和身份都与当前物品相同。
+        slots[1].editMeta(meta -> meta.itemName(Component.text("作物架", CropTestData.LABELS.name)));
         when(inventory.getContents()).thenAnswer(call -> slots.clone());
         var login = mock(PlayerJoinEvent.class);
         when(login.getPlayer()).thenReturn(player);
@@ -986,7 +992,8 @@ class BreedingFieldTest {
         assertEquals(2, slots[0].getAmount());
         assertEquals(strain, decode(slots[0]));
         assertEquals(4, slots[0].getItemMeta().lore().size());
-        assertEquals(Component.text("作物架", CropTestData.LABELS.name), slots[1].getItemMeta().itemName());
+        assertEquals(NekoCrops.RACK, items.keyOf(slots[1]).orElseThrow());
+        assertEquals(Component.text("杂交架", CropTestData.LABELS.name), slots[1].getItemMeta().itemName());
         assertEquals(4, slots[1].getAmount());
         assertEquals(8, slots[2].getAmount());
         assertEquals(6, slots[3].getAmount());
@@ -1355,19 +1362,19 @@ class BreedingFieldTest {
         interact(center, true);
         assertTrue(buttons.keySet().containsAll(List.of(10, 13, 14, 15, 22, 23, 24, 26)));
         assertFalse(buttons.containsKey(5));
-        assertFalse(buttons.containsKey(8));
-        assertEquals("小麦 · 每次检测 20%", tooltip(13).getFirst());
-        assertEquals("蒲公英 · 每次检测 20%", tooltip(15).getFirst());
+        assertEquals("候选种苗 · 第 1/4 页", tooltip(8).getFirst());
+        assertEquals("小麦 · 每次检测 18.96%", tooltip(13).getFirst());
+        assertEquals("蒲公英 · 每次检测 18.96%", tooltip(14).getFirst());
         assertEquals(List.of("双尾麦 · 每次检测 10%", "出苗后占 20%", "潜力 0 级 · 单项上限 5",
-                "新物种本轮不能突破", "双尾麦中卷尾 4%", "左键查看这种苗的三项基准"), tooltip(14));
+                "新物种本轮不能突破", "双尾麦中卷尾 4%", "左键查看这种苗的三项基准"), tooltip(15));
         assertEquals(List.of("生长基准 5 点", "小麦 · 封顶前", "升40.6%　平20.3%　降39.1%"), tooltip(22));
         assertTrue(tooltip(10).contains("无苗 50%"));
         var original = buttons;
-        actions.click(buttons, 14, ClickType.RIGHT);
+        actions.click(buttons, 15, ClickType.RIGHT);
         assertSame(original, buttons);
         assertNull(pending);
-        choose(14, ClickType.LEFT);
-        assertEquals("已选中 · 下方三项对应此种", tooltip(14).getLast());
+        choose(15, ClickType.LEFT);
+        assertEquals("已选中 · 下方三项对应此种", tooltip(15).getLast());
         assertEquals(List.of("生长基准 5 点", "双尾麦 · 封顶前", "升40.6%　平20.3%　降39.1%"), tooltip(22));
         for (int slot : List.of(22, 23, 24)) {
             assertEquals("双尾麦 · 封顶前", tooltip(slot).get(1));
@@ -1384,10 +1391,68 @@ class BreedingFieldTest {
     }
 
     @Test
+    void sameSpeciesForecastAndGuideFollowTheSameRulesAcrossReloads() throws Exception {
+        var tutorial = new CropTutorial(breeding, CropTestData.LABELS);
+        var initial = tutorial.volumes().getFirst().chapters().get(6);
+        assertTrue(initial.body().contains("同种配对也能出新种"));
+        var starter = breeding.starter(Material.WHEAT_SEEDS).orElseThrow();
+        sow(wheat, starter, 0);
+        sow(flower, starter, 0);
+        long now = System.currentTimeMillis();
+        field.change(center, placed.get(center), state(center), CropFieldState.rack(now),
+                new FoliaInventoryChanges(), now);
+        interact(center, true);
+        assertEquals("出苗 50% · 共 11 种候选", tooltip(10).get(3));
+        assertEquals("小麦 · 每次检测 49.46%", tooltip(13).getFirst());
+        assertEquals("双尾麦 · 每次检测 0.12%", tooltip(14).getFirst());
+        assertEquals("出苗后占 0.24%", tooltip(14).get(1));
+        assertTrue(tooltip(14).contains("新物种本轮不能突破"));
+        choose(8, ClickType.LEFT);
+        // 两项显示值相同，暮铃兰的实际机会较高，应排在先登记的镜盘葵之前。
+        assertEquals("暮铃兰 · 每次检测 0.04%", tooltip(14).getFirst());
+        assertEquals("镜盘葵 · 每次检测 0.04%", tooltip(15).getFirst());
+        choose(8, ClickType.LEFT);
+        choose(8, ClickType.LEFT);
+        assertEquals("候选种苗 · 第 4/4 页", tooltip(8).getFirst());
+
+        var current = breeding.snapshot();
+        var previous = current.prepare(JsonMapper.builder().build().writeValueAsBytes(HybridBaseline.legacyForCurrentBindings()));
+        breeding.publish(current, previous);
+        pending.run();
+        assertFalse(buttons.containsKey(8));
+        assertEquals("小麦 · 每次检测 50%", tooltip(14).getFirst());
+        var legacy = tutorial.volumes().getFirst().chapters().get(6);
+        assertEquals(initial.title(), legacy.title());
+        assertEquals(initial.illustration(), legacy.illustration());
+        assertEquals(CropTestData.LABELS.messages.text("guide.teaneko.improve.legacy.body"), legacy.body());
+
+        var bundled = Files.readAllBytes(Path.of("src/main/resources", HybridConfig.RESOURCE));
+        breeding.publish(previous, previous.prepare(bundled));
+        pending.run();
+        assertEquals("候选种苗 · 第 1/4 页", tooltip(8).getFirst());
+        assertEquals("双尾麦 · 每次检测 0.12%", tooltip(14).getFirst());
+        assertEquals(initial, tutorial.volumes().getFirst().chapters().get(6));
+    }
+
+    @Test
+    void sameSpeciesMutationRetainsBothParentsAndShowsHybridOrigin() {
+        var starter = breeding.starter(Material.WHEAT_SEEDS).orElseThrow();
+        var parents = List.of(new CropParent(0, starter, 0), new CropParent(8, starter, 0));
+        long now = System.currentTimeMillis();
+        var child = PollenWindow.calculate(CropFieldState.rack(now - 10_000), parents, now,
+                breeding, breeding.snapshot(), mock(RandomGenerator.class)).state();
+        assertNotEquals(starter.species(), child.plant().strain().species());
+        field.change(center, placed.get(center), state(center), child, new FoliaInventoryChanges(), now);
+        interact(center, true);
+        assertTrue(tooltip(10).getFirst().contains(" · 杂交 · "));
+        assertTrue(tooltip(24).contains("小麦 × 小麦"));
+    }
+
+    @Test
     void openPredictionFollowsPublicationWithoutReadingTheFieldAgainAndDropsObsoleteClicks() throws Exception {
         pollinate(System.currentTimeMillis() - 119_000);
         interact(center, true);
-        choose(14, ClickType.LEFT);
+        choose(15, ClickType.LEFT);
         var original = buttons;
         var before = breeding.snapshot();
         var mapper = JsonMapper.builder().build();
@@ -1401,8 +1466,8 @@ class BreedingFieldTest {
         assertNotNull(pending);
         pending.run();
         verify(execution, never()).visitLoadedBlock(any(), any(), any());
-        assertEquals("双尾麦 · 每次检测 5%", tooltip(14).getFirst());
-        assertEquals("已选中 · 下方三项对应此种", tooltip(14).getLast());
+        assertEquals("双尾麦 · 每次检测 5%", tooltip(15).getFirst());
+        assertEquals("已选中 · 下方三项对应此种", tooltip(15).getLast());
         assertTrue(tooltip(10).contains("无苗 75%"));
         pending = null;
         actions.click(original, 13, ClickType.LEFT);
@@ -1485,8 +1550,8 @@ class BreedingFieldTest {
         field.change(center, placed.get(center), state(center), CropFieldState.rack(time),
                 new FoliaInventoryChanges(), time);
         interact(center, true);
-        assertTrue(buttons.keySet().containsAll(List.of(5, 10, 14, 22, 23, 24)));
-        assertFalse(buttons.containsKey(4));
+        assertTrue(buttons.keySet().containsAll(List.of(4, 8, 10, 13, 22, 23, 24)));
+        assertFalse(buttons.containsKey(5));
         assertFalse(buttons.containsKey(6));
     }
 
@@ -1494,9 +1559,9 @@ class BreedingFieldTest {
     void twoCommonLevelsKeepTheirOwnBaselinesAndRareMaximum() {
         inspectPair(0, 9);
         assertEquals(List.of("小麦潜力 · 3～4级占98.88%", "4 级　59.33%　上限 30",
-                "3 级　39.55%　上限 20", "最高 8 级 · 1/200 万"), tooltip(5));
-        assertTrue(tooltip(14).contains("潜力 0～8 级 · 上格看分布"));
-        assertTrue(tooltip(14).contains("未追平高亲本，本轮不能突破"));
+                "3 级　39.55%　上限 20", "最高 8 级 · 1/200 万"), tooltip(4));
+        assertTrue(tooltip(13).contains("潜力 0～8 级 · 上格看分布"));
+        assertTrue(tooltip(13).contains("未追平高亲本，本轮不能突破"));
         assertEquals("4级 → 15点　3级 → 11点", tooltip(22).get(1));
         assertTrue(tooltip(22).getLast().startsWith("升32.3%"));
         assertTrue(tooltip(23).getLast().startsWith("升32.4%"));
@@ -1505,19 +1570,19 @@ class BreedingFieldTest {
     @Test
     void oneCommonLevelDoesNotHideTheOtherLevels() {
         inspectPair(0, 10);
-        assertTrue(tooltip(5).get(1).startsWith("4 级　98.83%"));
-        assertEquals("其余等级合计 1.17%", tooltip(5).get(2));
-        assertTrue(tooltip(5).getLast().startsWith("最高 9 级 · "));
+        assertTrue(tooltip(4).get(1).startsWith("4 级　98.83%"));
+        assertEquals("其余等级合计 1.17%", tooltip(4).get(2));
+        assertTrue(tooltip(4).getLast().startsWith("最高 9 级 · "));
         assertTrue(tooltip(22).get(1).startsWith("潜力 4 级 → "));
     }
 
     @Test
     void threeLikelyLevelsUseTheSameOrderOnAllThreeAxes() {
         inspectPair(7, 9);
-        assertEquals(4, tooltip(5).size());
-        assertTrue(tooltip(5).get(1).startsWith("8 级"));
-        assertTrue(tooltip(5).get(2).startsWith("9 级"));
-        assertTrue(tooltip(5).get(3).startsWith("7 级　16.17%"));
+        assertEquals(4, tooltip(4).size());
+        assertTrue(tooltip(4).get(1).startsWith("8 级"));
+        assertTrue(tooltip(4).get(2).startsWith("9 级"));
+        assertTrue(tooltip(4).get(3).startsWith("7 级　16.17%"));
         for (int slot : List.of(22, 23, 24)) {
             assertTrue(tooltip(slot).get(1).matches("8级→.+　9级→.+　7级→.+"));
             assertEquals(4, tooltip(slot).size());
@@ -1527,9 +1592,9 @@ class BreedingFieldTest {
     @Test
     void widestGapKeepsTheSmallestNonZeroChanceReadable() {
         inspectPair(0, 21);
-        assertEquals(4, tooltip(5).size());
-        assertTrue(tooltip(5).getLast().matches("最高 20 级 · (约 )?1/.+"));
-        assertTrue(tooltip(14).contains("潜力 0～20 级 · 上格看分布"));
+        assertEquals(4, tooltip(4).size());
+        assertTrue(tooltip(4).getLast().matches("最高 20 级 · (约 )?1/.+"));
+        assertTrue(tooltip(13).contains("潜力 0～20 级 · 上格看分布"));
     }
 
     @Test
@@ -1637,7 +1702,9 @@ class BreedingFieldTest {
             parents.add(new CropParent(i < 4 ? i : i + 1, plant.strain(), plant.matureAt()));
         }
         var forecast = breeding.forecast(parents);
-        var keys = breeding.seedKeys().stream().filter(forecast::containsKey).toList();
+        var keys = breeding.seedKeys().stream().filter(forecast::containsKey)
+                .sorted(Comparator.comparingDouble((NamespacedKey key) -> forecast.get(key).perCheck()).reversed())
+                .toList();
         assertEquals(forecast.size(), keys.size());
         var labels = CropTestData.LABELS;
         double total = keys.stream().mapToDouble(key -> forecast.get(key).perCheck()).sum();
@@ -1782,16 +1849,16 @@ class BreedingFieldTest {
                 new FoliaInventoryChanges(), now);
         interact(center, true);
         assertTrue(tooltip(4).getFirst().startsWith("小麦"));
-        assertFalse(buttons.containsKey(5));
-        assertTrue(tooltip(6).getFirst().startsWith("蒲公英"));
+        assertTrue(tooltip(5).getFirst().startsWith("蒲公英"));
+        assertFalse(buttons.containsKey(6));
         for (int slot : List.of(22, 23, 24)) {
             assertTrue(tooltip(slot).getFirst().startsWith("小麦 · "));
             assertEquals(4, tooltip(slot).size());
         }
-        choose(14, ClickType.LEFT);
+        choose(15, ClickType.LEFT);
         assertEquals("双尾麦 · 封顶前", tooltip(24).get(1));
         assertEquals(3, tooltip(24).size());
-        choose(15, ClickType.LEFT);
+        choose(14, ClickType.LEFT);
         for (int slot : List.of(22, 23, 24)) {
             assertTrue(tooltip(slot).getFirst().startsWith("蒲公英 · "));
             assertTrue(tooltip(slot).get(1).startsWith("4级 → "));
@@ -1816,8 +1883,9 @@ class BreedingFieldTest {
 
             @Override
             public List<CropCross> crosses() {
+                // 零吻合度仍有探索机会，按未舍入机会排序后最后一页只剩第十三种。
                 return extra.stream().map(type -> new CropCross(left.species(), right.species(),
-                        type.initial().species())).toList();
+                        type.initial().species(), null, (a, b) -> 0)).toList();
             }
         })));
         var labels = CropTestData.LABELS;
@@ -1851,15 +1919,15 @@ class BreedingFieldTest {
                 new CropPrediction.Selection(() -> changed.set(true)), null,
                 (viewer, action) -> fail(), (click, action) -> fail());
         buttons = panel.layout().buttons();
-        assertEquals("候选种苗 · 第 1/6 页", tooltip(8).getFirst());
-        assertEquals("出苗 50% · 共 16 种候选", tooltip(10).get(3));
+        assertEquals("候选种苗 · 第 1/9 页", tooltip(8).getFirst());
+        assertEquals("出苗 50% · 共 25 种候选", tooltip(10).get(3));
         assertEquals(6, tooltip(10).size());
         assertEquals(3, tooltip(24).size());
         assertTrue(tooltip(13).size() <= 6);
         actions.click(buttons, 8, ClickType.RIGHT);
         assertTrue(changed.get());
         buttons = panel.layout().buttons();
-        assertEquals("候选种苗 · 第 6/6 页", tooltip(8).getFirst());
+        assertEquals("候选种苗 · 第 9/9 页", tooltip(8).getFirst());
         assertTrue(tooltip(14).getFirst().startsWith("试种13 · "));
         assertEquals("试种13 · 封顶前", tooltip(24).get(1));
         assertEquals(3, tooltip(24).size());
@@ -1870,16 +1938,18 @@ class BreedingFieldTest {
     }
 
     @Test
-    void multipleParentsProduceOneBagPerSpeciesInDeclarationOrder() {
+    void repeatedParentsContributeEachPhysicalPairToTheRankedForecast() {
         when(menus.hasMenuResources(player)).thenReturn(true);
         long time = System.currentTimeMillis() - 119_000;
         pollinate(time);
         sow(place(5, 7), breeding.starter(Material.WHEAT_SEEDS).orElseThrow(), time);
         sow(place(7, 5), breeding.starter(Material.DANDELION).orElseThrow(), time);
         interact(center, false);
-        assertTrue(tooltip(13).getFirst().startsWith("小麦"));
-        assertTrue(tooltip(14).getFirst().startsWith("双尾麦"));
-        assertTrue(tooltip(15).getFirst().startsWith("蒲公英"));
+        // 四对异种和两对同种分别结算后等权合并。
+        assertEquals("小麦 · 每次检测 20.89%", tooltip(13).getFirst());
+        assertEquals("蒲公英 · 每次检测 20.88%", tooltip(14).getFirst());
+        assertEquals("双尾麦 · 每次检测 6.71%", tooltip(15).getFirst());
+        assertEquals("出苗后占 13.41%", tooltip(15).get(1));
         assertTrue(tooltip(10).stream().anyMatch(line -> line.startsWith("供粉 4 株")));
         var axes = List.of("hourglass", "basket", "shield");
         for (int index = 0; index < axes.size(); index++) {
@@ -2214,6 +2284,244 @@ class BreedingFieldTest {
         assertEquals(NekoCrops.CAT_TAIL, state(center).plant().strain().species());
         assertNotNull(state(center).plant().pedigree());
         assertEquals(1, slots[0].getAmount());
+    }
+
+    /** 按真实主手事件先登记候选，等其余监听器返回后，才尝试提交。 */
+    private boolean tryShovel(Block block, Runnable beforeDecision) {
+        return tryShovel(block, player, reference, failure -> fail(failure), beforeDecision);
+    }
+
+    private boolean tryShovel(Block block, Player actor, FoliaOnlinePlayerRef source,
+                              Consumer<RuntimeException> report, Runnable beforeDecision) {
+        var packet = new FoliaPlacementUse.Interaction();
+        var event = new PlayerInteractEvent(actor, Action.RIGHT_CLICK_BLOCK, actor.getInventory().getItemInMainHand(),
+                block, BlockFace.UP, EquipmentSlot.HAND);
+        var input = new FoliaBlockInteraction(source, actor.isSneaking());
+        return packet.scope().call(() -> {
+            boolean immediate = FoliaPlacementUse.Interaction.dispatch(event, report,
+                    () -> bed.onInteract(block, placed.get(block), input));
+            if (!packet.requested(event)) {
+                return false;
+            }
+            assertFalse(immediate);
+            beforeDecision.run();
+            return packet.commit(event);
+        });
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Material.class, names = ".*_SHOVEL", mode = EnumSource.Mode.MATCH_ALL)
+    void shovelRestoresOnlyTheClickedFieldWithoutOpeningAMenuOrDamagingTheTool(Material material) {
+        standNearCenter();
+        var original = placed.get(center);
+        var neighbor = placed.get(wheat);
+        var above = center.getRelative(BlockFace.UP);
+        var shovel = ItemStack.of(material);
+        var meta = mock(Damageable.class);
+        when(meta.displayName()).thenReturn(Component.text("锄禾"));
+        when(meta.hasEnchants()).thenReturn(true);
+        when(meta.getDamage()).thenReturn(7);
+        when(shovel.getItemMeta()).thenReturn(meta);
+        slots[0] = shovel;
+        assertTrue(tryShovel(center, () -> {
+            assertSame(original, placed.get(center));
+            assertNull(buttons);
+        }));
+        assertFalse(placed.containsKey(center));
+        assertSame(neighbor, placed.get(wheat));
+        assertEquals(Material.FARMLAND, center.getType());
+        assertSame(soil, center.getBlockData());
+        assertTrue(above.isEmpty());
+        assertNull(buttons);
+        verify(player, never()).closeInventory();
+        verify(visuals).remove(center, original);
+        verify(center.getWorld()).playSound(center.getLocation().add(0.5, 15.0 / 16, 0.5),
+                Sound.ITEM_HOE_TILL, SoundCategory.BLOCKS, 0.75f, 1.0f);
+        verify(player).sendActionBar(Component.text(CropTestData.LABELS.field("guide.restored"), NamedTextColor.GREEN));
+        assertSame(shovel, slots[0]);
+        assertEquals(1, shovel.getAmount());
+        assertEquals(7, meta.getDamage());
+        verify(shovel, never()).damage(anyInt(), any());
+        verify(inventory, never()).setItem(anyInt(), nullable(ItemStack.class));
+        verify(center.getWorld(), never()).dropItemNaturally(any(), any());
+    }
+
+    @Test
+    void shovelPreservesThePanelAndRequiresAnAuthorizedOrdinaryMainHand() throws Exception {
+        standNearCenter();
+        var original = placed.get(center);
+        var shovel = ItemStack.of(Material.IRON_SHOVEL);
+        slots[0] = shovel;
+        interact(center, false);
+        assertTrue(buttons.containsKey(26));
+        assertFalse(buttons.containsKey(8));
+        when(player.isSneaking()).thenReturn(true);
+        assertFalse(tryShovel(center, () -> fail("潜行时应保留面板")));
+        actions.click(buttons, 26, ClickType.LEFT);
+        assertTrue(buttons.containsKey(8));
+        when(player.isSneaking()).thenReturn(false);
+        when(inventory.getItemInOffHand()).thenReturn(shovel);
+        slots[0] = null;
+        assertFalse(tryShovel(center, () -> fail("副手不能触发还田")));
+        assertFalse(buttons.containsKey(8));
+        slots[0] = items.create(NekoCrops.FERTILIZER, 1);
+        when(slots[0].getType()).thenReturn(Material.IRON_SHOVEL);
+        assertFalse(tryShovel(center, () -> fail("项目物品不能按载体还田")));
+        slots[0] = shovel;
+        assertTrue(bed.onInteract(center, original, new FoliaBlockInteraction(reference, false, false)));
+        for (var mode : List.of(GameMode.ADVENTURE, GameMode.SPECTATOR)) {
+            when(player.getGameMode()).thenReturn(mode);
+            assertFalse(tryShovel(center, () -> fail("当前游戏模式不允许修改田块")));
+        }
+        assertSame(original, placed.get(center));
+        verify(blocks, never()).detach(any(), any());
+    }
+
+    @Test
+    void shovelCannotHarvestUprootDismantleOrRemoveCoveredFields() {
+        long now = System.currentTimeMillis();
+        sow(wheat, breeding.starter(Material.WHEAT_SEEDS).orElseThrow(), now);
+        sow(flower, breeding.starter(Material.DANDELION).orElseThrow(), 0);
+        weed(center, 2, now - 1_000);
+        slots[0] = ItemStack.of(Material.DIAMOND_SHOVEL);
+        for (var target : List.of(wheat, flower, center)) {
+            var plant = state(target).plant();
+            assertFalse(tryShovel(target, () -> fail("不能用铲移除植株或杂草")));
+            assertEquals(plant.id(), state(target).plant().id());
+            assertNotNull(buttons);
+        }
+        var waiting = place(9, 9);
+        var rack = waiting.getRelative(BlockFace.UP);
+        when(rack.getType()).thenReturn(Material.LIGHT);
+        var supportId = new FoliaBlockInstance(NekoCrops.RACK, UUID.randomUUID(), Material.LIGHT);
+        placed.put(rack, supportId);
+        support.onPlaced(rack, supportId, items.create(NekoCrops.RACK, 1));
+        assertFalse(tryShovel(waiting, () -> fail("空架仍占用田块")));
+        assertTrue(state(waiting).supported());
+        assertSame(supportId, placed.get(rack));
+        var covered = place(10, 10);
+        var roof = covered.getRelative(BlockFace.UP);
+        when(roof.getType()).thenReturn(Material.STONE);
+        assertFalse(tryShovel(covered, () -> fail("田上有覆盖物")));
+        assertEquals(Material.STONE, roof.getType());
+        verify(blocks, never()).detach(any(), any());
+        verify(inventory, never()).setItem(anyInt(), nullable(ItemStack.class));
+    }
+
+    @Test
+    void shovelRechecksReachOwnershipAndChangesBeforeTheFinalDecision() {
+        var eye = standNearCenter();
+        var original = placed.get(center);
+        slots[0] = ItemStack.of(Material.WOODEN_SHOVEL);
+        assertFalse(tryShovel(center, () -> eye.add(9, 0, 0)));
+        eye.subtract(9, 0, 0);
+        assertFalse(tryShovel(center, () -> when(player.getGameMode()).thenReturn(GameMode.ADVENTURE)));
+        when(player.getGameMode()).thenReturn(GameMode.SURVIVAL);
+        var above = center.getRelative(BlockFace.UP);
+        var air = above.getType();
+        assertFalse(tryShovel(center, () -> when(above.getType()).thenReturn(Material.STONE)));
+        when(above.getType()).thenReturn(air);
+        assertFalse(tryShovel(center, () ->
+                sow(center, breeding.starter(Material.WHEAT_SEEDS).orElseThrow(), System.currentTimeMillis())));
+        assertNotNull(state(center).plant());
+        assertSame(original, placed.get(center));
+        verify(blocks, never()).detach(any(), any());
+        verify(player, never()).sendActionBar(any(Component.class));
+    }
+
+    @Test
+    void shovelAbandonsLostOwnershipUnloadedChunksAndChangedPlayers() {
+        standNearCenter();
+        var original = placed.get(center);
+        var world = center.getWorld();
+        var shovel = ItemStack.of(Material.IRON_SHOVEL);
+        var hoe = ItemStack.of(Material.IRON_HOE);
+        slots[0] = shovel;
+        assertFalse(tryShovel(center, () -> when(player.isOnline()).thenReturn(false)));
+        when(player.isOnline()).thenReturn(true);
+        assertFalse(tryShovel(center, () -> when(player.isSneaking()).thenReturn(true)));
+        when(player.isSneaking()).thenReturn(false);
+        assertFalse(tryShovel(center, () -> slots[0] = hoe));
+        slots[0] = shovel;
+        assertFalse(tryShovel(center, () -> when(Bukkit.isOwnedByCurrentRegion(world, 0, 0)).thenReturn(false)));
+        when(Bukkit.isOwnedByCurrentRegion(world, 0, 0)).thenReturn(true);
+        verify(execution, never()).visitLoadedBlock(any(), any(), any());
+        assertFalse(tryShovel(center, () -> doReturn(false).when(execution).visitLoadedBlock(eq(world), any(), any())));
+        verify(player).sendMessage(CropTestData.LABELS.field("guide.unloaded"));
+        assertSame(original, placed.get(center));
+        verify(blocks, never()).detach(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"读取现场", "解除身份", "成功提示"})
+    void shovelFailureStopsThisClickWithoutRetryOrRollback(String stage) {
+        standNearCenter();
+        slots[0] = ItemStack.of(Material.COPPER_SHOVEL);
+        var failure = new IllegalStateException(stage);
+        var reported = new ArrayList<RuntimeException>();
+        clearInvocations(blocks);
+        assertTrue(tryShovel(center, player, reference, reported::add, () -> {
+            switch (stage) {
+                case "读取现场" -> doThrow(failure).when(execution).visitLoadedBlock(any(), any(), any());
+                case "解除身份" -> doThrow(failure).when(blocks).detach(center, FoliaBlockRemoval.PROGRAMMATIC);
+                case "成功提示" -> doThrow(failure).when(player).sendActionBar(any(Component.class));
+            }
+        }));
+        assertEquals(List.of(failure), reported);
+        assertEquals(!stage.equals("成功提示"), placed.containsKey(center));
+        verify(blocks, times(stage.equals("读取现场") ? 0 : 1)).detach(center, FoliaBlockRemoval.PROGRAMMATIC);
+        verify(blocks, never()).attach(any(), any(), any());
+    }
+
+    @Test
+    void aLateRackBlocksTheShovelAndTwoClicksCannotConsumeTheSameEmptyField() throws Exception {
+        standNearCenter();
+        slots[0] = ItemStack.of(Material.GOLDEN_SHOVEL);
+        var above = center.getRelative(BlockFace.UP);
+        var air = above.getType();
+        var rack = new FoliaBlockInstance(NekoCrops.RACK, UUID.randomUUID(), Material.LIGHT);
+        assertFalse(tryShovel(center, () -> {
+            when(above.getType()).thenReturn(Material.LIGHT);
+            placed.put(above, rack);
+            support.onPlaced(above, rack, items.create(NekoCrops.RACK, 1));
+        }));
+        assertSame(rack, placed.get(above));
+        assertTrue(state(center).supported());
+        blocks.detach(above, FoliaBlockRemoval.PROGRAMMATIC);
+        when(above.getType()).thenReturn(air);
+        interact(center, true);
+        actions.click(buttons, 26, ClickType.LEFT);
+        var stale = buttons;
+        when(player.getGameMode()).thenReturn(GameMode.CREATIVE);
+        var other = mock(Player.class);
+        var otherRef = new FoliaOnlinePlayerRef(UUID.randomUUID(), "另一位玩家");
+        var tools = mock(PlayerInventory.class);
+        doReturn(ItemStack.of(Material.STONE_SHOVEL)).when(tools).getItemInMainHand();
+        when(other.getInventory()).thenReturn(tools);
+        when(other.getGameMode()).thenReturn(GameMode.SURVIVAL);
+        when(other.isOnline()).thenReturn(true);
+        doReturn(player.getWorld()).when(other).getWorld();
+        doReturn(player.getEyeLocation()).when(other).getEyeLocation();
+        var reach = mock(AttributeInstance.class);
+        when(reach.getValue()).thenReturn(4.5);
+        when(other.getAttribute(any())).thenReturn(reach);
+        doAnswer(call -> {
+            BiConsumer<FoliaOnlinePlayerRef, Player> visit = call.getArgument(1);
+            visit.accept(otherRef, other);
+            return true;
+        }).when(execution).visitOwnedPlayer(eq(otherRef), any());
+        assertFalse(tryShovel(center, other, otherRef, failure -> fail(failure), () -> {
+            assertTrue(tryShovel(center, () -> assertTrue(placed.containsKey(center))));
+        }));
+        verify(other, never()).sendActionBar(any(Component.class));
+        assertFalse(placed.containsKey(center));
+        var replacement = blocks.attach(center, bed.key(), null);
+        actions.click(stale, 8, ClickType.LEFT);
+        assertSame(replacement, placed.get(center));
+        verify(blocks).detach(center, FoliaBlockRemoval.PROGRAMMATIC);
+        verify(player).sendActionBar(Component.text(CropTestData.LABELS.field("guide.restored"), NamedTextColor.GREEN));
+        verify(center.getWorld()).playSound(any(Location.class), eq(Sound.ITEM_HOE_TILL),
+                eq(SoundCategory.BLOCKS), anyFloat(), anyFloat());
     }
 
     @Test

@@ -1,6 +1,10 @@
 package org.zexnocs.teaneko.mc.feature.breeding.config;
 
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.ToDoubleFunction;
@@ -10,23 +14,21 @@ import java.util.function.ToDoubleFunction;
  * 这里只定义阶段和运算语义，具体常数、曲线及门槛来自共享文件。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 public final class HybridFormula {
-    /** 数值语义随实现升级，与配置的原始字节摘要分开核对。 */
-    public static final String ALGORITHM = "teaneko.hybrid.numeric/1";
     private static final Set<String> FLAGS = Set.of("poor", "bloom", "higherGap");
+    final boolean diversity;
     private final Expression x;
     private final Expression initial;
     private final Expression sprout;
     private final Expression base;
-    private final Expression fitness;
+    private final Map<String, Expression> allocation;
     private final Expression mutable;
     private final Expression weight;
     private final boolean additiveWeight;
-    private final Expression retention;
     private final double plainRetention;
     private final double bloomRetention;
     private final ConcurrentHashMap<Integer, Double> initialRates = new ConcurrentHashMap<>();
@@ -34,23 +36,53 @@ public final class HybridFormula {
     private final ConcurrentHashMap<Inputs, Double> factors = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Gap, Double> retentions = new ConcurrentHashMap<>();
 
-    HybridFormula(HybridNode formulas) {
-        formulas.fields("x", "r0", "r", "B", "F", "U", "q", "R", "h");
+    /** 只编译本版允许的分配阶段，所有版本共用相同的出苗、基础率和特性语义。 */
+    HybridFormula(HybridNode formulas, boolean diversity) {
+        this.diversity = diversity;
+        if (diversity) {
+            formulas.fields("x", "r0", "r", "B", "U", "q", "h", "intro", "direct", "explore",
+                    "focus", "search", "reserve", "same", "adjacent", "width", "middle", "highShare");
+            var stages = new HashMap<String, Expression>();
+            for (var name : List.of("intro", "explore")) {
+                stages.put(name, compile(formulas.get(name), "s"));
+            }
+            stages.put("direct", compile(formulas.get("direct"), "gap"));
+            for (var name : List.of("focus", "search", "reserve")) {
+                stages.put(name, compile(formulas.get(name), "best"));
+            }
+            for (var name : List.of("same", "adjacent")) {
+                stages.put(name, compile(formulas.get(name), "down"));
+            }
+            stages.put("width", compile(formulas.get("width"), "d"));
+            stages.put("middle", compile(formulas.get("middle"), "z"));
+            stages.put("highShare", compile(formulas.get("highShare"), "d"));
+            allocation = Map.copyOf(stages);
+            if (highShare(0) != 0.5) {
+                throw formulas.get("highShare").error("同阶时两株亲本必须平分回亲份额。");
+            }
+        } else {
+            formulas.fields("x", "r0", "r", "B", "F", "U", "q", "R", "h");
+            allocation = Map.of("F", compile(formulas.get("F"), "S", "threshold"),
+                    "R", compile(formulas.get("R"), "higherGap", "F", "d"));
+        }
         x = compile(formulas.get("x"), "L");
         initial = compile(formulas.get("r0"), "x");
         sprout = compile(formulas.get("r"), "r0", "A", "poor", "bloom");
         base = compile(formulas.get("B"), "t");
-        fitness = compile(formulas.get("F"), "S", "threshold");
         mutable = compile(formulas.get("U"), "E", "N");
         var strength = formulas.get("q");
         weight = compile(strength, "H", "B", "D", "U", "F");
         // 仅在准确识别此语法树时才允许教程解释为每级相加。自定义写法仍照常执行。
         additiveWeight = strength.node().toString().equals("""
                 ["*",["+",["+","H",["*","B","D"]],["*","B","U"]],"F"]""");
-        retention = compile(formulas.get("R"), "higherGap", "F", "d");
         var bloom = compile(formulas.get("h"), "bloom");
         plainRetention = bloom.probability(0);
         bloomRetention = bloom.probability(1);
+    }
+
+    /** @return 本次配置的数值算法标识，独立于发布名和原始字节摘要 */
+    public String algorithm() {
+        return diversity ? "teaneko.hybrid.numeric/2" : "teaneko.hybrid.numeric/1";
     }
 
     /** @return 从两株生效性状推导的每检出苗率，突破沿用独立算法 */
@@ -67,7 +99,8 @@ public final class HybridFormula {
 
     /** @return 通过门槛后按半分精度计算的吻合倍率 */
     public double fitness(double score, double threshold) {
-        return factors.computeIfAbsent(new Inputs(score, threshold), key -> fitness.probability(key.left, key.right));
+        return factors.computeIfAbsent(new Inputs(score, threshold),
+                key -> stage("F").probability(key.left, key.right));
     }
 
     /** @return 最高层每个目标获得的易变相对加成 */
@@ -83,7 +116,105 @@ public final class HybridFormula {
     /** @return 计算阶差后保留的比例 */
     public double retention(boolean higherGap, double factor, int distance) {
         return retentions.computeIfAbsent(new Gap(higherGap, factor, distance),
-                key -> retention.probability(key.up ? 1 : 0, key.factor, key.distance));
+                key -> stage("R").probability(key.up ? 1 : 0, key.factor, key.distance));
+    }
+
+    /** 跨版本调用必须显式失败，不能借用另一版的分配语义。 */
+    private Expression stage(String name) {
+        var expression = allocation.get(name);
+        if (expression == null) {
+            throw new IllegalStateException(algorithm() + " 不包含公式阶段 " + name);
+        }
+        return expression;
+    }
+
+    /**
+     * @param distance 两株物种的阶差
+     * @return 高阶亲本在剩余出苗机会中的占比，同阶为一半
+     */
+    public double highShare(int distance) {
+        return stage("highShare").probability(distance);
+    }
+
+    /**
+     * @param leftTier 第一株物种阶位
+     * @param rightTier 第二株物种阶位
+     * @param targetTier 已通过准入的目标阶位
+     * @return 只按阶位计算的倍率，同种折减在分配时另算
+     * @throws IllegalArgumentException 宽度无效或倍率运算超出可表示范围
+     */
+    public double tierMultiplier(int leftTier, int rightTier, int targetTier) {
+        int distance = Math.abs(leftTier - rightTier);
+        int down = Math.max(leftTier, rightTier) - targetTier;
+        if (distance <= 1) {
+            return stage(distance == 0 ? "same" : "adjacent").nonNegative(down);
+        }
+        var width = stage("width");
+        double offset = targetTier - ((double) leftTier + rightTier) / 2;
+        double z = width.divide(offset, width.nonNegative(distance));
+        return stage("middle").nonNegative(z);
+    }
+
+    /**
+     * @param score 已归一化的吻合度
+     * @return 独立入门目标的份额，不占用普通一阶的分母
+     */
+    public double introduction(double score) {
+        return stage("intro").probability(score);
+    }
+
+    /**
+     * @param tier 普通候选所属阶位
+     * @param numerators 同阶非空候选的吻合分子，满分 20000，按分子降序、目标标识升序排列
+     * @return 与传入顺序一一对应的份额，尚未乘以基础率、阶位和特性倍率
+     * @throws IllegalArgumentException 权重或分母无效，或者中间运算超出可表示范围
+     */
+    public double[] shares(int tier, double[] numerators) {
+        var direct = stage("direct");
+        var explore = stage("explore");
+        var focus = stage("focus");
+        var search = stage("search");
+        double best = focus.divide(numerators[0], 20000);
+        double focused = focus.nonNegative(best);
+        double searched = search.nonNegative(best);
+        int count = numerators.length;
+        var a = new double[count];
+        var b = new double[count];
+        double sumA = 0;
+        double sumB = 0;
+        for (int i = 0; i < count; i++) {
+            // 分子先作差再归一化，避免在定向边界上引入两次除法的舍入差。
+            a[i] = direct.nonNegative(direct.divide(numerators[0] - numerators[i], 20000));
+            b[i] = explore.nonNegative(explore.divide(numerators[i], 20000));
+            sumA += a[i];
+            sumB += b[i];
+        }
+        var result = new double[count];
+        if (tier == 1) {
+            // 自定义定向权重不一定随吻合度递增。稳定排序只影响分段分配，不改变求和或结果次序。
+            var order = new Integer[count];
+            Arrays.setAll(order, i -> i);
+            Arrays.sort(order, Comparator.<Integer>comparingDouble(i -> a[i]).reversed());
+            double suffix = 0;
+            double next = 0;
+            for (int i = count - 1; i >= 0; i--) {
+                int index = order[i];
+                suffix += direct.divide(a[index] - next, i + 1);
+                result[index] = suffix;
+                next = a[index];
+            }
+            sumB = Math.max(sumB, stage("reserve").nonNegative(best));
+        }
+        for (int i = 0; i < count; i++) {
+            double directed = tier == 1 ? focus.product(focused, result[i])
+                    : direct.divide(focus.product(focused, a[i]), sumA);
+            double explored = explore.divide(search.product(searched, b[i]), sumB);
+            result[i] = directed + explored;
+            if (!Double.isFinite(result[i])) {
+                throw new HybridValidationException(HybridNode.RESOURCE, "$.rules.formula", "同阶分配份额溢出。", null);
+            }
+        }
+        return result;
     }
 
     /** @return 繁花影响新物种的保留比例 */
@@ -215,9 +346,9 @@ public final class HybridFormula {
      * 常量子树在准备阶段首次命中时折叠，避免提前执行未选中的无效分支。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/27
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.9.0
      */
     private static final class Expression {
         private final String path;
@@ -241,11 +372,10 @@ public final class HybridFormula {
             try {
                 result = operation.applyAsDouble(args);
             } catch (ArithmeticException failure) {
-                throw new IllegalArgumentException(HybridNode.RESOURCE + " " + path + " " + failure.getMessage(),
-                        failure);
+                throw new HybridValidationException(HybridNode.RESOURCE, path, failure.getMessage(), failure);
             }
             if (!Double.isFinite(result)) {
-                throw new IllegalArgumentException(HybridNode.RESOURCE + " " + path + " 出现除零或非有限运算。");
+                throw new HybridValidationException(HybridNode.RESOURCE, path, "出现除零或非有限运算。", null);
             }
             if (fixed) {
                 folded = result;
@@ -256,7 +386,28 @@ public final class HybridFormula {
         double nonNegative(double... args) {
             double value = evaluate(args);
             if (value < 0) {
-                throw new IllegalArgumentException(HybridNode.RESOURCE + " " + path + " 加成或权重不能为负数。");
+                throw new HybridValidationException(HybridNode.RESOURCE, path, "加成或权重不能为负数。", null);
+            }
+            return value;
+        }
+
+        /** 组内乘法与表达式乘法使用相同的非零下溢判定。 */
+        double product(double left, double right) {
+            double value = left * right;
+            if (!Double.isFinite(value) || value == 0 && left != 0 && right != 0) {
+                throw new HybridValidationException(HybridNode.RESOURCE, path, "分配乘积溢出或下溢。", null);
+            }
+            return value;
+        }
+
+        /** 归一化分母可能来自权重累加，须在除法前排除累加溢出。 */
+        double divide(double numerator, double denominator) {
+            if (!(denominator > 0) || !Double.isFinite(denominator)) {
+                throw new HybridValidationException(HybridNode.RESOURCE, path, "分母必须为正有限数。", null);
+            }
+            double value = numerator / denominator;
+            if (!Double.isFinite(value) || value == 0 && numerator != 0) {
+                throw new HybridValidationException(HybridNode.RESOURCE, path, "分配商溢出或下溢。", null);
             }
             return value;
         }
@@ -264,7 +415,7 @@ public final class HybridFormula {
         double probability(double... args) {
             double value = nonNegative(args);
             if (value > 1) {
-                throw new IllegalArgumentException(HybridNode.RESOURCE + " " + path + " 概率或保留比例超过 1。");
+                throw new HybridValidationException(HybridNode.RESOURCE, path, "概率或保留比例超过 1。", null);
             }
             return value;
         }

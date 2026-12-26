@@ -14,6 +14,7 @@ import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.command.api.CommandPermission;
 import org.zexnocs.teaneko.core.command.api.SubCommand;
 import org.zexnocs.teaneko.core.logger.ILogger;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandFixture;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
@@ -41,9 +42,9 @@ import static org.mockito.Mockito.*;
  * 使用实际指令参数绑定验证默认值、自由文字和恢复入口，管理副作用须经过实时授权。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 class FoliaMenuTemplateCommandTest {
     private final FoliaMenuEditorService editor = mock(FoliaMenuEditorService.class);
@@ -69,7 +70,8 @@ class FoliaMenuTemplateCommandTest {
         var context = new FoliaCommandContext(actor, null, "/menutemplate", "menutemplate", new String[0],
                 FoliaMenuTemplateCommand.class.getAnnotation(Command.class),
                 FoliaMenuTemplateCommand.class.getAnnotation(TeaNekoMCCommand.class), "test",
-                CommandPermission.ALL, Set.of(FoliaMenuEditorService.PERMISSION), List.of(), List.of(), "MC-1.0.0");
+                CommandPermission.ALL, Set.of(FoliaMenuEditorService.PERMISSION), List.of(), List.of(), "MC-1.0.0",
+                FoliaCommandFixture.display(FoliaMenuTemplateCommand.class));
         data = CommandData.<FoliaCommandContext>builder().rawData(context).build();
         when(player.hasPermission(FoliaMenuEditorService.PERMISSION)).thenReturn(true);
         when(templates.ready()).thenReturn(CompletableFuture.completedFuture(null));
@@ -90,6 +92,15 @@ class FoliaMenuTemplateCommandTest {
         when(editor.setLore(any(), anyList())).thenReturn(CompletableFuture.completedFuture(null));
         when(editor.setTitle(any(), anyString())).thenReturn(CompletableFuture.completedFuture(null));
         when(editor.reopen(any())).thenReturn(CompletableFuture.completedFuture(null));
+    }
+
+    @Test
+    void helpShowsTheConfiguredDefaultRowsAndWaitsForEachLine() throws Exception {
+        await(command.help(data, List.of()));
+        assertEquals(3, messages.size());
+        assertTrue(messages.getFirst().contains("默认" + FoliaMenu.DEFAULT_ROWS));
+        assertTrue(messages.get(1).contains("MiniMessage"));
+        assertTrue(messages.getLast().contains("草稿"));
     }
 
     @Test
@@ -155,6 +166,32 @@ class FoliaMenuTemplateCommandTest {
         assertTrue(messages.getLast().contains("管理权限"));
         await(invoke("reload"));
         verify(templates, never()).reload();
+    }
+
+    @Test
+    void previewDistinguishesInvalidAndMissingIdsWithoutDisplayingRawFailures() throws Exception {
+        when(templates.find("bad!")).thenThrow(new IllegalArgumentException("内部细节"));
+        when(templates.find("gone")).thenReturn(Optional.empty());
+        await(invoke("view", "bad!"));
+        assertTrue(messages.getLast().contains("模板 ID"));
+        assertFalse(messages.getLast().contains("内部细节"));
+        await(invoke("view", "gone"));
+        assertEquals("菜单模板操作未完成：找不到菜单模板：gone", messages.getLast());
+        verifyNoInteractions(menus);
+    }
+
+    @Test
+    void onlyEditorApprovedReasonsReachTheSender() throws Exception {
+        var rejection = new IllegalStateException("服务器内部说明");
+        when(editor.save(reference)).thenReturn(CompletableFuture.failedStage(rejection));
+        when(editor.feedback(rejection)).thenReturn("请重新打开草稿。");
+        await(invoke("save"));
+        assertEquals("菜单模板操作未完成：请重新打开草稿。", messages.getLast());
+        var unknown = new IllegalArgumentException("内部路径或数据库错误");
+        when(editor.save(reference)).thenReturn(CompletableFuture.failedStage(unknown));
+        await(invoke("save"));
+        verify(editor).feedback(unknown);
+        assertEquals("菜单模板操作失败，请查看服务端日志；未保存的草稿仍可继续编辑。", messages.getLast());
     }
 
     @Test

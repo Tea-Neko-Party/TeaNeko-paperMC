@@ -1,0 +1,1966 @@
+{
+  "meta": {
+    "format_version": "5.0",
+    "model_format": "java_block",
+    "box_uv": false
+  },
+  "name": "workshop_hub",
+  "model_identifier": "machines/workshop_hub/block",
+  "ambientocclusion": false,
+  "front_gui_light": false,
+  "box_uv": false,
+  "texture_width": 16,
+  "texture_height": 16,
+  "resolution": {
+    "width": 16,
+    "height": 16
+  },
+  "elements": [
+    {
+      "name": "足垫",
+      "type": "cube",
+      "uuid": "373b0a10-4d09-4feb-ae52-9d173fbd1915",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [0.41, 0, 0.65],
+      "to": [3.83, 1.47, 4.07],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "east": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "south": {
+          "uv": [4, 5, 7, 7],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "up": {
+          "uv": [4, 4, 7, 5],
+          "texture": 0
+        },
+        "down": {
+          "uv": [4, 7, 8, 8],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "紫靛护柱",
+      "type": "cube",
+      "uuid": "6c8df6bd-55ff-4e11-a763-d6d79caeb2e2",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [0.9, 1.47, 1.15],
+      "to": [3.34, 5.51, 3.57],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [12, 5, 16, 7],
+          "texture": 0
+        },
+        "east": {
+          "uv": [12, 5, 16, 7],
+          "texture": 0
+        },
+        "south": {
+          "uv": [12, 5, 15, 7],
+          "texture": 0
+        },
+        "west": {
+          "uv": [12, 5, 16, 7],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "台角",
+      "type": "cube",
+      "uuid": "a889e45e-e9b3-4e88-a1be-848afb952fc8",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [0.63, 5.51, 0.87],
+      "to": [3.61, 7.64, 3.85],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 1, 3, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 3, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 3, 4, 4],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "足垫",
+      "type": "cube",
+      "uuid": "d8a1de21-3faa-4db6-a827-3cb4c11685bd",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [0.41, 0, 11.93],
+      "to": [3.83, 1.47, 15.35],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "east": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "south": {
+          "uv": [4, 5, 7, 7],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "up": {
+          "uv": [4, 4, 7, 5],
+          "texture": 0
+        },
+        "down": {
+          "uv": [4, 7, 8, 8],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "紫靛护柱",
+      "type": "cube",
+      "uuid": "18c053fc-d640-4e96-a123-d6e2664abf13",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [0.9, 1.47, 12.43],
+      "to": [3.34, 5.51, 14.85],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [12, 5, 16, 7],
+          "texture": 0
+        },
+        "east": {
+          "uv": [12, 5, 16, 7],
+          "texture": 0
+        },
+        "south": {
+          "uv": [12, 5, 15, 7],
+          "texture": 0
+        },
+        "west": {
+          "uv": [12, 5, 16, 7],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "台角",
+      "type": "cube",
+      "uuid": "576f9e6b-4c40-48fe-a072-617dc29a0e5f",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [0.63, 5.51, 12.15],
+      "to": [3.61, 7.64, 15.13],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 1, 3, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 3, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 3, 4, 4],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "台角铜钉",
+      "type": "cube",
+      "uuid": "82d34000-77f1-4d26-a4d6-8eadba7f2649",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [1.61, 6.09, 15.13],
+      "to": [2.63, 7.05, 15.46],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "east": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [4, 1, 7, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [4, 0, 7, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [4, 3, 8, 4],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "足垫",
+      "type": "cube",
+      "uuid": "be2eef85-9011-48d9-a590-8e135f692190",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [12.17, 0, 0.65],
+      "to": [15.59, 1.47, 4.07],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "east": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "south": {
+          "uv": [4, 5, 7, 7],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "up": {
+          "uv": [4, 4, 7, 5],
+          "texture": 0
+        },
+        "down": {
+          "uv": [4, 7, 8, 8],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "紫靛护柱",
+      "type": "cube",
+      "uuid": "7ade750b-ae09-423f-a231-18778bf8eaf2",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [12.66, 1.47, 1.15],
+      "to": [15.1, 5.51, 3.57],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [12, 5, 16, 7],
+          "texture": 0
+        },
+        "east": {
+          "uv": [12, 5, 16, 7],
+          "texture": 0
+        },
+        "south": {
+          "uv": [12, 5, 15, 7],
+          "texture": 0
+        },
+        "west": {
+          "uv": [12, 5, 16, 7],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "台角",
+      "type": "cube",
+      "uuid": "8280d9fe-ad33-41fc-a0be-fbad2f2c2241",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [12.39, 5.51, 0.87],
+      "to": [15.37, 7.64, 3.85],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 1, 3, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 3, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 3, 4, 4],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "足垫",
+      "type": "cube",
+      "uuid": "46d2abf0-cb16-4efc-afc0-970cf33f7771",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [12.17, 0, 11.93],
+      "to": [15.59, 1.47, 15.35],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "east": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "south": {
+          "uv": [4, 5, 7, 7],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "up": {
+          "uv": [4, 4, 7, 5],
+          "texture": 0
+        },
+        "down": {
+          "uv": [4, 7, 8, 8],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "紫靛护柱",
+      "type": "cube",
+      "uuid": "edfa9d74-5bea-4921-acab-c6802f658b1f",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [12.66, 1.47, 12.43],
+      "to": [15.1, 5.51, 14.85],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [12, 5, 16, 7],
+          "texture": 0
+        },
+        "east": {
+          "uv": [12, 5, 16, 7],
+          "texture": 0
+        },
+        "south": {
+          "uv": [12, 5, 15, 7],
+          "texture": 0
+        },
+        "west": {
+          "uv": [12, 5, 16, 7],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "台角",
+      "type": "cube",
+      "uuid": "237ec8ec-4e80-4a21-ae91-8612e8b2a1eb",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [12.39, 5.51, 12.15],
+      "to": [15.37, 7.64, 15.13],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 1, 3, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 3, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 3, 4, 4],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "台角铜钉",
+      "type": "cube",
+      "uuid": "f8a6e9f9-c6ca-47ee-a4d2-80238ace7315",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [13.37, 6.09, 15.13],
+      "to": [14.39, 7.05, 15.46],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "east": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [4, 1, 7, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [4, 0, 7, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [4, 3, 8, 4],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "中枢箱体",
+      "type": "cube",
+      "uuid": "67917096-b61a-4630-aafc-932535d8d5c1",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [1.14, 0.71, 1.32],
+      "to": [14.86, 5.62, 14.68],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 9, 16, 16],
+          "texture": 3
+        },
+        "east": {
+          "uv": [0, 9, 16, 16],
+          "texture": 2
+        },
+        "south": {
+          "uv": [0, 9, 16, 16],
+          "texture": 1
+        },
+        "west": {
+          "uv": [0, 9, 16, 16],
+          "texture": 4
+        },
+        "up": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "down": {
+          "uv": [0, 0, 16, 16],
+          "texture": 6
+        }
+      }
+    },
+    {
+      "name": "箱面边沿",
+      "type": "cube",
+      "uuid": "74b78dac-cda4-4a2b-a606-4418e9fc8388",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [0.98, 5.62, 1.07],
+      "to": [15.02, 7.19, 14.93],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 7, 16, 9],
+          "texture": 3
+        },
+        "east": {
+          "uv": [0, 7, 16, 9],
+          "texture": 2
+        },
+        "south": {
+          "uv": [0, 7, 16, 9],
+          "texture": 1
+        },
+        "west": {
+          "uv": [0, 7, 16, 9],
+          "texture": 4
+        },
+        "up": {
+          "uv": [0, 0, 16, 16],
+          "texture": 5
+        },
+        "down": {
+          "uv": [4, 7, 8, 8],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "正面扣舌",
+      "type": "cube",
+      "uuid": "202f4250-8cbc-4857-ab2a-904e1ac76058",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [6.69, 4.23, 14.93],
+      "to": [9.31, 6.64, 15.54],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [4, 1, 7, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [4, 0, 7, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [4, 3, 8, 4],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "锁眼",
+      "type": "cube",
+      "uuid": "5aee60c1-120e-4ac5-a0e7-f05d56243ce4",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [7.35, 4.86, 15.54],
+      "to": [8.65, 5.83, 15.84],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "east": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "south": {
+          "uv": [4, 5, 7, 7],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "up": {
+          "uv": [4, 4, 7, 5],
+          "texture": 0
+        },
+        "down": {
+          "uv": [4, 7, 8, 8],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "后置接线架",
+      "type": "cube",
+      "uuid": "b5cea7cc-e8b3-4f18-a1d5-6c748a56c421",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [1.97, 7.19, 1.56],
+      "to": [14.03, 12.48, 6.22],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [1, 0, 15, 7],
+          "texture": 3
+        },
+        "east": {
+          "uv": [10, 0, 16, 7],
+          "texture": 2
+        },
+        "south": {
+          "uv": [1, 0, 15, 7],
+          "texture": 1
+        },
+        "west": {
+          "uv": [0, 0, 6, 7],
+          "texture": 4
+        },
+        "up": {
+          "uv": [1, 0, 15, 5],
+          "texture": 5
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "信号座",
+      "type": "cube",
+      "uuid": "4bc79bb4-c759-4e56-a586-b4596bda0f2d",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [1.47, 12.48, 1.62],
+      "to": [4.43, 13.23, 4.58],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 2,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 1, 3, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 3, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 3, 4, 4],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "红石火把柄",
+      "type": "cube",
+      "uuid": "7d02d4a4-2082-4781-a333-caa85c4a78f1",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [2.41, 13.61, 2.56],
+      "to": [3.49, 14.36, 3.64],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 2,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "east": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "south": {
+          "uv": [4, 5, 7, 7],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "信号灯",
+      "type": "cube",
+      "uuid": "1d92ca1d-265f-4275-ab20-2dbace5ed83e",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [1.95, 14.36, 2.1],
+      "to": [3.95, 15.73, 4.1],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 2,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [8, 9, 12, 11],
+          "texture": 0
+        },
+        "east": {
+          "uv": [8, 9, 12, 11],
+          "texture": 0
+        },
+        "south": {
+          "uv": [10, 11, 12, 12],
+          "texture": 0
+        },
+        "west": {
+          "uv": [8, 9, 12, 11],
+          "texture": 0
+        },
+        "up": {
+          "uv": [10, 10, 12, 11],
+          "texture": 0
+        },
+        "down": {
+          "uv": [8, 11, 12, 12],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "信号座",
+      "type": "cube",
+      "uuid": "7714bc3d-b7b4-4f5f-aaf8-0ef424923946",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [11.57, 12.48, 1.62],
+      "to": [14.53, 13.23, 4.58],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 2,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 1, 3, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 3, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 3, 4, 4],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "红石火把柄",
+      "type": "cube",
+      "uuid": "75cc9970-a5e2-41e3-ab5e-9b58fe62cde0",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [12.51, 13.61, 2.56],
+      "to": [13.59, 14.36, 3.64],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 2,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "east": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "south": {
+          "uv": [4, 5, 7, 7],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 5, 8, 7],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "信号灯",
+      "type": "cube",
+      "uuid": "77262b73-7fa4-40aa-ad44-e816e909e7c5",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [12.05, 14.36, 2.1],
+      "to": [14.05, 15.73, 4.1],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 2,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [8, 9, 12, 11],
+          "texture": 0
+        },
+        "east": {
+          "uv": [8, 9, 12, 11],
+          "texture": 0
+        },
+        "south": {
+          "uv": [10, 11, 12, 12],
+          "texture": 0
+        },
+        "west": {
+          "uv": [8, 9, 12, 11],
+          "texture": 0
+        },
+        "up": {
+          "uv": [10, 10, 12, 11],
+          "texture": 0
+        },
+        "down": {
+          "uv": [8, 11, 12, 12],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "斜面柜",
+      "type": "cube",
+      "uuid": "35069e5b-5b0d-4a17-af31-12e51a00def3",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [2.78, 7.19, 6.22],
+      "to": [13.22, 12.82, 7.77],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 5, 4, 7],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "south": {
+          "uv": [0, 1, 16, 2],
+          "texture": 1
+        },
+        "west": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "up": {
+          "uv": [0, 0, 16, 1],
+          "texture": 1
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "玻璃压条",
+      "type": "cube",
+      "uuid": "ff7858f0-fbd8-4fcb-aef1-95ab04360d60",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [1.52, 7.19, 6.22],
+      "to": [2.78, 13.16, 7.77],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [8, 1, 12, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [4, 1, 6, 7],
+          "texture": 2
+        },
+        "south": {
+          "uv": [8, 1, 11, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [8, 1, 10, 7],
+          "texture": 4
+        },
+        "up": {
+          "uv": [8, 0, 11, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "玻璃压条",
+      "type": "cube",
+      "uuid": "480dcad1-ba4d-47f6-a9e6-799e82cbe230",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [13.22, 7.19, 6.22],
+      "to": [14.48, 13.16, 7.77],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [8, 1, 12, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [4, 1, 6, 7],
+          "texture": 2
+        },
+        "south": {
+          "uv": [8, 1, 11, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [8, 1, 10, 7],
+          "texture": 4
+        },
+        "up": {
+          "uv": [8, 0, 11, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "斜面柜",
+      "type": "cube",
+      "uuid": "00dfcf53-f438-4742-a21b-637a449c6820",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [2.78, 7.19, 7.77],
+      "to": [13.22, 11.5, 9.32],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "east": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "south": {
+          "uv": [0, 3, 16, 4],
+          "texture": 1
+        },
+        "west": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "up": {
+          "uv": [0, 2, 16, 3],
+          "texture": 1
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "玻璃压条",
+      "type": "cube",
+      "uuid": "005d377f-903a-43d9-a8c7-78d3f0dcf800",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [1.52, 7.19, 7.77],
+      "to": [2.78, 11.84, 9.32],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "east": {
+          "uv": [6, 2, 8, 7],
+          "texture": 2
+        },
+        "south": {
+          "uv": [8, 1, 11, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [6, 2, 8, 7],
+          "texture": 4
+        },
+        "up": {
+          "uv": [8, 0, 11, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "玻璃压条",
+      "type": "cube",
+      "uuid": "773c373d-bf00-4501-a843-0d089261cea3",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [13.22, 7.19, 7.77],
+      "to": [14.48, 11.84, 9.32],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "east": {
+          "uv": [6, 2, 8, 7],
+          "texture": 2
+        },
+        "south": {
+          "uv": [8, 1, 11, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [6, 2, 8, 7],
+          "texture": 4
+        },
+        "up": {
+          "uv": [8, 0, 11, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "斜面柜",
+      "type": "cube",
+      "uuid": "cc58e2cd-f85b-4535-a96f-47c695ca6cf3",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [2.78, 7.19, 9.32],
+      "to": [13.22, 10.18, 10.87],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "east": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "south": {
+          "uv": [0, 5, 16, 6],
+          "texture": 1
+        },
+        "west": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "up": {
+          "uv": [0, 4, 16, 5],
+          "texture": 1
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "玻璃压条",
+      "type": "cube",
+      "uuid": "1d592d0f-95d4-4e33-a3af-d7270e0aec0a",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [1.52, 7.19, 9.32],
+      "to": [2.78, 10.52, 10.87],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "east": {
+          "uv": [8, 3, 10, 7],
+          "texture": 2
+        },
+        "south": {
+          "uv": [8, 1, 11, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 3, 6, 7],
+          "texture": 4
+        },
+        "up": {
+          "uv": [8, 0, 11, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "玻璃压条",
+      "type": "cube",
+      "uuid": "597f5ed5-23c2-4371-a9d8-1a7de9a08937",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [13.22, 7.19, 9.32],
+      "to": [14.48, 10.52, 10.87],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "east": {
+          "uv": [8, 3, 10, 7],
+          "texture": 2
+        },
+        "south": {
+          "uv": [8, 1, 11, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 3, 6, 7],
+          "texture": 4
+        },
+        "up": {
+          "uv": [8, 0, 11, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "斜面柜",
+      "type": "cube",
+      "uuid": "ab64784d-391e-49d5-a738-87cd64ad30f2",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [2.78, 7.19, 10.87],
+      "to": [13.22, 8.86, 12.42],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "east": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "south": {
+          "uv": [0, 6, 16, 7],
+          "texture": 1
+        },
+        "west": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "up": {
+          "uv": [0, 6, 16, 7],
+          "texture": 1
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "玻璃压条",
+      "type": "cube",
+      "uuid": "b7ed00ca-cf77-401f-adbd-f4c76a06559a",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [1.52, 7.19, 10.87],
+      "to": [2.78, 9.2, 12.42],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "east": {
+          "uv": [10, 4, 12, 7],
+          "texture": 2
+        },
+        "south": {
+          "uv": [8, 1, 11, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [2, 4, 4, 7],
+          "texture": 4
+        },
+        "up": {
+          "uv": [8, 0, 11, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "玻璃压条",
+      "type": "cube",
+      "uuid": "1d520836-5bbd-4e4a-a850-eaff4e7df57d",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [13.22, 7.19, 10.87],
+      "to": [14.48, 9.2, 12.42],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        },
+        "east": {
+          "uv": [10, 4, 12, 7],
+          "texture": 2
+        },
+        "south": {
+          "uv": [8, 1, 11, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [2, 4, 4, 7],
+          "texture": 4
+        },
+        "up": {
+          "uv": [8, 0, 11, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "下封条",
+      "type": "cube",
+      "uuid": "bc89f7ef-10ce-4f0f-af80-8a7ab86bbde5",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [1.27, 7.19, 12.42],
+      "to": [14.73, 8.66, 13.96],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 1, 3, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 3, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "上封条",
+      "type": "cube",
+      "uuid": "c542562e-1d2c-438f-ac06-71078cab6ae5",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [1.56, 12.48, 4.59],
+      "to": [14.44, 13.26, 6.22],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 1, 3, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 1, 4, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 3, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 3, 4, 4],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "地图下锁",
+      "type": "cube",
+      "uuid": "e10e74da-2e57-42cb-a846-7221c0500dbd",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [6.33, 7.75, 13.96],
+      "to": [9.67, 8.74, 14.45],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [4, 1, 7, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [4, 0, 7, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [4, 3, 8, 4],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "灯座铜环",
+      "type": "cube",
+      "uuid": "a2d00248-693f-4e6f-a9bc-432b6fa2ad5e",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [1.78, 13.23, 1.92],
+      "to": [4.12, 13.61, 4.26],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 2,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [4, 0, 8, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "灯座铜环",
+      "type": "cube",
+      "uuid": "fd185b20-2d60-425e-a99f-6eedf9ef5f9f",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [11.88, 13.23, 1.92],
+      "to": [14.22, 13.61, 4.26],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 2,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [4, 1, 8, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [4, 0, 8, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "木箱与底座",
+      "uuid": "0fe9a5e8-2b95-4718-a2e7-377847ec5ef6",
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "export": true,
+      "visibility": true,
+      "locked": false
+    },
+    {
+      "name": "铜锁与护角",
+      "uuid": "13892ff7-e5a0-4ee9-adae-95a9d28b7526",
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "export": true,
+      "visibility": true,
+      "locked": false
+    },
+    {
+      "name": "信号灯座",
+      "uuid": "21a90944-dcfa-42dc-a7bc-ff6950e6eb22",
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 2,
+      "export": true,
+      "visibility": true,
+      "locked": false
+    },
+    {
+      "name": "斜面屏柜",
+      "uuid": "45635ff4-5622-4b59-af95-0f0e9aad7876",
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 3,
+      "export": true,
+      "visibility": true,
+      "locked": false
+    }
+  ],
+  "outliner": [
+    {
+      "uuid": "0fe9a5e8-2b95-4718-a2e7-377847ec5ef6",
+      "isOpen": false,
+      "children": [
+        "373b0a10-4d09-4feb-ae52-9d173fbd1915",
+        "6c8df6bd-55ff-4e11-a763-d6d79caeb2e2",
+        "d8a1de21-3faa-4db6-a827-3cb4c11685bd",
+        "18c053fc-d640-4e96-a123-d6e2664abf13",
+        "be2eef85-9011-48d9-a590-8e135f692190",
+        "7ade750b-ae09-423f-a231-18778bf8eaf2",
+        "46d2abf0-cb16-4efc-afc0-970cf33f7771",
+        "edfa9d74-5bea-4921-acab-c6802f658b1f",
+        "67917096-b61a-4630-aafc-932535d8d5c1",
+        "74b78dac-cda4-4a2b-a606-4418e9fc8388"
+      ]
+    },
+    {
+      "uuid": "13892ff7-e5a0-4ee9-adae-95a9d28b7526",
+      "isOpen": false,
+      "children": [
+        "a889e45e-e9b3-4e88-a1be-848afb952fc8",
+        "576f9e6b-4c40-48fe-a072-617dc29a0e5f",
+        "82d34000-77f1-4d26-a4d6-8eadba7f2649",
+        "8280d9fe-ad33-41fc-a0be-fbad2f2c2241",
+        "237ec8ec-4e80-4a21-ae91-8612e8b2a1eb",
+        "f8a6e9f9-c6ca-47ee-a4d2-80238ace7315",
+        "202f4250-8cbc-4857-ab2a-904e1ac76058",
+        "5aee60c1-120e-4ac5-a0e7-f05d56243ce4"
+      ]
+    },
+    {
+      "uuid": "21a90944-dcfa-42dc-a7bc-ff6950e6eb22",
+      "isOpen": false,
+      "children": [
+        "4bc79bb4-c759-4e56-a586-b4596bda0f2d",
+        "7d02d4a4-2082-4781-a333-caa85c4a78f1",
+        "1d92ca1d-265f-4275-ab20-2dbace5ed83e",
+        "7714bc3d-b7b4-4f5f-aaf8-0ef424923946",
+        "75cc9970-a5e2-41e3-ab5e-9b58fe62cde0",
+        "77262b73-7fa4-40aa-ad44-e816e909e7c5",
+        "a2d00248-693f-4e6f-a9bc-432b6fa2ad5e",
+        "fd185b20-2d60-425e-a99f-6eedf9ef5f9f"
+      ]
+    },
+    {
+      "uuid": "45635ff4-5622-4b59-af95-0f0e9aad7876",
+      "isOpen": false,
+      "children": [
+        "b5cea7cc-e8b3-4f18-a1d5-6c748a56c421",
+        "35069e5b-5b0d-4a17-af31-12e51a00def3",
+        "ff7858f0-fbd8-4fcb-aef1-95ab04360d60",
+        "480dcad1-ba4d-47f6-a9e6-799e82cbe230",
+        "00dfcf53-f438-4742-a21b-637a449c6820",
+        "005d377f-903a-43d9-a8c7-78d3f0dcf800",
+        "773c373d-bf00-4501-a843-0d089261cea3",
+        "cc58e2cd-f85b-4535-a96f-47c695ca6cf3",
+        "1d592d0f-95d4-4e33-a3af-d7270e0aec0a",
+        "597f5ed5-23c2-4371-a9d8-1a7de9a08937",
+        "ab64784d-391e-49d5-a738-87cd64ad30f2",
+        "b7ed00ca-cf77-401f-adbd-f4c76a06559a",
+        "1d520836-5bbd-4e4a-a850-eaff4e7df57d",
+        "bc89f7ef-10ce-4f0f-af80-8a7ab86bbde5",
+        "c542562e-1d2c-438f-ac06-71078cab6ae5",
+        "e10e74da-2e57-42cb-a846-7221c0500dbd"
+      ]
+    }
+  ],
+  "textures": [
+    {
+      "name": "block.png",
+      "folder": "item/machines/workshop_hub",
+      "namespace": "teaneko",
+      "id": "layer0",
+      "uuid": "c79ac284-4100-426f-aa07-ab55eecff92b",
+      "width": 16,
+      "height": 16,
+      "uv_width": 16,
+      "uv_height": 16,
+      "particle": true,
+      "visible": true,
+      "internal": true,
+      "mode": "bitmap",
+      "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAACfUlEQVR4AU3BQYgbVRzA4d+mD8RLYaVCr2pF9lA97UVkwYMevAv2XEQQrHgWvVWlR68evbVl14vogstatwRJwUYy5L2JeX1jQibJhJn3pjsmozCJ/AML/b6d1WSzWWi2nMk5+GgB5SlbRQ9eugXlKVtFD165A62arapAdY5yTDRF2Mxy8O4xOIPwOrD7HuAMwuvA7s0UGo84XwSUiabYzCJSn4AzeB0QQ92wv2fwOiCGumG/8ZwvAuJ8WaPO4hOyECOKasajw5zuqIVop4qPyemOWoh2qrj994wyrxDpvEF99fmnOJMjTDRl7+3bXHYl4kq8Yv/OF+zPzxA3Hhv+OHsLE00RNrOon+5H2MwiUp/w4r8zBuMlwpVr3vn5OyauRPTjFb+XD0l9gshCjLKZJfUJIgsxg/ESV64RSblh4kr68QoxGC9Jm4QsxIiimqG67piimiFCPWfnn4YnT2su/PBLjivXiKTckG8eEOo5F9Rx5xaUp2wVPXjhOhQ9tpzhs08qnmcHsccOX/96yEKz5UyOwn0LziC8DuzuGbwOiKFuuPHGFZ7VOcox0RRhM4vCGbwOiKFuuEZgqBtEd9Ti/dcv86y70RSbWUTqE9Sjw5zuqIVop4o3R2vaqUJEvqZvJ4iXL11CdK6ekIUYUVQz1PUv/+SqZus1k3PwwV0+LHpsOcNvf93DRFOEzSzff9OleuwRE1ejOkc5JpoibGY5ePUeXgfEUDf8uHhI6hNEFmLiw4R+vEIMxkuUiabYzCJSn+B1YKgbRHfUIq0TshAjimpGP14xGC8RrlyjzuITshAjimrG/eMN7VQhIl/Dcw8I9ZwLx9F/JOUG8eRpzf94BpYClCQRkAAAAABJRU5ErkJggg=="
+    },
+    {
+      "name": "front.png",
+      "folder": "item/machines/workshop_hub",
+      "namespace": "teaneko",
+      "id": "front",
+      "uuid": "e5245d83-4cde-4cc6-a15f-96b6a6171ed5",
+      "width": 16,
+      "height": 16,
+      "uv_width": 16,
+      "uv_height": 16,
+      "particle": false,
+      "visible": true,
+      "internal": true,
+      "mode": "bitmap",
+      "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABMElEQVR4AaXBMUsCUQDA8f/Jg4PX9UIcDjq1GrqpppbmEFoVGhyCvlRbjQ0u4dz3aFAnOe+kM/DkKcJNxoMeyXFK4O/nXN52N/zSacI+yg+wdJpgCLd6jI4jDNeTlFH1JpaOIwzXkxjiezBgF+UHGHm2RKcJZYTrSYpUvYml4wjD9SRlRL5aYyk/wMizJTpN2Ef5AYZwPYmqN7F0HGG4nqSMqjexdBwh3KMqebZEpwn7KD/AyLMlOk2wxOvjM4cQL+9vHEKcVs+ZZmNmiyHz1Rf/cXf9xDQbM1sMEWx5OEsIGxLr43OFcX/lYY0ma+b8qVDQ6Trs0uk6FFUo6Pc27NLvbSgSFIwma6yLkwrGaLJmlwoF7VaNsCEJGxKj3aoRNiTtVg2j3aqxzbkPbzYc4Ad4Y19sVP+n+AAAAABJRU5ErkJggg=="
+    },
+    {
+      "name": "right.png",
+      "folder": "item/machines/workshop_hub",
+      "namespace": "teaneko",
+      "id": "right",
+      "uuid": "96ae836d-479e-4c31-a3d7-172479826bc5",
+      "width": 16,
+      "height": 16,
+      "uv_width": 16,
+      "uv_height": 16,
+      "particle": false,
+      "visible": true,
+      "internal": true,
+      "mode": "bitmap",
+      "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABGUlEQVR4AaXBMUvDQBiA4bfhxgxnhSM4ud3k5ORoof9CcOjPaJ2Ku7u4uRVHB5dOQiElYKEQDgp2KnKg+QbXol6xEEpiAz5P6+L85suLY6tzmBGM309pQnlx7GO0xYuj3xuydX13RaAoMdoCGWVGW7w4gsfxM7sifhlt8eIoM9rixfGXiB9GW7w4yoy2eHHsExlt8eLY5cXRhPLi2MdoixfHy+sTu1S/N6TKGc2o24d7/kMdHRyzKpZ4cXx8vtFE5+SSVbHEiyOiwnTSJZhOugTTSZc6EVWyERvZiI1sRJ2ICkUuBEUuBEUu1ImosMjXBIt8TbDI19RRlLTjhGCQJrRjGKQJ7RgGaUI7ppKazYcELZqbzVOCFvANmY5mfKGxRuAAAAAASUVORK5CYII="
+    },
+    {
+      "name": "back.png",
+      "folder": "item/machines/workshop_hub",
+      "namespace": "teaneko",
+      "id": "back",
+      "uuid": "c6ac629e-92a3-46f3-aa4a-f3dc4107806a",
+      "width": 16,
+      "height": 16,
+      "uv_width": 16,
+      "uv_height": 16,
+      "particle": false,
+      "visible": true,
+      "internal": true,
+      "mode": "bitmap",
+      "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABBklEQVR4AaXBvUrDUACA0S/hjh1qpuAgli4ugg7Fwa0BX8AHcJAOBqGDo1s6Cw6Swa6ueYR0CVJqp0IHL1TsVEKG5A7Z1asosSTQn3OMs+Orj/MTl00EIx/Bl2DksylBQZrHrMKq2fwSLBk/KGgcML57xh000fz2G62bU3h/pXVdp0iwpH+fAUOO9vin3x3yo06RYMnjrMG3GX/cQZMqggKrZrMucXvZYxuiHzyxDbG7s88im5MoSZrHrKJ9eMEim5MoiUmJjuOhdRwPreN4VDEpEckQLZIhWiRDqpiUSJRES5RES5SkikmJNI/R0jxGS/OYKoICq2azLjGZ9tAMVjeZvqAZwCcnnE/0E9mmCQAAAABJRU5ErkJggg=="
+    },
+    {
+      "name": "left.png",
+      "folder": "item/machines/workshop_hub",
+      "namespace": "teaneko",
+      "id": "left",
+      "uuid": "eafb9d7e-c6ff-44e8-a880-4e372c6d51be",
+      "width": 16,
+      "height": 16,
+      "uv_width": 16,
+      "uv_height": 16,
+      "particle": false,
+      "visible": true,
+      "internal": true,
+      "mode": "bitmap",
+      "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABGUlEQVR4AaXBMUvDQBiA4bfhxgxnhSM4ud3k5ORoof9CcOjPaJ2Ku7u4uRVHB5dOQiElYKEQDgp2KnKg+QbXol6xEEpiAz5P6+L85suLY6tzmBGM309pQnlx7GO0xYuj3xuydX13RaAoMdoCGWVGW7w4gsfxM7sifhlt8eIoM9rixfGXiB9GW7w4yoy2eHHsExlt8eLY5cXRhPLi2MdoixfHy+sTu1S/N6TKGc2o24d7/kMdHRyzKpZ4cXx8vtFE5+SSVbHEiyOiwnTSJZhOugTTSZc6EVWyERvZiI1sRJ2ICkUuBEUuBEUu1ImosMjXBIt8TbDI19RRlLTjhGCQJrRjGKQJ7RgGaUI7ppKazYcELZqbzVOCFvANmY5mfKGxRuAAAAAASUVORK5CYII="
+    },
+    {
+      "name": "top.png",
+      "folder": "item/machines/workshop_hub",
+      "namespace": "teaneko",
+      "id": "top",
+      "uuid": "f7c55f2c-5c6f-4e84-a256-0fed7a01fa69",
+      "width": 16,
+      "height": 16,
+      "uv_width": 16,
+      "uv_height": 16,
+      "particle": false,
+      "visible": true,
+      "internal": true,
+      "mode": "bitmap",
+      "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABLElEQVR4AaXBsUrDQACA4d9w0DqGmx2EQsXJrYsdtFncInV0E0U6+ACKk+isFbpINscGn6BCiUteIHpZLGSziE7JJJprEkiLU/N9K4c7t79UIEi1mx2W4akRgpzrDyh0Wz1cf0BZt9XD9QcUuq0emqDk4uiK9Q3J2s8u0KfsZP+MvYNn3t8+uXYuKQhKHtxHtHazj6dGzHnq46k7FglKPr4VmusrFrm+4j+C3OnWK2EUY1uSQCVoYRRjW5JAJWhhFGNbkkAlTMkIcjcvJmAydEjVyZgMHVJ1MiZDh1Sd4w4zBhUZVGRQkUFFgtz59hdhFGNbkkAlaGEUY1uSQCVoYRRjW5JAJUzJGCxhs7lKQZCb1u4xGzCeADVmzAaMJ0CNGbMB4wlzBClPjVjWHxZPYaOOV0W9AAAAAElFTkSuQmCC"
+    },
+    {
+      "name": "bottom.png",
+      "folder": "item/machines/workshop_hub",
+      "namespace": "teaneko",
+      "id": "bottom",
+      "uuid": "921c9f49-e9e0-41cb-adf4-273f72a77cf3",
+      "width": 16,
+      "height": 16,
+      "uv_width": 16,
+      "uv_height": 16,
+      "particle": false,
+      "visible": true,
+      "internal": true,
+      "mode": "bitmap",
+      "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAA70lEQVR4AaXBsUrDQACA4b/XWwyBDM4Bs0SQgINLRnHJKwQc+hx9Al8ha4ZCn8K5IEImwVtSuNnhlnMysZErpCWBNH7fIosfWv5BcnATLJhjb1okzsvzD3mZMsV2tWO9WdIROHmZMlVephxJnKfrd2rTkCU+Sls6tWnIEp+O0pbaNGSJj9KW2vBHMCAOPfqUtowRDFDaMpXgQne3V/QJLhAFgo/Pb/oEA+LQY0htGs4JBiht6YtDjzECJw49zkWBoKO0ZYzEebw3FFVKUXHi9YsTRQXb1Y71ZklH4ORlylR5mXIkcSL5xhySg71pmesXBEJE3vY8x0sAAAAASUVORK5CYII="
+    }
+  ]
+}

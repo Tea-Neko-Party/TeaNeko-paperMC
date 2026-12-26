@@ -1,0 +1,278 @@
+{
+  "ambientocclusion": false,
+  "gui_light": "side",
+  "textures": {
+    "particle": "#layer0",
+    "layer0": "teaneko:item/machines/relay_post/block",
+    "front": "teaneko:item/machines/relay_post/front",
+    "right": "teaneko:item/machines/relay_post/right",
+    "back": "teaneko:item/machines/relay_post/back",
+    "left": "teaneko:item/machines/relay_post/left",
+    "top": "teaneko:item/machines/relay_post/top",
+    "bottom": "teaneko:item/machines/relay_post/bottom"
+  },
+  "elements": [
+    {
+      "name": "铁桩底座", "from": [2.68,0,3.28], "to": [13.32,1.37,12.72],
+      "faces": {
+        "south": {"uv":[0,12,16,16],"texture":"#front"},
+        "east": {"uv":[0,12,16,16],"texture":"#right"},
+        "north": {"uv":[0,12,16,16],"texture":"#back"},
+        "west": {"uv":[0,12,16,16],"texture":"#left"},
+        "up": {"uv":[4,8,7,9],"texture":"#layer0"},
+        "down": {"uv":[0,0,16,16],"texture":"#bottom"}
+      }
+    },
+    {
+      "name": "底座压石", "from": [3.21,1.37,3.85], "to": [12.79,3.13,12.15],
+      "faces": {
+        "south": {"uv":[0,6,16,11],"texture":"#front"},
+        "east": {"uv":[0,6,16,11],"texture":"#right"},
+        "north": {"uv":[0,6,16,11],"texture":"#back"},
+        "west": {"uv":[0,6,16,11],"texture":"#left"},
+        "up": {"uv":[0,0,16,16],"texture":"#top"}
+      }
+    },
+    {
+      "name": "青釉支脚", "from": [2.95,1.37,3.56], "to": [5.25,3.52,5.86],
+      "faces": {
+        "south": {"uv":[0,1,3,3],"texture":"#layer0"},
+        "east": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "north": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "west": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "up": {"uv":[0,0,3,1],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "青釉支脚", "from": [2.95,1.37,10.14], "to": [5.25,3.52,12.44],
+      "faces": {
+        "south": {"uv":[0,1,3,3],"texture":"#layer0"},
+        "east": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "north": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "west": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "up": {"uv":[0,0,3,1],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "压脚钉", "from": [3.63,1.98,12.44], "to": [4.57,2.92,12.66],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[4,0,7,1],"texture":"#layer0"},
+        "down": {"uv":[4,3,8,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "青釉支脚", "from": [10.75,1.37,3.56], "to": [13.05,3.52,5.86],
+      "faces": {
+        "south": {"uv":[0,1,3,3],"texture":"#layer0"},
+        "east": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "north": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "west": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "up": {"uv":[0,0,3,1],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "青釉支脚", "from": [10.75,1.37,10.14], "to": [13.05,3.52,12.44],
+      "faces": {
+        "south": {"uv":[0,1,3,3],"texture":"#layer0"},
+        "east": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "north": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "west": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "up": {"uv":[0,0,3,1],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "压脚钉", "from": [11.43,1.98,12.44], "to": [12.37,2.92,12.66],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[4,0,7,1],"texture":"#layer0"},
+        "down": {"uv":[4,3,8,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "桩根铜座", "from": [5.55,3.13,5.55], "to": [10.45,4.44,10.45],
+      "faces": {
+        "south": {"uv":[0,9,3,11],"texture":"#layer0"},
+        "east": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "north": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "west": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "up": {"uv":[0,8,3,9],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "桩脚双套", "from": [6.31,4.44,6.31], "to": [9.69,5.16,9.69],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[4,0,7,1],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "立铜柱", "from": [7.01,5.16,7.01], "to": [8.99,8.87,8.99],
+      "faces": {
+        "south": {"uv":[0,9,3,11],"texture":"#layer0"},
+        "east": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "north": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "west": {"uv":[0,9,4,11],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "铜横担", "from": [2.34,8.87,6.91], "to": [13.66,10.79,9.09],
+      "faces": {
+        "south": {"uv":[0,9,3,11],"texture":"#layer0"},
+        "east": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "north": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "west": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "up": {"uv":[0,8,3,9],"texture":"#layer0"},
+        "down": {"uv":[0,11,4,12],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "端头", "from": [2.36,10.79,7.01], "to": [4.32,12.07,8.99],
+      "faces": {
+        "south": {"uv":[0,9,3,11],"texture":"#layer0"},
+        "east": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "north": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "west": {"uv":[0,9,4,11],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "下瓷碟", "from": [1.34,12.07,6], "to": [5.34,13.26,10],
+      "faces": {
+        "south": {"uv":[0,1,3,3],"texture":"#layer0"},
+        "east": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "north": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "west": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "up": {"uv":[0,0,3,1],"texture":"#layer0"},
+        "down": {"uv":[0,3,4,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "绕线口", "from": [2.44,13.26,7.1], "to": [4.24,14.02,8.9],
+      "faces": {
+        "south": {"uv":[12,5,15,7],"texture":"#layer0"},
+        "east": {"uv":[12,5,16,7],"texture":"#layer0"},
+        "north": {"uv":[12,5,16,7],"texture":"#layer0"},
+        "west": {"uv":[12,5,16,7],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "上瓷碟", "from": [1.68,14.02,6.32], "to": [5,15.08,9.68],
+      "faces": {
+        "south": {"uv":[0,1,3,3],"texture":"#layer0"},
+        "east": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "north": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "west": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "up": {"uv":[0,0,3,1],"texture":"#layer0"},
+        "down": {"uv":[0,3,4,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "接线柱", "from": [2.65,15.08,7.32], "to": [4.03,16,8.68],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[4,0,7,1],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "端头", "from": [11.68,10.79,7.01], "to": [13.64,12.07,8.99],
+      "faces": {
+        "south": {"uv":[0,9,3,11],"texture":"#layer0"},
+        "east": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "north": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "west": {"uv":[0,9,4,11],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "下瓷碟", "from": [10.66,12.07,6], "to": [14.66,13.26,10],
+      "faces": {
+        "south": {"uv":[0,1,3,3],"texture":"#layer0"},
+        "east": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "north": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "west": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "up": {"uv":[0,0,3,1],"texture":"#layer0"},
+        "down": {"uv":[0,3,4,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "绕线口", "from": [11.76,13.26,7.1], "to": [13.56,14.02,8.9],
+      "faces": {
+        "south": {"uv":[12,5,15,7],"texture":"#layer0"},
+        "east": {"uv":[12,5,16,7],"texture":"#layer0"},
+        "north": {"uv":[12,5,16,7],"texture":"#layer0"},
+        "west": {"uv":[12,5,16,7],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "上瓷碟", "from": [11,14.02,6.32], "to": [14.32,15.08,9.68],
+      "faces": {
+        "south": {"uv":[0,1,3,3],"texture":"#layer0"},
+        "east": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "north": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "west": {"uv":[0,1,4,3],"texture":"#layer0"},
+        "up": {"uv":[0,0,3,1],"texture":"#layer0"},
+        "down": {"uv":[0,3,4,4],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "接线柱", "from": [11.97,15.08,7.32], "to": [13.35,16,8.68],
+      "faces": {
+        "south": {"uv":[4,1,7,3],"texture":"#layer0"},
+        "east": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "north": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "west": {"uv":[4,1,8,3],"texture":"#layer0"},
+        "up": {"uv":[4,0,7,1],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "红石灯座", "from": [5.93,7.85,6.12], "to": [10.07,11.86,9.89],
+      "faces": {
+        "south": {"uv":[0,9,3,11],"texture":"#layer0"},
+        "east": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "north": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "west": {"uv":[0,9,4,11],"texture":"#layer0"},
+        "up": {"uv":[0,8,3,9],"texture":"#layer0"},
+        "down": {"uv":[0,11,4,12],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "信号玻璃衬底", "from": [6.34,8.3,9.89], "to": [9.66,11.44,10.26],
+      "faces": {
+        "south": {"uv":[4,5,7,7],"texture":"#layer0"},
+        "east": {"uv":[4,5,8,7],"texture":"#layer0"},
+        "west": {"uv":[4,5,8,7],"texture":"#layer0"},
+        "up": {"uv":[4,4,7,5],"texture":"#layer0"},
+        "down": {"uv":[4,7,8,8],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "红石指示灯", "from": [6.83,8.78,10.26], "to": [9.17,11,10.72],
+      "faces": {
+        "south": {"uv":[8,8,12,12],"texture":"#layer0"},
+        "east": {"uv":[8,9,12,11],"texture":"#layer0"},
+        "west": {"uv":[8,9,12,11],"texture":"#layer0"},
+        "up": {"uv":[8,8,11,9],"texture":"#layer0"},
+        "down": {"uv":[8,11,12,12],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "簧片插口", "from": [6.55,8.32,5.77], "to": [9.45,11.44,6.12],
+      "faces": {
+        "east": {"uv":[4,9,8,11],"texture":"#layer0"},
+        "north": {"uv":[5,6,11,11],"texture":"#back"},
+        "west": {"uv":[4,9,8,11],"texture":"#layer0"},
+        "up": {"uv":[4,8,7,9],"texture":"#layer0"},
+        "down": {"uv":[4,11,8,12],"texture":"#layer0"}
+      }
+    }
+  ]
+}

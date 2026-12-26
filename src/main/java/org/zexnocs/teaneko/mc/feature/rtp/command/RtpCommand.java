@@ -17,14 +17,16 @@ import java.util.concurrent.CompletionStage;
  * 玩家在当前世界内发起随机传送的指令入口。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.9.0
  */
 @Command(value = "/rtp", permission = CommandPermission.ALL, scope = CommandScope.ALL,
         supportedClients = FoliaCommandClient.class, taskNamespace = "mc-rtp-command")
-@TeaNekoMCCommand(description = "在当前世界的指定范围内随机传送。", usage = "/rtp",
-        permission = RtpService.PERMISSION, permissionDescription = "允许使用随机传送。")
+@TeaNekoMCCommand(description = "i18n:commands:command.rtp.description",
+        usage = "i18n:commands:command.rtp.usage",
+        permission = RtpService.PERMISSION,
+        permissionDescription = "i18n:commands:command.rtp.permission")
 public final class RtpCommand {
     private final RtpService service;
 
@@ -43,11 +45,11 @@ public final class RtpCommand {
         var context = data.getRawData();
         var actor = context.actor();
         if (!extra.isEmpty()) {
-            return actor.sendMessage("用法：/rtp");
+            return context.sendUsage();
         }
         var player = actor.player();
         if (player.isEmpty() || context.locationSnapshot() == null) {
-            return actor.sendMessage("该指令只能由玩家在世界内执行。");
+            return context.reply("command.rtp.world_required");
         }
         return actor.replyAfter(service.randomTeleport(player.get(), context.locationSnapshot()));
     }

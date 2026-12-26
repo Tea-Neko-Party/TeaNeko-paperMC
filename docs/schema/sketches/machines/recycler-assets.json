@@ -1,0 +1,42 @@
+{
+  "source": "docs/schema/sketches/machines/assets/teaneko/",
+  "target": "resourcepack/assets/teaneko/",
+  "format": "java_block",
+  "machines": [
+    {
+      "id": "recycler",
+      "display": "回收机",
+      "colour": "青柠绿",
+      "accent": "#A9DE42",
+      "icon": "teaneko:machines/recycler",
+      "models": [
+        {
+          "key": "teaneko:machines/recycler/block",
+          "editor": "blockbench/recycler.bbmodel",
+          "cubes": 121,
+          "faces": 535
+        }
+      ],
+      "front": "+Z"
+    }
+  ],
+  "items": [
+    {
+      "id": "bud_amber",
+      "display": "芽珀",
+      "icon": "teaneko:machines/parts/bud_amber"
+    }
+  ],
+  "files": {
+    "textures/item/machines/recycler.png": "fd1f80ae84622d705c048f9350ec799e5be4d24013a29c1d44408057ad22c921",
+    "models/item/machines/recycler/block.json": "ff3914c34cd9df77f105345796ba7a27cd3660af4c92de3944165d94e5a9753e",
+    "textures/item/machines/recycler/block.png": "ef7b238790ca9ee7ff15dd8c88f0851de58c60add46f336a0413b96291cda5e1",
+    "textures/item/machines/recycler/front.png": "d5a3d0c9b6613895a0be63a29a2aeeb9f6268bd5add8f50ce880311a63c571dd",
+    "textures/item/machines/recycler/right.png": "6ce91b529d4f96d7904f6a891dd3d863f4a489cd2505233784644f37646d42cf",
+    "textures/item/machines/recycler/back.png": "e1330b2021e40de23c4d8c31580fb708776aef92e7c8e7919620add23ee9751d",
+    "textures/item/machines/recycler/left.png": "726a800634999d4c9e87bf0203394a7128e21c06c9a2ebaddd973a852bf9a7bb",
+    "textures/item/machines/recycler/top.png": "f582d09271befda141443eda9b5e70c46d5f136b59f48e4c3d1684efbbdd4802",
+    "textures/item/machines/recycler/bottom.png": "1a1f320bea8ae9a11b64bd7f121a44bb375b07d6bcfb45fefb3192d5de56059b",
+    "textures/item/machines/parts/bud_amber.png": "bdba9dda0b63157dedc57916adc28bcac789c307c1e8826fe212f0e46c3f8faf"
+  }
+}

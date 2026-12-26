@@ -27,9 +27,9 @@ import static org.zexnocs.teaneko.view.GuideFormat.CHAPTERS_PER_INDEX;
  * 启动时把章节编为只读书。可更新的手册在点击时核对正文版本，旧书架按钮也能打开最新内容。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 record FoliaGuideBook(Material icon, String displayTitle, String summary, Supplier<Book> contents) {
     static final int SHELF_CAPACITY = FoliaMenu.sizeForRows(FoliaMenu.DEFAULT_ROWS - 1);
@@ -190,7 +190,7 @@ record FoliaGuideBook(Material icon, String displayTitle, String summary, Suppli
             }
             pages.add(page.append(back).insertion(format.marker(pages.size() + 1)));
         }
-        return Book.book(Component.text(title), Component.text("TeaNeko MC"), pages);
+        return Book.book(Component.text(title), Component.text(messages.text("menu.teaneko.guide.author")), pages);
     }
 
     /** 书中跳转只使用客户端页码，不给章节内容附带指令执行权。 */

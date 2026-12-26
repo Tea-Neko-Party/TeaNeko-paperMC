@@ -1,0 +1,9 @@
+{
+  "rtp.unavailable": "随机传送暂不可用，请联系管理员检查配置。",
+  "rtp.searching": "正在寻找安全落点…",
+  "rtp.cooldown": "随机传送冷却剩余 {seconds} 秒。",
+  "rtp.disconnected": "连接已断开，随机传送已取消。",
+  "rtp.no_landing": "范围内未找到安全落点，请稍后重试。本次不计冷却。",
+  "rtp.failed": "随机传送未完成，不计冷却。",
+  "rtp.success": "已随机传送到 {x} {y} {z}。"
+}

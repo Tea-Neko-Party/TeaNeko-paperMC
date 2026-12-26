@@ -10,7 +10,7 @@ import org.zexnocs.teaneko.mc.feature.breeding.api.CropTraitScope;
 import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
 import org.zexnocs.teaneko.mc.feature.breeding.config.HybridConfig;
 import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
-import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFormula;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridReader;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.HybridSnapshot;
@@ -35,9 +35,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * 从真实种袋取亲本。验收表只作独立期望，正向和反向读数全部由当前构建计算。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class HybridVectorsTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -68,25 +68,27 @@ class HybridVectorsTest {
             var current = pairs(breeding, breeding.snapshot(), ids);
             write(config.channel(), breeding.snapshot(), current);
             assertEquals((long) ids.size() * (ids.size() + 1) / 2, current.stream().map(Row::parents).distinct().count());
-            assertEquals(ids.size(), current.stream().filter(row -> row.a.equals(row.b)).count());
-            for (var id : ids) {
-                var groups = ranks(current, id.toString());
-                var routes = current.stream().filter(row -> row.mutation() && row.id.equals(id.toString()))
-                        .sorted(ORDER).map(row -> new HybridSnapshot.Recommendation(
-                                NamespacedKey.fromString(row.a), NamespacedKey.fromString(row.b), row.perCheck)).toList();
-                assertEquals(routes.size(), groups.stream().mapToLong(List::size).sum());
-                assertEquals(routes, breeding.snapshot().recommendations(id), id.toString());
-            }
+            assertEquals(ids.size(), current.stream().filter(row -> row.a.equals(row.b) && !row.mutation()).count());
+            verifyRecommendations(breeding.snapshot(), current, ids);
             if (HybridBaseline.Y01.matches(config)) {
                 expansion(breeding, current, reference);
             }
-            if (HybridBaseline.CROPS_29.matches(config)) {
-                assertEquals(435, current.stream().map(Row::parents).distinct().count());
-                assertEquals(962, current.size());
-                assertEquals(121, current.stream().filter(Row::mutation).count());
-                assertEquals(119, current.stream().filter(Row::mutation).map(Row::parents).distinct().count());
+            if (config.rules().diversity() || HybridBaseline.CROPS_29.matches(config)) {
+                var legacy = current;
+                if (config.rules().diversity()) {
+                    var historicalIds = HybridReader.parse(JSON.writeValueAsBytes(HybridBaseline.legacy29()))
+                            .species().keySet();
+                    var rules = JSON.writeValueAsBytes(HybridBaseline.legacyForCurrentBindings());
+                    var snapshot = breeding.snapshot().prepare(rules);
+                    legacy = pairs(breeding, snapshot, historicalIds);
+                    verifyRecommendations(snapshot, legacy, historicalIds);
+                }
+                assertEquals(435, legacy.stream().map(Row::parents).distinct().count());
+                assertEquals(962, legacy.size());
+                assertEquals(121, legacy.stream().filter(Row::mutation).count());
+                assertEquals(119, legacy.stream().filter(Row::mutation).map(Row::parents).distinct().count());
                 // 相对 r2 核对未屏蔽新作物的真实旧亲本结果，保留路线与降低概率分别计数。
-                var old = current.stream().filter(row -> HybridBaseline.ids().contains(NamespacedKey.fromString(row.a))
+                var old = legacy.stream().filter(row -> HybridBaseline.ids().contains(NamespacedKey.fromString(row.a))
                         && HybridBaseline.ids().contains(NamespacedKey.fromString(row.b)) && row.mutation()).toList();
                 assertEquals(31, old.size());
                 int reduced = 0;
@@ -122,6 +124,21 @@ class HybridVectorsTest {
             for (var id : HybridBaseline.ids()) {
                 assertEquals(ranks(reference, id.toString()), ranks(actual, id.toString()), id.toString());
             }
+        }
+    }
+
+    /** 从每检原值重排正查结果，逐一对照图鉴的全部反查项，包括空结果和相同概率的顺序。 */
+    private static void verifyRecommendations(HybridSnapshot snapshot, List<Row> rows, Set<NamespacedKey> parents) {
+        for (var id : snapshot.config().species().keySet()) {
+            var groups = ranks(rows, id.toString());
+            var routes = rows.stream().filter(row -> row.mutation() && row.id.equals(id.toString()))
+                    .sorted(ORDER).map(row -> new HybridSnapshot.Recommendation(
+                            NamespacedKey.fromString(row.a), NamespacedKey.fromString(row.b), row.perCheck)).toList();
+            assertEquals(routes.size(), groups.stream().mapToLong(List::size).sum());
+            // 关闭高阶新种不影响其供粉资格，历史对照须同时限定反查中的两株亲本。
+            var recommendations = snapshot.recommendations(id).stream()
+                    .filter(route -> parents.contains(route.first()) && parents.contains(route.second())).toList();
+            assertEquals(routes, recommendations, id.toString());
         }
     }
 
@@ -176,7 +193,7 @@ class HybridVectorsTest {
             }
         }
         var result = new TreeMap<>(Map.of("release", rules.release(), "channel", rules.channel(),
-                "rulesSha256", rules.rulesSha256(), "algorithm", HybridFormula.ALGORITHM,
+                "rulesSha256", rules.rulesSha256(), "algorithm", rules.rules().formula().algorithm(),
                 "outcomes", outcomes, "reverseRanks", ranking, "rates", rates));
         Files.createDirectories(OUTPUT);
         Files.write(OUTPUT.resolve(name + ".json"), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(result));

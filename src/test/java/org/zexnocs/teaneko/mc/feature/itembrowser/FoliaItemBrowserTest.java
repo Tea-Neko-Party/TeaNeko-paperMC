@@ -15,11 +15,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurationPackages;
 import org.springframework.context.support.GenericApplicationContext;
-import org.zexnocs.teaneko.core.command.api.CommandData;
 import org.zexnocs.teaneko.core.scanner.ClassScanner;
 import org.zexnocs.teaneko.core.scanner.interfaces.IClassScanner;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandFixture;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
-import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
@@ -58,9 +57,9 @@ import static org.mockito.Mockito.*;
  * 验证浏览指令的权限与反馈，以及分类声明通过真实浏览器入口生成首屏时的按需渲染。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class FoliaItemBrowserTest {
     private final IFoliaItemRegistry items = mock(IFoliaItemRegistry.class);
@@ -110,7 +109,8 @@ class FoliaItemBrowserTest {
             browser.initialize(plugin);
             assertTrue(metadata.isEmpty());
             var command = new FoliaItemBrowserCommand(browser);
-            var result = command.open(data(), List.of()).toCompletableFuture();
+            var data = FoliaCommandFixture.data(FoliaItemBrowserCommand.class, actor);
+            var result = command.open(data, List.of()).toCompletableFuture();
             assertFalse(result.isDone());
             opened.complete(null);
             result.get(1, TimeUnit.SECONDS);
@@ -146,8 +146,22 @@ class FoliaItemBrowserTest {
             }
             var byCategory = models.stream().collect(Collectors.groupingBy(FoliaItemModel::recipeCategory,
                     Collectors.mapping(FoliaItemModel::value, Collectors.toSet())));
-            assertEquals(Set.of("teaneko:machines/parts/paddle_wheel", "teaneko:machines/parts/reed"),
-                    byCategory.get("materials"));
+            var previewMachines = models.stream().filter(model -> model.category().equals("neko_tech"))
+                    .filter(model -> List.of(model.variants()).contains(model.value() + "/block"))
+                    .map(FoliaItemModel::value).sorted().toList();
+            var publicMachines = Set.of("planter", "collector", "silo", "workshop_hub", "grinder",
+                    "extractor", "recycler");
+            var machines = new HashSet<>(publicMachines);
+            machines.addAll(List.of("seed_cabinet", "transporter", "storage_interface", "relay_post",
+                    "power_furnace", "smelter", "energy_box", "stone_generator", "press", "order_desk",
+                    "assembler", "seedling_sorter", "powered_planter", "auto_planter"));
+            assertEquals(machines.stream().map(id -> "teaneko:machines/" + id).sorted().toList(), previewMachines);
+            assertEquals(publicMachines.stream().map(id -> "teaneko:machines/" + id).collect(Collectors.toSet()),
+                    byCategory.get("machines"));
+            var materials = Set.of("teaneko:machines/parts/paddle_wheel", "teaneko:machines/parts/reed",
+                    "teaneko:machines/parts/bud_amber");
+            assertEquals(materials, byCategory.get("materials"));
+            assertEquals(Set.of("teaneko:tools/dusk_bell_wand"), byCategory.get("tools"));
             var products = new HashSet<>(Set.of("teaneko:crops/cat_tail_ear", "teaneko:crops/night_dew",
                     "teaneko:crops/fire_ear", "teaneko:crops/bone_tuft", "teaneko:crops/gel_bead"));
             var seeds = new HashSet<>(Set.of("teaneko:crops/wheat_seedling", "teaneko:crops/dandelion_seedling",
@@ -179,10 +193,11 @@ class FoliaItemBrowserTest {
             when(menus.openForViewer(eq(player), eq(FoliaItemBrowser.RECIPE_PERMISSION), any())).thenAnswer(call -> {
                 Function<Player, ? extends IFoliaInventoryMenu> layout = call.getArgument(2);
                 var buttons = layout.apply(window.player()).buttons();
-                var names = List.of("全部物品", "机器", "材料", "栽培插件", "产物", "种子", "农用物资");
+                var names = List.of("全部物品", "机器", "材料", "栽培插件", "产物", "种子", "农用物资", "工具");
                 int productCount = 5 + newProducts.size();
                 int seedCount = declarations.size();
-                var counts = List.of(13 + productCount + seedCount, 4, 2, 4, productCount, seedCount, 3);
+                var counts = List.of(8 + materials.size() + publicMachines.size() + productCount + seedCount,
+                        publicMachines.size(), materials.size(), 4, productCount, seedCount, 3, 1);
                 assertEquals(names.size() + 1, buttons.size());
                 for (int slot = 0; slot < names.size(); slot++) {
                     var meta = window.icon(buttons, slot).getItemMeta();
@@ -237,15 +252,16 @@ class FoliaItemBrowserTest {
         assertEquals(TeaNekoMCCommand.PermissionDefault.OP, metadata.actions()[0].permissionDefault());
         var browser = mock(FoliaItemBrowser.class);
         var command = new FoliaItemBrowserCommand(browser);
+        var data = FoliaCommandFixture.data(FoliaItemBrowserCommand.class, actor);
         when(actor.sendMessage(anyString())).thenReturn(CompletableFuture.completedFuture(null));
-        command.open(data(), List.of()).toCompletableFuture().get(1, TimeUnit.SECONDS);
-        command.open(data(), List.of("多余参数")).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        command.open(data, List.of()).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        command.open(data, List.of("多余参数")).toCompletableFuture().get(1, TimeUnit.SECONDS);
         verify(actor).sendMessage(contains("游戏内管理员"));
         verify(actor).sendMessage(contains("用法"));
         verifyNoInteractions(browser);
         when(actor.player()).thenReturn(Optional.of(player));
         when(browser.open(player)).thenReturn(CompletableFuture.failedStage(new SecurityException("已撤权")));
-        command.open(data(), List.of()).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        command.open(data, List.of()).toCompletableFuture().get(1, TimeUnit.SECONDS);
         verify(actor).sendMessage(contains("没有浏览"));
     }
 
@@ -257,9 +273,10 @@ class FoliaItemBrowserTest {
         assertEquals(0, metadata.actions().length);
         var browser = mock(FoliaItemBrowser.class);
         var command = new FoliaRecipeBrowserCommand(browser);
+        var data = FoliaCommandFixture.data(FoliaRecipeBrowserCommand.class, actor);
         when(actor.sendMessage(anyString())).thenReturn(CompletableFuture.completedFuture(null));
-        command.open(data(), List.of()).toCompletableFuture().get(1, TimeUnit.SECONDS);
-        command.open(data(), List.of("多余参数")).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        command.open(data, List.of()).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        command.open(data, List.of("多余参数")).toCompletableFuture().get(1, TimeUnit.SECONDS);
         verify(actor).sendMessage(contains("游戏内打开"));
         verify(actor).sendMessage(contains("用法：/recipes"));
         verifyNoInteractions(browser);
@@ -267,19 +284,13 @@ class FoliaItemBrowserTest {
         var opened = new CompletableFuture<Void>();
         when(browser.openRecipes(player)).thenReturn(opened)
                 .thenReturn(CompletableFuture.failedStage(new SecurityException("已撤权")));
-        var result = command.open(data(), List.of()).toCompletableFuture();
+        var result = command.open(data, List.of()).toCompletableFuture();
         assertFalse(result.isDone());
         opened.complete(null);
         result.get(1, TimeUnit.SECONDS);
-        command.open(data(), List.of()).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        command.open(data, List.of()).toCompletableFuture().get(1, TimeUnit.SECONDS);
         verify(actor).sendMessage(contains("没有查看配方图鉴的权限"));
         verify(browser, never()).open(any());
-    }
-
-    private CommandData<FoliaCommandContext> data() {
-        var context = mock(FoliaCommandContext.class);
-        when(context.actor()).thenReturn(actor);
-        return CommandData.<FoliaCommandContext>builder().rawData(context).build();
     }
 
     /** 独立测试中没有服务端材料注册表，用可存放的材料替身执行图标校验。 */

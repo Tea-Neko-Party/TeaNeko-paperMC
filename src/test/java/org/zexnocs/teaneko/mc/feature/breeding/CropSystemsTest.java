@@ -34,9 +34,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropExtensionFixture.LOCUS
  * 以独立作物族检查扩展系统对预测、真实出苗、亲本历史和旧版存档的影响。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class CropSystemsTest {
     private final NekoCrops crops = new NekoCrops(CropTestData.LABELS);
@@ -96,7 +96,8 @@ class CropSystemsTest {
     }
 
     @Test
-    void aBackcrossCanFavorOneParentWithoutInventingANewSpecies() {
+    void legacyBackcrossCanFavorOneParentWithoutInventingANewSpecies() {
+        HybridBaseline.restore(rules);
         var marked = new CropParent(0, wheat.with(LEVEL, 25), 0);
         var other = new CropParent(8, rules.species(NekoCrops.CAT_TAIL).initial(), 0);
         var pair = List.of(other, marked);
@@ -119,8 +120,40 @@ class CropSystemsTest {
                 (strain, partner, chances) -> new CropCross.Chances(1, 0.5));
         doReturn(List.of(invalid)).when(bad).chanceSystems();
         var invalidRules = new CropBreeding(List.of(crops, bad));
+        HybridBaseline.restore(invalidRules);
         assertThrows(IllegalArgumentException.class, () -> invalidRules.forecast(pair));
         assertThrows(IllegalArgumentException.class, () -> new CropCross.Chances(0, Double.NaN));
+    }
+
+    /** 未触限的同种组合中，两株的扩展加成分别进入每个目标，再应用同种倍率。 */
+    @Test
+    void sameSpeciesStillApplyBothParentsToEveryMutation() {
+        var ordinary = List.of(new CropParent(0, wheat, 0), new CropParent(8, wheat, 0));
+        var marked = List.of(new CropParent(0, wheat.with(LEVEL, 3), 0),
+                new CropParent(8, wheat.with(LEVEL, 5), 0));
+        var before = rules.forecast(ordinary);
+        var after = rules.forecast(marked);
+        assertTrue(before.size() > 2);
+        assertEquals(before.keySet(), after.keySet());
+        var types = rules.snapshot().config().species();
+        for (var key : before.keySet()) {
+            if (key.equals(wheat.species())) {
+                continue;
+            }
+            double base = types.get(key).base();
+            assertEquals(before.get(key).chance() * (base + 0.08) / base, after.get(key).chance(), 1e-12,
+                    key.asString());
+        }
+        var random = mock(RandomGenerator.class);
+        double oldChance = before.get(NekoCrops.CAT_TAIL).chance();
+        double newChance = after.get(NekoCrops.CAT_TAIL).chance();
+        double ticket = (oldChance + newChance) / 2;
+        when(random.nextDouble()).thenReturn(0.0, ticket, 0.5);
+        assertNotEquals(NekoCrops.CAT_TAIL, rules.detect(ordinary, 1, random).strain().species());
+        when(random.nextDouble()).thenReturn(0.0, ticket, 0.5);
+        assertEquals(NekoCrops.CAT_TAIL, rules.detect(marked, 1, random).strain().species());
+        HybridBaseline.restore(rules);
+        assertEquals(Set.of(wheat.species()), rules.forecast(marked).keySet());
     }
 
     @Test

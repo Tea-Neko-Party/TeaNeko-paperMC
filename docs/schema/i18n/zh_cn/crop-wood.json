@@ -1,0 +1,22 @@
+{
+  "item.teaneko.spruce_core.name": "云杉木芯",
+  "item.teaneko.spruce_core.story": "剥开草秆，里面竟藏着一小截深褐色的木头。",
+  "item.teaneko.jungle_core.name": "丛林木芯",
+  "item.teaneko.jungle_core.story": "切口还带着一圈青绿的竹节。",
+  "item.teaneko.oak_core.name": "橡木芯",
+  "item.teaneko.oak_core.story": "年轮一圈套一圈，像把许多个秋天压在了一起。",
+  "item.teaneko.birch_core.name": "白桦木芯",
+  "item.teaneko.birch_core.story": "薄白的树皮上，留着几道墨痕。",
+  "item.teaneko.cherry_core.name": "樱花木芯",
+  "item.teaneko.cherry_core.story": "花瓣落尽，粉色却一直留在木头里。",
+  "item.teaneko.poplar_core.name": "杨木芯",
+  "item.teaneko.poplar_core.story": "细长的木芯上，还挂着一片柳叶。",
+  "guide.breeding.wood.next": "让它留在架上，成熟后可与{partner}配出{target}。",
+  "guide.breeding.wood.harvest": "木芯可以制成原木。想继续种，记得留好种袋。",
+  "guide.breeding.wood.manual": "把 {count} 份放入合成格，可得 {manual} 根{log}。",
+  "guide.breeding.wood.extraction": "每 {count} 份可制成 {manual} 根{log}，用提取机可得 {extracted} 根。",
+  "guide.breeding.wood.graft": "这枚木芯也可用于嫁接，让好种沿用同种快苗的基础时长。",
+  "guide.breeding.wood.graft.layout": "工作台同一列，上放要保留的种袋，中放木芯，下放同种快苗的种袋。",
+  "guide.breeding.wood.graft.preview": "{species} · 基础时长 {before} 秒 → {after} 秒",
+  "guide.breeding.wood.graft.cost": "保留上方种子的潜力、三维和特性。下方种子与木芯会消耗。"
+}

@@ -19,14 +19,16 @@ import java.util.concurrent.CompletionStage;
  * 通过独立指令打开教程目录或指定手册组。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @Command(value = "/guide", permission = CommandPermission.ALL, scope = CommandScope.ALL,
         supportedClients = FoliaCommandClient.class, taskNamespace = "mc-guide-command")
-@TeaNekoMCCommand(description = "打开教程目录或一组手册。", usage = "/guide [手册组 [页码]]",
-        permission = FoliaMenuLinks.GUIDE_PERMISSION, permissionDescription = "允许打开教程目录。")
+@TeaNekoMCCommand(description = "i18n:commands:command.guide.description",
+        usage = "i18n:commands:command.guide.usage",
+        permission = FoliaMenuLinks.GUIDE_PERMISSION,
+        permissionDescription = "i18n:commands:command.guide.permission")
 public final class FoliaGuideCommand {
     private final FoliaMainMenuService menus;
 

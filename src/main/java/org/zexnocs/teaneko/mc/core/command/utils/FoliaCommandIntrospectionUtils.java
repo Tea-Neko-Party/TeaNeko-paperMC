@@ -10,14 +10,15 @@ import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
 
 import java.lang.reflect.*;
 import java.util.*;
+import java.util.Collections;
 
 /**
  * 提供 Folia 指令扫描阶段使用的反射检查与子指令提取方法。
  *
  * @author zExNocs
- * @date 2026/09/12
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 public final class FoliaCommandIntrospectionUtils {
     private FoliaCommandIntrospectionUtils() {
@@ -97,7 +98,8 @@ public final class FoliaCommandIntrospectionUtils {
                 }
             }
         }
-        return Map.copyOf(metadataByName);
+        // 保留声明的遍历顺序，使描述文件与运行时采用同一份子指令信息。
+        return Collections.unmodifiableMap(metadataByName);
     }
 
     /**

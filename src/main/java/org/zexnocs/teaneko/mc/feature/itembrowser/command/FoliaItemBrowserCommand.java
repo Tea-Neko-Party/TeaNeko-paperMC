@@ -19,17 +19,19 @@ import java.util.concurrent.CompletionStage;
  * 为游戏内管理员打开模型预览。浏览与领取分别授权，控制台只接收使用提示。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.9.0
  */
 @Command(value = "/itembrowser", permission = CommandPermission.ALL, scope = CommandScope.ALL,
         supportedClients = FoliaCommandClient.class, taskNamespace = "mc-item-browser-command")
-@TeaNekoMCCommand(description = "按分类浏览已注册的模型物品。", usage = "/itembrowser",
-        permission = FoliaItemBrowser.PERMISSION, permissionDescription = "允许打开并浏览模型物品目录。",
+@TeaNekoMCCommand(description = "i18n:commands:command.itembrowser.description",
+        usage = "i18n:commands:command.itembrowser.usage",
+        permission = FoliaItemBrowser.PERMISSION,
+        permissionDescription = "i18n:commands:command.itembrowser.permission",
         permissionDefault = TeaNekoMCCommand.PermissionDefault.OP,
         actions = @TeaNekoMCCommand.ActionPermission(value = FoliaItemBrowser.GIVE_PERMISSION,
-                description = "允许在管理员模型预览中左键领取物品。"))
+                description = "i18n:commands:command.itembrowser.give.permission"))
 public final class FoliaItemBrowserCommand {
     private final FoliaItemBrowser browser;
 
@@ -45,18 +47,19 @@ public final class FoliaItemBrowserCommand {
      */
     @DefaultCommand
     public CompletionStage<Void> open(CommandData<FoliaCommandContext> data, List<String> args) {
-        var actor = data.getRawData().actor();
+        var context = data.getRawData();
+        var actor = context.actor();
         if (!args.isEmpty()) {
-            return actor.sendMessage("用法：/itembrowser");
+            return context.sendUsage();
         }
         var player = actor.player();
         if (player.isEmpty()) {
-            return actor.sendMessage("请由游戏内管理员打开物品浏览菜单。");
+            return context.reply("command.itembrowser.player_only");
         }
         return browser.open(player.get()).exceptionallyCompose(failure -> {
             Throwable cause = TaskFuture.unwrapException(failure);
             if (cause instanceof SecurityException) {
-                return actor.sendMessage("你没有浏览模型物品的权限。");
+                return context.reply("command.itembrowser.denied");
             }
             return CompletableFuture.failedStage(cause);
         });

@@ -1,0 +1,84 @@
+{
+  "ambientocclusion": false,
+  "gui_light": "side",
+  "textures": {
+    "particle": "#layer0",
+    "layer0": "teaneko:item/machines/smelter/burning"
+  },
+  "elements": [
+    {
+      "name": "受热观察窗", "from": [3.56,5.28,11.35], "to": [12.44,10.12,11.44],
+      "faces": {
+        "south": {"uv":[0,0,16,10],"texture":"#layer0"},
+        "east": {"uv":[0,0,16,10],"texture":"#layer0"},
+        "north": {"uv":[0,0,16,10],"texture":"#layer0"},
+        "west": {"uv":[0,0,16,10],"texture":"#layer0"},
+        "up": {"uv":[0,0,16,10],"texture":"#layer0"},
+        "down": {"uv":[0,0,16,10],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "金锭", "from": [4.79,1.79,10.52], "to": [6.61,2.52,14.36],
+      "faces": {
+        "south": {"uv":[0,11,3,13],"texture":"#layer0"},
+        "east": {"uv":[0,11,3,13],"texture":"#layer0"},
+        "north": {"uv":[0,11,3,13],"texture":"#layer0"},
+        "west": {"uv":[0,11,3,13],"texture":"#layer0"},
+        "up": {"uv":[0,10,3,11],"texture":"#layer0"},
+        "down": {"uv":[0,11,3,13],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "金锭肩", "from": [5.03,2.52,10.78], "to": [6.37,2.89,14.1],
+      "faces": {
+        "south": {"uv":[3,11,6,12],"texture":"#layer0"},
+        "east": {"uv":[3,11,6,12],"texture":"#layer0"},
+        "north": {"uv":[3,11,6,12],"texture":"#layer0"},
+        "west": {"uv":[3,11,6,12],"texture":"#layer0"},
+        "up": {"uv":[3,10,6,11],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "金锭", "from": [7.09,1.79,10.52], "to": [8.91,2.52,14.36],
+      "faces": {
+        "south": {"uv":[0,11,3,13],"texture":"#layer0"},
+        "east": {"uv":[0,11,3,13],"texture":"#layer0"},
+        "north": {"uv":[0,11,3,13],"texture":"#layer0"},
+        "west": {"uv":[0,11,3,13],"texture":"#layer0"},
+        "up": {"uv":[0,10,3,11],"texture":"#layer0"},
+        "down": {"uv":[0,11,3,13],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "金锭肩", "from": [7.33,2.52,10.78], "to": [8.67,2.89,14.1],
+      "faces": {
+        "south": {"uv":[3,11,6,12],"texture":"#layer0"},
+        "east": {"uv":[3,11,6,12],"texture":"#layer0"},
+        "north": {"uv":[3,11,6,12],"texture":"#layer0"},
+        "west": {"uv":[3,11,6,12],"texture":"#layer0"},
+        "up": {"uv":[3,10,6,11],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "金锭", "from": [9.39,1.79,10.52], "to": [11.21,2.52,14.36],
+      "faces": {
+        "south": {"uv":[0,11,3,13],"texture":"#layer0"},
+        "east": {"uv":[0,11,3,13],"texture":"#layer0"},
+        "north": {"uv":[0,11,3,13],"texture":"#layer0"},
+        "west": {"uv":[0,11,3,13],"texture":"#layer0"},
+        "up": {"uv":[0,10,3,11],"texture":"#layer0"},
+        "down": {"uv":[0,11,3,13],"texture":"#layer0"}
+      }
+    },
+    {
+      "name": "金锭肩", "from": [9.63,2.52,10.78], "to": [10.97,2.89,14.1],
+      "faces": {
+        "south": {"uv":[3,11,6,12],"texture":"#layer0"},
+        "east": {"uv":[3,11,6,12],"texture":"#layer0"},
+        "north": {"uv":[3,11,6,12],"texture":"#layer0"},
+        "west": {"uv":[3,11,6,12],"texture":"#layer0"},
+        "up": {"uv":[3,10,6,11],"texture":"#layer0"}
+      }
+    }
+  ]
+}

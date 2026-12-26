@@ -3,6 +3,7 @@ package org.zexnocs.teaneko.mc.feature.breeding;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropCross;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropLineage;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
@@ -12,7 +13,10 @@ import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropForecast;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
+import org.zexnocs.teaneko.mc.feature.breeding.genetics.LegacyBreeding;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -30,9 +34,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.api.CropLineage.Component.
  * 回放起步组合的独立策划对照值，并用本次构建的全部种袋检验实际配对和采样。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class CropLineageTest {
     private static final NamespacedKey WHEAT = new NamespacedKey("teaneko", "wheat_seedling");
@@ -126,26 +130,33 @@ class CropLineageTest {
     }
 
     @Test
-    void craftedOrchidCanSupplyPollenAndReturnAsAParentButCannotBeCreatedByACross() {
+    void craftedOrchidCanSupplyPollenAndReturnAsAParentButCannotBeCreatedByACross(@TempDir Path directory)
+            throws IOException {
         var orchid = new NamespacedKey("teaneko", "spider_orchid");
         var pod = new NamespacedKey("teaneko", "foldstar_pod");
-        for (String name : List.of("nether_wart_seedling", "mushroom_seedling", "candlecap")) {
-            var partner = new NamespacedKey("teaneko", name);
-            var parents = pair(breeding, TWIN, partner);
-            var result = breeding.forecast(parents);
-            assertFalse(result.containsKey(orchid));
-            if (name.equals("mushroom_seedling")) {
-                assertEquals(Set.of(TWIN, partner), result.keySet());
-                assertEquals(0.25, result.get(TWIN).perCheck());
-                assertEquals(0.25, result.get(partner).perCheck());
+        try (var legacy = LegacyBreeding.open(directory, List.of(crops))) {
+            for (String name : List.of("nether_wart_seedling", "mushroom_seedling", "candlecap")) {
+                var partner = new NamespacedKey("teaneko", name);
+                var parents = pair(breeding, TWIN, partner);
+                var result = legacy.forecast(parents);
+                assertFalse(result.containsKey(orchid));
+                assertFalse(breeding.forecast(parents).containsKey(orchid));
+                if (name.equals("mushroom_seedling")) {
+                    assertEquals(Set.of(TWIN, partner), result.keySet());
+                    assertEquals(0.25, result.get(TWIN).perCheck());
+                    assertEquals(0.25, result.get(partner).perCheck());
+                }
             }
+            var pure = pair(breeding, orchid, orchid);
+            assertEquals(Set.of(orchid), legacy.forecast(pure).keySet());
+            assertEquals(1, legacy.forecast(pure).get(orchid).chance());
+            assertTrue(breeding.forecast(pure).get(orchid).chance() < 1);
+            var mixed = pair(breeding, orchid, BEET);
+            assertEquals(0.0144, legacy.forecast(mixed).get(pod).perCheck(), 1e-12);
+            var current = breeding.forecast(mixed);
+            assertTrue(current.get(pod).perCheck() > 0);
+            assertEquals(20 * current.get(orchid).perCheck(), current.get(BEET).perCheck(), 1e-12);
         }
-        var pure = breeding.forecast(pair(breeding, orchid, orchid));
-        assertEquals(Set.of(orchid), pure.keySet());
-        assertEquals(1, pure.get(orchid).chance());
-        var mixed = breeding.forecast(pair(breeding, orchid, BEET));
-        assertEquals(0.0144, mixed.get(pod).perCheck(), 1e-12);
-        assertTrue(mixed.get(orchid).perCheck() > 0);
 
         var extension = mock(ICropFamily.class);
         doReturn(List.of(new CropCross(WHEAT, BEET, orchid))).when(extension).crosses();
@@ -154,7 +165,13 @@ class CropLineageTest {
     }
 
     @Test
-    void newParentsRespectCapsTiedModifiersPotentialAndPairSelection() {
+    void legacyParentsRespectCapsTiedModifiersPotentialAndPairSelection(@TempDir Path directory) throws IOException {
+        try (var legacy = LegacyBreeding.open(directory, List.of(crops))) {
+            checkLegacyParents(legacy);
+        }
+    }
+
+    private static void checkLegacyParents(CropBreeding breeding) {
         var glow = new NamespacedKey("teaneko", "glowstone_sprout");
         var candle = new NamespacedKey("teaneko", "candlecap");
         var rose = new NamespacedKey("teaneko", "wither_rose_seedling");
@@ -190,17 +207,22 @@ class CropLineageTest {
         assertEquals(HybridFile.bundled().species().keySet(), Set.copyOf(keys));
         for (int i = 0; i < keys.size(); i++) {
             var first = keys.get(i);
-            for (var second : keys.subList(i + 1, keys.size())) {
+            for (var second : keys.subList(i, keys.size())) {
                 var parents = pair(breeding, first, second);
                 var odds = breeding.forecast(parents);
                 var label = first + " × " + second;
                 assertEquals(odds, breeding.forecast(parents.reversed()), label);
+                int left = breeding.species(first).tier();
+                int right = breeding.species(second).tier();
+                int ceiling = left == right ? left + 1 : Math.max(left, right);
                 double lower = 0;
                 for (var entry : odds.entrySet()) {
                     var target = entry.getKey();
                     if (target.equals(first) || target.equals(second)) {
                         continue;
                     }
+                    assertNotEquals("teaneko:spider_orchid", target.asString(), label);
+                    assertTrue(breeding.species(target).tier() <= ceiling, label + " → " + target);
                     double share = entry.getValue().chance();
                     assertTrue(share > 0, label);
                     var random = mock(RandomGenerator.class);
@@ -208,7 +230,22 @@ class CropLineageTest {
                     var result = breeding.detect(parents, 1, random);
                     assertNotNull(result, label);
                     assertEquals(target, result.strain().species(), label);
+                    assertEquals(0, result.strain().potential(), label);
                     lower += share;
+                }
+                assertTrue(lower > 0, label);
+                if (left != right) {
+                    var high = left > right ? first : second;
+                    var low = left > right ? second : first;
+                    double share = 1 / (1 + Math.pow(20, Math.abs(left - right)));
+                    assertEquals((1 - lower) * share, odds.get(high).chance(), 1e-14, label);
+                    assertEquals((1 - lower) * (1 - share), odds.get(low).chance(), 1e-14, label);
+                    // 先跳过全部新种，再从回亲分界两侧各抽一次，换序后仍以高亲份额为界。
+                    var random = mock(RandomGenerator.class);
+                    when(random.nextDouble()).thenReturn(0.0, 0.9, share * 0.999, 0.5);
+                    assertEquals(high, breeding.detect(parents, 1, random).strain().species(), label);
+                    when(random.nextDouble()).thenReturn(0.0, 0.9, share * 1.001, 0.5);
+                    assertEquals(low, breeding.detect(parents.reversed(), 1, random).strain().species(), label);
                 }
             }
         }
@@ -360,7 +397,7 @@ class CropLineageTest {
     }
 
     @Test
-    void exactlyFiftyPointsLeavesThePairFreeForAnExplicitRoute() {
+    void exactlyFiftyPointsLeavesThePairFreeOnlyInLegacyRules(@TempDir Path directory) throws IOException {
         var first = sample("first");
         var second = sample("second");
         var left = first.initial().species();
@@ -371,14 +408,16 @@ class CropLineageTest {
                 left, new CropLineage(Map.of(RED, 100), Map.of(GRAIN, 50, PULP, 50)),
                 right, new CropLineage(Map.of(RED, 100), Map.of(FLUFF, 50, RED, 50))));
         var rules = new CropBreeding(List.of(crops, extra));
-        HybridBaseline.restore(rules);
         var parents = pair(rules, left, right);
-        assertFalse(rules.forecast(parents).containsKey(TWIN));
+        assertTrue(rules.forecast(parents).get(TWIN).perCheck() > 0);
+        try (var legacy = LegacyBreeding.open(directory, List.of(crops, extra))) {
+            assertFalse(legacy.forecast(parents).containsKey(TWIN));
+        }
         var route = new CropCross(right, left, TWIN, (a, b) -> a.species().equals(right) ? 0.12 : 0);
         doReturn(List.of(route)).when(extra).crosses();
-        var explicit = new CropBreeding(List.of(extra, crops));
-        HybridBaseline.restore(explicit);
-        assertEquals(0.12, explicit.forecast(parents).get(TWIN).chance(), 1e-12);
-        assertFalse(rules.forecast(parents).containsKey(TWIN));
+        assertThrows(IllegalArgumentException.class, () -> new CropBreeding(List.of(extra, crops)));
+        try (var explicit = LegacyBreeding.open(directory, List.of(extra, crops))) {
+            assertEquals(0.12, explicit.forecast(parents).get(TWIN).chance(), 1e-12);
+        }
     }
 }

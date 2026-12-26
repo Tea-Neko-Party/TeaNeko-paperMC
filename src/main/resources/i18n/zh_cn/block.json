@@ -1,0 +1,6 @@
+{
+  "block.teaneko.undefined": "此物品无法作为单格方块放置。",
+  "block.teaneko.unrecognized": "无法识别物品数据，请联系管理员。",
+  "block.teaneko.interaction_failed": "方块操作失败，请联系管理员。",
+  "block.teaneko.break_failed": "无法处理方块状态，原方块已保留。"
+}

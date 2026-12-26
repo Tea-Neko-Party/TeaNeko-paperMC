@@ -29,6 +29,7 @@ import net.minecraft.server.packs.resources.PreparableReloadListener;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.zexnocs.teaneko.client.preview.BlockPreview;
 import org.zexnocs.teaneko.view.IViewPacket;
 import org.zexnocs.teaneko.view.ViewCatalog;
 import org.zexnocs.teaneko.view.ViewPacketCodec;
@@ -47,7 +48,7 @@ import java.util.function.BiConsumer;
  * @author zExNocs
  * @date 2026/12/26
  * @since MC-1.4.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 public final class TeaNekoRenderClient implements ClientModInitializer, PreparableReloadListener {
     private static final Logger LOGGER = LoggerFactory.getLogger("TeaNeko Render");
@@ -67,6 +68,7 @@ public final class TeaNekoRenderClient implements ClientModInitializer, Preparab
     private long request;
     private long token;
     private boolean enabled = Boolean.parseBoolean(System.getProperty("teaneko.render.client", "true"));
+    private final BlockPreview preview = new BlockPreview(() -> enabled);
     // 从发出 Hello 到撤销订阅都归这一轮连接所有，包含只订阅选框和未收到应答的阶段。
     private @Nullable ClientPacketListener owner;
     private WorldMeshes meshes;
@@ -91,6 +93,7 @@ public final class TeaNekoRenderClient implements ClientModInitializer, Preparab
     public void onInitializeClient() {
         iris = FabricLoader.getInstance().isModLoaded("iris");
         EarlyPackClient.register(() -> fingerprint);
+        preview.register();
         ResourceLoader.get(PackType.CLIENT_RESOURCES).registerReloadListener(CATALOG, this);
         PayloadTypeRegistry.clientboundPlay().register(ViewPayload.TYPE, ViewPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ViewPayload.TYPE, ViewPayload.CODEC);
@@ -143,6 +146,7 @@ public final class TeaNekoRenderClient implements ClientModInitializer, Preparab
         // 准备中的资源不能用于新连接。已登录玩家仍在使用上一帧的资源，同内容重载无需关闭菜单。
         fingerprint = "";
         Minecraft.getInstance().execute(() -> {
+            preview.clear();
             clear(true);
             catalog = null;
             digest = null;
@@ -206,6 +210,9 @@ public final class TeaNekoRenderClient implements ClientModInitializer, Preparab
     /** 关闭本地网格仍保留选框，手动开启时允许重新尝试上次失败的绘制通道。 */
     private int enable(FabricClientCommandSource source, boolean value) {
         enabled = value;
+        if (!value) {
+            preview.clear();
+        }
         failed = false;
         if (!value || !active) {
             clear(true);

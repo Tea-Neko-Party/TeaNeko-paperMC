@@ -19,14 +19,16 @@ import java.util.concurrent.CompletionStage;
  * 向游戏内玩家开放只读配方图鉴，使用独立于模型管理的权限。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.1.0
+ * @version MC-1.9.0
  */
 @Command(value = "/recipes", permission = CommandPermission.ALL, scope = CommandScope.ALL,
         supportedClients = FoliaCommandClient.class, taskNamespace = "mc-recipe-browser-command")
-@TeaNekoMCCommand(description = "按分类查看插件物品的合成方式和用途。", usage = "/recipes",
-        permission = FoliaItemBrowser.RECIPE_PERMISSION, permissionDescription = "允许打开并浏览配方图鉴。")
+@TeaNekoMCCommand(description = "i18n:commands:command.recipes.description",
+        usage = "i18n:commands:command.recipes.usage",
+        permission = FoliaItemBrowser.RECIPE_PERMISSION,
+        permissionDescription = "i18n:commands:command.recipes.permission")
 public final class FoliaRecipeBrowserCommand {
     private final FoliaItemBrowser browser;
 
@@ -42,18 +44,19 @@ public final class FoliaRecipeBrowserCommand {
      */
     @DefaultCommand
     public CompletionStage<Void> open(CommandData<FoliaCommandContext> data, List<String> args) {
-        var actor = data.getRawData().actor();
+        var context = data.getRawData();
+        var actor = context.actor();
         if (!args.isEmpty()) {
-            return actor.sendMessage("用法：/recipes");
+            return context.sendUsage();
         }
         var player = actor.player();
         if (player.isEmpty()) {
-            return actor.sendMessage("请在游戏内打开配方图鉴。");
+            return context.reply("command.recipes.player_only");
         }
         return browser.openRecipes(player.get()).exceptionallyCompose(failure -> {
             var cause = TaskFuture.unwrapException(failure);
             if (cause instanceof SecurityException) {
-                return actor.sendMessage("你没有查看配方图鉴的权限。");
+                return context.reply("command.recipes.denied");
             }
             return CompletableFuture.failedStage(cause);
         });

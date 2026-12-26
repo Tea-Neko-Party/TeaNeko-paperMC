@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.feature.workshop.logistics;
 
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -18,7 +19,9 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
+import org.mockito.stubbing.Answer;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuActionFixture;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
@@ -59,9 +62,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
  * 从仓前和中枢的真实菜单进入预览，核对两条分仓路线的影响范围、提交结果与本地化产品组件。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 final class RoutingPanelTest {
     private static final NamespacedKey ID = new NamespacedKey("teaneko", "test_product");
@@ -176,6 +179,36 @@ final class RoutingPanelTest {
         new MachinePanel(page).main();
         buttons = page.buttons;
         return page;
+    }
+
+    /** 在开窗工厂返回时截取首帧，避免订阅立即绘制后掩盖提前出现的按钮。 */
+    @Test
+    void hubAndListExposeActionsOnlyAfterTheFirstRefresh() throws Exception {
+        var menus = services.menus;
+        when(menus.hasMenuResources(workshop.player)).thenReturn(true);
+        var session = mock(FoliaMenuSession.class);
+        when(session.id()).thenReturn(actions.session());
+        var opening = new AtomicReference<FoliaMenu>();
+        Answer<CompletionStage<FoliaMenuSession>> capture = call -> {
+            Function<Player, ?> layout = call.getArgument(2);
+            var menu = assertInstanceOf(FoliaMenu.class, layout.apply(workshop.player));
+            assertEquals(6, menu.rows());
+            assertTrue(menu.buttons().isEmpty(), () -> "首次订阅刷新前已出现物流操作：" + menu.buttons().keySet());
+            opening.set(menu);
+            return completedFuture(session);
+        };
+        when(menus.openSession(eq(workshop.actor), eq(""), any())).thenAnswer(capture);
+        when(menus.replaceForViewer(any(), eq(""), any())).thenAnswer(capture);
+
+        new LogisticsPanel(services, mock()).open(hub, workshop.actor, null);
+        var home = opening.get().title();
+        assertEquals(Key.key("teaneko", "menu/workshop_hub"), home.children().getFirst().font());
+        actions.click(buttons, 12, LEFT);
+        assertEquals(Key.key("teaneko", "menu/workshop_list"), opening.get().title().children().getFirst().font());
+        assertTrue(buttons.containsKey(9));
+        actions.click(buttons, 45, LEFT);
+        assertEquals(home, opening.get().title());
+        assertTrue(buttons.containsKey(12));
     }
 
     /** 比较完整组件，保留翻译键、物品名与缺仓警示色。 */
@@ -448,26 +481,34 @@ final class RoutingPanelTest {
         var collector = new NetworkRoutes(workshop, hub).members(hub, COLLECTOR).getFirst();
         var page = open(hub);
         var size = actions.icon(buttons, 28).getItemMeta().lore().size();
-        int i = 0;
-        for (var product : PlanterProduct.values()) {
-            var planter = workshop.place(PLANTER, 6, i++);
+        var products = PlanterProduct.values();
+        for (int i = 0; i < products.length; i++) {
+            var planter = workshop.place(PLANTER, 6, i);
             workshop.route(planter, new Binding(collector));
-            workshop.product(planter, StackSample.of(product.create(workshop.items)), 1);
+            workshop.product(planter, StackSample.of(products[i].create(workshop.items)), 1);
         }
         open(hub);
-        expectLine(28, page.tr(ALL + "total_pending", "amount", 5 + i));
+        expectLine(28, page.tr(ALL + "total_pending", "amount", 5 + products.length));
         assertEquals(size, actions.icon(buttons, 28).getItemMeta().lore().size());
         actions.click(buttons, 28, LEFT);
         assertEquals(size, actions.icon(buttons, 4).getItemMeta().lore().size());
         expectLine(9, page.tr(ALL + "same_kind", "planters", 2, "amount", 3));
         expectLine(10, page.tr(ALL + "same_kind", "planters", 2, "amount", 4));
-        expectLine(10 + i, page.tr(ALL + "same_kind", "planters", 1, "amount", 1));
+        // 原有两盆排在新增产品前面，每页只用中间四排。
+        int lastIndex = products.length + 1;
+        for (int turn = 0; turn < lastIndex / 36; turn++) {
+            actions.click(buttons, 50, LEFT);
+        }
+        int lastSlot = 9 + lastIndex % 36;
+        expectLine(lastSlot, page.tr(C + "sources.product", "product",
+                products[products.length - 1].create(workshop.items).effectiveName(), "amount", 1));
+        expectLine(lastSlot, page.tr(ALL + "same_kind", "planters", 1, "amount", 1));
         workshop.held.add(earPlanter);
         buttons = redraw.apply(workshop.player);
-        expectLine(4, page.tr(ALL + "total_pending", "amount", 3 + i));
+        expectLine(4, page.tr(ALL + "total_pending", "amount", 3 + products.length));
         expectLine(4, page.tr(ALL + "waiting", "count", 1).color(RED));
         open(collector);
-        expectLine(12, page.tr(C + "sources.bound", "count", i + 2));
+        expectLine(12, page.tr(C + "sources.bound", "count", products.length + 2));
         assertEquals(2, actions.icon(buttons, 12).getItemMeta().lore().size());
         actions.click(buttons, 12, LEFT);
         expectLine(10, page.tr(C + "sources.product", "product", PlanterProduct.WHEAT.create(workshop.items)
@@ -540,9 +581,9 @@ final class RoutingPanelTest {
 
     @Test
     void temporaryBoxWatchRevokesAnUnboundSelectionAndItsOldConfirmation() throws Exception {
-        var material = mock(ItemType.class);
-        doReturn(material).when(Registry.ITEM).get(Material.BARREL.getKey());
-        when(material.translationKey()).thenReturn("block.minecraft.barrel");
+        doReturn(mock(ItemType.class)).when(Registry.ITEM).get(Material.BARREL.getKey());
+        // Material 缓存首次解析的类型，其他测试可能已先访问过木桶。
+        when(Material.BARREL.asItemType().translationKey()).thenReturn("block.minecraft.barrel");
         var collector = workshop.place(COLLECTOR, 30, 0);
         var position = new FoliaBlockPosition(workshop.world, 31, 65, 0);
         var box = new ContainerSeal.Ref(position, Material.BARREL, UUID.randomUUID());

@@ -1,4 +1,9 @@
 {
+  "status.teaneko.title": "插件状态",
+  "status.teaneko.intro": "查看插件版本和核心就绪状态。",
+  "status.teaneko.open": "在聊天栏查看状态",
+  "status.teaneko.guide.version.title": "查看版本",
+  "status.teaneko.guide.version.body": "左键点「插件状态」，\n或输入 /teaneko。\n聊天栏将显示版本号\n和核心就绪状态。\n\n报错时请提供版本号\n和操作步骤。",
   "performance.global": "全局区域  |  MSPT (5秒) {mspt}  |  TPS (1分钟) {tps}",
   "performance.enabled": "已开启 MSPT 和 TPS 显示。",
   "performance.disabled": "已关闭 MSPT 和 TPS 显示。",

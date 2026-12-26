@@ -45,6 +45,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
@@ -60,9 +61,9 @@ import static org.mockito.Mockito.*;
  * 在实体域夹具通过真实按钮执行选物、确认、提货与计时订阅，仅替代工坊事务和外部库存回执。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class PlanterPanelTest extends PlanterTestFixture {
     private final IWorkshop workshop = mock(IWorkshop.class);
@@ -170,6 +171,7 @@ class PlanterPanelTest extends PlanterTestFixture {
         assertEquals(5, menu.rows());
         title = menu.title();
         buttons = menu.buttons();
+        assertTrue(buttons.isEmpty(), () -> "首次订阅刷新前已出现栽培盆操作：" + buttons.keySet());
         return completedFuture(session);
     }
 
@@ -190,6 +192,15 @@ class PlanterPanelTest extends PlanterTestFixture {
         } finally {
             icons.close();
         }
+    }
+
+    @Test
+    void losingAccessBeforeTheOptionsWindowOpensRejectsTheReplacement() {
+        panel.open(ref, actor);
+        when(workshop.authorized(viewer, ref)).thenReturn(false);
+        assertThrows(CancellationException.class, () -> actions.click(buttons, 10, LEFT));
+        verify(viewer).closeInventory();
+        verifyNoInteractions(edit);
     }
 
     @Test

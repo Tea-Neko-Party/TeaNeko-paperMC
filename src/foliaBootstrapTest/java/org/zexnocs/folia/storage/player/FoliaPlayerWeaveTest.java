@@ -10,7 +10,6 @@ import org.zexnocs.folia.storage.FoliaTestWeaver;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -22,9 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 通过独立引导的真实转换器检查第 31 构建的方法调用顺序。只读取转换后的类，不启动游戏或改动测试注册表。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 final class FoliaPlayerWeaveTest {
     private static final String PACKETS = "net.minecraft.server.network.ServerGamePacketListenerImpl";
@@ -96,7 +95,8 @@ final class FoliaPlayerWeaveTest {
         ordered(calls(PACKETS, "handleSetCarriedItem"), "getSlot", "teaneko$select", "setSelectedSlot");
         ordered(calls(PACKETS, "teaneko$select"), "getSelectedSlot", "ClientboundSetHeldSlotPacket", "send");
         ordered(calls(PACKETS, "handleUseItemOn"), "ackBlockChangesUpTo", "isTickThreadFor",
-                "isWithinBlockInteractionRange", "teaneko$place", "useItemOn");
+                "isWithinBlockInteractionRange", "teaneko$place", "teaneko$useItemOn");
+        ordered(calls(PACKETS, "teaneko$useItemOn"), "sequence", "useItemOn");
         ordered(calls(PACKETS, "teaneko$place"), "ClientboundBlockUpdatePacket", "send", "relative",
                 "ClientboundBlockUpdatePacket", "send", "cancel");
         ordered(calls(PACKETS, "handleUseItem"), "ackBlockChangesUpTo", "teaneko$use", "useItem");

@@ -1,0 +1,12 @@
+{
+  "browser.teaneko.category.tools": "工具",
+  "item.teaneko.dusk_bell_wand.name": "暮铃手杖",
+  "item.teaneko.dusk_bell_wand.story": "暮铃血脉中蕴藏的空间之力，最早是被一位懒得搭脚手架的建筑师发现的。",
+  "item.teaneko.dusk_bell_wand.hands": "主手持杖，副手拿方块。",
+  "item.teaneko.dusk_bell_wand.use": "右键选面，沿相连的同种方块向外铺一层。",
+  "item.teaneko.dusk_bell_wand.limit": "每批最多放置 {limit} 件。",
+  "item.teaneko.dusk_bell_wand.cost": "生存模式下，放置成功就消耗一把手杖，每批只扣一次。",
+  "wand.teaneko.material": "请在副手拿可放置的方块。手杖不能放机器。",
+  "wand.teaneko.blocked": "未放置任何物品，手杖未消耗。",
+  "wand.teaneko.partial": "已放置 {placed} 件"
+}

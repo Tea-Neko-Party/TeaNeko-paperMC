@@ -28,6 +28,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -41,9 +42,15 @@ import org.zexnocs.teaneko.mc.core.block.state.FoliaBlockState;
 import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementEvents;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -51,6 +58,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Handler;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -61,9 +69,9 @@ import static org.mockito.Mockito.*;
  * 用实际注册的监听器和 Bukkit 取消分派规则验证放置、破坏与交互的权限边界。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class FoliaBlockListenerTest {
     private static final NamespacedKey TYPE = new NamespacedKey("test", "component");
@@ -85,7 +93,12 @@ class FoliaBlockListenerTest {
     private Block block;
 
     @BeforeEach
-    void prepare() {
+    void prepare(@TempDir Path directory) throws IOException {
+        var language = Files.createDirectories(directory.resolve("i18n/zh_cn")).resolve("block.json");
+        Files.writeString(language, """
+                {"block.teaneko.unrecognized":"无法识别这件物品。"}
+                """);
+        when(plugin.getDataFolder()).thenReturn(directory.toFile());
         fixture = new FoliaChunkDataFixture(0, 0);
         when(carrier.name()).thenReturn("STONE");
         when(carrier.isBlock()).thenReturn(true);
@@ -157,6 +170,60 @@ class FoliaBlockListenerTest {
         verify(definition).onPlaced(eq(block), eq(instance), placedItem.capture());
         assertNotSame(item, placedItem.getValue());
         assertEquals(1, placedItem.getValue().getAmount());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void nativePlacementWaitsForTheActualFinalStackCheck(boolean allowed) {
+        var event = spy(new BlockPlaceEvent(block, mock(BlockState.class), block, item, player,
+                true, EquipmentSlot.OFF_HAND));
+        var checks = new AtomicInteger();
+        doAnswer(call -> {
+            dispatch("validatePlacement", event);
+            dispatch("placed", event);
+            assertTrue(service.find(block).isEmpty());
+            verify(definition, never()).onPlaced(any(), any(), any());
+            return true;
+        }).when(event).callEvent();
+        assertEquals(allowed, FoliaPlacementEvents.dispatch(event, () -> checks.incrementAndGet() == 1 || allowed));
+        verify(event).callEvent();
+        assertEquals(2, checks.get());
+        assertEquals(!allowed, event.isCancelled());
+        assertEquals(allowed, service.find(block).isPresent());
+        verify(definition, times(allowed ? 1 : 0)).onPlaced(eq(block), any(), any());
+    }
+
+    @Test
+    void finalDenialReleasesOnlyTheOuterReservationAndNeverPublishesAnIdentity() {
+        when(guard.beginPlacement(eq(block), eq(player), any())).thenReturn(true);
+        var event = spy(placement(machine));
+        var nested = placement(item);
+        var checks = new AtomicInteger();
+        doAnswer(call -> {
+            dispatch("validatePlacement", event);
+            dispatch("placed", event);
+            dispatch("placed", nested);
+            verify(guard, never()).abortPlacement(any(), any(), anyBoolean());
+            return true;
+        }).when(event).callEvent();
+        assertFalse(FoliaPlacementEvents.dispatch(event, () -> checks.incrementAndGet() == 1));
+        verify(guard).abortPlacement(eq(FoliaBlockPosition.capture(block)), any(), eq(false));
+        verify(protectedBlock, never()).onPlaced(any(), any(), any());
+        assertTrue(service.find(block).isEmpty());
+    }
+
+    @Test
+    void activePlacementToolTakesPriorityOverOpeningAnExtensionPanel() throws Exception {
+        var instance = service.attach(block, TYPE, item);
+        when(definition.onInteract(eq(block), eq(instance), any())).thenReturn(true);
+        try (var binding = FoliaPlacementUse.bind(item::equals, event -> fail("只有原生事件返回后才能执行"))) {
+            var intercepted = interaction(EquipmentSlot.HAND);
+            dispatch("interacted", intercepted);
+            verify(definition, never()).onInteract(any(), any(), any());
+            assertNotEquals(Event.Result.DENY, intercepted.useInteractedBlock());
+        }
+        dispatch("interacted", interaction(EquipmentSlot.HAND));
+        verify(definition).onInteract(eq(block), eq(instance), any());
     }
 
     @Test
@@ -254,6 +321,7 @@ class FoliaBlockListenerTest {
         dispatch("validatePlacement", damaged);
         dispatch("placed", damaged);
         assertTrue(damaged.isCancelled());
+        verify(player).sendMessage("无法识别这件物品。");
         assertTrue(service.find(block).isEmpty());
         verify(definition, never()).onPlaced(any(), any(), any());
     }
@@ -548,6 +616,42 @@ class FoliaBlockListenerTest {
         assertFalse(input.getValue().itemAllowed());
         assertEquals(Event.Result.DENY, allowed.useInteractedBlock());
         assertEquals(Event.Result.DENY, allowed.useItemInHand());
+    }
+
+    @Test
+    void deferredInteractionFailureIsReportedOnceWithoutRestoringAnAlreadyDetachedBlock() throws Exception {
+        var instance = service.attach(block, TYPE, null);
+        var event = interaction(EquipmentSlot.HAND);
+        var failure = new IllegalStateException("解除身份后的反馈失败");
+        var handler = mock(Handler.class);
+        var logger = plugin.getLogger();
+        logger.addHandler(handler);
+        try {
+            when(definition.onInteract(eq(block), eq(instance), any())).thenAnswer(call ->
+                    FoliaPlacementUse.Interaction.defer(player, block, () -> {
+                        assertEquals(instance, service.detach(block, FoliaBlockRemoval.PROGRAMMATIC).orElseThrow());
+                        throw failure;
+                    }));
+            var input = new FoliaPlacementUse.Interaction();
+            input.scope().call(() -> {
+                dispatch("interacted", event);
+                assertEquals(instance, service.find(block).orElseThrow());
+                assertNotEquals(Event.Result.DENY, event.useInteractedBlock());
+                assertNotEquals(Event.Result.DENY, event.useItemInHand());
+                assertTrue(input.commit(event));
+                assertFalse(input.commit(event));
+                return null;
+            });
+            assertTrue(input.claimed());
+            assertTrue(service.find(block).isEmpty());
+            assertEquals(Event.Result.DENY, event.useInteractedBlock());
+            assertEquals(Event.Result.DENY, event.useItemInHand());
+            verify(player).sendMessage(FoliaMessages.bundled("block").text("block.teaneko.interaction_failed"));
+            verify(handler).publish(argThat(record -> record.getThrown() == failure
+                    && "执行扩展方块交互失败。".equals(record.getMessage())));
+        } finally {
+            logger.removeHandler(handler);
+        }
     }
 
     @Test

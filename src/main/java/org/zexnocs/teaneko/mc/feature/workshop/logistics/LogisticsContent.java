@@ -23,7 +23,6 @@ import java.util.List;
 import java.util.Map;
 
 import static net.kyori.adventure.text.Component.text;
-import static net.kyori.adventure.text.Component.translatable;
 import static net.kyori.adventure.text.format.NamedTextColor.*;
 import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
 import static org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredientMatchers.*;
@@ -33,9 +32,9 @@ import static org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe.shapeles
  * 猫猫科技的物流零件、机器和工作台配方。簧片与栽培盆插件共用同一物品身份。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @Service
 final class LogisticsContent implements IFoliaContentModule {
@@ -55,7 +54,7 @@ final class LogisticsContent implements IFoliaContentModule {
     /** 初始化时解析物品文案，后续各执行域只读不可变组件。 */
     LogisticsContent(LogisticsText language) {
         var labels = language.messages;
-        items = List.of(new PaddleWheel(PADDLE_WHEEL, language), new Reed(REED, labels),
+        items = List.of(new PaddleWheel(PADDLE_WHEEL, labels), new Reed(REED, labels),
                 new Collector(COLLECTOR, labels), new Silo(SILO, labels), new Hub(HUB, labels));
     }
 
@@ -150,23 +149,20 @@ final class LogisticsContent implements IFoliaContentModule {
     }
 
     /**
-     * 收集器拨轮，原版材料名交由客户端按语言显示。
+     * 拨轮，同时提供图鉴的材料分类图标。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/27
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.9.0
      */
     @FoliaItemCategory(value = "materials", name = "i18n:item-browser:browser.teaneko.category.materials",
             icon = Material.COPPER_GRATE, model = "teaneko:machines/parts/paddle_wheel")
     @FoliaItemModel(value = "teaneko:machines/parts/paddle_wheel",
             category = CATEGORY, recipeCategory = "materials", menuFallback = Material.COPPER_GRATE)
     private static final class PaddleWheel extends Product {
-        PaddleWheel(NamespacedKey key, LogisticsText language) {
-            super(key, Material.PAPER, language.messages, language.render("item.teaneko.paddle_wheel.use",
-                    Map.of("hopper", translatable("block.minecraft.hopper"),
-                            "barrel", translatable("block.minecraft.barrel"),
-                            "collector", language.messages.text("item.teaneko.collector.name"))));
+        PaddleWheel(NamespacedKey key, FoliaMessages labels) {
+            super(key, Material.PAPER, labels, text(labels.text("item.teaneko.paddle_wheel.use")));
         }
     }
 
@@ -174,17 +170,15 @@ final class LogisticsContent implements IFoliaContentModule {
      * 工坊中枢与一级插件共用的簧片。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/27
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.9.0
      */
     @FoliaItemModel(value = "teaneko:machines/parts/reed",
             category = CATEGORY, recipeCategory = "materials", menuFallback = Material.TRIPWIRE_HOOK)
     private static final class Reed extends Product {
         Reed(NamespacedKey key, FoliaMessages labels) {
-            super(key, Material.PAPER, labels, text(labels.format("item.teaneko.reed.use", Map.of(
-                    "hub", labels.text("item.teaneko.workshop_hub.name"),
-                    "planter", labels.text("item.teaneko.planter.name")))));
+            super(key, Material.PAPER, labels, text(labels.text("item.teaneko.reed.use")));
         }
     }
 

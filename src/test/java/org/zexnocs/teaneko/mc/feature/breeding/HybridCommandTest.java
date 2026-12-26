@@ -8,12 +8,14 @@ import org.springframework.core.annotation.MergedAnnotations;
 import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.metadata.CommandMapData;
 import org.zexnocs.teaneko.mc.core.command.FoliaBukkitCommandAdapter;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandText;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionService;
 import org.zexnocs.teaneko.mc.core.command.interfaces.IFoliaCommandDispatcher;
 import org.zexnocs.teaneko.mc.core.command.utils.FoliaCommandIntrospectionUtils;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.feature.breeding.command.HybridCommand;
 
 import java.util.Locale;
@@ -27,9 +29,9 @@ import static org.mockito.Mockito.*;
  * 用育种管理指令的真实声明走 Bukkit 权限入口，未同时授权主、子节点时禁止进入异步指令链。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class HybridCommandTest {
     @ParameterizedTest
@@ -54,7 +56,8 @@ class HybridCommandTest {
         when(dispatcher.isActive()).thenReturn(true);
         when(dispatcher.dispatch(any())).thenReturn(CompletableFuture.completedFuture(null));
         var execution = mock(FoliaExecutionService.class);
-        var adapter = new FoliaBukkitCommandAdapter(plugin, dispatcher, core, platform, children,
+        var adapter = new FoliaBukkitCommandAdapter(plugin, dispatcher, core, platform,
+                FoliaCommandText.resolve(FoliaMessages.bundled("commands"), platform, children.values()), children,
                 mock(IFoliaCommandCompletionService.class), mock(CommandMapData.class),
                 execution, mock(FoliaPlayerDirectory.class));
 

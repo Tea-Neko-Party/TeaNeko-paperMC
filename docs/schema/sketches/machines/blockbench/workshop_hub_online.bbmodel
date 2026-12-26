@@ -1,0 +1,494 @@
+{
+  "meta": {
+    "format_version": "5.0",
+    "model_format": "java_block",
+    "box_uv": false
+  },
+  "name": "workshop_hub_online",
+  "model_identifier": "machines/workshop_hub/online",
+  "ambientocclusion": false,
+  "front_gui_light": false,
+  "box_uv": false,
+  "texture_width": 16,
+  "texture_height": 16,
+  "resolution": {
+    "width": 16,
+    "height": 16
+  },
+  "elements": [
+    {
+      "name": "亮灯",
+      "type": "cube",
+      "uuid": "e2685ecd-0ed4-4ae8-a574-d49c32197d9c",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [1.93, 14.33, 2.08],
+      "to": [3.97, 15.76, 4.12],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 11, 3, 14],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 11, 3, 14],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 11, 3, 14],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 11, 3, 14],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 10, 3, 11],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 11, 3, 14],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "亮灯",
+      "type": "cube",
+      "uuid": "4293bd9e-e424-4a8c-a0be-cf69a3cf9c13",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [12.03, 14.33, 2.08],
+      "to": [14.07, 15.76, 4.12],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 11, 3, 14],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 11, 3, 14],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 11, 3, 14],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 11, 3, 14],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 10, 3, 11],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 11, 3, 14],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "联网图上沿",
+      "type": "cube",
+      "uuid": "4f3f9966-5a5c-4cf4-a4d0-118c1019b148",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [2.78, 12.82, 6.22],
+      "to": [13.22, 12.93, 7.77],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 0, 16, 1],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 0, 16, 1],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 0, 16, 1],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 0, 16, 1],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 0, 16, 1],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 16, 1],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "联网图前沿",
+      "type": "cube",
+      "uuid": "f5104c90-dd98-4e06-a4b3-382538a00169",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [2.78, 11.61, 7.77],
+      "to": [13.22, 12.82, 7.83],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 1, 16, 2],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 1, 16, 2],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 1, 16, 2],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 1, 16, 2],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 1, 16, 2],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "联网图上沿",
+      "type": "cube",
+      "uuid": "eff0b85f-6cfd-4dc5-a0c2-4d0af98b8124",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [2.78, 11.5, 7.77],
+      "to": [13.22, 11.61, 9.32],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 2, 16, 3],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 2, 16, 3],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 2, 16, 3],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 2, 16, 3],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 2, 16, 3],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 2, 16, 3],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "联网图前沿",
+      "type": "cube",
+      "uuid": "d0d4b8a2-4a68-4093-ad61-af0b103d103b",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [2.78, 10.29, 9.32],
+      "to": [13.22, 11.5, 9.38],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 3, 16, 4],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 3, 16, 4],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 3, 16, 4],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 3, 16, 4],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 3, 16, 4],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "联网图上沿",
+      "type": "cube",
+      "uuid": "2959957a-9106-446a-aa4a-67e0c98ca216",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [2.78, 10.18, 9.32],
+      "to": [13.22, 10.29, 10.87],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 4, 16, 5],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 4, 16, 5],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 4, 16, 5],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 4, 16, 5],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 4, 16, 5],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 4, 16, 5],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "联网图前沿",
+      "type": "cube",
+      "uuid": "44aaf6c0-3a51-4fa3-ac40-838728d215b6",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [2.78, 8.97, 10.87],
+      "to": [13.22, 10.18, 10.93],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 5, 16, 6],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 5, 16, 6],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 5, 16, 6],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 5, 16, 6],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 5, 16, 6],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 0, 0, 0],
+          "texture": null
+        }
+      }
+    },
+    {
+      "name": "联网图上沿",
+      "type": "cube",
+      "uuid": "c355d5a8-d174-4be7-a3e3-a81fafcd0747",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [2.78, 8.86, 10.87],
+      "to": [13.22, 8.97, 12.42],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 6, 16, 7],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 6, 16, 7],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 6, 16, 7],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 6, 16, 7],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 6, 16, 7],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 6, 16, 7],
+          "texture": 0
+        }
+      }
+    },
+    {
+      "name": "联网图前沿",
+      "type": "cube",
+      "uuid": "8a9c919e-2353-4def-acc5-de58987200d4",
+      "box_uv": false,
+      "autouv": 0,
+      "from": [2.78, 8.66, 12.42],
+      "to": [13.22, 8.86, 12.48],
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "visibility": true,
+      "export": true,
+      "shade": true,
+      "faces": {
+        "north": {
+          "uv": [0, 7, 16, 8],
+          "texture": 0
+        },
+        "east": {
+          "uv": [0, 7, 16, 8],
+          "texture": 0
+        },
+        "south": {
+          "uv": [0, 7, 16, 8],
+          "texture": 0
+        },
+        "west": {
+          "uv": [0, 7, 16, 8],
+          "texture": 0
+        },
+        "up": {
+          "uv": [0, 7, 16, 8],
+          "texture": 0
+        },
+        "down": {
+          "uv": [0, 7, 16, 8],
+          "texture": 0
+        }
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "联网指示灯",
+      "uuid": "c8e3eae9-942f-4c0e-a9a6-8f7ff6ad5f8a",
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 0,
+      "export": true,
+      "visibility": true,
+      "locked": false
+    },
+    {
+      "name": "联网屏幕",
+      "uuid": "05874626-7c41-47d4-aff3-4024c148729f",
+      "origin": [8, 8, 8],
+      "rotation": [0, 0, 0],
+      "color": 1,
+      "export": true,
+      "visibility": true,
+      "locked": false
+    }
+  ],
+  "outliner": [
+    {
+      "uuid": "c8e3eae9-942f-4c0e-a9a6-8f7ff6ad5f8a",
+      "isOpen": false,
+      "children": [
+        "e2685ecd-0ed4-4ae8-a574-d49c32197d9c",
+        "4293bd9e-e424-4a8c-a0be-cf69a3cf9c13"
+      ]
+    },
+    {
+      "uuid": "05874626-7c41-47d4-aff3-4024c148729f",
+      "isOpen": false,
+      "children": [
+        "4f3f9966-5a5c-4cf4-a4d0-118c1019b148",
+        "f5104c90-dd98-4e06-a4b3-382538a00169",
+        "eff0b85f-6cfd-4dc5-a0c2-4d0af98b8124",
+        "d0d4b8a2-4a68-4093-ad61-af0b103d103b",
+        "2959957a-9106-446a-aa4a-67e0c98ca216",
+        "44aaf6c0-3a51-4fa3-ac40-838728d215b6",
+        "c355d5a8-d174-4be7-a3e3-a81fafcd0747",
+        "8a9c919e-2353-4def-acc5-de58987200d4"
+      ]
+    }
+  ],
+  "textures": [
+    {
+      "name": "online.png",
+      "folder": "item/machines/workshop_hub",
+      "namespace": "teaneko",
+      "id": "layer0",
+      "uuid": "ae585032-f270-4b73-a3b8-2e14d0c234a5",
+      "width": 16,
+      "height": 16,
+      "uv_width": 16,
+      "uv_height": 16,
+      "particle": true,
+      "visible": true,
+      "internal": true,
+      "mode": "bitmap",
+      "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABQ0lEQVR4AaXBMUsCUQDA8f89bhdeKU/6AC2BQ6BDk+QY4dHY0CC4OfgBQvoEBzUkDm1uHRUFEQRNDY7SkEsIEnhEXJ0NgdhdPfCRSAnW72ctbZbi+tkuRjlXZZZGy8Uo56oIxjZG71z1e/xGKIlQkqt+j43RO4aVzjoxXxJ72xQyKTSv6GIIJTGc+g7adfuJsNZEs9JZJ2ZCYm8brZBJMem6/YQW1ppMspnydniJdgI8Hq1SGa7gFV1+IxgTSiKURIv8gPrZLpXhClqj5TJNKIlQElsoiRH5AZMOkkm0C74JJTEiP8Ba2izFkR/wk63TKppXdBFKYkR+gGGls07MDEJJjMgPmGYPwwEzhQNmsZ9vtyCRh/CGxTWPeQkSeQhvILjjL2y6+9Dt8HL/CkjmZdPtwPkHxw8xf2EtLK/H/IPgnz4BypNl/AS4Q1YAAAAASUVORK5CYII="
+    }
+  ]
+}

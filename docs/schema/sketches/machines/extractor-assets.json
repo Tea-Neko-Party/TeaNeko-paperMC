@@ -1,0 +1,42 @@
+{
+  "source": "docs/schema/sketches/machines/assets/teaneko/",
+  "target": "resourcepack/assets/teaneko/",
+  "format": "java_block",
+  "machines": [
+    {
+      "id": "extractor",
+      "display": "通用提取机",
+      "colour": "孔雀青",
+      "accent": "#27AFA2",
+      "icon": "teaneko:machines/extractor",
+      "models": [
+        {
+          "key": "teaneko:machines/extractor/block",
+          "editor": "blockbench/extractor.bbmodel",
+          "cubes": 118,
+          "faces": 543
+        },
+        {
+          "key": "teaneko:machines/extractor/working",
+          "editor": "blockbench/extractor_working.bbmodel",
+          "cubes": 8,
+          "faces": 40
+        }
+      ],
+      "front": "+Z"
+    }
+  ],
+  "files": {
+    "textures/item/machines/extractor.png": "763ae8bb385643abe622f602362253e78a2025a8aa99e57db1818f63fb744d19",
+    "models/item/machines/extractor/block.json": "cd276c4c3473a00c892a440fc29dfb9958111fee841dd9f90746c21a0dbf9314",
+    "textures/item/machines/extractor/block.png": "62981eecc03802f0e3fece4cf569d1e4c4691e379a9cbe586a7056be6b1f3713",
+    "textures/item/machines/extractor/front.png": "2fecb21456a6e692a797f3e5b6a082f8925a79ccdc6979d8988347bde84afb65",
+    "textures/item/machines/extractor/right.png": "ce025e2d5b26c7803106fbbe114549d6663f6c7430c4cf5008bf09badccbef29",
+    "textures/item/machines/extractor/back.png": "11898eff705bf1f55c93f9fc64f8c1a068b16929fd4c55aff870bfea0d7c72d2",
+    "textures/item/machines/extractor/left.png": "5d0d7dcfddbc21e0ab0fafa2929cb7bd32ed5b3d2e7e8c3fa59b9dd39f332e79",
+    "textures/item/machines/extractor/top.png": "4e5f53f68e27f549e0939b22d961321ed1e67e54f9df45501a1d87452b21da6c",
+    "textures/item/machines/extractor/bottom.png": "0a7ddb32781f16ec7add3b5dec6a74db9edcf98c3ca9d5badf44154ded3f68ab",
+    "models/item/machines/extractor/working.json": "21ca9b7c39abd7e08318f097b2dcd3937d3dfb5339c41316531cb1bee4474166",
+    "textures/item/machines/extractor/working.png": "57a99afd6cc9a5e14a516dd4579fa2cc6e59501d2ef122247e623856f30384ca"
+  }
+}

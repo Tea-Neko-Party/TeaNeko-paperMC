@@ -10,6 +10,7 @@ import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.zexnocs.teaneko.SpringBeanGraph;
 import org.zexnocs.teaneko.core.logger.ILogger;
@@ -36,6 +37,7 @@ import org.zexnocs.teaneko.mc.core.recipe.interfaces.IFoliaRecipeDeclarations;
 import org.zexnocs.teaneko.mc.core.render.FoliaRenderService;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
 
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -49,9 +51,9 @@ import static org.mockito.Mockito.*;
  * 验证模块与独立定义的完整收集、配方延迟创建和真实 Spring 构造依赖。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.5.0
+ * @version MC-1.9.0
  */
 class FoliaContentCatalogTest {
     private static final NamespacedKey MODULE = new NamespacedKey("test", "module");
@@ -238,7 +240,7 @@ class FoliaContentCatalogTest {
     }
 
     @Test
-    void springCanCreateDefinitionsAndModulesThatInjectTheirRuntimeServices() {
+    void springCanCreateDefinitionsAndModulesThatInjectTheirRuntimeServices(@TempDir Path directory) {
         try (var context = new AnnotationConfigApplicationContext()) {
             var execution = mock(FoliaExecutionService.class);
             when(execution.forEachLoadedChunk(any())).thenReturn(CompletableFuture.completedFuture(null));
@@ -276,6 +278,7 @@ class FoliaContentCatalogTest {
             assertSame(recipes, module.recipes);
             assertSame(blocks, module.blocks);
             var plugin = mock(JavaPlugin.class);
+            when(plugin.getDataFolder()).thenReturn(directory.toFile());
             var server = mock(Server.class);
             var pluginManager = mock(PluginManager.class);
             when(plugin.namespace()).thenReturn("teanekomc");

@@ -18,14 +18,16 @@ import java.util.concurrent.CompletionStage;
  * 为获准的游戏内管理员打开管理入口，功能权限由各模块独立校验。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.3.0
- * @version MC-1.3.0
+ * @version MC-1.9.0
  */
 @Command(value = "/adminmenu", permission = CommandPermission.ALL, scope = CommandScope.ALL,
         supportedClients = FoliaCommandClient.class, taskNamespace = "mc-admin-menu-command")
-@TeaNekoMCCommand(description = "打开管理员菜单。", usage = "/adminmenu",
-        permission = FoliaMenuLinks.ADMIN_PERMISSION, permissionDescription = "允许打开管理员菜单。",
+@TeaNekoMCCommand(description = "i18n:commands:command.adminmenu.description",
+        usage = "i18n:commands:command.adminmenu.usage",
+        permission = FoliaMenuLinks.ADMIN_PERMISSION,
+        permissionDescription = "i18n:commands:command.adminmenu.permission",
         permissionDefault = TeaNekoMCCommand.PermissionDefault.OP)
 public final class FoliaAdminMenuCommand {
     private final FoliaMainMenuService menus;
@@ -42,9 +44,10 @@ public final class FoliaAdminMenuCommand {
      */
     @DefaultCommand
     public CompletionStage<Void> open(CommandData<FoliaCommandContext> data, List<String> args) {
-        var actor = data.getRawData().actor();
+        var context = data.getRawData();
+        var actor = context.actor();
         if (!args.isEmpty()) {
-            return actor.sendMessage("用法：/adminmenu");
+            return context.sendUsage();
         }
         return menus.openAdmin(actor);
     }

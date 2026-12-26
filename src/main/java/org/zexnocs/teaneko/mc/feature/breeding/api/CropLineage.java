@@ -8,9 +8,9 @@ import java.util.Map;
  * @param target 作为新物种时的育出需求
  * @param pollen 作为成熟亲本时的供粉比例
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 public record CropLineage(Map<Component, Integer> target, Map<Component, Integer> pollen) {
     /** @throws IllegalArgumentException 任一列存在负值或合计不为百分之百 */
@@ -36,12 +36,12 @@ public record CropLineage(Map<Component, Integer> target, Map<Component, Integer
     }
 
     /**
-     * 已开放的血统成分，依次为谷、绒、赤、浆、潮、蜜、孢、辉、幽。
+     * 已开放的血统成分，依次为谷、绒、赤、浆、潮、蜜、孢、辉、幽、木。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/27
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.9.0
      */
     public enum Component {
         GRAIN,
@@ -52,6 +52,7 @@ public record CropLineage(Map<Component, Integer> target, Map<Component, Integer
         NECTAR,
         SPORE,
         GLOW,
-        SHADE
+        SHADE,
+        WOOD
     }
 }

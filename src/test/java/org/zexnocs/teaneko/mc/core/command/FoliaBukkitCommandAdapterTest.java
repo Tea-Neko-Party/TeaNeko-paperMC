@@ -6,13 +6,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.zexnocs.teaneko.core.command.api.Command;
 import org.zexnocs.teaneko.core.command.metadata.CommandMapData;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandText;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionService;
 import org.zexnocs.teaneko.mc.core.command.interfaces.IFoliaCommandDispatcher;
-import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService.FoliaSenderReply;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
@@ -23,9 +26,9 @@ import static org.mockito.Mockito.*;
  * 通过实际指令回调验证非玩家回复的借用范围，反馈阶段完成之前不能释放发送者。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 class FoliaBukkitCommandAdapterTest {
     private final CommandSender sender = mock();
@@ -48,7 +51,8 @@ class FoliaBukkitCommandAdapterTest {
         FoliaExecutionService execution = mock();
         when(execution.openSenderReply(sender)).thenReturn(reply);
         when(reply.sendMessage(anyString())).thenReturn(delivery);
-        adapter = new FoliaBukkitCommandAdapter(plugin, commands, core, platform, Map.of(),
+        adapter = new FoliaBukkitCommandAdapter(plugin, commands, core, platform,
+                new FoliaCommandText(FoliaMessages.bundled("commands"), "", "", List.of()), Map.of(),
                 mock(IFoliaCommandCompletionService.class), mock(CommandMapData.class),
                 execution, mock(FoliaPlayerDirectory.class));
     }

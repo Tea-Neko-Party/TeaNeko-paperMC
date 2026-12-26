@@ -11,9 +11,10 @@ import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.feature.breeding.config.HybridConfig;
-import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFormula;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridValidationException;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.HybridSnapshot;
+import tools.jackson.core.JacksonException;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -24,17 +25,20 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * 负责育种配置的管理员操作。只在抢占检查名额及全局域提交时同步，不让磁盘读取或编译阻塞田间。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @TeaNekoInitializer(required = true, priority = 690, dependsOn = {FoliaExecutionService.class, IFoliaItemRegistry.class})
 public final class HybridReloadService implements ITeaNekoInitializer {
+    private static final Logger LOGGER = Logger.getLogger(HybridReloadService.class.getName());
     private final CropBreeding breeding;
     private final NekoCrops crops;
     private final IFoliaItemRegistry items;
@@ -76,7 +80,7 @@ public final class HybridReloadService implements ITeaNekoInitializer {
         var config = snapshot.config();
         return messages.format("hybrid.status", Map.of(
                 "channel", config.channel(), "release", config.release(), "generation", snapshot.generation(),
-                "algorithm", HybridFormula.ALGORITHM,
+                "algorithm", config.rules().formula().algorithm(),
                 "digest", config.rulesSha256(), "result", last,
                 "state", messages.text(!enabled ? "hybrid.stopped" : pending != null ? "hybrid.busy" : "hybrid.ready"),
                 "scope", messages.text(snapshot.portable() ? "hybrid.shared" : "hybrid.extended")));
@@ -148,9 +152,31 @@ public final class HybridReloadService implements ITeaNekoInitializer {
             throw new CancellationException("育种配置操作已撤销。");
         }
         if (failure instanceof UncheckedIOException) {
+            LOGGER.log(Level.WARNING, "读取育种配置失败，异常类型：{0}", failure.getCause().getClass().getName());
             last = messages.text("hybrid.unreadable");
         } else if (failure instanceof IllegalArgumentException) {
-            last = messages.format("hybrid.invalid", Map.of("reason", failure.getMessage()));
+            // 配对预检会在原校验异常外补充亲本与数值上下文，仅使用其中的结构化位置。
+            var problem = failure instanceof HybridValidationException ? failure : failure.getCause();
+            String reason;
+            if (problem instanceof HybridValidationException field && field.changedId() != null) {
+                LOGGER.log(Level.WARNING, "育种配置的实物或名称已变化，首个变化标识：{0}", field.changedId());
+                reason = messages.format("hybrid.invalid.binding", Map.of("id", field.changedId()));
+            } else if (problem instanceof HybridValidationException field
+                    && field.path().matches("[a-zA-Z0-9_.$:\\[\\]-]+")) {
+                // 未知字段名来自外部文件，只公开常规字段、命名空间标识和数组索引。
+                LOGGER.log(Level.WARNING, "育种配置校验未通过，字段位置：{0}", field.path());
+                reason = messages.format("hybrid.invalid.field", Map.of("path", field.path()));
+            } else if (problem instanceof JacksonException syntax && syntax.getLocation() != null) {
+                var location = syntax.getLocation();
+                LOGGER.log(Level.WARNING, "育种配置 JSON 无效，第 {0} 行、第 {1} 列。",
+                        new Object[]{location.getLineNr(), location.getColumnNr()});
+                reason = messages.format("hybrid.invalid.json",
+                        Map.of("line", location.getLineNr(), "column", location.getColumnNr()));
+            } else {
+                LOGGER.log(Level.WARNING, "育种配置校验未通过，异常类型：{0}", failure.getClass().getName());
+                reason = messages.text("hybrid.invalid.other");
+            }
+            last = messages.format("hybrid.invalid", Map.of("reason", reason));
         } else {
             last = messages.text("hybrid.failed");
             throw new CompletionException(failure);

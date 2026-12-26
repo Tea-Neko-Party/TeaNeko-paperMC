@@ -20,8 +20,10 @@ import org.zexnocs.teaneko.mc.feature.breeding.command.HybridCommand;
 import org.zexnocs.teaneko.mc.feature.breeding.config.HybridConfig;
 import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
 import org.zexnocs.teaneko.mc.feature.breeding.config.HybridReader;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridValidationException;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.HybridSnapshot;
+import org.zexnocs.teaneko.mc.feature.breeding.genetics.LegacyBreeding;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -44,9 +46,9 @@ import static org.mockito.Mockito.*;
  * 分开推进异步读盘、全局发布与发送者回复，核对规则和指令的生命周期。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class HybridReloadServiceTest {
     private final ArrayDeque<Pending<HybridSnapshot>> async = new ArrayDeque<>();
@@ -186,6 +188,59 @@ class HybridReloadServiceTest {
         assertTrue(messages.getLast().contains("已应用新规则"));
     }
 
+    /** 从两种旧算法升级都要先配套更换实物登记，不能偷偷把磁盘留在旧版。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void incompatibleOldRosterNeverOverwritesTheFileOrChangesTheActiveRules(boolean legacy) throws Exception {
+        var before = breeding.snapshot();
+        byte[] expected = Files.readAllBytes(file);
+        var old = legacy ? HybridBaseline.legacy29() : HybridBaseline.diversity29();
+        byte[] prior = mapper.writeValueAsBytes(old);
+        Files.write(file, prior);
+        var directory = file.getParent().getParent();
+        var crops = new NekoCrops(new CropLabels(directory.toString()));
+        var parsed = HybridFile.install(file);
+        assertEquals(29, parsed.species().size());
+        assertEquals(!legacy, parsed.rules().diversity());
+        var mismatch = assertThrows(HybridValidationException.class, () -> {
+            try (var unexpected = LegacyBreeding.openExisting(directory, List.of(crops))) {
+                fail("旧文件不应启动新物种登记");
+            }
+        });
+        assertTrue(mismatch.getMessage().contains("备份外置规则"), mismatch::getMessage);
+        assertTrue(mismatch.getMessage().contains("teaneko:wood_grass"), mismatch::getMessage);
+        assertArrayEquals(prior, Files.readAllBytes(file));
+
+        var changes = new ArrayList<HybridSnapshot>();
+        try (var subscription = breeding.watchRules(() -> changes.add(breeding.snapshot()))) {
+            for (boolean apply : List.of(false, true)) {
+                var job = service.inspect(apply);
+                async.remove().run();
+                var reason = job.toCompletableFuture().get(1, TimeUnit.SECONDS);
+                assertNotNull(mismatch.changedId());
+                assertTrue(reason.contains(mismatch.changedId()), reason);
+                assertTrue(reason.contains(before.config().rulesSha256()), reason);
+                assertSame(before, breeding.snapshot());
+                assertTrue(global.isEmpty());
+                assertTrue(changes.isEmpty());
+                assertArrayEquals(prior, Files.readAllBytes(file));
+            }
+        }
+        Files.write(file, expected);
+        try (var upgraded = LegacyBreeding.openExisting(directory, List.of(crops))) {
+            assertEquals(35, upgraded.seedKeys().size());
+            assertTrue(upgraded.seedKeys().containsAll(parsed.species().keySet()));
+            assertEquals(before.config().rulesSha256(), upgraded.snapshot().config().rulesSha256());
+            parsed.species().forEach((id, type) -> {
+                var current = upgraded.snapshot().config().species().get(id);
+                assertEquals(type.tier(), current.tier());
+                assertEquals(type.model(), current.model());
+                assertEquals(type.binding(), current.binding());
+            });
+        }
+        assertArrayEquals(expected, Files.readAllBytes(file));
+    }
+
     @Test
     void unreadableTruncatedAndMixedBindingChangesLeaveTheWholeSnapshotIntact() throws Exception {
         var before = breeding.snapshot();
@@ -200,7 +255,8 @@ class HybridReloadServiceTest {
             Files.writeString(file, "{\"schema\":");
             var partial = service.inspect(true);
             async.remove().run();
-            assertTrue(partial.toCompletableFuture().get(1, TimeUnit.SECONDS).contains("校验失败"));
+            var syntax = partial.toCompletableFuture().get(1, TimeUnit.SECONDS);
+            assertTrue(syntax.contains("校验失败") && syntax.contains("第 1 行") && syntax.contains("列"), syntax);
             var row = (ObjectNode) candidate.at("/species/0");
             row.put("model", "teaneko:crops/changed");
             Files.write(file, mapper.writeValueAsBytes(candidate));
@@ -215,6 +271,26 @@ class HybridReloadServiceTest {
             assertTrue(global.isEmpty());
             assertTrue(changes.isEmpty());
         }
+    }
+
+    @Test
+    void invalidFormulaIdentifiesTheFieldWithoutEchoingTheExpression() throws Exception {
+        ((ObjectNode) candidate.at("/rules/formula")).put("q", "internal_variable");
+        Files.write(file, mapper.writeValueAsBytes(candidate));
+        var check = service.inspect(false);
+        async.remove().run();
+        var reply = check.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertTrue(reply.contains("$.rules.formula.q"), reply);
+        assertFalse(reply.contains("internal_variable"), reply);
+        assertEquals(reply, service.status());
+
+        candidate.put("private/path", "unknown");
+        Files.write(file, mapper.writeValueAsBytes(candidate));
+        var unknown = service.inspect(false);
+        async.remove().run();
+        var rejected = unknown.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertFalse(rejected.contains("private/path"), rejected);
+        assertEquals(rejected, service.status());
     }
 
     @ParameterizedTest
@@ -283,7 +359,7 @@ class HybridReloadServiceTest {
         assertTrue(status.contains(before.config().rulesSha256()));
         assertTrue(status.contains(before.config().release()));
         assertTrue(status.contains(before.config().channel()));
-        assertTrue(status.contains("teaneko.hybrid.numeric/1"));
+        assertTrue(status.contains("teaneko.hybrid.numeric/2"));
         assertTrue(status.contains("第 " + before.generation() + " 代"));
         var extra = List.of("other.json");
         command.status(sender, extra).toCompletableFuture().get(1, TimeUnit.SECONDS);

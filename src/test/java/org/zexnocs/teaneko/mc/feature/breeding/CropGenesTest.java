@@ -1,6 +1,7 @@
 package org.zexnocs.teaneko.mc.feature.breeding;
 
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -23,9 +24,9 @@ import static org.mockito.Mockito.*;
  * 对照策划给出的精确案例，验证普通品系的起始潜力、三维补正、特性继承及实际出苗。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.7.0
+ * @version MC-1.9.0
  */
 class CropGenesTest {
     private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops(CropTestData.LABELS)));
@@ -39,15 +40,21 @@ class CropGenesTest {
 
     @Test
     void firstWheatHasExactlyTheCalibratedBreakthroughAndCurledLeafChances() {
-        var first = forecast(wheat, wheat);
-        assertEquals(0.5, first.perCheck());
+        var same = breeding.forecast(List.of(new CropParent(0, wheat, 0), new CropParent(8, wheat, 0)));
+        var first = same.get(wheat.species());
+        assertEquals(0.5, same.values().stream().mapToDouble(CropForecast::perCheck).sum(), 1e-12);
+        assertTrue(first.perCheck() < 0.5);
         assertEquals(0.244, first.breakthrough(), 1e-12);
         assertEquals(0.12784, first.special(), 1e-12);
         assertEquals(Map.of(0, 1.0), first.levels());
         var pair = List.of(new CropParent(0, wheat, 0), new CropParent(8, flower, 0));
         var species = breeding.forecast(pair);
-        assertEquals(0.4, species.get(wheat.species()).chance(), 1e-12);
-        assertEquals(0.4, species.get(flower.species()).chance(), 1e-12);
+        double fresh = species.entrySet().stream()
+                .filter(entry -> !entry.getKey().equals(wheat.species()) && !entry.getKey().equals(flower.species()))
+                .mapToDouble(entry -> entry.getValue().chance()).sum();
+        assertTrue(fresh > 0.20);
+        assertEquals((1 - fresh) / 2, species.get(wheat.species()).chance(), 1e-12);
+        assertEquals((1 - fresh) / 2, species.get(flower.species()).chance(), 1e-12);
         var child = species.get(twin.species());
         assertEquals(child.growth(), species.get(wheat.species()).growth());
         assertEquals(child.yield(), species.get(flower.species()).yield());
@@ -71,9 +78,12 @@ class CropGenesTest {
         var all = breeding.forecast(parents);
         assertEquals(1.0 / 3, all.values().stream().mapToDouble(CropForecast::perCheck).sum(), 1e-12);
         var tail = all.get(twin.species());
-        assertEquals(0.35, tail.chance(), 1e-12);
+        // 只有后两对能沿用高亲潜力。三对的出苗率之和为 0.5 + 0.25 + 0.25。
+        double retained = forecast(high, wheat).perCheck() + forecast(high, flower).perCheck();
+        assertEquals(0.10 + retained, tail.chance(), 1e-12);
+        assertEquals((0.10 + retained) / 3, tail.perCheck(), 1e-12);
         double equal = Math.pow(1 - 3.0 / 9, 2) * Math.pow(0.75, 9);
-        assertEquals(0.25 * equal / 0.35, tail.levels().get(3), 1e-12);
+        assertEquals(retained * equal / (0.10 + retained), tail.levels().get(3), 1e-12);
         assertEquals(1, tail.levels().values().stream().mapToDouble(Double::doubleValue).sum(), 1e-12);
     }
 
@@ -134,7 +144,7 @@ class CropGenesTest {
         assertEquals(0.01929375, forecast(balanced, balanced).breakthrough(), 1e-12);
         assertEquals(589.0 / 124875, forecast(late, late).breakthrough(), 1e-12);
         var same = forecast(full, full);
-        assertEquals(0.10, same.perCheck(), 1e-12);
+        assertEquals(0.10 * same.chance(), same.perCheck(), 1e-12);
         assertEquals(0.04384, same.breakthrough(), 0.00001);
         assertEquals(1.3 * same.breakthrough(), forecast(full, boosted).breakthrough(), 1e-12);
         assertEquals(forecast(full, boosted).breakthrough(), forecast(boosted, boosted).breakthrough(), 1e-12);
@@ -147,16 +157,22 @@ class CropGenesTest {
         var a = new CropStrain(wheat.species(), 21, 120, 200, 200, 200, Map.of("tillers", 2, "mutable", 3));
         var b = new CropStrain(flower.species(), 21, 100, 200, 200, 200, Map.of("fluff", 3, "mutable", 2));
         var parents = List.of(new CropParent(0, a, 0), new CropParent(1, b, 0));
-        var child = breeding.forecast(parents).get(twin.species());
-        assertEquals(0.26, child.chance(), 1e-12);
+        var odds = breeding.forecast(parents);
+        var child = odds.get(twin.species());
+        double other = odds.entrySet().stream().filter(entry -> !entry.getKey().equals(twin.species())
+                        && !entry.getKey().equals(a.species()) && !entry.getKey().equals(b.species()))
+                .mapToDouble(entry -> entry.getValue().chance()).sum();
+        assertTrue(other > 0.04);
+        assertEquals(0.30 - other, child.chance(), 1e-12);
         assertEquals(Map.of(0, 1.0), child.levels());
         assertEquals(0, child.breakthrough());
         assertEquals(5, child.growth().high());
         assertEquals(0.10, child.growth().down(), 1e-12);
         var random = mock(RandomGenerator.class);
-        when(random.nextDouble()).thenReturn(0.0, 0.259, 0.9999);
+        when(random.nextDouble()).thenReturn(0.0, child.chance() / 2, 0.9999);
         when(random.nextInt(100)).thenReturn(25);
         var seed = breeding.detect(parents, 1, random).strain();
+        assertEquals(twin.species(), seed.species());
         assertEquals(0, seed.potential());
         assertEquals(Map.of("mutable", 3), seed.traits());
         assertEquals(5, seed.growth());
@@ -164,8 +180,53 @@ class CropGenesTest {
         assertEquals(171, seed.baseSeconds());
     }
 
+    /** 穷举四张等概率时长签，使用高潜力亲本区分新种遗传结果与模板三维。 */
+    @ParameterizedTest
+    @CsvSource({
+            "wood_grass,   fire_wheat,   gel_flower,   228,240,252",
+            "bamboo_grass, fire_wheat,   brine_reed,   228,240,252",
+            "oak_sapling,  wood_grass,   wood_grass,   266,280,294",
+            "birch_sapling,wood_grass,   bamboo_grass, 266,280,294",
+            "cherry_sapling,wood_grass,  bamboo_grass, 266,280,294",
+            "willow_sapling,wood_grass,  bamboo_grass, 266,280,294"
+    })
+    void woodOffspringDrawOneOfFourDurationTicketsAndInheritStats(
+            String species, String first, String second, int fast, int standard, int slow) {
+        var target = new NamespacedKey("teaneko", species);
+        var parents = List.of(woodParent(0, first), woodParent(8, second));
+        var odds = breeding.forecast(parents);
+        var result = odds.get(target);
+        assertNotNull(result, species);
+        assertEquals(Map.of(0, 1.0), result.levels());
+        assertEquals(0.0, result.breakthrough());
+        double lower = odds.entrySet().stream().takeWhile(entry -> !entry.getKey().equals(target))
+                .mapToDouble(entry -> entry.getValue().chance()).sum();
+        double selection = lower + result.chance() / 2;
+        var seconds = List.of(fast, standard, standard, slow);
+        for (int ticket = 0; ticket < seconds.size(); ticket++) {
+            var random = mock(RandomGenerator.class);
+            when(random.nextDouble()).thenReturn(0.0, selection, Math.nextDown(1.0));
+            when(random.nextInt(4)).thenReturn(ticket);
+            var birth = breeding.detect(parents, 1, random);
+            assertNotNull(birth, species);
+            var seed = birth.strain();
+            assertEquals(target, seed.species());
+            assertEquals(seconds.get(ticket), seed.baseSeconds());
+            assertEquals(0, seed.potential());
+            assertEquals(new CropStrain.Stats(5, 5, 5), seed.components().require(CropStrain.STATS));
+            breeding.species(target).validate(seed);
+        }
+    }
+
+    private CropParent woodParent(int slot, String species) {
+        var initial = breeding.species(new NamespacedKey("teaneko", species)).initial();
+        var high = new CropStrain(initial.species(), 3, initial.baseSeconds(), 20, 20, 20, Map.of());
+        return new CropParent(slot, high, 0);
+    }
+
     @Test
     void legacyProtectionTakesPriorityOverSharedTraitsAndOnlyAppliesWithinTheTargetFamily() {
+        HybridBaseline.restore(breeding);
         var left = new CropStrain(twin.species(), 0, 189, 4, 4, 3, Map.of("legacy", 1, "spring", 2));
         var right = new CropStrain(twin.species(), 0, 171, 4, 4, 3, Map.of("legacy", 1, "reserve", 1));
         assertEquals(1, forecast(left, right).special());
@@ -192,6 +253,7 @@ class CropGenesTest {
         assertEquals(0.52, forecast(marked, plain).special(), 1e-12);
         var pair = List.of(new CropParent(0, marked, 0), new CropParent(1, marked, 0));
         var random = mock(RandomGenerator.class);
+        when(random.nextDouble()).thenReturn(0.5);
         when(random.nextInt(100)).thenReturn(74);
         var unchanged = breeding.detect(pair, 1000, random).strain();
         when(random.nextInt(100)).thenReturn(75);
@@ -235,7 +297,7 @@ class CropGenesTest {
         var parents = List.of(new CropParent(0, parent, 0), new CropParent(8, parent, 0));
         var random = mock(RandomGenerator.class);
         // 只有抗性先越界到 101。升到 12 级后，生长须再加 2 点、产量须再加 3 点才有变草风险。
-        when(random.nextDouble()).thenReturn(0.0, 0.0, 0.5, 0.5, Math.nextDown(1.0), 0.0, 0.0, 0.5);
+        when(random.nextDouble()).thenReturn(0.0, 0.9, 0.0, 0.5, 0.5, Math.nextDown(1.0), 0.0, 0.0, 0.5);
         when(random.nextInt(3)).thenReturn(axis);
         when(random.nextInt(8_000_000)).thenReturn(ticket);
         var result = breeding.detect(parents, 1, random);
@@ -261,7 +323,7 @@ class CropGenesTest {
             var parents = List.of(new CropParent(0, parent, 0), new CropParent(8, parent, 0));
             var random = mock(RandomGenerator.class);
             double high = Math.nextDown(1.0);
-            when(random.nextDouble()).thenReturn(0.0, 0.0, high, high, high, 0.0, 0.0, branch);
+            when(random.nextDouble()).thenReturn(0.0, 0.9, 0.0, high, high, high, 0.0, 0.0, branch);
             var result = breeding.detect(parents, 1, random);
             assertNotNull(result);
             var child = result.strain();
@@ -318,7 +380,11 @@ class CropGenesTest {
         var parents = List.of(new CropParent(0, left, 0), new CropParent(8, right, 0));
         var random = mock(RandomGenerator.class);
         double plusFour = Math.nextDown(1.0);
-        when(random.nextDouble()).thenReturn(0.0, 0.0, plusFour, plusFour, plusFour, 0.0, 0.0, change);
+        var draws = when(random.nextDouble()).thenReturn(0.0);
+        if (breeding.forecast(parents).size() > 1) {
+            draws = draws.thenReturn(0.9);
+        }
+        draws.thenReturn(0.0, plusFour, plusFour, plusFour, 0.0, 0.0, change);
         when(random.nextInt(100)).thenReturn(choice);
         when(random.nextInt(8_000_000)).thenReturn(7_999_999);
         var result = breeding.detect(parents, 1, random);

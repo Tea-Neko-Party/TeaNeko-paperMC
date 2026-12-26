@@ -32,7 +32,7 @@ import java.util.jar.JarFile;
  * @author zExNocs
  * @date 2026/12/26
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 public final class FoliaBootstrap {
     // 能力清单独立于 Mixin 配置校验，漏列、改名或另一个构建均必须在游戏读取世界前失败。
@@ -47,6 +47,10 @@ public final class FoliaBootstrap {
             Map.entry("net.minecraft.network.Connection", "FoliaConnectionMixin"),
             Map.entry("net.minecraft.server.network.ServerConfigurationPacketListenerImpl", "FoliaPackConfigurationMixin"),
             Map.entry("net.minecraft.server.level.ServerPlayerGameMode", "FoliaContainerBreakMixin"),
+            Map.entry("net.minecraft.world.item.BlockItem", "FoliaBlockItemMixin"),
+            Map.entry("net.minecraft.world.item.ItemStack", "FoliaPlacementStackMixin"),
+            Map.entry("net.minecraft.world.item.SolidBucketItem", "FoliaSolidBucketPlacementMixin"),
+            Map.entry("org.bukkit.craftbukkit.event.CraftEventFactory", "FoliaPlacementEventMixin"),
             Map.entry("net.minecraft.world.level.chunk.LevelChunk", "FoliaContainerChunkMixin"),
             Map.entry("net.minecraft.world.level.block.entity.BlockEntity", "FoliaContainerDataMixin"),
             Map.entry("net.minecraft.world.level.block.state.BlockBehaviour", "FoliaContainerExplosionMixin"),

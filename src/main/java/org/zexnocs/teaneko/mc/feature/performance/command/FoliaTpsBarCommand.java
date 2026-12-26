@@ -17,13 +17,16 @@ import java.util.concurrent.CompletionStage;
  * 允许玩家切换自己屏幕上的全局区域性能条。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/27
  * @since MC-1.6.0
- * @version MC-1.7.0
+ * @version MC-1.9.0
  */
 @Command(value = "/tpsbar", permission = CommandPermission.ALL, scope = CommandScope.ALL,
         supportedClients = FoliaCommandClient.class, taskNamespace = "mc-tpsbar-command")
-@TeaNekoMCCommand(permission = FoliaPerformanceBar.PERMISSION)
+@TeaNekoMCCommand(description = "i18n:commands:command.tpsbar.description",
+        usage = "i18n:commands:command.tpsbar.usage",
+        permission = FoliaPerformanceBar.PERMISSION,
+        permissionDescription = "i18n:commands:command.tpsbar.permission")
 public final class FoliaTpsBarCommand {
     private final FoliaPerformanceBar bar;
 

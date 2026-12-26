@@ -10,13 +10,15 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
+import org.zexnocs.teaneko.mc.core.menu.template.FoliaMenuTemplate;
 import org.zexnocs.teaneko.mc.core.menu.template.FoliaMenuTemplateService;
 import org.zexnocs.teaneko.mc.feature.menueditor.FoliaMenuEditorService;
 import org.zexnocs.teaneko.mc.feature.menueditor.command.completion.FoliaMenuTemplateCompletionProvider;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.CancellationException;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
@@ -28,16 +30,16 @@ import java.util.logging.Logger;
  * 自由文字通过末尾列表参数绑定，预览图标不会关联业务按钮动作。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 @Command(value = "/menutemplate", permission = CommandPermission.ALL, scope = CommandScope.ALL,
         supportedClients = FoliaCommandClient.class, taskNamespace = "mc-menu-template-command")
-@TeaNekoMCCommand(description = "创建、编辑和保存菜单外观模板。",
-        usage = "/menutemplate <create|edit|view|save|name|lore|title|clear|reload|list> [参数]",
+@TeaNekoMCCommand(description = "i18n:commands:command.menutemplate.description",
+        usage = "i18n:commands:command.menutemplate.usage",
         permission = FoliaMenuEditorService.PERMISSION,
-        permissionDescription = "允许管理菜单模板及编辑草稿。",
+        permissionDescription = "i18n:commands:command.menutemplate.permission",
         permissionDefault = TeaNekoMCCommand.PermissionDefault.OP)
 public final class FoliaMenuTemplateCommand {
     private final FoliaMenuEditorService editor;
@@ -66,12 +68,11 @@ public final class FoliaMenuTemplateCommand {
      */
     @DefaultCommand
     public CompletionStage<Void> help(CommandData<FoliaCommandContext> data, List<String> args) {
-        return execute(data, true, player -> data.getRawData().actor().sendMessage(
-                        "/menutemplate create <ID> [1-6行，默认6]；edit [ID]；view <ID>；save；list；reload")
-                .thenCompose(ignored -> data.getRawData().actor().sendMessage(
-                        "选中图标后：name [名称]；lore [第一行 | 第二行]；title <标题>；clear。文字支持 MiniMessage 样式。"))
-                .thenCompose(ignored -> data.getRawData().actor().sendMessage(
-                        "关闭窗口保留草稿，edit 无参数重开。退出或 create/edit <ID> 丢弃未保存内容，save 才会写入文件。")));
+        var context = data.getRawData();
+        return execute(data, true, player -> context.reply("command.menutemplate.help.actions",
+                        Map.of("defaultRows", FoliaMenu.DEFAULT_ROWS))
+                .thenCompose(ignored -> context.reply("command.menutemplate.help.style"))
+                .thenCompose(ignored -> context.reply("command.menutemplate.help.draft")));
     }
 
     /**
@@ -86,7 +87,7 @@ public final class FoliaMenuTemplateCommand {
                                          @CommandComplete({"1", "2", "3", "4", "5", "6"})
                                          @DefaultValue("" + FoliaMenu.DEFAULT_ROWS) int rows, List<String> remaining) {
         if (!remaining.isEmpty()) {
-            return data.getRawData().actor().sendMessage("用法：/menutemplate create <ID> [行数]");
+            return data.getRawData().reply("command.menutemplate.create.usage");
         }
         return execute(data, true, player -> editor.create(player, id, rows));
     }
@@ -102,7 +103,7 @@ public final class FoliaMenuTemplateCommand {
                                        @CommandComplete(providers = FoliaMenuTemplateCompletionProvider.class)
                                        @DefaultValue("") String id, List<String> remaining) {
         if (!remaining.isEmpty()) {
-            return data.getRawData().actor().sendMessage("用法：/menutemplate edit [ID]");
+            return data.getRawData().reply("command.menutemplate.edit.usage");
         }
         return execute(data, true, player -> id.isEmpty() ? editor.reopen(player) : editor.edit(player, id));
     }
@@ -118,12 +119,19 @@ public final class FoliaMenuTemplateCommand {
                                        @CommandComplete(providers = FoliaMenuTemplateCompletionProvider.class)
                                        String id, List<String> remaining) {
         if (!remaining.isEmpty()) {
-            return data.getRawData().actor().sendMessage("用法：/menutemplate view <ID>");
+            return data.getRawData().reply("command.menutemplate.view.usage");
         }
         return execute(data, true, player -> {
-            var template = templates.find(id)
-                    .orElseThrow(() -> new IllegalArgumentException("找不到菜单模板：" + id));
-            return menus.open(player, template.render());
+            Optional<FoliaMenuTemplate> template;
+            try {
+                template = templates.find(id);
+            } catch (IllegalArgumentException invalidId) {
+                return data.getRawData().reply("command.menutemplate.invalid_id");
+            }
+            if (template.isEmpty()) {
+                return data.getRawData().reply("command.menutemplate.missing", Map.of("id", id));
+            }
+            return menus.open(player, template.get().render());
         });
     }
 
@@ -135,7 +143,7 @@ public final class FoliaMenuTemplateCommand {
     @SubCommand("save")
     public CompletionStage<Void> save(CommandData<FoliaCommandContext> data, List<String> remaining) {
         if (!remaining.isEmpty()) {
-            return data.getRawData().actor().sendMessage("用法：/menutemplate save");
+            return data.getRawData().reply("command.menutemplate.save.usage");
         }
         return execute(data, true, editor::save);
     }
@@ -171,7 +179,7 @@ public final class FoliaMenuTemplateCommand {
     @SubCommand("title")
     public CompletionStage<Void> title(CommandData<FoliaCommandContext> data, List<String> words) {
         if (words.isEmpty()) {
-            return data.getRawData().actor().sendMessage("用法：/menutemplate title <标题>");
+            return data.getRawData().reply("command.menutemplate.title.usage");
         }
         return execute(data, true, player -> editor.setTitle(player, String.join(" ", words)));
     }
@@ -184,7 +192,7 @@ public final class FoliaMenuTemplateCommand {
     @SubCommand("clear")
     public CompletionStage<Void> clear(CommandData<FoliaCommandContext> data, List<String> remaining) {
         if (!remaining.isEmpty()) {
-            return data.getRawData().actor().sendMessage("用法：/menutemplate clear");
+            return data.getRawData().reply("command.menutemplate.clear.usage");
         }
         return execute(data, true, editor::clear);
     }
@@ -197,10 +205,10 @@ public final class FoliaMenuTemplateCommand {
     @SubCommand("reload")
     public CompletionStage<Void> reload(CommandData<FoliaCommandContext> data, List<String> remaining) {
         if (!remaining.isEmpty()) {
-            return data.getRawData().actor().sendMessage("用法：/menutemplate reload");
+            return data.getRawData().reply("command.menutemplate.reload.usage");
         }
         return execute(data, false, player -> templates.reload().thenCompose(ignored ->
-                data.getRawData().actor().sendMessage("菜单模板已重载；现有草稿保留，保存时仍会检查版本冲突。")));
+                data.getRawData().reply("command.menutemplate.reloaded")));
     }
 
     /**
@@ -211,12 +219,16 @@ public final class FoliaMenuTemplateCommand {
     @SubCommand("list")
     public CompletionStage<Void> list(CommandData<FoliaCommandContext> data, List<String> remaining) {
         if (!remaining.isEmpty()) {
-            return data.getRawData().actor().sendMessage("用法：/menutemplate list");
+            return data.getRawData().reply("command.menutemplate.list.usage");
         }
         return execute(data, true, player -> {
             List<String> ids = templates.ids();
-            return data.getRawData().actor().sendMessage(ids.isEmpty()
-                    ? "尚未保存菜单模板。" : "菜单模板：" + String.join("、", ids));
+            var context = data.getRawData();
+            if (ids.isEmpty()) {
+                return context.reply("command.menutemplate.empty");
+            }
+            String separator = context.display().messages().text("command.menutemplate.separator");
+            return context.reply("command.menutemplate.list", Map.of("templates", String.join(separator, ids)));
         });
     }
 
@@ -226,26 +238,27 @@ public final class FoliaMenuTemplateCommand {
      */
     private CompletionStage<Void> execute(CommandData<FoliaCommandContext> data, boolean waitForReady,
                                           Function<FoliaOnlinePlayerRef, CompletionStage<Void>> operation) {
-        var actor = data.getRawData().actor();
-        var player = actor.player();
+        var context = data.getRawData();
+        var player = context.actor().player();
         if (player.isEmpty()) {
-            return actor.sendMessage("菜单模板管理需要由游戏内管理员执行。");
+            return context.reply("command.menutemplate.player_only");
         }
         FoliaOnlinePlayerRef reference = player.get();
         CompletionStage<Void> readiness = waitForReady ? templates.ready() : CompletableFuture.completedStage(null);
         return readiness.thenCompose(ignored -> execution.supplyForPlayer(reference, borrowed -> {
             if (!borrowed.hasPermission(FoliaMenuEditorService.PERMISSION)) {
-                throw new SecurityException("你已没有菜单模板管理权限。");
+                return context.reply("command.menutemplate.denied");
             }
             return operation.apply(reference);
         })).thenCompose(stage -> stage).exceptionallyCompose(failure -> {
             Throwable cause = TaskFuture.unwrapException(failure);
-            if (cause instanceof IllegalArgumentException || cause instanceof IllegalStateException
-                    || cause instanceof SecurityException || cause instanceof CancellationException) {
-                return actor.sendMessage("菜单模板操作未完成：" + cause.getMessage());
+            String reason = editor.feedback(cause);
+            if (reason != null) {
+                return context.reply("command.menutemplate.incomplete", Map.of("reason", reason));
             }
-            Logger.getLogger("TeaNeko MC").log(Level.WARNING, "菜单模板管理操作失败。", cause);
-            return actor.sendMessage("菜单模板操作失败，请查看服务端日志；未保存的草稿仍可继续编辑。");
+            Logger.getLogger("TeaNeko MC").log(Level.WARNING,
+                    "菜单模板管理操作失败，异常类型：{0}", cause.getClass().getName());
+            return context.reply("command.menutemplate.failed");
         });
     }
 }

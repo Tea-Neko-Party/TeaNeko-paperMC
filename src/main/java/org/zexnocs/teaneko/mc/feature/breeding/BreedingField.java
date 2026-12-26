@@ -28,6 +28,7 @@ import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryChanges;
 import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryPacking;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.breeding.CropInspection.Action;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
@@ -38,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -50,16 +52,20 @@ import static net.kyori.adventure.text.Component.text;
 import static net.kyori.adventure.text.format.NamedTextColor.*;
 
 /**
- * 普通耕地的原地转化、播种、观察与收获入口。只有当前事件同时拥有玩家和方块时才修改手持物与田间记录。
+ * 普通耕地的原地转化、播种、观察、收获和还田入口。只有当前事件同时拥有玩家和方块时才修改手持物与田间记录。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.2.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @Component
 final class BreedingField implements IFoliaBlockDefinition {
     private static final NamespacedKey FIRST_PLANT = new NamespacedKey("teaneko", "crop/first_plant");
+    // 还田不返还基肥，只认原版铲，避免数据包向工具标签追加其他物品后误触。
+    private static final Set<Material> SHOVELS = Set.of(Material.WOODEN_SHOVEL, Material.STONE_SHOVEL,
+            Material.COPPER_SHOVEL, Material.IRON_SHOVEL, Material.GOLDEN_SHOVEL, Material.DIAMOND_SHOVEL,
+            Material.NETHERITE_SHOVEL);
     private final CropField field;
     private final LegacyCropRacks legacy;
     private final CropBreeding breeding;
@@ -226,6 +232,20 @@ final class BreedingField implements IFoliaBlockDefinition {
                 if (CropField.covered(block)) {
                     player.sendActionBar(text(labels.field("guide.covered"), YELLOW));
                     return;
+                }
+                var material = hand.getType();
+                if (SHOVELS.contains(material) && !items.hasIdentity(hand)) {
+                    var position = FoliaBlockPosition.capture(block);
+                    if (FoliaPlacementUse.Interaction.defer(player, block, () -> {
+                        if (!player.isOnline() || player.isSneaking()) {
+                            return false;
+                        }
+                        var current = player.getInventory().getItemInMainHand();
+                        return current.getType() == material && !items.hasIdentity(current)
+                                && modify(player, position, instance, null, plot, now, Action.RESTORE);
+                    })) {
+                        return;
+                    }
                 }
                 var result = sowOrPlaceSupport(player, block, instance, plot, hand, now);
                 if (result != Use.INSPECT) {
@@ -511,7 +531,10 @@ final class BreedingField implements IFoliaBlockDefinition {
         }
         return new CropInspection(breeding, journal, data.plot(), data.neighbors(), now, page.selection,
                 page.pending == null ? null : page.pending.action(),
-                (current, action) -> modify(current, page.position, page.instance, data.rack(), data.plot(), now, action),
+                (current, action) -> {
+                    current.closeInventory();
+                    modify(current, page.position, page.instance, data.rack(), data.plot(), now, action);
+                },
                 (click, action) -> {
                     var next = action == null ? null : new Confirmation(action, data.plot(), data.rack());
                     return watch(new InspectionPage(page.player, page.position, page.instance, next), click.sessionId());
@@ -569,10 +592,20 @@ final class BreedingField implements IFoliaBlockDefinition {
                 && above.getType() == rack.carrier()).orElse(null);
     }
 
-    /** 只在同时拥有玩家与田块的实体回调中执行，按当前交互距离、权限和原会话的具体动作复核。 */
-    private void modify(Player player, FoliaBlockPosition position, FoliaBlockInstance expected,
-                        @Nullable FoliaBlockInstance rack, CropFieldState shown, long shownAt, Action action) {
-        player.closeInventory();
+    /**
+     * 面板确认与快捷还田在同一实体域内重查现场。空田也要核对开始时间，不能操作刚收空的新一轮。
+     *
+     * @param player 操作玩家
+     * @param position 观察的田块位置
+     * @param expected 观察时的田块身份
+     * @param rack 观察时的杂交架，空田还田时应为空
+     * @param shown 当时的田间状态
+     * @param shownAt 观察时刻，用于复核成熟和杂草阶段
+     * @param action 玩家选择的操作
+     * @return 是否已处理本次操作，快捷还田据此决定是否接管原生点击
+     */
+    private boolean modify(Player player, FoliaBlockPosition position, FoliaBlockInstance expected,
+                           @Nullable FoliaBlockInstance rack, CropFieldState shown, long shownAt, Action action) {
         var world = player.getWorld();
         var reach = player.getAttribute(Attribute.BLOCK_INTERACTION_RANGE);
         var eye = player.getEyeLocation();
@@ -583,8 +616,9 @@ final class BreedingField implements IFoliaBlockDefinition {
                 || dx * dx + dy * dy + dz * dz > reach.getValue() * reach.getValue()
                 || !Bukkit.isOwnedByCurrentRegion(world, position.chunkX(), position.chunkZ())) {
             player.sendMessage(labels.field("guide.far"));
-            return;
+            return false;
         }
+        var handled = new AtomicBoolean();
         if (!execution.visitLoadedBlock(world, position, block -> {
             if (block.getType() != carrier() || blocks.find(block).filter(expected::equals).isEmpty()) {
                 player.sendMessage(labels.field("guide.changed"));
@@ -638,9 +672,11 @@ final class BreedingField implements IFoliaBlockDefinition {
                     removeRack(player, block.getRelative(BlockFace.UP), rack);
                 }
             }
+            handled.set(true);
         })) {
             player.sendMessage(labels.field("guide.unloaded"));
         }
+        return handled.get();
     }
 
     /** 先试装并提交返还物，再解除同一副架。槽位写入或身份复核失败时不拆架。 */

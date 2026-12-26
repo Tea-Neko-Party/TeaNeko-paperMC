@@ -7,15 +7,15 @@ import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.server.Bootstrap;
 
 /**
- * 在同一测试进程中只为 #31 的原生物品绑定一次默认组件。持有者由首次使用的隔离测试初始化。
+ * 在同一测试进程中为存储与放置测试共享 #31 的原生注册表，只绑定一次物品默认组件。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
-final class FoliaTestRegistries {
-    static final HolderLookup.Provider REGISTRIES;
+public final class FoliaTestRegistries {
+    public static final HolderLookup.Provider REGISTRIES;
 
     static {
         SharedConstants.tryDetectVersion();

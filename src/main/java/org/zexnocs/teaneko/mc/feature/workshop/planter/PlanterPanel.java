@@ -59,9 +59,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.GROWT
  * 页面订阅随会话释放，计时只驱动观察中的倒计时，不推进或保存生产状态。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @TeaNekoInitializer(dependsOn = {FoliaMenuService.class, IFoliaItemRegistry.class})
 public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitializer, Listener {
@@ -99,7 +99,7 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
      * @param player 带本次登录代次的主人
      */
     public void open(MachineRef ref, FoliaOnlinePlayerRef player) {
-        menus.openSession(player, "", viewer -> main(ref, player, viewer))
+        menus.openSession(player, "", viewer -> main(ref, viewer))
                 .thenCompose(session -> watch(ref, player, session.id()))
                 .whenComplete((ignored, failure) -> {
                     if (failure != null && !(TaskFuture.unwrapException(failure) instanceof CancellationException)) {
@@ -108,16 +108,14 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
                 });
     }
 
-    /** 实物入口和选物后返回均须重新核对授权与已提交的库存。 */
-    private FoliaMenu main(MachineRef ref, FoliaOnlinePlayerRef player, Player viewer) {
+    /** 开窗前复核授权。订阅首刷完成前菜单不接收点击，此时只显示标题和底图。 */
+    private FoliaMenu main(MachineRef ref, Player viewer) {
         if (!workshop.authorized(viewer, ref)) {
             viewer.sendMessage(text(labels.text("planter.teaneko.denied"), RED));
             throw new CancellationException("栽培盆已离线或失去操作权限。");
         }
         var title = text(labels.text("item.teaneko.planter.name"));
-        var page = snapshot(ref, player, viewer);
-        return new FoliaMenu(SKIN.title(title, 5, page.display.textured()), 5,
-                buttons(page, System.currentTimeMillis()));
+        return new FoliaMenu(SKIN.title(title, 5, menus.hasMenuResources(viewer)), 5, Map.of());
     }
 
     /** {@inheritDoc} */
@@ -433,21 +431,27 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
         boolean selecting = action == PUT_SEED || action == PUT_PLUGIN || action == PUT_SUPPLY;
         var notifications = selecting ? selectors : changes;
         return menus.replaceForViewer(click, "", viewer -> {
+            requireOptionAccess(page, viewer);
             var title = text(display.label(selecting ? "options.select" : "options.confirm"));
             var skin = OPTIONS.title(title, 5, menus.hasMenuResources(viewer));
-            return new FoliaMenu(skin, 5, child(page, viewer, action, selecting));
+            return new FoliaMenu(skin, 5, Map.of());
         }).thenCompose(session -> menus.watchForViewer(page.player, session.id(), null,
                 signal -> notifications.watch(page.player.uuid(), signal),
                 viewer -> child(page, viewer, action, selecting)));
     }
 
-    /** 损失确认只能用于原轮次。失效时立即撤下确认与背包映像，保留安全的返回入口。 */
-    private Map<Integer, FoliaMenuButton> child(Page page, Player viewer, Action action, boolean selecting) {
-        var display = page.display;
+    /** 开窗与订阅刷新分别核对授权，避免换窗期间失权后仍能看到选物或确认内容。 */
+    private void requireOptionAccess(Page page, Player viewer) {
         if (!workshop.authorized(viewer, page.ref)) {
             viewer.closeInventory();
             throw new CancellationException("栽培盆操作页已失效。");
         }
+    }
+
+    /** 损失确认只能用于原轮次。失效时立即撤下确认与背包映像，保留安全的返回入口。 */
+    private Map<Integer, FoliaMenuButton> child(Page page, Player viewer, Action action, boolean selecting) {
+        requireOptionAccess(page, viewer);
+        var display = page.display;
         var buttons = new HashMap<Integer, FoliaMenuButton>();
         buttons.put(43, FoliaMenuButton.named(Material.ARROW, text(display.label("back"), GOLD))
                 .withAction(click -> back(page, click)));
@@ -536,7 +540,7 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
 
     /** 只有实际仍在查看这张子页时，才允许重新打开五行主盆。 */
     private CompletionStage<Void> back(Page page, FoliaMenuClick click) {
-        return menus.replaceForViewer(click, "", viewer -> main(page.ref, page.player, viewer))
+        return menus.replaceForViewer(click, "", viewer -> main(page.ref, viewer))
                 .thenCompose(session -> watch(page.ref, page.player, session.id()));
     }
 

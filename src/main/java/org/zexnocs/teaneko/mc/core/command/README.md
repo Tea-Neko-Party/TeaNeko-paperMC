@@ -17,7 +17,28 @@ Minecraft 根指令必须同时声明：
 
 [FoliaCommandService](FoliaCommandService.java) 管理绑定与回滚。适配器只依赖 [IFoliaCommandDispatcher](interfaces/IFoliaCommandDispatcher.java) 的活动状态和分发能力。每轮注册创建独立的分发实例。关闭后旧适配器停止执行、补全和反馈，正在登记或迟到的分发结果也不能转入下一轮。
 
+## 指令文案
+
+在 [commands.json](../../../../../../../resources/i18n/zh_cn/commands.json) 维护插件简介、指令说明、用法、权限说明和指令反馈。注解用 `i18n:commands:文案键` 引用说明或用法。主名称、别名、权限节点、默认授权、参数类型与点击动作仍由代码指定。
+
+构建时生成器只读取内置语言表。服主可以在 `plugins/TeaNekoMC/i18n/zh_cn/` 下放置同名 JSON，按键局部覆盖，重启插件后生效。覆盖须保留原有具名参数，可调整参数顺序。以 `commands.json` 中的版本提示为例，`{"command.teaneko.ready":"核心已就绪，版本 {version}。"}` 只改变显示文字。
+
+注册时 [FoliaCommandText](api/FoliaCommandText.java) 在绑定前解析指令和权限说明，指令执行与 Tab 补全只使用该轮内存快照。用 `context.reply(key)` 或 `context.reply(key, Map.of("version", context.pluginVersion()))` 发送完整提示。参数错误需要显示顶级用法时调用 `context.sendUsage()`，用法缺省时保留实际调用的别名。注册失败和关闭时会恢复本次接管的帮助、权限说明及拒绝提示。
+
+业务提示按功能独立维护。家名称、数量与坐标见 [home.json](../../../../../../../resources/i18n/zh_cn/home.json)，落点和冷却见 [rtp.json](../../../../../../../resources/i18n/zh_cn/rtp.json)，传送方向、有效期、双方反馈和按钮文字见 [tpa.json](../../../../../../../resources/i18n/zh_cn/tpa.json)。聊天卡片中的颜色、请求编号及接受和拒绝动作由 [TpaService](../../feature/tpa/TpaService.java) 生成，标签和悬停说明按纯文本显示。
+
 ## 最小示例
+
+为新指令在 `commands.json` 添加以下条目。
+
+```json
+{
+  "command.example.description": "显示指令示例。",
+  "command.example.usage": "/example",
+  "command.example.permission": "允许查看指令示例。",
+  "command.example.success": "执行成功。"
+}
+```
 
 ```java
 @Command(
@@ -27,14 +48,16 @@ Minecraft 根指令必须同时声明：
         supportedClients = FoliaCommandClient.class
 )
 @TeaNekoMCCommand(
-        description = "示例指令。",
-        permission = "teaneko.example.use"
+        description = "i18n:commands:command.example.description",
+        usage = "i18n:commands:command.example.usage",
+        permission = "teaneko.example.use",
+        permissionDescription = "i18n:commands:command.example.permission"
 )
 public final class ExampleCommand {
     @DefaultCommand
     public CompletionStage<Void> execute(
             CommandData<FoliaCommandContext> commandData) {
-        return commandData.getRawData().actor().sendMessage("执行成功。");
+        return commandData.getRawData().reply("command.example.success");
     }
 }
 ```
@@ -77,7 +100,7 @@ public final class RegionCompletionProvider
 
 [补全编译器](completion/FoliaCommandCompletionDefinitionCompiler.java)在注册指令时显式初始化提供器。单独使用[提供器注册表](completion/interfaces/IFoliaCommandCompletionProviderRegistry.java)时，先调用 `initialize()`，再用 `resolve` 查询已发布的快照。清理后需重新初始化。扫描或编译期间调用 `clear()` 会撤销未完成的发布，查询不会触发 Spring 扫描。
 
-使用 `FoliaCommandActor.sendMessage` 把反馈接入指令返回的完成阶段。玩家通过安全引用回复。非玩家的回复句柄由适配器借用，执行域服务按控制台、实体或命令方块选择调度方式。指令与反馈结束或插件关闭后，旧句柄不能继续发送消息。示例见 [状态指令](../../feature/status/command/TeaNekoStatusCommand.java)。
+指令用 `context.reply` 发送文案，业务已完成格式化的反馈用 `FoliaCommandActor.sendMessage` 接入指令返回的完成阶段。玩家通过安全引用回复。非玩家的回复句柄由适配器借用，执行域服务按控制台、实体或命令方块选择调度方式。指令与反馈结束或插件关闭后，旧句柄不能继续发送消息。示例见 [状态指令](../../feature/status/command/TeaNekoStatusCommand.java)。
 
 业务操作返回反馈文字时，可使用 `actor.replyAfter(operation)`。指令被取消时会撤回它独占的操作及未发送的反馈。涉及其他玩家的指令请使用目录发布的连接引用，示例见[传送请求指令](../../feature/tpa/command/TpaCommand.java)。
 

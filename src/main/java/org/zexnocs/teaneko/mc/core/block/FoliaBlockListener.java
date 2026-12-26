@@ -21,7 +21,10 @@ import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInteraction;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
 import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockGuard;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementEvents;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.lang.ref.WeakReference;
@@ -31,25 +34,28 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.Consumer;
 
 /**
  * 把已通过 Bukkit 取消与交互检查的事件分派到本次启用的方块运行实例。
  * 玩家破坏先准备独立掉落，事件确认后解除身份并交付，避免重复原版掉落。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 final class FoliaBlockListener implements Listener, AutoCloseable {
     private final FoliaBlockRuntime blocks;
     private final IFoliaItemRegistry items;
+    private final FoliaMessages messages;
     private final ConcurrentMap<FoliaBlockPosition, Placement> placements = new ConcurrentHashMap<>();
     private final ConcurrentMap<FoliaBlockPosition, BreakPlan> breaks = new ConcurrentHashMap<>();
 
-    FoliaBlockListener(FoliaBlockRuntime blocks, IFoliaItemRegistry items) {
+    FoliaBlockListener(FoliaBlockRuntime blocks, IFoliaItemRegistry items, FoliaMessages messages) {
         this.blocks = blocks;
         this.items = items;
+        this.messages = messages;
     }
 
     /** 在原版完成放置前确认有完整的单格方块定义。 */
@@ -70,7 +76,7 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
             if (definition == null || definition.programmaticOnly() || event instanceof BlockMultiPlaceEvent
                     || event.getBlockPlaced().getType() != definition.carrier()) {
                 event.setCancelled(true);
-                event.getPlayer().sendMessage("此物品当前没有对应的单格方块定义。");
+                event.getPlayer().sendMessage(messages.text("block.teaneko.undefined"));
                 return;
             }
             var problem = definition.placementProblem(event.getBlockPlaced());
@@ -89,7 +95,7 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
             }
         } catch (RuntimeException failure) {
             event.setCancelled(true);
-            event.getPlayer().sendMessage("此物品的数据暂时无法识别，请联系管理员。");
+            event.getPlayer().sendMessage(messages.text("block.teaneko.unrecognized"));
             blocks.report("验证扩展方块放置失败。", failure);
         }
     }
@@ -97,6 +103,11 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
     /** 最终取消检查通过后才写入身份，普通覆盖也会清理旧身份。 */
     @EventHandler(priority = EventPriority.MONITOR)
     public void placed(BlockPlaceEvent event) {
+        FoliaPlacementEvents.after(event, this::finishPlacement);
+    }
+
+    /** 原生副手放置在最终校验后才可写入身份。常规放置仍在本次 MONITOR 内完成。 */
+    private void finishPlacement(BlockPlaceEvent event) {
         Block block = event.getBlockPlaced();
         var position = FoliaBlockPosition.capture(block);
         var reservation = placements.get(position);
@@ -140,10 +151,23 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
     @EventHandler(priority = EventPriority.HIGHEST)
     public void interacted(PlayerInteractEvent event) {
         if (event.getAction() != Action.RIGHT_CLICK_BLOCK || event.getHand() != EquipmentSlot.HAND
-                || event.useInteractedBlock() == Event.Result.DENY || event.getClickedBlock() == null) {
+                || event.useInteractedBlock() == Event.Result.DENY || event.getClickedBlock() == null
+                || FoliaPlacementUse.forTool(event.getItem()) != null) {
             return;
         }
         Block block = event.getClickedBlock();
+        Consumer<RuntimeException> report = failure -> {
+            event.setUseInteractedBlock(Event.Result.DENY);
+            event.setUseItemInHand(Event.Result.DENY);
+            try {
+                event.getPlayer().sendMessage(messages.text("block.teaneko.interaction_failed"));
+            } catch (RuntimeException feedback) {
+                if (feedback != failure) {
+                    failure.addSuppressed(feedback);
+                }
+            }
+            blocks.report("执行扩展方块交互失败。", failure);
+        };
         try {
             var instance = blocks.find(block).orElse(null);
             if (instance == null) {
@@ -161,15 +185,13 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
             var input = new FoliaBlockInteraction(
                     new FoliaOnlinePlayerRef(player.getUniqueId(), player.getName()), player.isSneaking(),
                     event.useItemInHand() != Event.Result.DENY);
-            if (definition.onInteract(block, instance, input)) {
+            if (FoliaPlacementUse.Interaction.dispatch(event, report,
+                    () -> definition.onInteract(block, instance, input))) {
                 event.setUseInteractedBlock(Event.Result.DENY);
                 event.setUseItemInHand(Event.Result.DENY);
             }
         } catch (RuntimeException failure) {
-            event.setUseInteractedBlock(Event.Result.DENY);
-            event.setUseItemInHand(Event.Result.DENY);
-            event.getPlayer().sendMessage("方块操作失败，请联系管理员。");
-            blocks.report("执行扩展方块交互失败。", failure);
+            report.accept(failure);
         }
     }
 
@@ -232,7 +254,7 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
             if (reserved != null) {
                 reserved.abortBreak(FoliaBlockPosition.capture(block), instance);
             }
-            event.getPlayer().sendMessage("方块状态暂时无法处理，已保留原方块。");
+            event.getPlayer().sendMessage(messages.text("block.teaneko.break_failed"));
             blocks.report("准备扩展方块破坏失败。", failure);
         }
     }

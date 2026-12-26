@@ -16,15 +16,14 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * 隔离十二种的历史断言。用策划表确定亲本范围，不另存一份物种清单。
- * 只在历史用例的独立实例上禁止后续物种参与竞争。当前登记另做全量正反查。
+ * 复用包内物种登记回放旧版公式。十二种的历史亲本范围由当期策划表确定。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
-enum HybridBaseline {
+public enum HybridBaseline {
     R2("MC-1.8.0-r2", "bde2fef31f3db8330472074ed47521fd363c81effebfd9fe4a4cd9df4d8c4ff9"),
     PROPOSAL("MC-1.8.0-proposal-1", "f042be39980a25b71a77c2bcf9c9519d089cb204fe43ea57cd5688f30ad0cefc"),
     Y01("MC-1.8.0-fixture-Y01", "196388e9dd89f2fb43e118a999573bfe48677cc8db16400dd269ee8ee691f326"),
@@ -63,6 +62,103 @@ enum HybridBaseline {
         return IDS;
     }
 
+    /** 每次从包内取独立副本，避免不同用例共享可变的公式树。 */
+    private static ObjectNode bundled() {
+        try (var input = HybridBaseline.class.getResourceAsStream("/breeding/hybrid.json")) {
+            return (ObjectNode) JSON.readTree(Objects.requireNonNull(input));
+        } catch (IOException failure) {
+            throw new UncheckedIOException("无法读取构建内置的育种配置。", failure);
+        }
+    }
+
+    /** @return 只含原二十九种和对应收成的九成分输入，供旧外置登记对照，不发布到当前服务 */
+    public static ObjectNode diversity29() {
+        var root = bundled();
+        root.put("release", "MC-1.9.0-diversity-29");
+        var columns = root.withArray("components");
+        if (columns.size() == 10) {
+            columns.remove(9);
+            root.withObject("rules").withObject("expansion").remove("WOOD");
+        }
+        var labels = root.withObject("labels").withObject("zh_cn");
+        var species = root.withArray("species");
+        for (int i = species.size() - 1; i >= 0; i--) {
+            var row = species.get(i);
+            if (row.required("tier").asInt() > 1) {
+                labels.remove(row.required("id").asString());
+                labels.remove(row.required("binding").required("product").required("id").asString());
+                species.remove(i);
+            }
+        }
+        return root;
+    }
+
+    /** @return 旧版二十九种输入的语义副本，序列化摘要与当期发布原件不同 */
+    public static ObjectNode legacy29() {
+        var root = diversity29();
+        root.put("release", CROPS_29.release);
+        restoreLegacyRules(root);
+        return root;
+    }
+
+    /** 用当前实物装配重放二十九种算例。保留完整登记，仅关闭升到二阶及以上的新种。 */
+    static ObjectNode replay29() {
+        var root = bundled();
+        root.put("release", "test-29-current-bindings");
+        for (var row : root.required("species")) {
+            if (row.required("tier").asInt() > 1) {
+                ((ObjectNode) row).put("base", 0);
+            }
+        }
+        return root;
+    }
+
+    /**
+     * @return 与当前实物相符的旧算法测试输入。高阶行只保留登记，旧版不认识木，供需占位不参与历史亲本配对。
+     */
+    public static ObjectNode legacyForCurrentBindings() {
+        if (!HybridFile.bundled().rules().diversity()) {
+            return bundled();
+        }
+        var root = replay29();
+        root.put("release", "test-legacy-current-bindings");
+        var columns = root.withArray("components");
+        if (columns.size() == 10) {
+            columns.remove(9);
+        }
+        for (var row : root.required("species")) {
+            if (row.required("tier").asInt() > 1) {
+                var item = (ObjectNode) row;
+                // 旧版即使基础率为零，扩展仍可为合格路线加成。九列都要供粉，旧亲本两株最多覆盖六列。
+                var target = item.putObject("target");
+                for (var column : columns) {
+                    target.put(column.asString(), column.asString().equals("GRAIN") ? 12 : 11);
+                }
+                item.putObject("pollen").put("GRAIN", 100);
+            }
+        }
+        restoreLegacyRules(root);
+        return root;
+    }
+
+    /** 仅还原旧版独有的规则。两版的原有物种、基础率、出苗及特性表达式相同。 */
+    private static void restoreLegacyRules(ObjectNode root) {
+        root.put("schema", "teaneko.hybrid/1");
+        var rules = root.withObject("rules");
+        rules.remove("sameSpecies");
+        rules.remove("expansion");
+        rules.put("threshold", 50).put("firstShare", 0.5);
+        var formula = rules.withObject("formula");
+        var shared = Set.of("x", "r0", "r", "B", "U", "q", "h");
+        Set.copyOf(formula.propertyNames()).stream().filter(key -> !shared.contains(key)).forEach(formula::remove);
+        formula.set("F", JSON.readTree("""
+                ["pow",["/",["-","S","threshold"],["-",100,"threshold"]],2]
+                """));
+        formula.set("R", JSON.readTree("""
+                ["if","higherGap",["/","F",["+","F",["pow",["/","d",2],["/",["ln",9],["ln",1.5]]]]],1]
+                """));
+    }
+
     /** 用原十二种的实际身份、血统和特性回放 r2，同时保留新增物种的登记。 */
     static void restore(CropBreeding breeding) {
         select(breeding, true);
@@ -75,12 +171,7 @@ enum HybridBaseline {
         if (R2.matches(config) || !original && config.species().keySet().equals(IDS)) {
             return;
         }
-        ObjectNode root;
-        try (var input = HybridBaseline.class.getResourceAsStream("/breeding/hybrid.json")) {
-            root = (ObjectNode) JSON.readTree(Objects.requireNonNull(input));
-        } catch (IOException failure) {
-            throw new UncheckedIOException("无法读取构建内置的育种配置。", failure);
-        }
+        var root = original ? legacyForCurrentBindings() : bundled();
         excludeLaterTargets(root);
         if (original) {
             // 发布渠道不代表公式版本。历史断言固定使用 r2 的组限、阶位公式和二进制计算顺序。

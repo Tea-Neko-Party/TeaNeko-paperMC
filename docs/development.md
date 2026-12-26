@@ -107,25 +107,21 @@ Core 异步链只接收下列不可变数据。
 
 [指令扩展](../src/main/java/org/zexnocs/teaneko/mc/core/command/README.md)使用 `core.command.api.CommandData` 和 `mc.core.command.api.FoliaCommandContext`。所有 `@DefaultCommand` 与 `@SubCommand` 方法必须返回 `CompletionStage<?>`。
 
+以 [`/teaneko`](../src/main/java/org/zexnocs/teaneko/mc/feature/status/command/TeaNekoStatusCommand.java) 为例，在 [commands.json](../src/main/resources/i18n/zh_cn/commands.json) 声明简介、用法、权限说明和返回给玩家的整句提示。注解里的 `i18n:commands:command.teaneko.description` 同时供描述生成和运行时绑定使用。权限节点 `teaneko.command.status` 和参数解析留在代码中。
+
 ```java
-@Command(
-        value = "/example",
-        permission = CommandPermission.ALL,
-        scope = CommandScope.ALL,
-        supportedClients = FoliaCommandClient.class
-)
-@TeaNekoMCCommand(
-        description = "示例指令。",
-        permission = "teaneko.example.use"
-)
-public final class ExampleCommand {
-    @DefaultCommand
-    public CompletionStage<Void> execute(
-            CommandData<FoliaCommandContext> commandData) {
-        return commandData.getRawData().actor().sendMessage("执行成功。");
+@DefaultCommand
+public CompletionStage<Void> showStatus(
+        CommandData<FoliaCommandContext> commandData, List<String> args) {
+    FoliaCommandContext context = commandData.getRawData();
+    if (!args.isEmpty()) {
+        return context.sendUsage();
     }
+    return context.reply("command.teaneko.ready", Map.of("version", context.pluginVersion()));
 }
 ```
+
+`context.reply` 使用本次注册时载入的指令文案。操作结果、教程和菜单可以由对应功能的语言表提供。新增指令或更改内置描述后运行 `processResources`，核对生成的 `plugin.yml`。修改已有提示时按[语言表生效方式](plan/player-copy-audit.md#如何让修改生效)选择外置覆盖或重建。
 
 同步完成的方法返回 `CompletableFuture.completedFuture(null)`。扫描器会拒绝 `void` 或其他返回类型，并报告具体类名和方法名。
 
@@ -166,29 +162,43 @@ public CompletionStage<Void> setNumber(
 .\gradlew.bat test processResources shadowJar
 ```
 
-主要产物位于以下路径。
+本批本地构建使用以下路径。旧文件可能仍在同一目录，请按版本精确选取。
 
 ```text
-build/libs/TeaNeko-MC-1.8.0.jar
-build/resourcepack/TeaNeko-MC-1.8.0.zip
-build/resourcepack/TeaNeko-MC-1.8.0.zip.sha1
+build/libs/TeaNeko-MC-1.9.0.jar
+build/resourcepack/TeaNeko-MC-1.9.0.zip
+build/resourcepack/TeaNeko-MC-1.9.0.zip.sha1
+build/resourcepack/TeaNeko-MC-1.9.0.zip.starters
 ```
 
-单独构建客户端资源包可执行 `.\gradlew.bat resourcePack`。添加贴图和绑定注解的步骤见[资源包指南](../resourcepack/README.md)。ZIP 和校验文件独立发布，只有插件 JAR 放入服务器的 `plugins/`。
+单独构建客户端资源包可执行 `.\gradlew.bat resourcePack`。添加贴图和绑定注解的步骤见[资源包指南](../resourcepack/README.md)。ZIP 和校验文件独立发布，只有插件 JAR 放入服务器的 `plugins/`。 `.zip.starters` 只供 [Render 构建和验包](../client-mod/README.md#独立构建)，无需单独发布或放入服务器。
 
-启用工坊时还需按[独立引导说明](block-rendering.md#独立引导)构建并验证 `build/distributions/TeaNeko-FoliaBootstrap-26.3-31.zip`，解压到服务器根目录。普通客户端无需安装 Mod。可选的 [Fabric 客户端独立构建](../client-mod/README.md#独立构建)，仅由需要本地绘制的玩家安装到客户端 `mods/`。
+启用工坊、建筑手杖或[铲子快速还田](crop-breeding.md#铲子快速还田)时还需按[独立引导说明](block-rendering.md#独立引导)构建并验证 `build/distributions/TeaNeko-FoliaBootstrap-26.3-31-MC-1.9.0.zip`，解压到服务器根目录。外层 ZIP 带插件版本，包内仍是 `bootstrap/TeaNeko-FoliaBootstrap.jar` 和 `bootstrap/lib/`。普通客户端无需安装 Mod。可选的 [Fabric 客户端独立构建](../client-mod/README.md#独立构建)，仅由需要本地绘制的玩家安装到客户端 `mods/`。
 
-已配置[启动保护](../deploy/folia/guarded/README.md)的服务器，先登记本轮计划，再在原控制台执行 `stop`。升级前正常停服，按[升级与回退](changelog/MC-1.8.0.md#升级与回退)备份全部世界、玩家、容器、插件数据和数据库，校验成功后再将旧版 TeaNeko JAR 移出 `plugins/`。以下命令只复制插件。请把占位符换成本地目标目录。
+[暮铃手杖](building-wand.md#启动与配置)的每批上限取自 `plugins/TeaNekoMC/config.yml` 中的 `building-wand.limit`。未指定时为 24，允许 1～64 的整数，启动时读取。门和床按一次原生放置计一次。手杖每组 64 把，堆叠数与放置上限无关。未安装客户端 Mod 也能使用，配套 Mod 额外提供[方块预览](block-rendering.md#本人可见的方块虚影)。
+
+已配置[启动保护](../deploy/folia/guarded/README.md)的服务器，先登记本轮计划，再在原控制台执行 `stop`。升级前正常停服，按[升级与回退](changelog/MC-1.8.0.md#升级与回退)备份全部世界、玩家、容器、插件数据和数据库，校验成功后再将旧版插件移到服务器加载目录之外。
+
+**`deployPlugin` 只复制，不清理旧包。** 从 r3 升级时要检查 `plugins/` 和 `plugins/update/`，两处都不能留有 `TeaNeko-MC-1.8.0.jar` 或其他同入口旧包。新包只在 `plugins/` 保留一份，不能有排队替换件。以下命令仅用于已核验并停服的本地目录。
 
 ```powershell
-.\gradlew.bat deployPlugin -PserverDirectory="<本地目录>"
+.\gradlew.bat deployPlugin "-PserverDirectory=<本地目录>"
 ```
+
+从 MC-1.8.0 升级时，先查[拨轮和簧片的外置说明](plan/player-copy-audit.md#升级时检查旧零件说明)。若有自定义模板，旧参数会使工坊文案加载失败。育种另按[共享规则维护说明](breeding-rules.md)比对外置文件。
 
 手动安装时将 Shadow JAR 复制到目标服务器的 `plugins/`，并核对同一构建的整套独立引导。版本号相同也要核对摘要。受保护的服务器在首次启动前就要准备好数据库环境或 `plugins/TeaNekoMC/application-prod.properties`，核对工坊离线报告与存档世代。启动后执行 `/teaneko` 核对版本，确认工坊恢复就绪。不要使用热重载插件替代完整重启。
 
 [版本配置](../version.properties)统一指定 Folia 的游戏版本和稳定构建号，供编译、测试、`plugin.yml` 生成和本地 `runFolia` 使用。Linux 服务器的启动、稳定版更新、离线启动和回退步骤见 [Folia 部署说明](../deploy/folia/README.md)。需要让 26.2 或 26.4 客户端加入 26.3 服务器时，可配套安装 ViaVersion 和 ViaBackwards 5.13.2。世界生成与服务端玩法仍以实际运行的 Folia 版本为准。
 
 同版维护按[现行值守流程](../deploy/folia/guarded/README.md#同版例行维护)执行。正常停服仍须核账。升级、故障或证据缺失时执行全量恢复验证。
+
+### 发布前核对
+
+1. 先核对[已发记录](changelog/MC-1.8.0.md)和各仓库的远端标签、Release。按本批实际改动，在 [version.properties](../version.properties) 中只推进要交付的产品一次。兼容修复升补丁号，兼容的新功能升次版本号，不兼容变更升主版本号。重建不自动加号。插件用 `version=MC-X.Y.Z`，26.3 和 26.2 的 Render 分别用 `renderVersion.26.3=X.Y.Z` 和 `renderVersion.26.2=X.Y.Z-beta.N`。旧 `MC-1.8.0-r1` 至 `-r3` 已占用 `MC-1.8.0`。育种规则、协议和存档版本独立维护。
+2. 在根目录运行 `.\gradlew.bat --offline verifyReleaseVersions`。本地校验使用插件 Git 标签与 `docs/changelog/MC-*.md` 中的 GitHub 发布链接，分产品按数字比较，拒绝重号、回退和追加修订后缀。仅发布部分产品时，两次检查都加同一个参数，例如 `"-PreleaseTargets=plugin"` 或 `"-PreleaseTargets=26.3,26.2"`。默认检查全部三条线。普通构建不读取 Git 标签。
+3. 按上文构建并测试所选产品。插件需另跑 [`foliaBootstrap`](block-rendering.md#独立引导)，Render 按[独立构建](../client-mod/README.md#独立构建)分别出包。再从根目录运行 `.\gradlew.bat --offline verifyRelease`。它重新检查候选号，只读核对现有产物、插件描述、资源包摘要和素材清单、引导及 Mod 元数据。只发 Mod 时也要备好同批 ZIP、`.zip.sha1` 和 `.zip.starters`。校验会逐字节对照所选 Mod 内的 `teaneko-starters.txt` 与 `.zip.starters`。
+4. 确认候选号、成品和校验值后，部署器再次核对远端标签和 Release。获得发布授权后才创建对应标签、填写正式发布链接。不得覆盖旧文件。插件直接以 `MC-X.Y.Z` 为标签。公开下载与 SHA-256 回读通过后再更新[安装推荐](../deploy/folia/README.md#选装下载页)。本地检查不会联网或发布。
 
 ## 延伸阅读
 

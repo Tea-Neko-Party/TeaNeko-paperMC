@@ -25,9 +25,9 @@ import static java.util.Map.of;
  * 杂交选育的三册手册。图鉴从选育使用的物种和特性声明编排，新增作物会同时出现在两本图鉴中。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @FoliaMainMenuEntry(id = "breeding", slot = 21, icon = Material.WHEAT,
         title = "i18n:breeding-guide:guide.teaneko.entry",
@@ -66,7 +66,7 @@ public final class CropTutorial implements IFoliaGuideCollection {
             return previous.volumes();
         }
         var basics = List.of("prepare", "recipe", "layout", "timing", "inspect", "harvest", "improve", "weed")
-                .stream().map(key -> key.equals("timing") ? timing(snapshot) : chapter(key)).toList();
+                .stream().map(key -> key.equals("timing") ? timing(snapshot) : chapter(key, snapshot)).toList();
         var atlas = new Volume(Material.WHEAT_SEEDS, messages.text("guide.teaneko.plants"),
                 messages.text("guide.teaneko.plants.summary"),
                 plants.stream().map(type -> plant(type, snapshot)).toList());
@@ -95,16 +95,18 @@ public final class CropTutorial implements IFoliaGuideCollection {
         return new FoliaGuidePage(messages.text(prefix + "title"), body, "timing");
     }
 
-    private FoliaGuidePage chapter(String key) {
+    /** 旧规则下同种配对只能回亲。两个版本共用章节标题和插图。 */
+    private FoliaGuidePage chapter(String key, HybridSnapshot snapshot) {
         var prefix = "guide.teaneko." + key;
-        return new FoliaGuidePage(messages.text(prefix + ".title"), messages.text(prefix + ".body"), key);
+        String body = key.equals("improve") && !snapshot.config().rules().diversity() ? ".legacy.body" : ".body";
+        return new FoliaGuidePage(messages.text(prefix + ".title"), messages.text(prefix + body), key);
     }
 
     /** 共用特性按声明顺序排列，专属特性与植物图鉴顺序一致。 */
     private List<FoliaGuidePage> attributes(HybridSnapshot snapshot) {
         var pages = new ArrayList<FoliaGuidePage>();
         for (var id : List.of("potential", "growth", "resistance", "special")) {
-            pages.add(chapter(id));
+            pages.add(chapter(id, snapshot));
         }
         var common = new HashSet<String>();
         var tiers = new HashSet<String>();

@@ -16,9 +16,9 @@ import java.util.concurrent.CompletionStage;
  * 窗口关闭后仍可保留，不持有玩家、事件或库存。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 final class FoliaMenuDraft {
     private FoliaMenuTemplate current;
@@ -49,7 +49,7 @@ final class FoliaMenuDraft {
             return;
         }
         if (!saving.isDone()) {
-            throw new IllegalStateException("菜单模板正在保存，请等待本次保存结束。");
+            throw new FoliaMenuEditException("editor.teaneko.saving");
         }
         if (!saving.isCompletedExceptionally()) {
             expected = current;
@@ -71,7 +71,7 @@ final class FoliaMenuDraft {
     void setTitle(String title) {
         requireEditable();
         if (title.isBlank()) {
-            throw new IllegalArgumentException("菜单标题不能为空白。");
+            throw new FoliaMenuEditException("editor.teaneko.blank_title");
         }
         FoliaMenuTemplateText.render(title);
         current = new FoliaMenuTemplate(current.id(), title, current.rows(), current.slots());
@@ -92,7 +92,7 @@ final class FoliaMenuDraft {
     private FoliaMenuTemplateItem selectedItem() {
         var item = current.slots().get(selected);
         if (item == null) {
-            throw new IllegalStateException("选中槽位没有图标，请先复制一个物品到该槽位。");
+            throw new FoliaMenuEditException("editor.teaneko.empty_slot");
         }
         return item;
     }

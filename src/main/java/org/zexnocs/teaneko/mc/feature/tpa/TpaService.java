@@ -5,6 +5,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Value;
 import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
 import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
 import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
@@ -12,11 +13,14 @@ import org.zexnocs.teaneko.core.framework.lifecycle.RegistrationSlot;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.world.FoliaLocationSnapshot;
 
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
@@ -30,9 +34,9 @@ import static org.zexnocs.teaneko.mc.core.command.utils.FoliaCommandUtils.comman
  * 保存单次登录期间收到的传送请求。接收方只有一个待确认请求，处理时原子取走，避免重复执行。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.9.0
  */
 @TeaNekoInitializer(priority = 150, dependsOn = {FoliaExecutionService.class, FoliaPlayerDirectory.class})
 public final class TpaService implements ITeaNekoInitializer {
@@ -40,15 +44,19 @@ public final class TpaService implements ITeaNekoInitializer {
     private static final Duration LIFETIME = Duration.ofSeconds(60);
     private final FoliaExecutionService execution;
     private final FoliaPlayerDirectory players;
+    private final FoliaMessages messages;
     private final RegistrationSlot<Inbox> runtime = new RegistrationSlot<>("玩家传送请求", Inbox::close);
 
     /**
      * @param execution 玩家消息和传送执行域
      * @param players 在线玩家目录
+     * @param dataDirectory 插件数据目录，用于启动时加载文案覆盖
      */
-    public TpaService(FoliaExecutionService execution, FoliaPlayerDirectory players) {
+    public TpaService(FoliaExecutionService execution, FoliaPlayerDirectory players,
+                       @Value("${teaneko.mc.data-directory}") String dataDirectory) {
         this.execution = execution;
         this.players = players;
+        this.messages = FoliaMessages.load(Path.of(dataDirectory), "tpa");
     }
 
     /** 每轮启用使用独立的请求表。 */
@@ -67,19 +75,19 @@ public final class TpaService implements ITeaNekoInitializer {
      */
     public CompletionStage<String> request(FoliaOnlinePlayerRef sender, FoliaOnlinePlayerRef receiver, boolean here) {
         if (sender.uuid().equals(receiver.uuid())) {
-            return CompletableFuture.completedFuture("不能向自己发送传送请求。");
+            return CompletableFuture.completedFuture(messages.text("tpa.self"));
         }
         var inbox = runtime.current();
         if (inbox == null) {
-            return CompletableFuture.completedFuture("玩家传送请求暂不可用。");
+            return CompletableFuture.completedFuture(messages.text("tpa.unavailable"));
         }
         var work = new StageScope();
         var delivery = execution.supplyForPlayer(receiver, player -> {
             if (work.isClosed() || runtime.current() != inbox || !players.isOnline(sender)) {
-                return "连接已失效，传送请求已取消。";
+                return messages.text("tpa.cancelled");
             }
             if (!player.hasPermission(PERMISSION)) {
-                return "对方当前无法接收传送请求。";
+                return messages.text("tpa.blocked");
             }
             var previous = inbox.requests.get(receiver);
             if (previous != null && !players.isOnline(previous.sender())) {
@@ -87,26 +95,29 @@ public final class TpaService implements ITeaNekoInitializer {
             }
             var request = new Request(UUID.randomUUID(), sender, here);
             if (inbox.requests.putIfAbsent(receiver, request) != null) {
-                return "对方已有待处理的传送请求，请稍后再试。";
+                return messages.text("tpa.busy");
             }
             try {
-                String direction = here ? " 邀请你传送到其身边。" : " 请求传送到你身边。";
-                String action = here ? "传送到 " + sender.name() + " 身边" : "允许 " + sender.name() + " 传送到你身边";
-                player.sendMessage(Component.text(sender.name() + direction + "有效期 " + LIFETIME.toSeconds() + " 秒。")
+                var description = messages.format(here ? "tpa.here.received" : "tpa.request.received",
+                        Map.of("sender", sender.name(), "seconds", LIFETIME.toSeconds()));
+                var subject = Map.of("sender", sender.name());
+                var acceptHint = messages.format(here ? "tpa.here.hint" : "tpa.request.hint", subject);
+                player.sendMessage(Component.text(description)
                         .appendNewline()
-                        .append(commandButton("接受", NamedTextColor.GREEN, "/tpa accept " + request.id(), action))
+                        .append(commandButton(messages.text("tpa.accept.label"), NamedTextColor.GREEN,
+                                "/tpa accept " + request.id(), acceptHint))
                         .append(Component.text("    "))
-                        .append(commandButton("拒绝", NamedTextColor.RED, "/tpa deny " + request.id(),
-                                "拒绝 " + sender.name() + " 的请求")));
+                        .append(commandButton(messages.text("tpa.deny.label"), NamedTextColor.RED,
+                                "/tpa deny " + request.id(), messages.format("tpa.deny.hint", subject))));
             } catch (RuntimeException failure) {
                 inbox.requests.remove(receiver, request);
                 throw failure;
             }
-            return "已向 " + receiver.name() + (here ? " 发送传送邀请" : " 发送传送请求")
-                    + "，" + LIFETIME.toSeconds() + " 秒内有效。";
+            return messages.format(here ? "tpa.here.sent" : "tpa.request.sent",
+                    Map.of("receiver", receiver.name(), "seconds", LIFETIME.toSeconds()));
         });
         var response = inbox.track(work, delivery).exceptionallyCompose(failure ->
-                offlineOrFail(failure, "对方已离线，未发送传送请求。"));
+                offlineOrFail(failure, messages.text("tpa.receiver_offline")));
         return ScopedStage.from(work.bind(response));
     }
 
@@ -133,21 +144,22 @@ public final class TpaService implements ITeaNekoInitializer {
     public CompletionStage<String> respond(FoliaOnlinePlayerRef receiver, boolean accept, @Nullable UUID requestId) {
         var inbox = runtime.current();
         if (inbox == null) {
-            return CompletableFuture.completedFuture("玩家传送请求暂不可用。");
+            return CompletableFuture.completedFuture(messages.text("tpa.unavailable"));
         }
         var request = inbox.requests.get(receiver);
         if (request == null || (requestId != null && !requestId.equals(request.id()))
                 || !inbox.requests.remove(receiver, request)) {
-            return CompletableFuture.completedFuture("没有待处理的传送请求，或请求已过期。");
+            return CompletableFuture.completedFuture(messages.text("tpa.expired"));
         }
         var sender = request.sender();
         if (!players.isOnline(sender) || !players.isOnline(receiver)) {
-            return CompletableFuture.completedFuture("对方已离线，传送请求已失效。");
+            return CompletableFuture.completedFuture(messages.text("tpa.sender_offline"));
         }
         var work = new StageScope();
         if (!accept) {
-            var refusal = notifySender(inbox, work, sender, receiver.name() + " 拒绝了你的传送请求。",
-                    "已拒绝 " + sender.name() + " 的传送请求。");
+            var refusal = notifySender(inbox, work, sender,
+                    messages.format("tpa.denied.sender", Map.of("receiver", receiver.name())),
+                    messages.format("tpa.denied.receiver", Map.of("sender", sender.name())));
             return ScopedStage.from(work.bind(refusal));
         }
         var moving = request.here() ? receiver : sender;
@@ -167,10 +179,11 @@ public final class TpaService implements ITeaNekoInitializer {
             return inbox.track(work, transfer);
         }).thenCompose(success -> {
             String message = success
-                    ? moving.name() + " 已传送到 " + destination.name() + " 身边。"
-                    : "传送未完成，请确认双方仍在线且允许传送。";
+                    ? messages.format("tpa.success", Map.of("moving", moving.name(), "destination", destination.name()))
+                    : messages.text("tpa.failed");
             return notifySender(inbox, work, sender, message, message);
-        }).exceptionallyCompose(failure -> offlineOrFail(failure, "玩家连接已失效，传送已取消。"));
+        }).exceptionallyCompose(failure ->
+                offlineOrFail(failure, messages.text("tpa.disconnected")));
         return ScopedStage.from(work.bind(response));
     }
 

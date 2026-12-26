@@ -90,7 +90,7 @@ public final class RecipeShortcut implements IFoliaGuide {
 
 管理员在 `/itembrowser` 中仍可按「猫猫科技」「模型测试」等分类预览模型。启用配套资源包后，在「模型测试」或管理员的「全部物品」可查看[猫猫抹茶](../resourcepack/README.md#猫猫抹茶)。测试样品不进入玩家图鉴。移除所有模型物品后，预览目录仍可打开「全部物品」。
 
-在「农用物资」中左键硝磷基肥可查看无序配方。火药和骨粉各放一份，得到三份硝磷基肥。右键基肥可以查用途，左键作物架能看到任意原版栅栏门加一份基肥的无序配方。在「种子」中查看双尾麦种子，在「产物」中右键猫尾穗查看栽培盆、单品仓等[工坊配方](workshop-quickstart.md)。两者都标有[田间来源](crop-breeding.md#第一次收获)。种子可在田里复种，或留作母种。自然杂交没有工作台产物条目，潜行右键空架看下一次检测和出苗后的物种占比。管理员可在 `/itembrowser` 左键领取作物架和初始品系。双尾麦样品为 1 阶、潜力 0 级、基础 180 秒、4 / 4 / 3、无特性的直尾。
+在「农用物资」中左键硝磷基肥可查看无序配方。火药和骨粉各放一份，得到三份硝磷基肥。右键基肥可以查用途，左键杂交架能看到任意原版栅栏门加一份基肥的无序配方。在「种子」中查看双尾麦种子，在「产物」中右键猫尾穗查看栽培盆、单品仓等[工坊配方](workshop-quickstart.md)。两者都标有[田间来源](crop-breeding.md#第一次收获)。种子可在田里复种，或留作母种。自然杂交没有工作台产物条目，潜行右键空架看下一次检测和出苗后的物种占比。管理员可在 `/itembrowser` 左键领取杂交架和初始品系。双尾麦样品为 1 阶、潜力 0 级、基础 180 秒、4 / 4 / 3、无特性的直尾。
 
 ### 物品如何进入玩家图鉴
 
@@ -212,6 +212,8 @@ return menus.openForViewer(player, permission, viewer -> {
 
 资源包不可用或行数不同，标题仍使用原文。已依赖资源包的窗口在本次连接失去配套资源时关闭。不同版面通过主动导航换窗，示例见[工作台详情与备选页](../src/main/java/org/zexnocs/teaneko/mc/feature/itembrowser/FoliaRecipePages.java)。
 
+[回收机](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/recycler/RecyclerPanel.java)在同一台机器上按页面选图。主窗、选料、确认和放弃余点分别使用 `recycler`、`recycler_select`、`recycler_confirm`、`recycler_discard`，行数为 3、5、3、3。文件名里的独立词 `preview` 留给校样，打包用名见[四页原图说明](schema/sketches/machines/previews/recycler/ui/README.md#素材边界)。
+
 自定义物品可在 [`@FoliaItemModel`](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaItemModel.java) 上声明 `menuFallback = Material.HOPPER` 等原版物品。未加载配套资源时，初次打开、翻页和自动刷新都只在独立的展示副本上替换 `teaneko` 模型。按物品身份选择，某个种子和分类封面即使共用一张图也能分开显示。未声明、没有物品身份或其标记损坏时显示原版载体。业务操作仍按原规则严格校验身份。
 
 图标的材料、身份、数量、名称和提示保持不变，玩家背包实物、按钮快照及其他命名空间的模型也不变。例子见[未加载包时的图鉴](images/gui-catalog-plain.png)。自建测试容器若手工装配菜单服务，需要同时提供 `IFoliaItemRegistry`。
@@ -219,6 +221,8 @@ return menus.openForViewer(player, permission, viewer -> {
 ## 数据变化时刷新当前页
 
 需要持续显示业务状态的页面使用 [`FoliaMenuService.watchForViewer`](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaMenuService.java)。从 `openSession` 返回的会话或按钮点击取得窗口标识。每次切页重新登记，只让当前页响应，避免每隔若干刻查询所有打开的窗口。
+
+新窗口准备接入订阅时，先校验权限，只显示空布局或没有操作的提示。把业务按钮留到订阅的首次绘制，此前菜单会拦下点击。具体的开窗顺序见[工坊面板接入](workshop-development.md#让第一次可见的点击就生效)。
 
 下面是带异步查询的写法。`owner` 为玩家 UUID，`layout` 以已保存的家列表生成整页按钮映射。完整接入见[我的家](../src/main/java/org/zexnocs/teaneko/mc/feature/home/HomeMenuEntry.java)。只需读取已发布内存状态的页面可以省略查询函数，见[玩家传送](../src/main/java/org/zexnocs/teaneko/mc/feature/tpa/TpaMenuEntry.java)。
 

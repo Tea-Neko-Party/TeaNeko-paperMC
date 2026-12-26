@@ -11,13 +11,14 @@ import org.zexnocs.teaneko.core.command.api.CommandPermission;
 import org.zexnocs.teaneko.core.command.metadata.CommandMapData;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
+import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandText;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCSubCommand;
 import org.zexnocs.teaneko.mc.core.command.completion.interfaces.IFoliaCommandCompletionService;
 import org.zexnocs.teaneko.mc.core.command.interfaces.IFoliaCommandDispatcher;
 import org.zexnocs.teaneko.mc.core.command.utils.FoliaCommandUtils;
-import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService.FoliaSenderReply;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.world.FoliaLocationSnapshot;
@@ -31,15 +32,16 @@ import java.util.logging.Level;
  * 将 Bukkit 指令回调转换为不携带 Bukkit 活对象的 Folia 指令上下文。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.9.0
  */
 public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabCompleter {
     private final JavaPlugin plugin;
     private final IFoliaCommandDispatcher dispatcher;
     private final org.zexnocs.teaneko.core.command.api.Command coreMetadata;
     private final TeaNekoMCCommand minecraftMetadata;
+    private final FoliaCommandText display;
     private final Map<String, String> coreNamesByBukkitName;
     private final Map<String, TeaNekoMCSubCommand> minecraftSubCommands;
     private final IFoliaCommandCompletionService completionService;
@@ -54,6 +56,7 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
      * @param dispatcher 本次绑定的指令分发入口
      * @param coreMetadata Core 指令元数据
      * @param minecraftMetadata Minecraft 指令元数据
+     * @param display 本次绑定预先解析的文案
      * @param minecraftSubCommands 子指令权限元数据
      * @param completionService 自动补全服务
      * @param commandMapData Core 指令映射
@@ -65,6 +68,7 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
             IFoliaCommandDispatcher dispatcher,
             org.zexnocs.teaneko.core.command.api.Command coreMetadata,
             TeaNekoMCCommand minecraftMetadata,
+            FoliaCommandText display,
             Map<String, TeaNekoMCSubCommand> minecraftSubCommands,
             IFoliaCommandCompletionService completionService,
             CommandMapData commandMapData,
@@ -74,6 +78,7 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
         this.dispatcher = dispatcher;
         this.coreMetadata = coreMetadata;
         this.minecraftMetadata = minecraftMetadata;
+        this.display = display;
         this.minecraftSubCommands = minecraftSubCommands;
         this.completionService = completionService;
         this.commandMapData = commandMapData;
@@ -102,7 +107,7 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
             var context = createContext(sender, label, args, reply);
             CompletionStage<Void> result;
             if (!context.hasPermission(minecraftMetadata.permission()) || !hasSubCommandPermission(context, args)) {
-                result = context.actor().sendMessage("你没有执行该指令的权限。");
+                result = context.reply("command.denied");
             } else {
                 result = dispatcher.dispatch(context).exceptionallyCompose(exception -> {
                     if (!dispatcher.isActive()) {
@@ -110,7 +115,7 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
                     }
                     plugin.getLogger().log(Level.SEVERE, "异步执行指令失败：/" + label,
                             TaskFuture.unwrapException(exception));
-                    return context.actor().sendMessage("执行指令时发生异常，请稍后重试。");
+                    return context.reply("command.failed");
                 });
             }
             if (reply != null) {
@@ -221,7 +226,8 @@ public final class FoliaBukkitCommandAdapter implements CommandExecutor, TabComp
                 permissions,
                 visibleOnlineNames,
                 onlineNames,
-                plugin.getPluginMeta().getVersion()
+                plugin.getPluginMeta().getVersion(),
+                display
         );
     }
 

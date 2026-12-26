@@ -14,14 +14,17 @@ import java.lang.annotation.Target;
  * 模型预览和配方图鉴分别指定分类。声明本身不会自动注册 Spring Bean。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @Documented
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface FoliaItemModel {
+    /** 旧扩展使用的默认分类标识。浏览器可以更换显示名称，分类归属保持不变。 */
+    String DEFAULT_CATEGORY = "其他";
+
     /** @return 完整的命名空间和模型路径，如 {@code teaneko:icons/example}，不含贴图目录和扩展名 */
     String value();
 
@@ -44,7 +47,7 @@ public @interface FoliaItemModel {
     String stageTemplate() default "";
 
     /** @return 管理员模型预览中的分类标识，可由 {@link FoliaItemCategory} 单独提供图标和显示名称 */
-    String category() default "其他";
+    String category() default DEFAULT_CATEGORY;
 
     /**
      * @return 玩家配方图鉴的分类标识，留空时不进入图鉴的分类和全部物品列表

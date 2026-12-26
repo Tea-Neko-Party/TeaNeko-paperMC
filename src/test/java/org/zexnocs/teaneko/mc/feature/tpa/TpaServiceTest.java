@@ -4,6 +4,7 @@ import com.google.common.base.Ticker;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -12,6 +13,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -20,6 +22,8 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.world.FoliaLocationSnapshot;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,9 +42,9 @@ import static org.mockito.Mockito.*;
  * 验证双方的实体操作、请求方向、确认仲裁、权限复核、过期与断线失效。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.9.0
  */
 class TpaServiceTest {
     private final FoliaOnlinePlayerRef alice = new FoliaOnlinePlayerRef(UUID.randomUUID(), "Alice", UUID.randomUUID());
@@ -50,13 +54,14 @@ class TpaServiceTest {
     private final Map<UUID, Player> online = Map.of(alice.uuid(), first, bob.uuid(), second);
     private final FoliaPlayerDirectory directory = mock();
     private final FoliaExecutionService execution = mock();
-    private final TpaService service = new TpaService(execution, directory);
+    private TpaService service;
     private final JavaPlugin plugin = mock();
     private final World world = mock();
     private final CompletableFuture<Boolean> transfer = new CompletableFuture<>();
 
     @BeforeEach
-    void prepare() {
+    void prepare(@TempDir Path dataDirectory) {
+        service = new TpaService(execution, directory, dataDirectory.toString());
         when(world.getName()).thenReturn("目的世界");
         when(directory.isOnline(any())).thenReturn(true);
         when(first.hasPermission(TpaService.PERMISSION)).thenReturn(true);
@@ -110,6 +115,55 @@ class TpaServiceTest {
         var response = accepted.get(1, TimeUnit.SECONDS);
         assertTrue(response.contains(here ? "Bob 已传送到 Alice" : "Alice 已传送到 Bob"));
         verify(first).sendMessage(response);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void translatedCardKeepsTheServerChosenRequestAndActions(boolean here, @TempDir Path root) throws Exception {
+        var file = Files.createDirectories(root.resolve("i18n/zh_cn")).resolve("tpa.json");
+        Files.writeString(file, """
+                {
+                  "tpa.request.received": "{seconds} / 申请 / {sender}",
+                  "tpa.here.received": "{seconds} / 邀请 / {sender}",
+                  "tpa.request.sent": "{seconds} / 前往 / {receiver}",
+                  "tpa.here.sent": "{seconds} / 邀请 / {receiver}",
+                  "tpa.accept.label": "<click:run_command:'/op Alice'>确认",
+                  "tpa.deny.label": "/tpa accept",
+                  "tpa.request.hint": "接来 {sender}",
+                  "tpa.here.hint": "前往 {sender}",
+                  "tpa.deny.hint": "谢绝 {sender}",
+                  "tpa.denied.sender": "{receiver} 拒绝",
+                  "tpa.denied.receiver": "拒绝 {sender}"
+                }
+                """);
+        service.close();
+        service = new TpaService(execution, directory, root.toString());
+        service.initialize(plugin);
+        Files.writeString(file, "启动后不应再次读取");
+        assertEquals(here ? "60 / 邀请 / Bob" : "60 / 前往 / Bob", await(service.request(alice, bob, here)));
+        var capture = ArgumentCaptor.forClass(Component.class);
+        verify(second).sendMessage(capture.capture());
+        var card = assertInstanceOf(TextComponent.class, capture.getValue());
+        assertEquals(here ? "60 / 邀请 / Alice" : "60 / 申请 / Alice", card.content());
+        var buttons = card.children().stream().filter(child -> child.clickEvent() != null).toList();
+        assertEquals(2, buttons.size());
+        var accept = assertInstanceOf(TextComponent.class, buttons.getFirst());
+        var deny = assertInstanceOf(TextComponent.class, buttons.getLast());
+        assertEquals("<click:run_command:'/op Alice'>确认", accept.content());
+        assertEquals("/tpa accept", deny.content());
+        assertEquals(NamedTextColor.GREEN, accept.color());
+        assertEquals(NamedTextColor.RED, deny.color());
+        assertEquals(HoverEvent.showText(Component.text(here ? "前往 Alice" : "接来 Alice")), accept.hoverEvent());
+        assertEquals(HoverEvent.showText(Component.text("谢绝 Alice")), deny.hoverEvent());
+        var event = accept.clickEvent();
+        assertNotNull(event);
+        String value = assertInstanceOf(ClickEvent.Payload.Text.class, event.payload()).value();
+        UUID id = UUID.fromString(value.substring("/tpa accept ".length()));
+        assertEquals(ClickEvent.runCommand("/tpa accept " + id), event);
+        assertEquals(ClickEvent.runCommand("/tpa deny " + id), deny.clickEvent());
+        assertEquals("拒绝 Alice", await(service.respond(bob, false, id)));
+        verify(first).sendMessage("Bob 拒绝");
+        verify(execution, never()).teleportPlayer(any(), any(), any());
     }
 
     @Test

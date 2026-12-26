@@ -11,13 +11,14 @@ import java.lang.annotation.Target;
 /**
  * 声明一个 Core 指令需要注册为 Minecraft 指令，并提供插件描述文件所需元数据。
  * <p>
+ * 展示文案使用 {@code i18n:commands:文案键}。节点、名称、参数和授权策略不参与翻译。
  * 该注解必须与 {@link Command} 同时使用。
  * 未标注本注解的 Core 指令不会写入 plugin.yml，也不会绑定到 Folia。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since paperMC-1.0.0alpha
- * @version MC-1.1.0
+ * @version MC-1.9.0
  * @see Command
  */
 @Retention(RetentionPolicy.RUNTIME)

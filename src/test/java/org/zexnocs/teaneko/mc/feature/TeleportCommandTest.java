@@ -10,6 +10,7 @@ import org.zexnocs.teaneko.core.framework.pair.IndependentPair;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.core.scanner.interfaces.IBeanScanner;
 import org.zexnocs.teaneko.mc.core.command.FoliaCommandConverter;
+import org.zexnocs.teaneko.mc.core.command.FoliaCommandFixture;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandActor;
 import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
@@ -42,9 +43,9 @@ import static org.mockito.Mockito.*;
  * 使用生产指令扫描器和在线玩家参数处理器验证两个传送入口的参数、补全、权限及反馈。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.9.0
  */
 class TeleportCommandTest {
     private final FoliaOnlinePlayerRef alice = new FoliaOnlinePlayerRef(UUID.randomUUID(), "Alice", UUID.randomUUID());
@@ -66,7 +67,8 @@ class TeleportCommandTest {
         String name = metadata.value()[0];
         return new FoliaCommandContext(actor, player ? position : null, name, name.substring(1), args, metadata,
                 type.getAnnotation(TeaNekoMCCommand.class), "mc@测试", CommandPermission.ALL, permissions,
-                List.of("Bob"), List.of("Bob", "Hidden"), "MC-1.0.0");
+                List.of("Bob"), List.of("Bob", "Hidden"), "MC-1.0.0",
+                FoliaCommandFixture.display(type));
     }
 
     @Test

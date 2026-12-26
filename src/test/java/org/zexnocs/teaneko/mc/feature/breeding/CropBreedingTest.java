@@ -23,9 +23,9 @@ import static org.mockito.Mockito.*;
  * 用真实物种验证田间时间轴、每次检测与每次出苗的分母，以及旧等待和新存档的隔离。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class CropBreedingTest {
     private final NekoCrops crops = new NekoCrops(CropTestData.LABELS);
@@ -104,7 +104,11 @@ class CropBreedingTest {
             }
         }
         var odds = breeding.forecast(parents);
-        assertEquals(16 * 0.20 / 28, odds.get(NekoCrops.CAT_TAIL).chance(), 1e-12);
+        // 四株各自组成六对同种，另有十六对异种。三类配对的起始出苗率均为一半。
+        double fromWheat = breeding.forecast(parents.subList(0, 2)).get(NekoCrops.CAT_TAIL).chance();
+        double fromFlower = breeding.forecast(parents.subList(4, 6)).get(NekoCrops.CAT_TAIL).chance();
+        assertTrue(fromWheat > 0 && fromFlower > 0);
+        assertEquals((16 * 0.20 + 6 * (fromWheat + fromFlower)) / 28, odds.get(NekoCrops.CAT_TAIL).chance(), 1e-12);
         assertEquals(0.5, odds.values().stream().mapToDouble(value -> value.perCheck()).sum(), 1e-12);
         var pairs = new HashSet<Set<Integer>>();
         var random = mock(RandomGenerator.class);
@@ -138,8 +142,8 @@ class CropBreedingTest {
         doReturn(List.of(cross)).when(family).crosses();
         assertThrows(IllegalArgumentException.class, () -> new CropBreeding(List.of(crops, family)));
         assertThrows(IllegalArgumentException.class, () -> new CropBreeding(List.of(family)));
-        assertThrows(IllegalArgumentException.class, () ->
-                new CropCross(cross.first(), cross.first(), cross.child(), (a, b) -> 1));
+        assertThrows(IllegalArgumentException.class, () -> new CropCross(cross.first(), cross.second(), cross.first()));
+        assertThrows(IllegalArgumentException.class, () -> new CropCross(cross.first(), cross.second(), cross.second()));
     }
 
     @Test
