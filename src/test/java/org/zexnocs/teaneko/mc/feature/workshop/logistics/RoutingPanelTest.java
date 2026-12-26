@@ -25,6 +25,7 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuSession;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.breeding.PlanterCropFixture;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
@@ -94,10 +95,10 @@ final class RoutingPanelTest {
                 .thenAnswer(call -> ItemStack.of(call.getArgument(1, Material.class)));
         when(workshop.items.create(any(NamespacedKey.class), eq(1))).thenAnswer(call -> {
             NamespacedKey key = call.getArgument(0);
-            if (List.of("cat_tail_ear", "night_dew", "fire_ear", "bone_tuft", "gel_bead").contains(key.getKey())) {
-                var stack = stacks.stack(Material.PAPER, 1, new HashMap<>(Map.of(ID, key.asString())));
-                stack.editMeta(meta -> meta.itemName(Component.text(labels.messages.text(
-                        "item.teaneko." + key.getKey() + ".name"))));
+            var harvest = PlanterCropFixture.HARVESTS.get(key);
+            if (harvest != null) {
+                var stack = harvest.createStack();
+                stack.editPersistentDataContainer(data -> data.set(ID, PersistentDataType.STRING, key.asString()));
                 return named(stack);
             }
             return ItemStack.of(Material.GLASS);

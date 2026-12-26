@@ -31,13 +31,16 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
 import org.zexnocs.teaneko.mc.core.menu.IFoliaInventoryMenu;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
 import org.zexnocs.teaneko.mc.feature.itembrowser.command.FoliaItemBrowserCommand;
 import org.zexnocs.teaneko.mc.feature.itembrowser.command.FoliaRecipeBrowserCommand;
 
 import java.io.File;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -145,13 +148,27 @@ class FoliaItemBrowserTest {
                     Collectors.mapping(FoliaItemModel::value, Collectors.toSet())));
             assertEquals(Set.of("teaneko:machines/parts/paddle_wheel", "teaneko:machines/parts/reed"),
                     byCategory.get("materials"));
-            assertEquals(Set.of("teaneko:crops/cat_tail_ear", "teaneko:crops/night_dew", "teaneko:crops/fire_ear",
-                    "teaneko:crops/bone_tuft", "teaneko:crops/gel_bead"), byCategory.get("products"));
-            assertEquals(Set.of("teaneko:crops/wheat_seedling", "teaneko:crops/dandelion_seedling",
+            var products = new HashSet<>(Set.of("teaneko:crops/cat_tail_ear", "teaneko:crops/night_dew",
+                    "teaneko:crops/fire_ear", "teaneko:crops/bone_tuft", "teaneko:crops/gel_bead"));
+            var seeds = new HashSet<>(Set.of("teaneko:crops/wheat_seedling", "teaneko:crops/dandelion_seedling",
                     "teaneko:crops/beetroot_seedling", "teaneko:crops/pumpkin_seedling", "teaneko:crops/melon_seedling",
                     "teaneko:crops/carrot_seedling", "teaneko:crops/potato_seedling", "teaneko:crops/night_moss",
                     "teaneko:crops/cat_tail", "teaneko:crops/fire_wheat", "teaneko:crops/bone_daisy",
-                    "teaneko:crops/gel_flower"), byCategory.get("seeds"));
+                    "teaneko:crops/gel_flower"));
+            var declarations = HybridFile.bundled().species();
+            var newProducts = new HashSet<NamespacedKey>();
+            for (var row : declarations.values()) {
+                if (row.binding().kind().equals("standard")) {
+                    seeds.add(row.model().asString());
+                    var product = Objects.requireNonNull(row.binding().product());
+                    if (product.kind().equals("paper")) {
+                        products.add(Objects.requireNonNull(product.model()).asString());
+                        newProducts.add(product.id());
+                    }
+                }
+            }
+            assertEquals(products, byCategory.get("products"));
+            assertEquals(seeds, byCategory.get("seeds"));
             when(items.recipeCategories()).thenReturn(published);
             var stacks = new FoliaItemStackFixture();
             factory.when(() -> ItemStack.of(any(Material.class)))
@@ -163,7 +180,9 @@ class FoliaItemBrowserTest {
                 Function<Player, ? extends IFoliaInventoryMenu> layout = call.getArgument(2);
                 var buttons = layout.apply(window.player()).buttons();
                 var names = List.of("全部物品", "机器", "材料", "栽培插件", "产物", "种子", "农用物资");
-                var counts = List.of(30, 4, 2, 4, 5, 12, 3);
+                int productCount = 5 + newProducts.size();
+                int seedCount = declarations.size();
+                var counts = List.of(13 + productCount + seedCount, 4, 2, 4, productCount, seedCount, 3);
                 assertEquals(names.size() + 1, buttons.size());
                 for (int slot = 0; slot < names.size(); slot++) {
                     var meta = window.icon(buttons, slot).getItemMeta();

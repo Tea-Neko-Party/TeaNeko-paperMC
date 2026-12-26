@@ -9,12 +9,12 @@ render:
     '776':
       version: "26.2"
       preview: true
-      install-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.0-beta.1"
-      download-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0-beta.1/TeaNeko-Render-26.2-1.2.0-beta.1.jar"
+      install-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.1-beta.1"
+      download-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1-beta.1/TeaNeko-Render-26.2-1.2.1-beta.1.jar"
     '777':
       version: "26.3"
-      install-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.0"
-      download-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0/TeaNeko-Render-26.3-1.2.0.jar"
+      install-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.1"
+      download-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1/TeaNeko-Render-26.3-1.2.1.jar"
 
 rtp:
   # 以玩家使用指令时的位置为圆心，水平搜索半径，单位为格，必须为正整数。

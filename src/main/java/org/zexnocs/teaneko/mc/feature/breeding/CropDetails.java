@@ -48,10 +48,11 @@ record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding
             warning(buttons, plant, risk, seconds);
         }
         int slot = 22;
+        var snapshot = breeding.snapshot();
         for (var id : labels.traits(strain)) {
             var trait = type.traits().get(id);
             var hint = trait == null ? journal.line("trait.inactive")
-                    : journal.line(breeding.hasTraitTarget(id) ? "trait.conditional" : "trait." + id);
+                    : journal.line(snapshot.hasTraitTarget(id) ? "trait.conditional" : "trait." + id);
             buttons.put(slot++, journal.button(Icon.trait(id), labels.trait(type, id, strain.level(id)), hint));
         }
         var birth = plant.pedigree();

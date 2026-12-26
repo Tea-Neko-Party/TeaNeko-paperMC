@@ -84,9 +84,35 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+// 注解生成器只借用编译依赖。它的类和源文件不进入插件、资源包或启动引导。
+val cropGenerator = sourceSets.create("cropGenerator") {
+    compileClasspath = sourceSets.main.get().compileClasspath
+    java.srcDir("src/main/java")
+    java.include("GenerateCropItems.java")
+    java.include(listOf("HybridConfig", "HybridReader", "HybridFormula", "HybridMath", "HybridNode").map {
+        "org/zexnocs/teaneko/mc/feature/breeding/config/$it.java"
+    })
+}
+val cropSources = layout.buildDirectory.dir("generated/sources/crops")
+val cropMessages = layout.buildDirectory.dir("generated/resources/crops")
+val hybridRules = file("src/main/resources/breeding/hybrid.json")
+val cropBundles = listOf("breeding", "breeding-panel").map { "i18n/zh_cn/$it.json" }
+val generateCropItems = tasks.register<JavaExec>("generateCropItems") {
+    group = "构建"
+    description = "按育种登记生成通用种袋、收成的模型声明和语言键。"
+    classpath = files(cropGenerator.output, cropGenerator.compileClasspath)
+    mainClass.set("GenerateCropItems")
+    inputs.file(hybridRules)
+    inputs.files(cropBundles.map { file("src/main/resources/$it") })
+    outputs.dirs(cropSources, cropMessages)
+    args(hybridRules, cropSources.get().asFile, cropMessages.get().asFile)
+}
+
 sourceSets {
     main {
         java.srcDir("src/renderProtocol/java")
+        java.srcDir(cropSources)
+        resources.exclude(cropBundles)
     }
     test {
         // 只排除启动完整应用或访问真实数据库的旧集成测试及其夹具，保留同模块的单元测试。
@@ -98,6 +124,10 @@ sourceSets {
     }
 }
 
+tasks.compileJava {
+    dependsOn(generateCropItems)
+}
+
 tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.add("-parameters")
     options.release.set(25)
@@ -105,7 +135,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 val mainClasses = sourceSets.main.get().output.classesDirs
 
-// 两种生成器共用生产目录和 Folia 编译类路径，不启动插件，也不扫描测试源集。
+// 生成器共用生产目录和 Folia 编译类路径，不启动插件，也不扫描测试源集。
 fun JavaExec.configureFoliaGenerator(entryPoint: String) {
     group = "构建"
     dependsOn(tasks.compileJava)
@@ -113,6 +143,25 @@ fun JavaExec.configureFoliaGenerator(entryPoint: String) {
     mainClass.set("org.zexnocs.teaneko.mc.build.$entryPoint")
     jvmArgs("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8")
     inputs.files(mainClasses)
+}
+
+// 验证器和运行时共用装配入口，但验证代码、输出和测试目录都不随插件分发。
+val hybridVerifier = sourceSets.create("hybridVerifier") {
+    compileClasspath = files(mainClasses, sourceSets.main.get().compileClasspath)
+}
+val verifyHybridRules = tasks.register<JavaExec>("verifyHybridRules") {
+    group = "构建"
+    mainClass.set("org.zexnocs.teaneko.mc.feature.breeding.HybridRulesVerifier")
+    description = "使用实际物种和内置文案校验共享育种配置。"
+    inputs.dir("resourcepack/assets")
+    inputs.file(hybridRules)
+    val channel = providers.gradleProperty("hybridChannel").getOrElse("official")
+    inputs.property("hybridChannel", channel)
+    systemProperty("teaneko.hybrid.channel", channel)
+    classpath = files(hybridVerifier.output, hybridVerifier.compileClasspath,
+        configurations.runtimeClasspath, cropMessages, "src/main/resources")
+    jvmArgs("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Djava.awt.headless=true")
+    args(file("resourcepack/assets"), temporaryDir)
 }
 
 val generatedPluginResourcesDirectory = layout.buildDirectory.dir("generated/resources/pluginYml")
@@ -185,10 +234,11 @@ tasks.check {
 }
 
 tasks.processResources {
-    dependsOn(generatePluginYml, resourcePack)
+    dependsOn(generatePluginYml, resourcePack, verifyHybridRules)
     inputs.property("version", project.version)
     // 本地开发数据库配置可能包含凭据，禁止将其写入可部署的插件包。
     exclude("application-dev.properties")
+    from(cropMessages)
     from(generatedPluginResourcesDirectory)
     from(generatedPackDirectory) {
         include("teaneko-render.json", "teaneko-assets.index", "assets/teaneko/render/catalog.json")
@@ -469,6 +519,8 @@ tasks.register<Copy>("deployPlugin") {
 
 tasks.test {
     useJUnitPlatform()
+    inputs.dir("docs/plan/hybrid-probabilities")
+    outputs.dir(layout.buildDirectory.dir("reports/hybrid"))
     // 合版全测在同一进程装载游戏注册表、模拟对象和多轮 Spring 恢复上下文，默认测试堆会耗尽。
     maxHeapSize = "1g"
 }

@@ -7,7 +7,9 @@ import net.minecraft.world.phys.Vec3;
 import org.lwjgl.system.MemoryUtil;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * 渲染线程持有的常驻顶点缓冲。索引、材质和图集借用原版资源，只有顶点缓冲归本对象释放。
@@ -69,7 +71,13 @@ final class GpuMesh implements AutoCloseable {
                 }
             }
         } catch (RuntimeException | Error failure) {
-            close();
+            try {
+                close();
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) {
+                    failure.addSuppressed(cleanup);
+                }
+            }
             throw failure;
         }
         bytes = total;
@@ -111,9 +119,37 @@ final class GpuMesh implements AutoCloseable {
         return drawn;
     }
 
+    /** 仅释放本次上传拥有的缓冲，原版索引和材质由游戏管理。 */
     @Override
     public void close() {
-        surfaces.forEach(surface -> surface.vertices().handle().close());
-        surfaces.clear();
+        releaseAll(surfaces, surface -> surface.vertices().handle().close());
+    }
+
+    /**
+     * 单个缓冲或整个网格关闭失败时仍处理其余资源。清空所有权集合后传播首个异常，后续异常附在其上。
+     *
+     * @param owned 本轮独占、释放后清空的集合
+     * @param release 在渲染线程释放一个资源
+     */
+    static <T> void releaseAll(Collection<T> owned, Consumer<T> release) {
+        Throwable first = null;
+        for (var item : owned) {
+            try {
+                release.accept(item);
+            } catch (RuntimeException | Error failure) {
+                if (first == null) {
+                    first = failure;
+                } else if (failure != first) {
+                    first.addSuppressed(failure);
+                }
+            }
+        }
+        owned.clear();
+        if (first instanceof RuntimeException runtime) {
+            throw runtime;
+        }
+        if (first instanceof Error error) {
+            throw error;
+        }
     }
 }

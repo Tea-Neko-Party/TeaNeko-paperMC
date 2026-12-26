@@ -1,4 +1,6 @@
 import groovy.json.JsonSlurper
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.Properties
@@ -13,7 +15,7 @@ val versions = Properties().apply {
     file("../version.properties").inputStream().use { load(it) }
 }
 val game = providers.gradleProperty("clientGame").getOrElse(versions.getProperty("foliaVersion"))
-version = if (game == "26.2") "1.2.0-beta.1" else "1.2.0"
+version = if (game == "26.2") "1.2.1-beta.1" else "1.2.1"
 val loader = "0.20.1"
 val (api, gameHash, apiHash) = when (game) {
     "26.2" -> Triple(
@@ -122,6 +124,9 @@ tasks.processResources {
     inputs.properties(metadata)
     inputs.property("readerImages", readerImages)
     filesMatching("fabric.mod.json") { expand(metadata) }
+    // Copy 只覆盖现有文件。跨包增量构建也要剔除已退役的素材，保留本地资源和教程重映射。
+    val currentAssets = readerImages.toMutableSet()
+    filesMatching("assets/**") { currentAssets.add(path) }
     inputs.files(pack, checksum)
     duplicatesStrategy = DuplicatesStrategy.FAIL
     doFirst {
@@ -158,6 +163,14 @@ tasks.processResources {
             }
         }
     }
+    doLast {
+        val root = destinationDir.toPath()
+        Files.walk(root.resolve("assets")).use { paths ->
+            paths.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+                .filter { root.relativize(it).toFile().invariantSeparatorsPath !in currentAssets }
+                .forEach(Files::delete)
+        }
+    }
 }
 tasks.test {
     useJUnitPlatform()
@@ -169,6 +182,7 @@ tasks.jar {
     filesMatching("$readerRoot**") {
         if (path !in readerImages) exclude()
     }
+    includeEmptyDirs = false
     archiveFileName.set("TeaNeko-Render-$game-${project.version}.jar")
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true

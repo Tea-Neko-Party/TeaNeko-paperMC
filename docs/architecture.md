@@ -20,7 +20,7 @@ TeaNeko MC 以 Folia 插件与资源包提供完整玩法。可选的 Fabric 客
 | `mc.core.item/block/menu/machine` | 身份、实例状态、菜单会话与批量转换 | 各服务维护自己的校验和运行规则 |
 | `mc.core.recipe` | [统一配方声明与原料保护](extension-foundations.md#配方声明与原料保护) | 注册表编译产物和用途索引，机器按范围提交库存计划，`station` 负责工作站的注册和事件校验 |
 | `mc.feature.itembrowser` | [配方图鉴与管理员模型预览](menu.md#物品浏览器) | 合并物品分类、图标与配方检索项。通用菜单负责分页与窗口权限，领取动作单独复核权限 |
-| `mc.feature.breeding` | [田间杂交与双尾麦](crop-breeding.md) | `api` 定义物种、品系和[作物 ESC](crop-esc.md) 扩展契约，`genetics` 从配对快照计算潜力、三项补正、特性、留种和概率。`CropTutorial` 用已登记的物种与特性编排[三册手册](crop-breeding.md#杂交选育三册手册)。`CropField` 用区块字段和到期唤醒管理接粉、生长和减速。`BreedingField` 统一田块与架上的交互，`LegacyCropRacks` 迁移历史架，`CropVisuals` 按实物状态提供土面、作物和杂草快照 |
+| `mc.feature.breeding` | [田间杂交与双尾麦](crop-breeding.md) | `api` 定义物种、品系和[作物 ESC](crop-esc.md) 扩展契约，`config` 读取[共享育种规则](breeding-rules.md)，`HybridReloadService` 管理异步校验和整代发布，`genetics` 从配对快照计算潜力、三项补正、特性、留种和概率。`CropTutorial` 用已登记的物种与特性编排[三册手册](crop-breeding.md#杂交选育三册手册)。`CropField` 用区块字段和到期唤醒管理接粉、生长和减速。`BreedingField` 统一田块与架上的交互，`LegacyCropRacks` 迁移历史架，`CropVisuals` 按实物状态提供土面、作物和杂草快照 |
 | `mc.feature.workshop` | [低级机器与实际交付](workshop-development.md) | `api` 统一归属、实存和操作号。`planter` 负责栽培，`logistics` 负责路由、仓储和箱桶，`transfer` 管理玩家储物槽的改槽前后像。[新增机型](workshop-development.md#新机最少要做什么)声明持久字段和可选生产规则，复用同主队列、条件写入和同号恢复。 |
 | `mc.feature` | 具体扩展的定义、业务状态及行为 | 组合平台契约，平台不反向引用扩展 |
 | `mc.build` | 扫描生产类，生成插件描述与[物品模型资源包](../resourcepack/README.md) | 仅构建期运行。服务端映射与客户端目录同源，插件包含映射、摘要和目录，生成器和美术资源独立于运行时 |

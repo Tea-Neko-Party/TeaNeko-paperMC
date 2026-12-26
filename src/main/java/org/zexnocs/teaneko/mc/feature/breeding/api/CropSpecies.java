@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.esc.EscPipeline;
 import org.zexnocs.teaneko.core.esc.EscSystem;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
 
 import java.util.List;
 import java.util.Map;
@@ -22,7 +23,7 @@ import java.util.function.ToIntFunction;
  * @param difficulty 越界后突破难度系数
  * @param starter 原版入口材料，掉落种袋与杂交种均为空
  * @param legacyTrait 旧性状的稳定标识，没有旧存档的物种可留空
- * @param mutationRate 完全吻合时本物种的基础突变率，零阶不参与突变
+ * @param mutationRate 代码扩展的静态基础率，共享配置物种结算时使用本次捕获的规则
  * @param traits 当前装配的特性表
  * @param pollenSeconds 成熟邻株使下一段等待缩短的秒数
  * @param bonusSeedPercent 已有种子时额外收一粒的百分比
@@ -44,7 +45,7 @@ public record CropSpecies(CropStrain initial, String name, String seedName, int 
                        ToIntFunction<CropStrain> pollenSeconds, ToIntFunction<CropStrain> bonusSeedPercent,
                        List<String> hints) {
         this(initial, name, seedName, tier, difficulty, starter, product, form, legacyTrait, pollenSeconds,
-                bonusSeedPercent, hints, defaultRate(tier), UNBOUND);
+                bonusSeedPercent, hints, defaultRate(initial.species(), tier), UNBOUND);
     }
 
     /** 特殊物种可指定固定基础率，所有指向它的普通配对共用此值。 */
@@ -56,9 +57,11 @@ public record CropSpecies(CropStrain initial, String name, String seedName, int 
                 bonusSeedPercent, hints, mutationRate, UNBOUND);
     }
 
-    /** 一至四阶依次为 15%、10%、6%、4%，后续阶位沿曲线递减。 */
-    private static double defaultRate(double tier) {
-        return tier == 0 ? 0 : 0.60 * (tier + 2) / (7 * tier * tier - 9 * tier + 14);
+    /** 既有声明构造时也取包内原始值，外部族仍可显式指定自己的基础率。 */
+    private static double defaultRate(NamespacedKey id, int tier) {
+        var defaults = HybridFile.bundled();
+        var row = defaults.species().get(id);
+        return row != null && row.tier() == tier ? row.base() : defaults.rules().formula().base(tier);
     }
 
     /** @throws IllegalArgumentException 初始模板或物种参数无效 */

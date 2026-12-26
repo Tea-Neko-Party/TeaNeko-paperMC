@@ -1,0 +1,378 @@
+{
+  "baseline": "MC-1.8.0-r2",
+  "field": [
+    {
+      "case": "S01",
+      "note": "两株双尾麦，潜力不同且繁花生效",
+      "parents": [{"id": "teaneko:cat_tail", "potential": 3, "traits": {"bloom": 1}}, {"id": "teaneko:cat_tail", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.7, "new": {}, "parent": {"teaneko:cat_tail": 0.3}},
+      "candidate": {"empty": 0.7, "new": {}, "parent": {"teaneko:cat_tail": 0.3}}
+    },
+    {
+      "case": "S02",
+      "note": "双亲易变取高，不能相加",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 3, "traits": {"mutable": 2}}, {"id": "teaneko:beetroot_seedling", "potential": 0, "traits": {"mutable": 3}}],
+      "r2": {"empty": 0.75, "new": {"teaneko:fire_wheat": 0.04875}, "parent": {"teaneko:beetroot_seedling": 0.100625, "teaneko:wheat_seedling": 0.100625}},
+      "candidate": {"empty": 0.75, "new": {"teaneko:fire_wheat": 0.026}, "parent": {"teaneko:beetroot_seedling": 0.112, "teaneko:wheat_seedling": 0.112}}
+    },
+    {
+      "case": "S03",
+      "note": "普通一阶易变Ⅰ",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {"mutable": 1}}, {"id": "teaneko:beetroot_seedling", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.5, "new": {"teaneko:fire_wheat": 0.0825}, "parent": {"teaneko:beetroot_seedling": 0.20875, "teaneko:wheat_seedling": 0.20875}},
+      "candidate": {"empty": 0.5, "new": {"teaneko:fire_wheat": 0.044}, "parent": {"teaneko:beetroot_seedling": 0.228, "teaneko:wheat_seedling": 0.228}}
+    },
+    {
+      "case": "S04",
+      "note": "普通一阶易变Ⅱ",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {"mutable": 2}}, {"id": "teaneko:beetroot_seedling", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.5, "new": {"teaneko:fire_wheat": 0.09}, "parent": {"teaneko:beetroot_seedling": 0.205, "teaneko:wheat_seedling": 0.205}},
+      "candidate": {"empty": 0.5, "new": {"teaneko:fire_wheat": 0.048}, "parent": {"teaneko:beetroot_seedling": 0.226, "teaneko:wheat_seedling": 0.226}}
+    },
+    {
+      "case": "S05",
+      "note": "普通一阶易变Ⅲ触顶",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {"mutable": 3}}, {"id": "teaneko:beetroot_seedling", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.5, "new": {"teaneko:fire_wheat": 0.0975}, "parent": {"teaneko:beetroot_seedling": 0.20125, "teaneko:wheat_seedling": 0.20125}},
+      "candidate": {"empty": 0.5, "new": {"teaneko:fire_wheat": 0.05}, "parent": {"teaneko:beetroot_seedling": 0.225, "teaneko:wheat_seedling": 0.225}}
+    },
+    {
+      "case": "S06",
+      "note": "首配双易变Ⅲ",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {"mutable": 3}}, {"id": "teaneko:dandelion_seedling", "potential": 0, "traits": {"mutable": 3}}],
+      "r2": {"empty": 0.5, "new": {"teaneko:cat_tail": 0.13}, "parent": {"teaneko:dandelion_seedling": 0.185, "teaneko:wheat_seedling": 0.185}},
+      "candidate": {"empty": 0.5, "new": {"teaneko:cat_tail": 0.1}, "parent": {"teaneko:dandelion_seedling": 0.2, "teaneko:wheat_seedling": 0.2}}
+    },
+    {
+      "case": "S07",
+      "note": "双目标仅最高分受益",
+      "parents": [{"id": "teaneko:pumpkin_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:fire_wheat", "potential": 0, "traits": {"mutable": 3}}],
+      "r2": {"empty": 0.5, "new": {"teaneko:bone_daisy": 0.00675, "teaneko:cat_tail": 0.0208}, "parent": {"teaneko:fire_wheat": 0.236225, "teaneko:pumpkin_seedling": 0.236225}},
+      "candidate": {"empty": 0.5, "new": {"teaneko:bone_daisy": 0.0036, "teaneko:cat_tail": 0.0208}, "parent": {"teaneko:fire_wheat": 0.2378, "teaneko:pumpkin_seedling": 0.2378}}
+    },
+    {
+      "case": "S08",
+      "note": "先计繁花再判断上限",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {"mutable": 3, "bloom": 1}}, {"id": "teaneko:beetroot_seedling", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.4, "new": {"teaneko:fire_wheat": 0.0819}, "parent": {"teaneko:beetroot_seedling": 0.25905, "teaneko:wheat_seedling": 0.25905}},
+      "candidate": {"empty": 0.4, "new": {"teaneko:fire_wheat": 0.04368}, "parent": {"teaneko:beetroot_seedling": 0.27816, "teaneko:wheat_seedling": 0.27816}}
+    },
+    {
+      "case": "S09",
+      "note": "首配易变与繁花同在",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {"mutable": 3, "bloom": 1}}, {"id": "teaneko:dandelion_seedling", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.4, "new": {"teaneko:cat_tail": 0.1092}, "parent": {"teaneko:dandelion_seedling": 0.2454, "teaneko:wheat_seedling": 0.2454}},
+      "candidate": {"empty": 0.4, "new": {"teaneko:cat_tail": 0.1}, "parent": {"teaneko:dandelion_seedling": 0.25, "teaneko:wheat_seedling": 0.25}}
+    },
+    {
+      "case": "S10",
+      "note": "易变、繁花、少粉与绒长",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {"mutable": 3, "bloom": 1}}, {"id": "teaneko:dandelion_seedling", "potential": 0, "traits": {"pollen_poor": 1, "fluff": 3}}],
+      "r2": {"empty": 0.49, "new": {"teaneko:cat_tail": 0.09282}, "parent": {"teaneko:dandelion_seedling": 0.20859, "teaneko:wheat_seedling": 0.20859}},
+      "candidate": {"empty": 0.49, "new": {"teaneko:cat_tail": 0.09282}, "parent": {"teaneko:dandelion_seedling": 0.20859, "teaneko:wheat_seedling": 0.20859}}
+    },
+    {
+      "case": "S11",
+      "note": "繁花与少粉双方重复只算一次",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {"bloom": 1, "pollen_poor": 1}}, {"id": "teaneko:dandelion_seedling", "potential": 0, "traits": {"bloom": 1, "pollen_poor": 1}}],
+      "r2": {"empty": 0.49, "new": {"teaneko:cat_tail": 0.0714}, "parent": {"teaneko:dandelion_seedling": 0.2193, "teaneko:wheat_seedling": 0.2193}},
+      "candidate": {"empty": 0.49, "new": {"teaneko:cat_tail": 0.0714}, "parent": {"teaneko:dandelion_seedling": 0.2193, "teaneko:wheat_seedling": 0.2193}}
+    },
+    {
+      "case": "S12",
+      "note": "锁变不阻止出苗",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {"bloom": 1, "locked": 1}}, {"id": "teaneko:dandelion_seedling", "potential": 0, "traits": {"mutable": 3}}],
+      "r2": {"empty": 0.4, "new": {}, "parent": {"teaneko:dandelion_seedling": 0.3, "teaneko:wheat_seedling": 0.3}},
+      "candidate": {"empty": 0.4, "new": {}, "parent": {"teaneko:dandelion_seedling": 0.3, "teaneko:wheat_seedling": 0.3}}
+    },
+    {
+      "case": "S13",
+      "note": "仅停用锁变，其他有效项仍生效",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {"bloom": 1, "locked": 1}}, {"id": "teaneko:dandelion_seedling", "potential": 0, "traits": {"mutable": 3}}],
+      "disabled": ["locked"],
+      "r2": {"empty": 0.4, "new": {"teaneko:cat_tail": 0.1092}, "parent": {"teaneko:dandelion_seedling": 0.2454, "teaneko:wheat_seedling": 0.2454}},
+      "candidate": {"empty": 0.4, "new": {"teaneko:cat_tail": 0.1}, "parent": {"teaneko:dandelion_seedling": 0.25, "teaneko:wheat_seedling": 0.25}}
+    },
+    {
+      "case": "S14",
+      "note": "非首配双尾麦仍依目标分组",
+      "parents": [{"id": "teaneko:potato_seedling", "potential": 0, "traits": {"mutable": 3}}, {"id": "teaneko:dandelion_seedling", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.5, "new": {"teaneko:cat_tail": 0.1053}, "parent": {"teaneko:dandelion_seedling": 0.19735, "teaneko:potato_seedling": 0.19735}},
+      "candidate": {"empty": 0.5, "new": {"teaneko:cat_tail": 0.1}, "parent": {"teaneko:dandelion_seedling": 0.2, "teaneko:potato_seedling": 0.2}}
+    },
+    {
+      "case": "S15",
+      "note": "回弹无已启用定向目标",
+      "parents": [{"id": "teaneko:cat_tail", "potential": 0, "traits": {"spring": 3}}, {"id": "teaneko:beetroot_seedling", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.5, "new": {"teaneko:fire_wheat": 0.027}, "parent": {"teaneko:beetroot_seedling": 0.2365, "teaneko:cat_tail": 0.2365}},
+      "candidate": {"empty": 0.5, "new": {"teaneko:fire_wheat": 0.0144}, "parent": {"teaneko:beetroot_seedling": 0.2428, "teaneko:cat_tail": 0.2428}}
+    },
+    {
+      "case": "S16",
+      "note": "黏粉无已启用定向目标",
+      "parents": [{"id": "teaneko:gel_flower", "potential": 0, "traits": {"sticky": 3}}, {"id": "teaneko:wheat_seedling", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.5, "new": {"teaneko:cat_tail": 0.036}, "parent": {"teaneko:gel_flower": 0.232, "teaneko:wheat_seedling": 0.232}},
+      "candidate": {"empty": 0.5, "new": {"teaneko:cat_tail": 0.036}, "parent": {"teaneko:gel_flower": 0.232, "teaneko:wheat_seedling": 0.232}}
+    },
+    {
+      "case": "S17",
+      "note": "两株同种要占两个格",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:wheat_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:dandelion_seedling", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.5, "new": {"teaneko:cat_tail": 0.06666666666666667}, "parent": {"teaneko:dandelion_seedling": 0.13333333333333333, "teaneko:wheat_seedling": 0.3}},
+      "candidate": {"empty": 0.5, "new": {"teaneko:cat_tail": 0.06666666666666667}, "parent": {"teaneko:dandelion_seedling": 0.13333333333333333, "teaneko:wheat_seedling": 0.3}}
+    },
+    {
+      "case": "S18",
+      "note": "混合潜力按每检概率合并",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:dandelion_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:beetroot_seedling", "potential": 11, "traits": {}}],
+      "r2": {"empty": 0.7666666666666667, "new": {"teaneko:bone_daisy": 0.005, "teaneko:cat_tail": 0.03333333333333333, "teaneko:fire_wheat": 0.005}, "parent": {"teaneko:beetroot_seedling": 0.028333333333333332, "teaneko:dandelion_seedling": 0.08083333333333333, "teaneko:wheat_seedling": 0.08083333333333333}},
+      "candidate": {"empty": 0.7666666666666667, "new": {"teaneko:bone_daisy": 0.0026666666666666666, "teaneko:cat_tail": 0.03333333333333333, "teaneko:fire_wheat": 0.0026666666666666666}, "parent": {"teaneko:beetroot_seedling": 0.030666666666666665, "teaneko:dandelion_seedling": 0.082, "teaneko:wheat_seedling": 0.082}}
+    },
+    {
+      "case": "S19",
+      "note": "双尾麦新育出和亲本概率分开",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:dandelion_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:cat_tail", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.5, "new": {"teaneko:cat_tail": 0.03333333333333333}, "parent": {"teaneko:cat_tail": 0.16666666666666666, "teaneko:dandelion_seedling": 0.15, "teaneko:wheat_seedling": 0.15}},
+      "candidate": {"empty": 0.5, "new": {"teaneko:cat_tail": 0.03333333333333333}, "parent": {"teaneko:cat_tail": 0.16666666666666666, "teaneko:dandelion_seedling": 0.15, "teaneko:wheat_seedling": 0.15}}
+    },
+    {
+      "case": "S20",
+      "note": "锁变只影响抽中它的配对",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:dandelion_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:beetroot_seedling", "potential": 0, "traits": {"locked": 1}}],
+      "r2": {"empty": 0.5, "new": {"teaneko:cat_tail": 0.03333333333333333}, "parent": {"teaneko:beetroot_seedling": 0.16666666666666666, "teaneko:dandelion_seedling": 0.15, "teaneko:wheat_seedling": 0.15}},
+      "candidate": {"empty": 0.5, "new": {"teaneko:cat_tail": 0.03333333333333333}, "parent": {"teaneko:beetroot_seedling": 0.16666666666666666, "teaneko:dandelion_seedling": 0.15, "teaneko:wheat_seedling": 0.15}}
+    },
+    {
+      "case": "S21",
+      "note": "八个不同零阶共二十八对",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:dandelion_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:beetroot_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:pumpkin_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:melon_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:carrot_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:potato_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:night_moss", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.5, "new": {"teaneko:bone_daisy": 0.0070178571428571425, "teaneko:cat_tail": 0.0095, "teaneko:fire_wheat": 0.008276785714285714, "teaneko:gel_flower": 0.0070178571428571425}, "parent": {"teaneko:beetroot_seedling": 0.05808035714285714, "teaneko:carrot_seedling": 0.05927232142857143, "teaneko:dandelion_seedling": 0.054875, "teaneko:melon_seedling": 0.06098660714285714, "teaneko:night_moss": 0.060504464285714286, "teaneko:potato_seedling": 0.05846875, "teaneko:pumpkin_seedling": 0.05835714285714286, "teaneko:wheat_seedling": 0.05764285714285714}},
+      "candidate": {"empty": 0.5, "new": {"teaneko:bone_daisy": 0.003742857142857143, "teaneko:cat_tail": 0.0095, "teaneko:fire_wheat": 0.004414285714285714, "teaneko:gel_flower": 0.003742857142857143}, "parent": {"teaneko:beetroot_seedling": 0.060142857142857144, "teaneko:carrot_seedling": 0.06077857142857143, "teaneko:dandelion_seedling": 0.056925, "teaneko:melon_seedling": 0.06169285714285714, "teaneko:night_moss": 0.06143571428571429, "teaneko:potato_seedling": 0.059375, "teaneko:pumpkin_seedling": 0.059582142857142854, "teaneko:wheat_seedling": 0.05866785714285714}}
+    },
+    {
+      "case": "S22",
+      "note": "潜力最高档保留精度",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 21, "traits": {"mutable": 3}}, {"id": "teaneko:beetroot_seedling", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.9164715351103468, "new": {"teaneko:fire_wheat": 0.01628805065348236}, "parent": {"teaneko:beetroot_seedling": 0.03362020711808539, "teaneko:wheat_seedling": 0.03362020711808539}},
+      "candidate": {"empty": 0.9164715351103468, "new": {"teaneko:fire_wheat": 0.008686960348523926}, "parent": {"teaneko:beetroot_seedling": 0.0374207522705646, "teaneko:wheat_seedling": 0.0374207522705646}}
+    },
+    {
+      "case": "S23",
+      "note": "先逐对限额，再平均",
+      "parents": [{"id": "teaneko:wheat_seedling", "potential": 0, "traits": {"mutable": 3}}, {"id": "teaneko:dandelion_seedling", "potential": 0, "traits": {}}, {"id": "teaneko:beetroot_seedling", "potential": 0, "traits": {}}],
+      "r2": {"empty": 0.5, "new": {"teaneko:bone_daisy": 0.025, "teaneko:cat_tail": 0.043333333333333335, "teaneko:fire_wheat": 0.0325}, "parent": {"teaneko:beetroot_seedling": 0.13791666666666666, "teaneko:dandelion_seedling": 0.1325, "teaneko:wheat_seedling": 0.12875}},
+      "candidate": {"empty": 0.5, "new": {"teaneko:bone_daisy": 0.013333333333333334, "teaneko:cat_tail": 0.03333333333333333, "teaneko:fire_wheat": 0.016666666666666666}, "parent": {"teaneko:beetroot_seedling": 0.15166666666666667, "teaneko:dandelion_seedling": 0.14333333333333334, "teaneko:wheat_seedling": 0.14166666666666666}}
+    },
+    {
+      "case": "S24",
+      "note": "双尾麦、回弹和锁变不改变同种归属",
+      "parents": [{"id": "teaneko:cat_tail", "potential": 0, "traits": {"locked": 1, "spring": 3}}, {"id": "teaneko:cat_tail", "potential": 0, "traits": {"mutable": 3}}],
+      "r2": {"empty": 0.5, "new": {}, "parent": {"teaneko:cat_tail": 0.5}},
+      "candidate": {"empty": 0.5, "new": {}, "parent": {"teaneko:cat_tail": 0.5}}
+    }
+  ],
+  "synthetic": [
+    {
+      "case": "X01",
+      "note": "严格过五十分，排除零阶及跳阶",
+      "tiers": [0, 0],
+      "effects": {},
+      "targets": {"a": [1, 50, 0], "b": [1, 50.5, 0], "c": [0, 100, 0], "d": [2, 100, 0]},
+      "candidate": {"empty": 0.5, "new": {"b": 4e-06}, "eachParent": 0.249998}
+    },
+    {
+      "case": "X02",
+      "note": "低分同层等分余额，轮不到末层",
+      "tiers": [0, 0],
+      "effects": {},
+      "targets": {"a": [1, 100, 0], "b": [1, 90, 0], "c": [1, 90, 0], "d": [1, 80, 0]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.04, "b": 0.005, "c": 0.005}, "eachParent": 0.225}
+    },
+    {
+      "case": "X03",
+      "note": "刚好用完一阶组，不产生尾差候选",
+      "tiers": [0, 0],
+      "effects": {},
+      "targets": {"a": [1, 100, 0], "b": [1, 75, 0], "c": [1, 60, 0]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.04, "b": 0.01}, "eachParent": 0.225}
+    },
+    {
+      "case": "X04",
+      "note": "所有二阶及以上共用一个组，同分按需求比例",
+      "tiers": [2, 2],
+      "effects": {},
+      "targets": {"a": [2, 100, 0], "b": [3, 100, 0]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.00625, "b": 0.00375}, "eachParent": 0.245}
+    },
+    {
+      "case": "X05",
+      "note": "跨组同分平分易变，低分不分",
+      "tiers": [1, 1],
+      "effects": {"mutable": 3},
+      "targets": {"a": [1, 100, 0], "b": [2, 100, 0], "c": [1, 80, 0]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.046, "b": 0.0092, "c": 0.004}, "eachParent": 0.2204}
+    },
+    {
+      "case": "X06",
+      "note": "三个组和全局上限同时生效",
+      "tiers": [1, 1],
+      "effects": {},
+      "targets": {"teaneko:cat_tail": [1, 100, 0], "a": [1, 100, 0], "b": [1, 100, 0], "c": [2, 100, 0], "d": [2, 100, 0]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.0234375, "b": 0.0234375, "c": 0.0046875, "d": 0.0046875, "teaneko:cat_tail": 0.09375}, "eachParent": 0.175}
+    },
+    {
+      "case": "X07",
+      "note": "三成上限使用修正前的条件份额，繁花只折一次",
+      "tiers": [0, 0],
+      "effects": {"L": 3, "bloom": 1},
+      "targets": {"teaneko:cat_tail": [1, 100, 0], "a": [1, 100, 0], "b": [1, 100, 0]},
+      "candidate": {"empty": 0.7, "new": {"a": 0.014, "b": 0.014, "teaneko:cat_tail": 0.035}, "eachParent": 0.1185}
+    },
+    {
+      "case": "X08",
+      "note": "只有升阶目标受阶差影响，组内按实际需求分",
+      "tiers": [0, 2],
+      "effects": {},
+      "targets": {"a": [2, 100, 0], "b": [3, 100, 0]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.007692307692307693, "b": 0.002307692307692308}, "eachParent": 0.245}
+    },
+    {
+      "case": "X09",
+      "note": "假设二阶基础",
+      "tiers": [1, 1],
+      "effects": {},
+      "targets": {"a": [2, 100, 0]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.008}, "eachParent": 0.246}
+    },
+    {
+      "case": "X10",
+      "note": "假设二阶易变Ⅲ",
+      "tiers": [1, 1],
+      "effects": {"mutable": 3},
+      "targets": {"a": [2, 100, 0]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.01}, "eachParent": 0.245}
+    },
+    {
+      "case": "X11",
+      "note": "假设亲和Ⅱ加易变Ⅲ，二阶补种",
+      "tiers": [2, 2],
+      "effects": {"affinity": 2, "mutable": 3},
+      "targets": {"a": [2, 100, 0]},
+      "candidate": {"empty": 0.4, "new": {"a": 0.01}, "eachParent": 0.295}
+    },
+    {
+      "case": "X12",
+      "note": "同为三阶目标，不同阶亲本的亲和无效",
+      "tiers": [1, 2],
+      "effects": {"affinity": 2},
+      "targets": {"a": [3, 90, 0]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.00296376314259535}, "eachParent": 0.24851811842870233}
+    },
+    {
+      "case": "X13",
+      "note": "定向加成与易变相加而非连乘",
+      "tiers": [1, 1],
+      "effects": {"mutable": 3},
+      "targets": {"a": [2, 80, 0.9]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.006336}, "eachParent": 0.246832}
+    },
+    {
+      "case": "X14",
+      "note": "满分定向也受二阶以上组约束",
+      "tiers": [1, 1],
+      "effects": {"mutable": 3},
+      "targets": {"a": [2, 100, 0.9]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.01}, "eachParent": 0.245}
+    },
+    {
+      "case": "X15",
+      "note": "高阶目标满分仍受三阶阶差压制",
+      "tiers": [0, 3],
+      "effects": {},
+      "targets": {"a": [4, 100, 0]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.00032}, "eachParent": 0.24984}
+    },
+    {
+      "case": "X16",
+      "note": "两个满分普通一阶不能挤掉起步目标",
+      "tiers": [0, 0],
+      "effects": {},
+      "targets": {"teaneko:cat_tail": [1, 100, 0], "a": [1, 100, 0], "b": [1, 100, 0]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.025, "b": 0.025, "teaneko:cat_tail": 0.1}, "eachParent": 0.175}
+    },
+    {
+      "case": "X17",
+      "note": "全局先高分再低分，无剩余不借给下一层",
+      "tiers": [1, 1],
+      "effects": {"L": 3},
+      "targets": {"teaneko:cat_tail": [1, 100, 0], "a": [1, 100, 0], "b": [1, 90, 0], "c": [2, 80, 0]},
+      "candidate": {"empty": 0.75, "new": {"a": 0.02, "b": 0.005, "teaneko:cat_tail": 0.05}, "eachParent": 0.0875}
+    },
+    {
+      "case": "X18",
+      "note": "同分不同定向，按实际需求分配而非均分",
+      "tiers": [1, 1],
+      "effects": {},
+      "targets": {"a": [1, 100, 0.5], "b": [1, 100, 0]},
+      "candidate": {"empty": 0.5, "new": {"a": 0.03, "b": 0.02}, "eachParent": 0.225}
+    }
+  ],
+  "expansion": {
+    "id": "sample:check_seed",
+    "tier": 1,
+    "order": ["GRAIN", "FLUFF", "RED", "PULP"],
+    "sets": [
+      {
+        "case": "Y01",
+        "target": [50, 0, 50, 0],
+        "pollen": [0, 50, 0, 50],
+        "changedOldPairs": 13,
+        "reverse": {"sample:check_seed": {"count": 13, "peak": 0.0324, "best": [["teaneko:carrot_seedling", "teaneko:fire_wheat"]]}, "teaneko:fire_wheat": {"count": 9, "peak": 0.025, "best": [["teaneko:beetroot_seedling", "teaneko:potato_seedling"], ["teaneko:beetroot_seedling", "teaneko:wheat_seedling"], ["teaneko:carrot_seedling", "teaneko:potato_seedling"], ["teaneko:carrot_seedling", "teaneko:wheat_seedling"]]}},
+        "probes": [
+          {"parents": ["teaneko:wheat_seedling", "teaneko:beetroot_seedling"], "empty": 0.5, "new": {"sample:check_seed": 0.025, "teaneko:fire_wheat": 0.025}, "parent": {"teaneko:beetroot_seedling": 0.225, "teaneko:wheat_seedling": 0.225}},
+          {"parents": ["teaneko:wheat_seedling", "teaneko:carrot_seedling"], "empty": 0.5, "new": {"sample:check_seed": 0.025, "teaneko:fire_wheat": 0.025}, "parent": {"teaneko:carrot_seedling": 0.225, "teaneko:wheat_seedling": 0.225}},
+          {"parents": ["teaneko:potato_seedling", "teaneko:beetroot_seedling"], "empty": 0.5, "new": {"sample:check_seed": 0.025, "teaneko:fire_wheat": 0.025}, "parent": {"teaneko:beetroot_seedling": 0.225, "teaneko:potato_seedling": 0.225}},
+          {"parents": ["teaneko:potato_seedling", "teaneko:carrot_seedling"], "empty": 0.5, "new": {"sample:check_seed": 0.025, "teaneko:fire_wheat": 0.025}, "parent": {"teaneko:carrot_seedling": 0.225, "teaneko:potato_seedling": 0.225}},
+          {"parents": ["teaneko:carrot_seedling", "teaneko:fire_wheat"], "empty": 0.5, "new": {"sample:check_seed": 0.0324}, "parent": {"teaneko:carrot_seedling": 0.2338, "teaneko:fire_wheat": 0.2338}},
+          {"parents": ["teaneko:wheat_seedling", "sample:check_seed"], "empty": 0.5, "new": {"teaneko:cat_tail": 0.025}, "parent": {"sample:check_seed": 0.2375, "teaneko:wheat_seedling": 0.2375}},
+          {"parents": ["teaneko:night_moss", "sample:check_seed"], "empty": 0.5, "new": {"teaneko:gel_flower": 0.01}, "parent": {"sample:check_seed": 0.245, "teaneko:night_moss": 0.245}},
+          {"parents": ["sample:check_seed", "sample:check_seed"], "empty": 0.5, "new": {}, "parent": {"sample:check_seed": 0.5}}
+        ]
+      },
+      {
+        "case": "Y02",
+        "target": [55, 0, 45, 0],
+        "pollen": [0, 50, 0, 50],
+        "changedOldPairs": 13,
+        "reverse": {"sample:check_seed": {"count": 13, "peak": 0.0324, "best": [["teaneko:carrot_seedling", "teaneko:potato_seedling"], ["teaneko:carrot_seedling", "teaneko:wheat_seedling"]]}, "teaneko:fire_wheat": {"count": 9, "peak": 0.04, "best": [["teaneko:beetroot_seedling", "teaneko:wheat_seedling"]]}},
+        "probes": [
+          {"parents": ["teaneko:wheat_seedling", "teaneko:beetroot_seedling"], "empty": 0.5, "new": {"sample:check_seed": 0.01, "teaneko:fire_wheat": 0.04}, "parent": {"teaneko:beetroot_seedling": 0.225, "teaneko:wheat_seedling": 0.225}},
+          {"parents": ["teaneko:wheat_seedling", "teaneko:carrot_seedling"], "empty": 0.5, "new": {"sample:check_seed": 0.0324, "teaneko:fire_wheat": 0.0176}, "parent": {"teaneko:carrot_seedling": 0.225, "teaneko:wheat_seedling": 0.225}},
+          {"parents": ["teaneko:potato_seedling", "teaneko:beetroot_seedling"], "empty": 0.5, "new": {"sample:check_seed": 0.0176, "teaneko:fire_wheat": 0.0324}, "parent": {"teaneko:beetroot_seedling": 0.225, "teaneko:potato_seedling": 0.225}},
+          {"parents": ["teaneko:potato_seedling", "teaneko:carrot_seedling"], "empty": 0.5, "new": {"sample:check_seed": 0.0324, "teaneko:fire_wheat": 0.0176}, "parent": {"teaneko:carrot_seedling": 0.225, "teaneko:potato_seedling": 0.225}},
+          {"parents": ["teaneko:carrot_seedling", "teaneko:fire_wheat"], "empty": 0.5, "new": {"sample:check_seed": 0.0256}, "parent": {"teaneko:carrot_seedling": 0.2372, "teaneko:fire_wheat": 0.2372}},
+          {"parents": ["teaneko:wheat_seedling", "sample:check_seed"], "empty": 0.5, "new": {"teaneko:cat_tail": 0.025}, "parent": {"sample:check_seed": 0.2375, "teaneko:wheat_seedling": 0.2375}},
+          {"parents": ["teaneko:night_moss", "sample:check_seed"], "empty": 0.5, "new": {"teaneko:gel_flower": 0.01}, "parent": {"sample:check_seed": 0.245, "teaneko:night_moss": 0.245}},
+          {"parents": ["sample:check_seed", "sample:check_seed"], "empty": 0.5, "new": {}, "parent": {"sample:check_seed": 0.5}}
+        ]
+      },
+      {
+        "case": "Y03",
+        "target": [50, 0, 50, 0],
+        "pollen": [0, 49, 0, 51],
+        "changedOldPairs": 13,
+        "reverse": {"sample:check_seed": {"count": 13, "peak": 0.0324, "best": [["teaneko:carrot_seedling", "teaneko:fire_wheat"]]}, "teaneko:fire_wheat": {"count": 9, "peak": 0.025, "best": [["teaneko:beetroot_seedling", "teaneko:potato_seedling"], ["teaneko:beetroot_seedling", "teaneko:wheat_seedling"], ["teaneko:carrot_seedling", "teaneko:potato_seedling"], ["teaneko:carrot_seedling", "teaneko:wheat_seedling"]]}},
+        "probes": [
+          {"parents": ["teaneko:wheat_seedling", "teaneko:beetroot_seedling"], "empty": 0.5, "new": {"sample:check_seed": 0.025, "teaneko:fire_wheat": 0.025}, "parent": {"teaneko:beetroot_seedling": 0.225, "teaneko:wheat_seedling": 0.225}},
+          {"parents": ["teaneko:wheat_seedling", "teaneko:carrot_seedling"], "empty": 0.5, "new": {"sample:check_seed": 0.025, "teaneko:fire_wheat": 0.025}, "parent": {"teaneko:carrot_seedling": 0.225, "teaneko:wheat_seedling": 0.225}},
+          {"parents": ["teaneko:potato_seedling", "teaneko:beetroot_seedling"], "empty": 0.5, "new": {"sample:check_seed": 0.025, "teaneko:fire_wheat": 0.025}, "parent": {"teaneko:beetroot_seedling": 0.225, "teaneko:potato_seedling": 0.225}},
+          {"parents": ["teaneko:potato_seedling", "teaneko:carrot_seedling"], "empty": 0.5, "new": {"sample:check_seed": 0.025, "teaneko:fire_wheat": 0.025}, "parent": {"teaneko:carrot_seedling": 0.225, "teaneko:potato_seedling": 0.225}},
+          {"parents": ["teaneko:carrot_seedling", "teaneko:fire_wheat"], "empty": 0.5, "new": {"sample:check_seed": 0.0324}, "parent": {"teaneko:carrot_seedling": 0.2338, "teaneko:fire_wheat": 0.2338}},
+          {"parents": ["teaneko:wheat_seedling", "sample:check_seed"], "empty": 0.5, "new": {}, "parent": {"sample:check_seed": 0.25, "teaneko:wheat_seedling": 0.25}},
+          {"parents": ["teaneko:night_moss", "sample:check_seed"], "empty": 0.5, "new": {}, "parent": {"sample:check_seed": 0.25, "teaneko:night_moss": 0.25}},
+          {"parents": ["sample:check_seed", "sample:check_seed"], "empty": 0.5, "new": {}, "parent": {"sample:check_seed": 0.5}}
+        ]
+      }
+    ]
+  }
+}

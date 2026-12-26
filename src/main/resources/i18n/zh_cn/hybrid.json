@@ -1,0 +1,16 @@
+{
+  "hybrid.usage": "用 /hybrid check 检查文件，/hybrid reload 应用新规则，/hybrid status 查看当前状态。",
+  "hybrid.started": "已载入启动配置。",
+  "hybrid.status": "育种规则 {release}（{channel}），第 {generation} 代，算法 {algorithm}，SHA-256 {digest}。{scope} {state} 最近结果：{result}",
+  "hybrid.ready": "可检查或重载。",
+  "hybrid.stopped": "育种规则管理已停用。",
+  "hybrid.busy": "已有育种配置操作正在进行，请稍后再试。",
+  "hybrid.shared": "可用同一文件核对计算器结果。",
+  "hybrid.extended": "含额外 Java 扩展，计算器无法仅靠文件复现。",
+  "hybrid.checked": "候选 {release}（SHA-256 {digest}）校验通过，尚未应用。",
+  "hybrid.same": "文件与当前规则一致，未切换。",
+  "hybrid.applied": "已应用新规则。",
+  "hybrid.invalid": "校验失败，仍使用上方规则。请修复文件后再重载。{reason}",
+  "hybrid.unreadable": "无法读取 breeding/hybrid.json，仍使用上方规则。请检查文件。",
+  "hybrid.failed": "操作未完成，请核对当前版本并查阅日志。"
+}

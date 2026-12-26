@@ -46,6 +46,10 @@ record GuideRecipe(String caption, Map<Integer, Sample> slots) {
                     1, new Sample(new ItemStack(Items.OAK_FENCE_GATE), null),
                     2, model(resources, Items.SUGAR, "crops/nitrophosphate", 1),
                     0, model(resources, Items.OAK_FENCE_GATE, "crops/rack", 1)));
+            case "breeding.spider_orchid_seed" -> new GuideRecipe("reader.recipe.spider_orchid_seed", Map.of(
+                    1, model(resources, Items.PAPER, "crops/cat_tail_ear", 1),
+                    2, new Sample(new ItemStack(Items.FERMENTED_SPIDER_EYE), null),
+                    0, model(resources, Items.PAPER, "crops/spider_orchid", 1)));
             default -> null;
         };
     }

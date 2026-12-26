@@ -19,6 +19,7 @@ import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 import net.fabricmc.loader.api.FabricLoader;
 import net.irisshaders.iris.api.v0.IrisApi;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -66,7 +67,8 @@ public final class TeaNekoRenderClient implements ClientModInitializer, Preparab
     private long request;
     private long token;
     private boolean enabled = Boolean.parseBoolean(System.getProperty("teaneko.render.client", "true"));
-    private boolean offered;
+    // 从发出 Hello 到撤销订阅都归这一轮连接所有，包含只订阅选框和未收到应答的阶段。
+    private @Nullable ClientPacketListener owner;
     private WorldMeshes meshes;
     private boolean fence;
     private boolean active;
@@ -94,7 +96,12 @@ public final class TeaNekoRenderClient implements ClientModInitializer, Preparab
         PayloadTypeRegistry.serverboundPlay().register(ViewPayload.TYPE, ViewPayload.CODEC);
         ClientPlayNetworking.registerGlobalReceiver(ViewPayload.TYPE, (payload, context) ->
                 receive(context.client(), payload));
-        ClientPlayConnectionEvents.DISCONNECT.register((connection, client) -> clear(false));
+        // DISCONNECT 可来自 Netty。只把事件所属连接交回客户端，排队期间玩家可能已重新进服。
+        ClientPlayConnectionEvents.DISCONNECT.register((connection, client) -> client.execute(() -> {
+            if (owner == connection) {
+                clear(false);
+            }
+        }));
         ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register((client, level) -> clear(false));
         ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
             if (state != null && level == Minecraft.getInstance().level) {
@@ -222,26 +229,29 @@ public final class TeaNekoRenderClient implements ClientModInitializer, Preparab
 
     /** 服务端公开通道、资源和世界均就绪时才主动协商，普通服务器没有额外消息。 */
     private void tick(Minecraft client) {
-        if (client.level == null || client.player == null || client.getConnection() == null || catalog == null) {
+        var connection = client.getConnection();
+        if (owner != null && (owner != connection || !owner.isAcceptingMessages())) {
+            clear(false);
+        }
+        if (client.level == null || client.player == null || connection == null
+                || !connection.isAcceptingMessages() || catalog == null) {
             return;
         }
         if (!ClientPlayNetworking.canSend(ViewPayload.TYPE)) {
-            if (offered) {
-                clear(true);
+            if (owner != null) {
+                clear(false);
             }
             return;
         }
         boolean draw = enabled && !failed && !unknownIris;
-        if (offered && local != draw) {
+        if (owner != null && local != draw) {
             clear(true);
-        } else if (offered && prepareTicks > 0 && --prepareTicks == 0) {
-            boolean began = state != null;
-            clear(true);
-            if (!began) {
+        } else if (prepareTicks > 0 && --prepareTicks == 0) {
+            if (state == null) {
                 // 无应答时不轮询。同一世界只由资源重载或主动启用重新尝试。
-                offered = true;
                 return;
             }
+            clear(true);
             failed = true;
             draw = false;
             LOGGER.warn("等待网格就绪超时，恢复原版展示并保留选框。");
@@ -251,9 +261,9 @@ public final class TeaNekoRenderClient implements ClientModInitializer, Preparab
             draw = false;
             LOGGER.warn("世界绘制回调中断，恢复原版展示并保留选框。");
         }
-        if (!offered) {
+        if (owner == null) {
             local = draw;
-            offered = true;
+            owner = connection;
             prepareTicks = PREPARE_TICKS;
             request = ThreadLocalRandom.current().nextLong();
             send(new IViewPacket.Hello(request, digest));
@@ -314,7 +324,8 @@ public final class TeaNekoRenderClient implements ClientModInitializer, Preparab
 
     /** Fabric 已切回客户端线程。消息只影响本次协商的缓存，世界状态由原版同步。 */
     private void receive(Minecraft client, ViewPayload payload) {
-        if (!offered || client.level == null || catalog == null) {
+        if (owner == null || owner != client.getConnection() || !owner.isAcceptingMessages()
+                || client.level == null || catalog == null) {
             return;
         }
         try {
@@ -366,9 +377,11 @@ public final class TeaNekoRenderClient implements ClientModInitializer, Preparab
                 default -> throw new IllegalArgumentException("意外的外观控制消息。");
             }
         } catch (RuntimeException | LinkageError failure) {
+            // 仅选框的协商也失败时保留本轮标识，避免每刻重发未能处理的请求。
+            var rejected = local ? null : owner;
             clear(true);
             failed = true;
-            offered = !local;
+            owner = rejected;
             LOGGER.warn("世界外观同步失败，保留原版展示。", failure);
         }
     }
@@ -377,25 +390,37 @@ public final class TeaNekoRenderClient implements ClientModInitializer, Preparab
         ClientPlayNetworking.send(new ViewPayload(ViewPacketCodec.encode(packet)));
     }
 
-    /** 先清空本地引用，再通知仍在线的服务端。 */
+    /**
+     * 只在客户端线程撤销。先摘下所有会话引用，重复回调和关闭异常都不能留下可用的旧状态。
+     * 换世界、网络断开和客户端停机时由原版终结连接，不向后续连接发送旧令牌。
+     *
+     * @param notify 本地主动撤销时是否通知仍在线的原连接
+     */
     private void clear(boolean notify) {
-        boolean connected = state != null;
+        var previous = owner;
+        var previousMeshes = meshes;
+        long previousToken = token;
+        boolean subscribed = state != null;
+        owner = null;
+        meshes = null;
+        state = null;
+        request = 0;
+        token = 0;
         terrainFrame = null;
+        local = false;
         active = false;
         ready = false;
         fence = false;
         prepareTicks = 0;
         renderTicks = 0;
         outline = null;
-        if (meshes != null) {
-            meshes.close();
-            meshes = null;
-        }
-        offered = false;
-        state = null;
-        if (notify && connected && Minecraft.getInstance().getConnection() != null
-                && ClientPlayNetworking.canSend(ViewPayload.TYPE)) {
-            send(new IViewPacket.Signal(token, IViewPacket.Action.STOP));
+        try (previousMeshes) {
+            if (notify && subscribed && previous != null && previous == Minecraft.getInstance().getConnection()
+                    && previous.isAcceptingMessages() && ClientPlayNetworking.canSend(ViewPayload.TYPE)) {
+                send(new IViewPacket.Signal(previousToken, IViewPacket.Action.STOP));
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            LOGGER.warn("世界外观已解绑，通知服务端或释放网格时发生异常。", failure);
         }
     }
 }

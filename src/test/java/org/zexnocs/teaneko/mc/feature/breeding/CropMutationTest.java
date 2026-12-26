@@ -11,6 +11,8 @@ import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropTraitScope;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropTraitTarget;
 import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFormula;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropForecast;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
@@ -45,8 +47,29 @@ class CropMutationTest {
     private final CropStrain wheat = base.starter(Material.WHEAT_SEEDS).orElseThrow();
     private final CropStrain flower = base.starter(Material.DANDELION).orElseThrow();
     private final CropStrain twin = base.species(NekoCrops.CAT_TAIL).initial();
-    private final Family family = new Family(base.species(wheat.species()));
-    private final CropBreeding extended = new CropBreeding(List.of(crops, family));
+    private final Family family;
+    private final CropBreeding extended;
+
+    /** 代码扩展的基础率在物种构造时已固定，历史配对必须在装配扩展前先取得原版公式。 */
+    CropMutationTest() {
+        HybridBaseline.restore(base);
+        family = new Family(base.species(wheat.species()), base.snapshot().config().rules().formula());
+        extended = new CropBreeding(List.of(crops, family));
+        HybridBaseline.restore(extended);
+    }
+
+    @Test
+    void extensionDefaultsFollowTheBundledTierFormula() {
+        var bundled = HybridFile.bundled();
+        for (var plant : family.species()) {
+            var actual = new CropSpecies(plant.initial(), plant.name(), plant.seedName(), plant.tier(),
+                    plant.difficulty(), null, plant.product(), plant.form(), null, strain -> 0, strain -> 0, List.of());
+            assertEquals(bundled.rules().formula().base(plant.tier()), actual.mutationRate(), 1e-14);
+        }
+        for (var row : bundled.species().values()) {
+            assertEquals(row.base(), base.species(row.id()).mutationRate(), 1e-14);
+        }
+    }
 
     private static CropStrain marked(CropStrain strain, Map<String, Integer> traits) {
         return new CropStrain(strain.species(), 0, strain.baseSeconds(), 4, 4, 3, traits);
@@ -101,6 +124,7 @@ class CropMutationTest {
         when(random.nextDouble()).thenReturn(0.0, 0.18567, 0.9);
         assertNotEquals(TWO, extended.detect(cross, 1, random).strain().species());
         var disabled = new CropBreeding(List.of(new NoSpring(), crops, family));
+        HybridBaseline.restore(disabled);
         assertEquals(0.097716, disabled.forecast(cross).get(TWO).chance(), 0.000001);
         assertEquals(0.004, extended.forecast(pair(wheat, extended.species(THREE).initial())).get(FOUR).chance(), 1e-12);
         assertEquals(0.03, extended.forecast(pair(wheat, extended.species(TWO).initial())).get(THREE).chance(), 1e-12);
@@ -201,16 +225,16 @@ class CropMutationTest {
      * 测试用多阶作物族。一对允许多个目标，允许亲本顺序不同。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/26
      * @since MC-1.6.0
-     * @version MC-1.7.0
+     * @version MC-1.8.0
      */
     @CropTraitScope(trait = "woody", include = "test:two")
     @CropTraitScope(trait = "rind", include = "test:three")
     @CropTraitScope(trait = "twist", include = "test:three")
     @CropTraitTarget(trait = "spring", targets = "test:two")
     @CropTraitTarget(trait = "woody", targets = "test:three")
-    private record Family(CropSpecies sample) implements ICropFamily {
+    private record Family(CropSpecies sample, HybridFormula formula) implements ICropFamily {
         @Override
         public List<CropSpecies> species() {
             return List.of(plant(ONE, 1), plant(TWO, 2), plant(PEER, 2), plant(THREE, 3), plant(SECOND, 3),
@@ -219,7 +243,8 @@ class CropMutationTest {
 
         private CropSpecies plant(NamespacedKey key, int tier) {
             return new CropSpecies(new CropStrain(key, 0, 120, 4, 4, 3, Map.of()), key.getKey(), key.getKey(),
-                    tier, 1.5, null, sample.product(), sample.form(), null, strain -> 0, strain -> 0, List.of());
+                    tier, 1.5, null, sample.product(), sample.form(), null, strain -> 0, strain -> 0, List.of(),
+                    formula.base(tier));
         }
 
         @Override

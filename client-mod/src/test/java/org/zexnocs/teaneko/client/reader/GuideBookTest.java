@@ -9,6 +9,11 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.server.packs.PackLocationInfo;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.PathPackResources;
+import net.minecraft.server.packs.repository.PackSource;
+import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.Test;
@@ -17,8 +22,11 @@ import org.zexnocs.teaneko.view.GuideFormat;
 import javax.imageio.ImageIO;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 
@@ -124,20 +132,21 @@ class GuideBookTest {
     }
 
     @Test
-    void craftingPagesUseRealItemsAndCountsInWorkbenchSlots() throws IOException {
+    void craftingPagesUseRealItemsAndCountsInWorkbenchSlots() throws IOException, URISyntaxException {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         // 离线夹具没有登录包，仅为这些样品绑定堆叠上限。
         var defaults = DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE, 64).build();
         for (var item : List.of(Items.DIRT, Items.COMPOSTER, Items.PAPER, Items.GLASS, Items.SUGAR,
-                Items.OAK_FENCE_GATE, Items.GUNPOWDER, Items.BONE_MEAL)) {
+                Items.OAK_FENCE_GATE, Items.GUNPOWDER, Items.BONE_MEAL, Items.FERMENTED_SPIDER_EYE)) {
             var holder = BuiltInRegistries.ITEM.get(BuiltInRegistries.ITEM.getKey(item)).orElseThrow();
             if (!holder.areComponentsBound()) {
                 holder.bindComponents(defaults);
             }
         }
         var labels = properties("/assets/teaneko/i18n/zh_cn/reader.properties");
-        for (String key : List.of("recipes.read", "recipes.planter", "breeding.prepare", "breeding.recipe")) {
+        String orchid = "breeding.spider_orchid_seed";
+        for (String key : List.of("recipes.read", "recipes.planter", "breeding.prepare", "breeding.recipe", orchid)) {
             var recipe = GuideRecipe.create(key, ResourceProvider.EMPTY);
             assertNotNull(recipe);
             assertFalse(labels.getProperty(recipe.caption()).isBlank());
@@ -162,6 +171,23 @@ class GuideBookTest {
                 assertTrue(slots.get(2).stack().is(Items.BONE_MEAL));
                 assertEquals(Identifier.parse("teaneko:crops/nitrophosphate"), output.get(DataComponents.ITEM_MODEL));
                 assertEquals(3, output.getCount());
+            } else if (key.equals(orchid)) {
+                assertEquals(Set.of(0, 1, 2), slots.keySet());
+                assertTrue(slots.values().stream().allMatch(sample -> sample.stack().getCount() == 1));
+                assertTrue(slots.get(1).stack().is(Items.PAPER));
+                assertEquals(Identifier.parse("teaneko:crops/cat_tail_ear"),
+                        slots.get(1).stack().get(DataComponents.ITEM_MODEL));
+                assertTrue(slots.get(2).stack().is(Items.FERMENTED_SPIDER_EYE));
+                assertTrue(output.is(Items.PAPER));
+                assertEquals(Identifier.parse("teaneko:crops/spider_orchid"), output.get(DataComponents.ITEM_MODEL));
+                assertEquals(Identifier.parse("teaneko:textures/reader/spider_orchid.png"), slots.get(0).image());
+                // 无物品模型时也要展示已印好图案的成品袋，与资源包最终图逐字节一致。
+                try (var packet = getClass().getResourceAsStream("/assets/teaneko/textures/item/crops/spider_orchid.png");
+                     var fallback = getClass().getResourceAsStream("/assets/teaneko/textures/reader/spider_orchid.png")) {
+                    assertNotNull(packet);
+                    assertNotNull(fallback);
+                    assertArrayEquals(packet.readAllBytes(), fallback.readAllBytes());
+                }
             } else {
                 assertEquals(Set.of(0, 1, 2), slots.keySet());
                 assertTrue(slots.get(1).stack().is(Items.OAK_FENCE_GATE));
@@ -170,6 +196,14 @@ class GuideBookTest {
                 assertEquals(Identifier.parse("teaneko:crops/rack"), output.get(DataComponents.ITEM_MODEL));
                 assertEquals(1, output.getCount());
             }
+        }
+        var location = new PackLocationInfo("teaneko", Component.empty(), PackSource.DEFAULT, Optional.empty());
+        var root = Path.of(getClass().getResource("/assets/teaneko").toURI()).getParent().getParent();
+        try (var resources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES,
+                List.of(new PathPackResources(location, root)))) {
+            var recipe = GuideRecipe.create(orchid, resources);
+            assertNotNull(recipe);
+            assertTrue(recipe.slots().values().stream().allMatch(sample -> sample.image() == null));
         }
         assertNull(GuideRecipe.create("recipes.collect", ResourceProvider.EMPTY));
     }

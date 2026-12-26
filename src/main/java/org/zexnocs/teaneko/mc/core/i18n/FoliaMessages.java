@@ -22,7 +22,7 @@ import java.util.stream.Collectors;
  * 按功能加载简体中文文案。加载时核对内置模板和服主的局部覆盖，发布后只在内存中替换具名参数。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.5.0
  * @version MC-1.8.0
  */
@@ -146,6 +146,14 @@ public final class FoliaMessages {
     private static Set<String> parameters(String text) {
         return PLACEHOLDER.matcher(text).results().map(match -> match.group(1))
                 .collect(Collectors.toSet());
+    }
+
+    /**
+     * @param key 可选的个体文案标识
+     * @return 当前语言表是否声明了该键，供共用模板在缺省时接替
+     */
+    public boolean contains(String key) {
+        return templates.containsKey(key);
     }
 
     /**

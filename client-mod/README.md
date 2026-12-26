@@ -8,8 +8,8 @@ Java 版的可选客户端 Mod。配套版本自带物品、字体、菜单和�
 
 | 客户端 | 安装指南 | 下载与校验 | 配套 Fabric API |
 | --- | --- | --- | --- |
-| 26.3 | [1.2.0 稳定版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.0) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0/TeaNeko-Render-26.3-1.2.0.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0/TeaNeko-Render-26.3-1.2.0.jar.sha256) | [0.170.0+26.3](https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.170.0+26.3/fabric-api-0.170.0+26.3.jar) |
-| 26.2 | [1.2.0-beta.1 测试版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.0-beta.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0-beta.1/TeaNeko-Render-26.2-1.2.0-beta.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0-beta.1/TeaNeko-Render-26.2-1.2.0-beta.1.jar.sha256) | [0.161.2+26.2](https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.161.2+26.2/fabric-api-0.161.2+26.2.jar) |
+| 26.3 | [1.2.1 稳定版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1/TeaNeko-Render-26.3-1.2.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1/TeaNeko-Render-26.3-1.2.1.jar.sha256) | [0.170.0+26.3](https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.170.0+26.3/fabric-api-0.170.0+26.3.jar) |
+| 26.2 | [1.2.1-beta.1 测试版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.1-beta.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1-beta.1/TeaNeko-Render-26.2-1.2.1-beta.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1-beta.1/TeaNeko-Render-26.2-1.2.1-beta.1.jar.sha256) | [0.161.2+26.2](https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.161.2+26.2/fabric-api-0.161.2+26.2.jar) |
 
 1. 在启动器里为对应版本建立 Java 25 和 [Fabric Loader](https://fabricmc.net/use/installer/) 实例。两版均已用 Loader 0.20.1 验证。
 2. 把同一行的 Mod 与 Fabric API 放到该实例的 `mods/`，重启游戏。每个实例只保留一个匹配的 TeaNeko Render。不要把服务端插件或引导放进去。
@@ -37,12 +37,14 @@ Java 版的可选客户端 Mod。配套版本自带物品、字体、菜单和�
 
 ## 独立构建
 
+当前源码对应 [MC-1.8.0-r3](../docs/changelog/MC-1.8.0.md#同版修订-r3)，分别构建 26.3 的 `1.2.1` 和 26.2 的 `1.2.1-beta.1`。两版均需使用同一批资源包。
+
 根工程的 `test processResources resourcePack shadowJar` 不依赖客户端安装。Mod 独立使用[此工程](build.gradle.kts)和[共享的数据定义](../src/renderProtocol/java/org/zexnocs/teaneko/view)，不打包游戏、加载器、Fabric API 或服务端代码。用 JDK 25 从仓库根目录执行以下命令。
 
 ```powershell
 .\gradlew.bat resourcePack
 $game = "26.3"
-$version = if ($game -eq "26.2") { "1.2.0-beta.1" } else { "1.2.0" }
+$version = if ($game -eq "26.2") { "1.2.1-beta.1" } else { "1.2.1" }
 .\gradlew.bat -p client-mod "-PclientGame=$game" "-PclientHome=$env:APPDATA\.minecraft" clean test jar
 Get-FileHash -Algorithm SHA256 -LiteralPath "client-mod/build/$game/libs/TeaNeko-Render-$game-$version.jar"
 ```
@@ -57,7 +59,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath "client-mod/build/$game/libs/TeaNeko
 | `libraries/net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar` | 可以用 `-PclientMixin` 指向同一文件 |
 | `mods/iris-fabric-1.11.4+mc26.2.jar` 或 `mods/iris-fabric-1.12.3+mc26.3.jar` | 编译时引用 Iris 的公开查询接口。可用 `-PclientIris` 指定对应 JAR，不打入成品 |
 
-默认读取主工程 `build/resourcepack/TeaNeko-MC-1.8.0.zip` 和紧邻的 `.zip.sha1`，也可用 `-PclientPack` 指向同批 ZIP。构建会比对 ZIP 的 SHA-1、逐项校验 `teaneko-assets.index`，复制正式资源和清单，不复制 `pack.mcmeta`。图文页的小图由 [plates.properties](src/main/resources/assets/teaneko/reader/plates.properties) 引用，从同名正式物品图自动生成。只保留明确登记的布局、收集器和联网宽图。两版都从干净目录构建，26.2 的产物为 `client-mod/build/26.2/libs/TeaNeko-Render-26.2-1.2.0-beta.1.jar`。
+默认读取主工程 `build/resourcepack/TeaNeko-MC-1.8.0.zip` 和紧邻的 `.zip.sha1`，也可用 `-PclientPack` 指向同批 ZIP。构建会比对 ZIP 的 SHA-1、逐项校验 `teaneko-assets.index`，复制正式资源和清单，不复制 `pack.mcmeta`。图文页的小图由 [plates.properties](src/main/resources/assets/teaneko/reader/plates.properties) 引用，从同名正式物品图自动生成。只保留明确登记的布局、收集器和联网宽图。两版都从干净目录构建，26.2 的产物为 `client-mod/build/26.2/libs/TeaNeko-Render-26.2-1.2.1-beta.1.jar`。
 
 构建校验游戏、加载器和 API 的锁定摘要。首次运行还要能从 Maven Central 取得 JUnit 测试依赖。输出目录为 `client-mod/build/<游戏版本>/libs/`。两版共用目录格式 1 和传输协议 2。物品图层写入、材质管线、绘制通道和着色器分别放在 [26.2](src/26.2) 与 [26.3](src/26.3) 目录。模型声明、连接协商、世界状态、网格构建和显存释放共用[主源码](src/main/java/org/zexnocs/teaneko/client)。
 
@@ -73,5 +75,5 @@ Get-FileHash -Algorithm SHA256 -LiteralPath "client-mod/build/$game/libs/TeaNeko
 2. 服务器在所属 Region 提交不可变外观，按世界、区块和高度分层。玩家 Entity 域发出快照和带前置版本的变化，修订不符时只重发可见的对应区块。重新种植带新部件身份，重放快照不补播过去的动作。
 3. [连接会话](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaViewSession.java)等待客户端首批网格上传完毕。期间变化先补齐，再确认。服务端先撤下该玩家的原版虚拟编号，再授权本地显示。离开世界、资源重载和断线时清理旧状态。
 4. [世界网格](src/main/java/org/zexnocs/teaneko/client/WorldMeshes.java)按 8×8 和高度缓存。客户端线程读取光照，后台合并只读顶点，渲染线程上传、绘制、释放显存。每株上层有独立的摆动范围，12 至 18 格逐渐减弱。远景保留几何，客户端分组独立于原版的布局参数。
-5. [选框](src/main/java/org/zexnocs/teaneko/client/SelectionOutline.java)复用同一目录和模型几何，逐格读取基础层、植株及上方可穿过的架子。仅替换已有命中的轮廓，保持原版选取距离和点击位置。
+5. [选框](src/main/java/org/zexnocs/teaneko/client/SelectionOutline.java)从[同一批模型顶点](src/main/java/org/zexnocs/teaneko/client/OutlineGeometry.java)提取线段和可见面。原版命中格内按视线就近选择机身、田面、植株或上方可穿过的架子。选框保留斜面和静态贴图的透明空隙，原版选取距离和点击位置不变。
 6. 安装 Iris 时，在 `COLLECT_SUBMITS` 读取一次本帧光影状态。光影开启时使用[原版物品提交](src/main/java/org/zexnocs/teaneko/client/WorldItemModel.java)，沿用同一批部件、姿态、光照和摆动。关闭时由稍后的网格回调消费这一帧。切换时不重订外观，不重复绘制私有仓牌。异常回退与复测范围见[光影切换核对](../docs/block-rendering.md#光影切换核对)。

@@ -18,21 +18,28 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static org.zexnocs.teaneko.view.GuideFormat.CHAPTERS_PER_INDEX;
 
 /**
- * 启动时把章节编为只读书。原生翻页不创建服务端确认会话，退出阅读也没有待释放的回调。
+ * 启动时把章节编为只读书。可更新的手册在点击时核对正文版本，旧书架按钮也能打开最新内容。
  *
  * @author zExNocs
  * @date 2026/12/26
  * @since MC-1.1.0
  * @version MC-1.8.0
  */
-record FoliaGuideBook(Material icon, String displayTitle, String summary, Book book) {
+record FoliaGuideBook(Material icon, String displayTitle, String summary, Supplier<Book> contents) {
     static final int SHELF_CAPACITY = FoliaMenu.sizeForRows(FoliaMenu.DEFAULT_ROWS - 1);
     // 每组正文还要留出一页目录，尾组不足一组时也占一页。
     private static final int MAX_CHAPTERS = 100 * CHAPTERS_PER_INDEX / (CHAPTERS_PER_INDEX + 1);
+
+    /** @return 点击时可读的完整书本，不持有玩家或菜单会话 */
+    Book book() {
+        return contents.get();
+    }
 
     /**
      * 超过原版页数上限时仅在章节之间分卷。各卷仍用原始册号选取图文主题，后续手册的册号不受影响。
@@ -95,11 +102,43 @@ record FoliaGuideBook(Material icon, String displayTitle, String summary, Book b
                 }
                 var back = Component.text(messages.text(key), NamedTextColor.DARK_GREEN)
                         .decorate(TextDecoration.UNDERLINED).clickEvent(ClickEvent.runCommand(command));
-                var book = compile(entry.id(), number, volume.title(), chapters.subList(start, end), back, messages);
-                books.add(new FoliaGuideBook(volume.icon(), name, volume.summary(), book));
+                String id = entry.id();
+                int index = number;
+                var book = compile(id, index, volume.title(), chapters.subList(start, end), back, messages);
+                Supplier<Book> contents = () -> book;
+                if (bean instanceof IFoliaGuideCollection collection && collection.refreshable()) {
+                    var cached = new AtomicReference<>(new Edition(volume, book));
+                    contents = () -> {
+                        var previous = cached.get();
+                        var latest = collection.volumes().get(index - 1);
+                        if (previous.volume() == latest) {
+                            return previous.book();
+                        }
+                        if (!latest.title().equals(previous.volume().title())
+                                || latest.chapters().size() != previous.volume().chapters().size()) {
+                            throw new IllegalStateException("教程热更新不能改变册名或章节数：" + id);
+                        }
+                        var pages = latest.chapters().subList(start, end);
+                        var current = compile(id, index, latest.title(), pages, back, messages);
+                        cached.compareAndSet(previous, new Edition(latest, current));
+                        return current;
+                    };
+                }
+                books.add(new FoliaGuideBook(volume.icon(), name, volume.summary(), contents));
             }
         }
         return List.copyOf(books);
+    }
+
+    /**
+     * 一次编排的正文来源和对应分卷，避免不同实体域交错更新时覆盖较新的版本。
+     *
+     * @author zExNocs
+     * @date 2026/12/26
+     * @since MC-1.8.0
+     * @version MC-1.8.0
+     */
+    private record Edition(IFoliaGuideCollection.Volume volume, Book book) {
     }
 
     /**

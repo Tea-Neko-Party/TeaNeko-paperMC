@@ -298,8 +298,11 @@ final class WorldMeshes implements AutoCloseable {
         lighting.clear();
         visible.clear();
         blended.clear();
-        live.values().forEach(GpuMesh::close);
-        live.clear();
         bytes = 0;
+        parts = 0;
+        quads = 0;
+        distantParts = 0;
+        maxIndices = 0;
+        GpuMesh.releaseAll(live.values(), GpuMesh::close);
     }
 }

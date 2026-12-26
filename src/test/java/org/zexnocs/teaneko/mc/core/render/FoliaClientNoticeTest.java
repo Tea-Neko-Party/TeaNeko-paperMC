@@ -188,8 +188,8 @@ class FoliaClientNoticeTest {
             }
             var delivered = ArgumentCaptor.forClass(Component.class);
             verify(player, times(2)).sendMessage(delivered.capture());
-            assertRelease(delivered.getAllValues().getFirst(), "26.2", "1.2.0-beta.1", true);
-            assertRelease(delivered.getAllValues().getLast(), "26.3", "1.2.0", false);
+            assertRelease(delivered.getAllValues().getFirst(), "26.2", "1.2.1-beta.1", true);
+            assertRelease(delivered.getAllValues().getLast(), "26.3", "1.2.1", false);
         }
     }
 
@@ -224,7 +224,7 @@ class FoliaClientNoticeTest {
             tasks.remove().run();
             var delivered = ArgumentCaptor.forClass(Component.class);
             verify(player).sendMessage(delivered.capture());
-            assertRelease(delivered.getValue(), "26.2", "1.2.0-beta.1", true);
+            assertRelease(delivered.getValue(), "26.2", "1.2.1-beta.1", true);
             notice.onJoin(join);
             notice.onLoaded(loaded);
             assertTrue(tasks.isEmpty());
@@ -256,7 +256,7 @@ class FoliaClientNoticeTest {
             tasks.remove().run();
             var delivered = ArgumentCaptor.forClass(Component.class);
             verify(player).sendMessage(delivered.capture());
-            assertRelease(delivered.getValue(), "26.2", "1.2.0-beta.1", true);
+            assertRelease(delivered.getValue(), "26.2", "1.2.1-beta.1", true);
         }
         config.set("render.download-url", "");
         var releases = FoliaClientRelease.load(config, logger);
@@ -273,7 +273,7 @@ class FoliaClientNoticeTest {
         var releases = FoliaClientRelease.load(config, logger);
         assertEquals(ClickEvent.openUrl(INSTALL), releases.get(776).guide());
         assertNull(releases.get(776).download());
-        assertEquals(ClickEvent.openUrl(RELEASES + "tag/v1.2.0"), releases.get(777).guide());
+        assertEquals(ClickEvent.openUrl(RELEASES + "tag/v1.2.1"), releases.get(777).guide());
         config.set("render.clients.776.install-url", "");
         assertEquals(Set.of(777), FoliaClientRelease.load(config, logger).keySet());
     }

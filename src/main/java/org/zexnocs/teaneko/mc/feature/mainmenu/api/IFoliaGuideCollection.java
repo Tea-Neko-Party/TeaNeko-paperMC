@@ -8,15 +8,25 @@ import java.util.List;
  * 向同一个菜单入口提供多本独立手册。各册分别编排章节，阅读权限沿用所属入口。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.4.0
- * @version MC-1.4.0
+ * @version MC-1.8.0
  * @see IFoliaGuide
  */
 @FunctionalInterface
 public interface IFoliaGuideCollection {
-    /** @return 初始化时按陈列顺序提供的手册 */
+    /** @return 按陈列顺序提供的同一版手册 */
     List<Volume> volumes();
+
+    /**
+     * 可更新的手册在打开时读取缓存中的最新版本。同版复用同一册对象，
+     * 更新只替换正文，册序、标题和章节数量在登记期间保持不变。
+     *
+     * @return 是否在点击书架时重新取册，默认只在初始化时编排
+     */
+    default boolean refreshable() {
+        return false;
+    }
 
     /**
      * 一本手册的选书图标、摘要与章节。标题同时用作选书按钮和书名。

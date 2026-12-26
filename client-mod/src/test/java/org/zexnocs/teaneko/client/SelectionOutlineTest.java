@@ -2,7 +2,6 @@ package org.zexnocs.teaneko.client;
 
 import net.minecraft.client.renderer.state.level.BlockOutlineRenderState;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -18,7 +17,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 验证已变换四边形的成对面、穿透载体和原版命中范围。无需创建客户端或加载世界。
+ * 验证视觉层之间的遮挡、穿透载体和原版命中范围。无需创建客户端或加载世界。
  *
  * @author zExNocs
  * @date 2026/12/26
@@ -43,38 +42,41 @@ class SelectionOutlineTest {
     private final Vec3 hit = new Vec3(-.5, -59.0625, -16.5);
 
     @Test
-    void pairedFacesPreserveOpenSpaceAndLiftAcrossAxes() {
-        var geometry = new OutlineGeometry(List.of(
-                new AABB(.125, -.0625, .125, .125, .5, .875),
-                new AABB(.375, -.0625, .125, .375, .5, .875),
-                new AABB(.625, -.0625, .125, .875, .5, .125),
-                new AABB(.625, -.0625, .875, .875, .5, .875)));
-        var shape = geometry.shape();
-        assertSame(shape, geometry.shape());
-        assertEquals(List.of(frame.bounds(), frame.bounds().move(.5, 0, 0)), shape.toAabbs());
-        assertNull(shape.clip(new Vec3(.5, 2, .5), new Vec3(.5, 0, .5), BlockPos.ZERO));
+    void sideOfThinOverlayKeepsVanillaAndEmptyGeometryDoesNotTakeOver() {
+        load(1, -60, 0, -1);
+        var from = new Vec3(-2, -59.5, -16.5);
+        var to = new Vec3(-1, -59.5, -16.5);
+        assertSame(vanilla, outline.select(vanilla, from, to, _ -> false));
+        assertSame(ground, outline.select(vanilla, eye, hit, _ -> false).shape());
+        var empty = new SelectionOutline(state, _ -> Shapes.empty());
+        assertSame(vanilla, empty.select(vanilla, eye, hit, _ -> false));
     }
 
     @Test
-    void doubleSidedRowsUseVisibleBoundsInsteadOfZeroThickness() {
-        var row = new AABB(.125, .9375, .25, .875, 1.125, .25);
-        var back = row.move(0, 0, .5);
-        var geometry = new OutlineGeometry(List.of(row, row, back, back));
-        assertEquals(row.minmax(back), geometry.shape().bounds());
-        assertFalse(new OutlineGeometry(List.of(row, row)).shape().isEmpty());
+    void insetMachineUsesOnlyNearestLayerBehindItsInvisibleCarrier() {
+        load(1, -60, 0, 1);
+        var machine = Shapes.box(.05, .05, .05, .95, .55, .95);
+        var crop = Shapes.box(.45, .55, .45, .55, .8, .55);
+        var selection = new SelectionOutline(state, List.of(machine, crop)::get);
+        var carrier = new BlockOutlineRenderState(pos, false, false, Shapes.block());
+        var top = new Vec3(-.5, -59, -16.5);
+        assertSame(crop, selection.select(carrier, eye, top, _ -> false).shape());
+        assertSame(machine, selection.select(carrier, eye.add(.2, 0, 0), top.add(.2, 0, 0), _ -> false).shape());
+        var below = new Vec3(-.5, -62, -16.5);
+        assertSame(machine, selection.select(carrier, below, top.add(0, -1, 0), _ -> false).shape());
     }
 
     @Test
-    void thinPanelRemainsVisibleAlongsideLargerSolidPart() {
-        var geometry = new OutlineGeometry(List.of(
-                new AABB(.125, .875, .125, .375, .875, .375),
-                new AABB(.125, 1, .125, .375, 1, .375),
-                new AABB(.25, .802, .5, .75, .802, .75),
-                new AABB(.25, .808, .5, .75, .808, .75)));
-        var shape = geometry.shape();
-        assertEquals(2, shape.toAabbs().size());
-        assertTrue(shape.bounds().minY <= .802);
-        assertEquals(.75, shape.bounds().maxZ);
+    void sightlineStopsAtFarEdgeOfCarrier() {
+        load(1, -60, 0, 1);
+        var post = Shapes.box(.1, .1, .1, .2, .9, .2);
+        var other = Shapes.box(1.01, .1, .1, 1.25, .9, .9);
+        var selection = new SelectionOutline(state, List.of(post, other)::get);
+        var carrier = new BlockOutlineRenderState(pos, false, false, Shapes.block());
+        var from = new Vec3(-2, -59.5, -16.5);
+        var to = new Vec3(-1, -59.5, -16.5);
+        assertSame(post, selection.select(carrier, from, to, _ -> true).shape());
+        assertSame(post, selection.select(carrier, to, to, _ -> true).shape());
     }
 
     @Test
@@ -92,7 +94,7 @@ class SelectionOutlineTest {
         var other = new BlockOutlineRenderState(pos.east(), false, false, Shapes.block());
         assertSame(other, outline.select(other, eye, hit, _ -> true));
         var side = outline.select(vanilla, eye.add(.4, 0, 0), hit.add(.4, 0, 0), _ -> true);
-        assertEquals(Shapes.block().bounds(), side.shape().bounds());
+        assertSame(ground, side.shape());
         load(2, -60, 0, -1);
         assertEquals(side.shape().bounds(), outline.select(vanilla, eye, hit, _ -> true).shape().bounds());
         state.unload(-1, -2);

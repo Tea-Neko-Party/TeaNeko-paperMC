@@ -51,6 +51,7 @@ import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BiConsumer;
 
@@ -68,8 +69,8 @@ final class CropEvents implements ITeaNekoInitializer {
     private final RegistrationSlot<Handler> listener = new RegistrationSlot<>("育种田事件", HandlerList::unregisterAll);
 
     CropEvents(IFoliaItemRegistry items, FoliaBlockService blocks, BreedingField field, CropField plots,
-               FoliaExecutionService execution, ILogger logger, CropBreeding breeding, CropLabels labels) {
-        handler = new Handler(items, blocks, field, plots, execution, logger, breeding, labels);
+               FoliaExecutionService execution, ILogger logger, CropBreeding breeding, CropLabels labels, NekoCrops crops) {
+        handler = new Handler(items, blocks, field, plots, execution, logger, breeding, labels, crops.products);
     }
 
     /** {@inheritDoc} */
@@ -94,7 +95,8 @@ final class CropEvents implements ITeaNekoInitializer {
      * @version MC-1.8.0
      */
     record Handler(IFoliaItemRegistry items, FoliaBlockService blocks, BreedingField field, CropField plots,
-                   FoliaExecutionService execution, ILogger logger, CropBreeding breeding, CropLabels labels) implements Listener {
+                   FoliaExecutionService execution, ILogger logger, CropBreeding breeding, CropLabels labels,
+                   Set<NamespacedKey> products) implements Listener {
         private static final NamespacedKey SHOWN = new NamespacedKey("teaneko", "crop/first_seed_field");
         private static final NamespacedKey MOSS_SHOWN = new NamespacedKey("teaneko", "crop/first_night_moss");
         private static final NamespacedKey EMPTY_LOOT = NamespacedKey.minecraft("empty");
@@ -319,7 +321,7 @@ final class CropEvents implements ITeaNekoInitializer {
                 if (breeding.seedKeys().contains(key)) {
                     result = ICropSeedItem.refresh(stack, key, breeding, labels);
                 } else if (key.equals(NekoCrops.RACK) || key.equals(NekoCrops.FERTILIZER)
-                        || NekoCrops.PRODUCTS.contains(key)) {
+                        || products.contains(key)) {
                     var sample = items.create(key, 1).getItemMeta();
                     result = stack.clone();
                     if (!result.editMeta(meta -> {

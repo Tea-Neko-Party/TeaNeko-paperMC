@@ -11,9 +11,9 @@ import java.util.random.RandomGenerator;
  * 选定一对亲本和目标物种后才确定遗传条件。同一架上其余植株不会参与平均。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.3.2
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 final class CropSelection {
     private final CropSpecies target;
@@ -38,6 +38,7 @@ final class CropSelection {
 
     /** 按每个起始潜力分别计算条件概率，最后才合并，保留小概率高等级分支。 */
     void forecast(CropForecast.Builder results, double weight) {
+        results.addPair(weight);
         double normal = traits.specialChance(0);
         double advanced = high < Cultivation.MAX ? traits.specialChance(high + 1) : 0;
         potential.forEach((level, share) -> {
@@ -49,7 +50,7 @@ final class CropSelection {
             }
             double breakthrough = (1 - within) * breakthrough(level);
             double special = normal + breakthrough * (advanced - normal);
-            results.add(weight * share, level, points, breakthrough, special);
+            results.addBranch(weight * share, level, points, breakthrough, special);
         });
     }
 

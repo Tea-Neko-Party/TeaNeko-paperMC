@@ -233,7 +233,7 @@ class PlanterPanelTest extends PlanterTestFixture {
 
     @ParameterizedTest
     @CsvSource({"cat_tail,cat_tail_ear", "night_moss,night_dew", "fire_wheat,fire_ear",
-            "bone_daisy,bone_tuft", "gel_flower,gel_bead"})
+            "bone_daisy,bone_tuft", "gel_flower,gel_bead", "spider_orchid,dream_cocoon"})
     void packetAndHarvestPreviewsUseTheRegisteredProductEvenWhenAllSharePaper(String seed, String product)
             throws Exception {
         storage[0] = ItemStack.of(Material.CARROT);

@@ -27,12 +27,12 @@ import static org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils.parse;
  * 一次性效果和可重建的模型分开发送，任何外观故障均不能回滚收成或播种。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
 @Component
-@FoliaMenuIcons(focus = NekoCrops.FOCUS)
+@FoliaMenuIcons(focus = CropItemModels.FOCUS)
 @FoliaViewModels({
         @FoliaViewModel(value = "teaneko:crops/weed", template = NekoCrops.CROSS, detail = true, lift = 15f / 16),
         @FoliaViewModel(value = "teaneko:crops/vine", template = NekoCrops.CROSS, detail = true, lift = 15f / 16),

@@ -3,19 +3,21 @@ package org.zexnocs.teaneko.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.shapes.BooleanOp;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.client.OutlineShape.Edge;
+import org.zexnocs.teaneko.client.OutlineShape.Face;
 
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
- * 从变换后的四边形提取模型局部选框。只在烘焙时借用图集，首次瞄准后只保留合并形状。
+ * 用网格提交前的同一批顶点和图集像素烘焙局部选框。只在首次瞄准时展开透明轮廓，不持有图集。
  *
  * @author zExNocs
  * @date 2026/12/26
@@ -23,114 +25,97 @@ import java.util.List;
  * @version MC-1.8.0
  */
 final class OutlineGeometry {
-    private List<AABB> faces;
+    private final List<Face> solid = new ArrayList<>();
+    private final List<OutlineCutout> cutouts = new ArrayList<>();
+    private boolean hasQuads;
     private @Nullable VoxelShape cached;
 
-    /** 接收烘焙器交出的单模型局部面界，首次合并后释放。 */
-    OutlineGeometry(List<AABB> faces) {
-        this.faces = faces;
-    }
-
-    /** 整张贴图铺满的双面植株会保留透明留白，将可见像素范围映射到变换后的四角。 */
-    static AABB face(PoseStack.Pose transform, BakedQuad quad) {
-        var sprite = quad.materialInfo().sprite();
-        var image = sprite.contents();
-        var corners = new Vector3f[4];
-        var texture = new Vector3f[4];
-        boolean whole = !image.isAnimated();
-        for (int i = 0; i < 4; i++) {
-            corners[i] = transform.pose().transformPosition(quad.position(i), new Vector3f());
-            if (!whole) {
-                continue;
-            }
-            float u = (UVPair.unpackU(quad.packedUV(i)) - sprite.getU0()) / (sprite.getU1() - sprite.getU0());
-            float v = (UVPair.unpackV(quad.packedUV(i)) - sprite.getV0()) / (sprite.getV1() - sprite.getV0());
-            int index = (u > 0.5f ? 1 : 0) + (v > 0.5f ? 2 : 0);
-            whole = Math.abs(u - (index & 1)) < 0.01 && Math.abs(v - (index >> 1)) < 0.01 && texture[index] == null;
-            texture[index] = corners[i];
-        }
-        if (whole) {
-            int left = image.width();
-            int right = 0;
-            int top = image.height();
-            int bottom = 0;
-            for (int y = 0; y < image.height(); y++) {
-                for (int x = 0; x < image.width(); x++) {
-                    if (!image.isTransparent(0, x, y)) {
-                        left = Math.min(left, x);
-                        right = Math.max(right, x + 1);
-                        top = Math.min(top, y);
-                        bottom = Math.max(bottom, y + 1);
-                    }
-                }
-            }
-            if (right > left) {
-                var origin = texture[0];
-                var width = new Vector3f(texture[1]).sub(origin).div(image.width());
-                var height = new Vector3f(texture[2]).sub(origin).div(image.height());
-                for (int i = 0; i < 4; i++) {
-                    corners[i] = new Vector3f(origin).fma((i & 1) == 0 ? left : right, width)
-                            .fma(i < 2 ? top : bottom, height);
-                }
-            }
-        }
-        var min = new Vector3f(corners[0]);
-        var max = new Vector3f(corners[0]);
-        for (int i = 1; i < 4; i++) {
-            min.min(corners[i]);
-            max.max(corners[i]);
-        }
-        // 消除九十度旋转产生的尾差，避免平行面无法配对。
-        min.mul(4096).round().div(4096);
-        max.mul(4096).round().div(4096);
-        return new AABB(min.x, min.y, min.z, max.x, max.y, max.z);
+    /** 与全透明四边形区分，缺失几何的模型不能接管绘制。 */
+    boolean hasQuads() {
+        return hasQuads;
     }
 
     /**
-     * 同投影的成对轴向面围成一个部件，重合的正反面没有厚度。交叉片和成排叶片用可见总边界。
-     * 实体部件按半个材质像素向外取整再并集，保留细面板，避免内缩的线条被模型深度遮住。
-     *
-     * @return 保留格外延伸的局部选框
+     * 保留原变换后的四角。按局部 UV 矩形重排透明面的顶点，支持翻转、转向和只使用部分贴图的面。
+     * 动画贴图的不同帧轮廓可能不同，因此沿用真实面边界。
      */
+    void add(PoseStack.Pose transform, BakedQuad quad) {
+        hasQuads = true;
+        var sprite = quad.materialInfo().sprite();
+        var image = sprite.contents();
+        var corners = new Vec3[4];
+        var u = new double[4];
+        var v = new double[4];
+        for (int i = 0; i < 4; i++) {
+            var point = transform.pose().transformPosition(quad.position(i), new Vector3f());
+            corners[i] = new Vec3(point.x, point.y, point.z);
+            u[i] = (UVPair.unpackU(quad.packedUV(i)) - sprite.getU0()) / (sprite.getU1() - sprite.getU0());
+            v[i] = (UVPair.unpackV(quad.packedUV(i)) - sprite.getV0()) / (sprite.getV1() - sprite.getV0());
+        }
+        var face = new Face(corners[0], corners[1], corners[2], corners[3]);
+        if (image.isAnimated()) {
+            solid.add(face);
+            return;
+        }
+        double left = Math.clamp(Math.min(u[0], u[2]), 0, 1) * image.width();
+        double right = Math.clamp(Math.max(u[0], u[2]), 0, 1) * image.width();
+        double top = Math.clamp(Math.min(v[0], v[2]), 0, 1) * image.height();
+        double bottom = Math.clamp(Math.max(v[0], v[2]), 0, 1) * image.height();
+        if (!(right > left && bottom > top)) {
+            solid.add(face);
+            return;
+        }
+
+        int width = (int) Math.ceil(right) - (int) left;
+        int height = (int) Math.ceil(bottom) - (int) top;
+        var pixels = new BitSet(width * height);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                if (!image.isTransparent(0, (int) left + x, (int) top + y)) {
+                    pixels.set(y * width + x);
+                }
+            }
+        }
+        if (pixels.isEmpty()) {
+            return;
+        }
+        if (pixels.cardinality() == width * height) {
+            solid.add(face);
+            return;
+        }
+        var texture = new Vec3[4];
+        for (int i = 0; i < 4; i++) {
+            int index = (u[i] > (u[0] + u[2]) / 2 ? 1 : 0) + (v[i] > (v[0] + v[2]) / 2 ? 2 : 0);
+            if (texture[index] != null) {
+                // 不规则 UV 映射没有唯一的横纵像素轴。
+                solid.add(face);
+                return;
+            }
+            texture[index] = corners[i];
+        }
+        var oriented = new Face(texture[0], texture[1], texture[3], texture[2]);
+        cutouts.add(new OutlineCutout(oriented, left, top, right, bottom, pixels));
+    }
+
+    /** @return 与渲染共享局部坐标的只读形状，整面透明时交由原版决定选框 */
     VoxelShape shape() {
         if (cached != null) {
             return cached;
         }
-        var bounds = faces.getFirst();
-        var pairs = new HashMap<AABB, AABB>();
-        var boxes = new LinkedHashSet<AABB>();
-        for (var face : faces) {
-            bounds = bounds.minmax(face);
-            AABB key;
-            if (face.minX == face.maxX) {
-                key = face.move(-face.minX, 0, 0);
-            } else if (face.minY == face.maxY) {
-                key = face.move(0, -face.minY, 0);
-            } else if (face.minZ == face.maxZ) {
-                key = face.move(0, 0, -face.minZ);
-            } else {
-                continue;
-            }
-            var other = pairs.remove(key);
-            if (other == null) {
-                pairs.put(key, face);
-            } else if (!other.equals(face)) {
-                boxes.add(other.minmax(face));
-            }
+        var edges = new LinkedHashSet<Edge>();
+        for (var face : solid) {
+            edges.add(new Edge(face.a(), face.b()));
+            edges.add(new Edge(face.b(), face.c()));
+            edges.add(new Edge(face.c(), face.d()));
+            edges.add(new Edge(face.d(), face.a()));
         }
-        var shape = Shapes.empty();
-        for (var box : boxes) {
-            var part = Shapes.box(Math.floor(box.minX * 32) / 32, Math.floor(box.minY * 32) / 32,
-                    Math.floor(box.minZ * 32) / 32, Math.ceil(box.maxX * 32) / 32,
-                    Math.ceil(box.maxY * 32) / 32, Math.ceil(box.maxZ * 32) / 32);
-            shape = Shapes.joinUnoptimized(shape, part, BooleanOp.OR);
+        for (var cutout : cutouts) {
+            cutout.project(solid, edges);
         }
-        if (shape.isEmpty()) {
-            shape = Shapes.create(bounds.inflate(bounds.getXsize() == 0 ? 1d / 32 : 0,
-                    bounds.getYsize() == 0 ? 1d / 32 : 0, bounds.getZsize() == 0 ? 1d / 32 : 0));
-        }
-        cached = shape.optimize();
-        faces = List.of();
+        edges.removeIf(edge -> edge.from().equals(edge.to()));
+        cached = edges.isEmpty() ? Shapes.empty() : new OutlineShape(List.copyOf(solid), edges);
+        solid.clear();
+        cutouts.clear();
         return cached;
     }
 }

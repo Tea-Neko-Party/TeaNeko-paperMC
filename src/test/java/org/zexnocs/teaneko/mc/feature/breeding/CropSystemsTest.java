@@ -34,9 +34,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropExtensionFixture.LOCUS
  * 以独立作物族检查扩展系统对预测、真实出苗、亲本历史和旧版存档的影响。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.3.2
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 class CropSystemsTest {
     private final NekoCrops crops = new NekoCrops(CropTestData.LABELS);
@@ -46,7 +46,23 @@ class CropSystemsTest {
     private final CropStrain flower = rules.starter(Material.DANDELION).orElseThrow();
 
     @Test
+    void parentEffectsRespectTheBundledIntroPoolLimit() {
+        // 使用当前渠道组限，单独测起步目标，不让后续同组的物种参与限额分配。
+        HybridBaseline.select(rules, false);
+        var parents = List.of(new CropParent(0, wheat.with(LEVEL, 3), 0),
+                new CropParent(8, flower.with(LEVEL, 5), 0));
+        var config = rules.snapshot().config();
+        var twin = config.species().get(NekoCrops.CAT_TAIL);
+        var limit = config.rules().limits().getOrDefault(twin.pool(), 1.0);
+        var actual = rules.forecast(parents).get(NekoCrops.CAT_TAIL);
+        double expected = Math.min((twin.base() + 0.08) / 2, limit);
+        assertEquals(expected, actual.perCheck(), 1e-12);
+        assertEquals(expected * 2, actual.chance(), 1e-12);
+    }
+
+    @Test
     void bothParentEffectsReachTheForecastAndActualDrawInDeclarationOrder() {
+        HybridBaseline.restore(rules);
         var left = new CropParent(0, wheat.with(LEVEL, 3).with(LOCUS, CropGenes.Pair.DOMINANT), 0);
         var right = new CropParent(8, flower.with(LEVEL, 5).with(LOCUS, CropGenes.Pair.RECESSIVE), 0);
         var parents = List.of(right, left);
@@ -145,7 +161,7 @@ class CropSystemsTest {
         assertEquals(3, type.bonusSeedPercent().applyAsInt(initial.with(LOCUS, CropGenes.Pair.DOMINANT)));
         var parents = List.of(new CropParent(0, initial, 0), new CropParent(8, initial, 0));
         assertEquals(5_000, PollenWindow.calculate(CropFieldState.rack(0), parents, 0, custom,
-                new Random(12)).state().pollenDue());
+                custom.snapshot(), new Random(12)).state().pollenDue());
         var child = custom.detect(parents, 1000, new Random(12));
         assertEquals(5, child.strain().components().require(LEVEL));
         assertEquals(wheat, CropData.seed(CropData.seed(wheat), wheat.species(), custom));

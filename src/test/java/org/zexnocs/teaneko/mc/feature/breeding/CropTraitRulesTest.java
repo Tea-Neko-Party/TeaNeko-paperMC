@@ -3,9 +3,12 @@ package org.zexnocs.teaneko.mc.feature.breeding;
 import net.kyori.adventure.text.TextComponent;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Registry;
+import org.bukkit.inventory.ItemType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.aop.framework.ProxyFactory;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropTrait;
@@ -13,6 +16,7 @@ import org.zexnocs.teaneko.mc.feature.breeding.api.CropTraitConflict;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropTraitScope;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropTraitTarget;
 import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
 
@@ -28,6 +32,7 @@ import java.util.random.RandomGenerator;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -56,17 +61,22 @@ class CropTraitRulesTest {
         for (var trait : definitions) {
             assertEquals(rates.getOrDefault(trait.id(), 50), trait.inheritance(), trait.id());
         }
-        assertEquals(12, base.seedKeys().size());
+        var declarations = HybridFile.bundled().species();
+        assertEquals(declarations.keySet(), base.seedKeys());
         for (var key : base.seedKeys()) {
             var rules = base.species(key).traits();
-            assertEquals(20, rules.enabled().size());
-            assertEquals(1, rules.plants().size());
+            var declaration = declarations.get(key);
+            boolean existing = declaration.binding().kind().equals("existing");
+            boolean affinity = declaration.tier() == 2;
+            boolean rooted = declaration.tier() == 3;
+            assertEquals(19 + (existing ? 1 : 0) + (affinity || rooted ? 1 : 0), rules.enabled().size());
+            assertEquals(existing ? 1 : 0, rules.plants().size());
             assertTrue(rules.boosts().isEmpty());
-            assertEquals(0.4, rules.specialChance(Map.of()));
+            assertEquals(existing ? 0.4 : 0, rules.specialChance(Map.of()));
             assertEquals(60, rules.enabled().stream().filter(t -> t.pool() == CropTrait.Pool.COMMON)
                     .mapToInt(CropTrait::weight).sum());
-            assertNull(rules.get("affinity"));
-            assertNull(rules.get("rooted"));
+            assertEquals(affinity, rules.get("affinity") != null);
+            assertEquals(rooted, rules.get("rooted") != null);
             assertNull(rules.get("twist"));
             assertThrows(UnsupportedOperationException.class, rules.enabled()::clear);
         }
@@ -194,6 +204,11 @@ class CropTraitRulesTest {
 
     @Test
     void oldLanguageAndColorsRemainValidWhenNewTraitsUseBuiltInDefaults(@TempDir Path folder) throws IOException {
+        FoliaMenuTypeFixture.initialize();
+        var icon = mock(ItemType.class);
+        for (var item : List.of(Material.WHEAT_SEEDS, Material.WRITABLE_BOOK, Material.ENCHANTED_BOOK)) {
+            doReturn(icon).when(Registry.ITEM).get(item.getKey());
+        }
         var guide = Files.createDirectories(folder.resolve("i18n/zh_cn")).resolve("breeding-guide.json");
         Files.writeString(guide, """
                 {"guide.teaneko.trait.spring.effect":"旧服的回弹说明"}
@@ -244,7 +259,7 @@ class CropTraitRulesTest {
             var failure = assertThrows(IllegalArgumentException.class, () -> new CropBreeding(List.of(crops, family)));
             assertTrue(failure.getMessage().contains(family.getClass().getName()), failure::getMessage);
         }
-        assertEquals(12, base.seedKeys().size());
+        assertEquals(HybridFile.bundled().species().keySet(), base.seedKeys());
         assertEquals(Set.of("spring"), base.species(NekoCrops.CAT_TAIL).traits().plants().stream()
                 .map(CropTrait::id).collect(Collectors.toSet()));
     }

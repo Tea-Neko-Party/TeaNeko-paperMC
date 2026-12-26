@@ -380,7 +380,8 @@ class NetworkRoutesTest {
         assertEquals(Map.of(PlanterProduct.EAR, choice, PlanterProduct.WHEAT, choice, PlanterProduct.DANDELION, choice),
                 restored.products());
         assertEquals(choice, restored.route(PlanterProduct.GEL_BEAD));
-        var values = Map.of(HUB, restored.assign(PlanterProduct.GEL_BEAD, choice),
+        var values = Map.of(HUB, restored.assign(PlanterProduct.GEL_BEAD, choice)
+                        .assign(PlanterProduct.SPIDER_ORCHID, new Selection(UUID.randomUUID(), UUID.randomUUID())),
                 SILO, new Membership(hub.instanceId(), choice.ticket()), PLANTER, Binding.MANUAL,
                 COLLECTOR, new Collector(null, null, target, false));
         values.forEach((key, value) -> assertEquals(value, mapper.readValue(mapper.writeValueAsBytes(value),

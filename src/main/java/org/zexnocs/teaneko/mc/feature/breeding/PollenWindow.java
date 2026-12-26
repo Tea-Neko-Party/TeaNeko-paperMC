@@ -2,6 +2,7 @@ package org.zexnocs.teaneko.mc.feature.breeding;
 
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
+import org.zexnocs.teaneko.mc.feature.breeding.genetics.HybridSnapshot;
 
 import java.util.Comparator;
 import java.util.List;
@@ -14,17 +15,17 @@ import java.util.random.RandomGenerator;
  * @param parents 当前参与传粉的成熟亲本
  * @param next 下一段截止时间或第二株成熟时间，没有待办时为最大值
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.1.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 record PollenWindow(CropFieldState state, List<CropParent> parents, long next) {
     /**
      * 每次等待只在开始时计算绒长。检测时才选择亲本，新加入的一株可以被选中，却不能缩短当前等待。
-     * 离田期间一次最多跨过八个成熟边界，首次成功后立即停止。
+     * 离田期间一次最多跨过八个成熟边界，首次成功后立即停止。所有分段共用外层结算的规则。
      */
     static PollenWindow calculate(CropFieldState plot, List<CropParent> neighbors, long now, CropBreeding breeding,
-                                  RandomGenerator random) {
+                                  HybridSnapshot snapshot, RandomGenerator random) {
         if (!plot.supported() || plot.plant() != null) {
             return new PollenWindow(plot, List.of(), Long.MAX_VALUE);
         }
@@ -50,7 +51,7 @@ record PollenWindow(CropFieldState state, List<CropParent> parents, long next) {
             long end = count < ordered.size() ? Math.min(now, ordered.get(count).matureAt() - 1) : now;
             long step = interval(active, due, breeding);
             long attempts = 1 + (end - due) / step;
-            var success = breeding.detect(active, attempts, random);
+            var success = breeding.detect(active, attempts, random, snapshot);
             if (success != null) {
                 long at = due + (success.attempt() - 1) * step;
                 var child = CropPlant.start(breeding.species(success.strain().species()), success.strain(),

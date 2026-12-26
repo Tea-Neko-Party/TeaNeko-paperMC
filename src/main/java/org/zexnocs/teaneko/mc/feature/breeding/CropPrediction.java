@@ -63,11 +63,13 @@ final class CropPrediction {
         var center = labels.field("pollen.next", of("rack", rack,
                 "seconds", Math.max(0, Math.ceilDiv(plot.pollenDue() - now, 1000L))));
         buttons.put(10, journal.button(Icon.FIELD_POLLEN, journal.focus(center), lines.toArray(Component[]::new)));
-        columns(buttons);
-        var active = candidates.get(selection.index);
-        buttons.put(22, axis(Icon.HOURGLASS, "growth", active, active.odds().growth()));
-        buttons.put(23, axis(Icon.BASKET, "yield", active, active.odds().yield()));
-        buttons.put(24, axis(Icon.SHIELD, "resistance", active, active.odds().resistance()));
+        if (!candidates.isEmpty()) {
+            columns(buttons);
+            var active = candidates.get(selection.index);
+            buttons.put(22, axis(Icon.HOURGLASS, "growth", active, active.odds().growth()));
+            buttons.put(23, axis(Icon.BASKET, "yield", active, active.odds().yield()));
+            buttons.put(24, axis(Icon.SHIELD, "resistance", active, active.odds().resistance()));
+        }
         return labels.field("title.pollinating", of("rack", rack, "chance", percent(selection.total)));
     }
 
@@ -81,9 +83,9 @@ final class CropPrediction {
             buttons.put(8, journal.button(Icon.FAMILY, text(title, labels.action),
                     journal.line("candidate.turn")).withPlayerAction((click, player) -> {
                 if (click.click() == ClickType.LEFT) {
-                    selection.choose((page + 1) % pages * COLUMNS);
+                    selection.choose(candidates, (page + 1) % pages * COLUMNS);
                 } else if (click.click() == ClickType.RIGHT) {
-                    selection.choose(Math.floorMod(page - 1, pages) * COLUMNS);
+                    selection.choose(candidates, Math.floorMod(page - 1, pages) * COLUMNS);
                 }
             }));
         }
@@ -108,7 +110,7 @@ final class CropPrediction {
             if (!selected) {
                 bag = bag.withPlayerAction((click, player) -> {
                     if (click.click() == ClickType.LEFT) {
-                        selection.choose(index);
+                    selection.choose(candidates, index);
                     }
                 });
             }
@@ -269,6 +271,7 @@ final class CropPrediction {
         private final Runnable refresh;
         private List<CropParent> parents = List.of();
         private List<Candidate> candidates = List.of();
+        private long generation;
         private double total;
         private int index;
 
@@ -277,11 +280,12 @@ final class CropPrediction {
         }
 
         private void update(CropBreeding breeding, List<CropParent> mature) {
-            if (parents.equals(mature)) {
+            var snapshot = breeding.snapshot();
+            if (generation == snapshot.generation() && parents.equals(mature)) {
                 return;
             }
             var previous = candidates.isEmpty() ? null : candidates.get(index).species().initial().species();
-            var forecast = breeding.forecast(mature);
+            var forecast = breeding.forecast(mature, snapshot);
             var next = new ArrayList<Candidate>(forecast.size());
             int selected = 0;
             for (var key : breeding.seedKeys()) {
@@ -294,18 +298,41 @@ final class CropPrediction {
                 }
             }
             parents = List.copyOf(mature);
+            generation = snapshot.generation();
             candidates = List.copyOf(next);
             total = candidates.stream().mapToDouble(candidate -> candidate.odds().perCheck()).sum();
             index = selected;
         }
 
-        private void choose(int target) {
+        private void choose(List<Candidate> expected, int target) {
+            if (expected != candidates) {
+                return;
+            }
             index = target;
             refresh.run();
         }
 
+        /** 订阅与首屏之间的发布也会失效，旧会话由菜单层解除。 */
+        AutoCloseable watch(CropBreeding breeding, Runnable signal) {
+            var handle = breeding.watchRules(signal);
+            try {
+                if (generation != 0 && generation != breeding.snapshot().generation()) {
+                    signal.run();
+                }
+                return handle;
+            } catch (RuntimeException failure) {
+                try {
+                    handle.close();
+                } catch (Exception closeFailure) {
+                    failure.addSuppressed(closeFailure);
+                }
+                throw failure;
+            }
+        }
+
         /** 架子拆除、已经出苗或供粉不足时，下一次预测从新一轮首项开始。 */
         void clear() {
+            generation = 0;
             parents = List.of();
             candidates = List.of();
             index = 0;

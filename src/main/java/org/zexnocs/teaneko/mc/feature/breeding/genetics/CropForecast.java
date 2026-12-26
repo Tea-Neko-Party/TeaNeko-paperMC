@@ -13,9 +13,9 @@ import java.util.TreeMap;
  * @param breakthrough 整株实际突破率，已计入追平与越界
  * @param special 获得本族专属外观的概率，包括继承、新增和脱落
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
 public record CropForecast(double chance, double perCheck, Map<Integer, Double> levels, double breakthrough,
                            double special, Axis growth, Axis yield, Axis resistance) {
@@ -65,18 +65,24 @@ public record CropForecast(double chance, double perCheck, Map<Integer, Double> 
      * 各对按实际产生该物种的机会累计。计算中不取整，也不展开三项补正的笛卡尔积。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/26
      * @since MC-1.3.2
-     * @version MC-1.6.0
+     * @version MC-1.8.0
      */
     static final class Builder {
         private final Map<Integer, Double> levels = new TreeMap<>();
         private final AxisTotals[] axes = {new AxisTotals(), new AxisTotals(), new AxisTotals()};
+        private double probability;
         private double weight;
         private double advances;
         private double specials;
 
-        void add(double share, int level, CropVariation[] variations, double breakthrough, double special) {
+        /** 按对计入物种概率。拆分到潜力后再相加的舍入可能改变并列名次。 */
+        void addPair(double perCheck) {
+            probability += perCheck;
+        }
+
+        void addBranch(double share, int level, CropVariation[] variations, double breakthrough, double special) {
             weight += share;
             advances += share * breakthrough;
             specials += share * special;
@@ -88,7 +94,7 @@ public record CropForecast(double chance, double perCheck, Map<Integer, Double> 
 
         CropForecast finish(double all, int pairs) {
             levels.replaceAll((key, value) -> value / weight);
-            return new CropForecast(weight / all, weight / pairs, levels, advances / weight, specials / weight,
+            return new CropForecast(probability / all, probability / pairs, levels, advances / weight, specials / weight,
                     axes[0].finish(), axes[1].finish(), axes[2].finish());
         }
     }

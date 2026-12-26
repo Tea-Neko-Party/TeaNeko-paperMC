@@ -23,9 +23,8 @@ import java.util.function.Predicate;
 public final class SelectionOutline {
     private final ViewState state;
     private final IntFunction<VoxelShape> models;
-    private int lastBase = -1;
-    private int lastDetail = -1;
-    private VoxelShape combined = Shapes.empty();
+    private int lastUpper = -1;
+    private VoxelShape raised = Shapes.empty();
 
     SelectionOutline(ViewState state, IntFunction<VoxelShape> models) {
         this.state = state;
@@ -49,37 +48,63 @@ public final class SelectionOutline {
             return original;
         }
         var base = models.apply(cell.base());
-        var detail = cell.detail() < 0 ? Shapes.empty() : models.apply(cell.detail());
-        var selected = base;
+        if (base.isEmpty()) {
+            return original;
+        }
         var vanilla = original.shape();
-        // 田面一类薄覆盖层下仍能看见原版方块侧面，保留完整的底座。
-        if (!vanilla.isEmpty() && base.bounds().minY >= vanilla.bounds().maxY) {
-            selected = Shapes.create(vanilla.bounds().minmax(base.bounds()));
-        }
-        var detailHit = detail.clip(eye, target, pos);
-        if (detailHit != null) {
-            selected = detail;
-        } else if (!detail.isEmpty() && !vanilla.isEmpty() && detail.bounds().minY < vanilla.bounds().maxY) {
-            // 不可见的整格载体会先于内缩模型被击中，合并其中的部件，避免截去盆内植株和机内读数。
-            if (lastBase != cell.base() || lastDetail != cell.detail()) {
-                combined = Shapes.or(base, detail);
-                lastBase = cell.base();
-                lastDetail = cell.detail();
-            }
-            selected = combined;
-        }
+        boolean overlay = !vanilla.isEmpty() && base.bounds().minY >= vanilla.bounds().maxY;
         var above = pos.above();
         var upper = cell(above);
-        if (upper != null && passThrough.test(above)) {
-            var rack = models.apply(upper.base());
-            var upperHit = rack.clip(eye, target, above);
-            if (upperHit != null && (detailHit == null
-                    || eye.distanceToSqr(upperHit.getLocation()) < eye.distanceToSqr(detailHit.getLocation()))) {
-                selected = rack.move(0, 1, 0);
+        var selected = base;
+        if (overlay || cell.detail() >= 0 || upper != null) {
+            // 整格载体可能先于内缩的盆口命中。只向格内延长，田面下可见的原版土块仍会遮挡。
+            var end = overlay ? target : farEdge(eye, target, pos);
+            var baseHit = base.clip(eye, end, pos);
+            double nearest = baseHit == null ? Double.POSITIVE_INFINITY : eye.distanceToSqr(baseHit.getLocation());
+            if (overlay && baseHit == null) {
+                selected = vanilla;
             }
+            if (cell.detail() >= 0) {
+                var detail = models.apply(cell.detail());
+                var hit = detail.clip(eye, end, pos);
+                if (hit != null && eye.distanceToSqr(hit.getLocation()) < nearest) {
+                    nearest = eye.distanceToSqr(hit.getLocation());
+                    selected = detail;
+                }
+            }
+            if (upper != null && passThrough.test(above)) {
+                var rack = models.apply(upper.base());
+                var hit = rack.clip(eye, target, above);
+                if (hit != null && eye.distanceToSqr(hit.getLocation()) < nearest) {
+                    if (lastUpper != upper.base()) {
+                        raised = rack.move(0, 1, 0);
+                        lastUpper = upper.base();
+                    }
+                    selected = raised;
+                }
+            }
+        }
+        if (selected == vanilla) {
+            return original;
         }
         return new BlockOutlineRenderState(pos, original.isTranslucent(), original.highContrast(), selected,
                 original.collisionShape(), original.occlusionShape(), original.interactionShape());
+    }
+
+    /** 沿原视线找到离开本格的第一个平面，不能误选伸到相邻格内的部件。 */
+    private static Vec3 farEdge(Vec3 eye, Vec3 target, BlockPos pos) {
+        var ray = target.subtract(eye);
+        double t = Math.min(exit(target.x - pos.getX(), ray.x),
+                Math.min(exit(target.y - pos.getY(), ray.y), exit(target.z - pos.getZ(), ray.z)));
+        return t > 0 && Double.isFinite(t) ? target.add(ray.scale(t)) : target;
+    }
+
+    /** 平行时不限制其他轴的可见区间。 */
+    private static double exit(double local, double direction) {
+        if (direction == 0) {
+            return Double.POSITIVE_INFINITY;
+        }
+        return ((direction > 0 ? 1 : 0) - local) / direction;
     }
 
     /** 只按精确高度和区块内的位置查找，不消费网格的变更队列。 */

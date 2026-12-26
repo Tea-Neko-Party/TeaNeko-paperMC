@@ -28,9 +28,9 @@ import java.util.random.RandomGenerator;
  * 只有真正出苗和收获时才将随机源交给系统。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.3.2
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 public final class CropSystems {
     private final Map<NamespacedKey, CropSpecies> species;
@@ -102,10 +102,15 @@ public final class CropSystems {
         return attributes;
     }
 
+    /** @return 是否有不能由单文件还原的自定义概率系统 */
+    boolean hasChanceSystems() {
+        return !chances.isEmpty();
+    }
+
     /** 先按声明顺序分别计算两株亲本的影响。没有新品种映射时仍可调整回交偏向。 */
     CropCross.Chances chances(CropStrain first, CropStrain second, @Nullable NamespacedKey target,
-                              int count, double hybrid) {
-        var base = new CropCross.Chances(hybrid, 0.5);
+                              int count, double hybrid, double firstShare) {
+        var base = new CropCross.Chances(hybrid, firstShare);
         if (chances.isEmpty() || first.species().equals(second.species())) {
             return base;
         }

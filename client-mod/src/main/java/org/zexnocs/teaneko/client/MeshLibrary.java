@@ -147,7 +147,7 @@ final class MeshLibrary {
         instance.setLightCoords(0);
         instance.setOverlayCoords(OverlayTexture.NO_OVERLAY);
         var batches = new LinkedHashMap<RenderType, Batch>();
-        var faces = new ArrayList<AABB>();
+        var geometry = new OutlineGeometry();
         var item = localMeshes && iris ? new WorldItemModel() : null;
         try {
             source.emit(client, model, pose, (transform, quad) -> {
@@ -155,7 +155,7 @@ final class MeshLibrary {
                 if (material.sprite().contents().name().equals(MissingTextureAtlasSprite.getLocation())) {
                     throw new IllegalArgumentException("模型贴图缺失：" + model.asset());
                 }
-                faces.add(OutlineGeometry.face(transform, quad));
+                geometry.add(transform, quad);
                 if (!localMeshes) {
                     return;
                 }
@@ -169,10 +169,10 @@ final class MeshLibrary {
                 var batch = batches.computeIfAbsent(type, Batch::new);
                 batch.builder.putBakedQuad(transform, quad, instance);
             });
-            if (faces.isEmpty()) {
+            if (!geometry.hasQuads()) {
                 throw new IllegalArgumentException("模型没有可绘制的四边形：" + model.asset());
             }
-            outlines.add(new OutlineGeometry(faces));
+            outlines.add(geometry);
             if (item != null) {
                 item.flush();
                 items.add(item);

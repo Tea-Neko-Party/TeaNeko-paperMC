@@ -44,6 +44,7 @@
 | `FoliaExecutionService` | 900 | 统一执行域及可观察调度阶段 |
 | `FoliaContentLoader` | 800 | 合并独立声明与模块，向 `FoliaContentCatalog` 发布快照，配方工厂延后执行 |
 | `FoliaItemService` | 700 | 完整校验物品声明后发布身份注册表 |
+| `HybridReloadService` | 690 | 依赖执行域和物品注册表，核验通用种袋的实际产物并开放[规则检查和重载](breeding-rules.md) |
 | `FoliaRecipeService` | 650 | 物品服务就绪后编译全部配方，发布按标识、产物、用途和加工范围建立的索引 |
 | `FoliaStationService` | 640 | 依赖物品注册表和配方服务，注册工作站配方与特殊原料保护监听器 |
 | `FoliaBlockService` | 600 | 验证方块载体与放置方式，接入事件和已加载区块恢复 |

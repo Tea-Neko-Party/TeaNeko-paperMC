@@ -33,6 +33,7 @@ import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
 import org.zexnocs.teaneko.mc.core.render.FoliaRenderService;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropPedigree;
@@ -186,8 +187,14 @@ class CropVisualsTest {
         var crops = CropTestData.breeding();
         return crops.seedKeys().stream().map(crops::species).flatMap(type -> {
             var initial = type.initial();
+            // 标准模板未绑定植物专属，公共特性不能凭空触发特殊外观。
+            var row = HybridFile.bundled().species().get(initial.species());
+            boolean standard = row.binding().kind().equals("standard");
+            var trait = standard ? "mutable" : type.traits().plants().getFirst().id();
             var other = new CropStrain(initial.species(), 0, initial.baseSeconds(), 5, 5, 5,
-                    Map.of(type.traits().plants().getFirst().id(), 1));
+                    Map.of(trait, 1));
+            assertEquals(row.model(), type.model(initial));
+            assertEquals(standard ? row.model() : type.form().curledModel(), type.model(other));
             return Stream.of(initial, other);
         });
     }

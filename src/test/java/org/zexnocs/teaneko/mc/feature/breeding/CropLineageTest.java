@@ -8,6 +8,7 @@ import org.zexnocs.teaneko.mc.feature.breeding.api.CropLineage;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropForecast;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
@@ -26,7 +27,7 @@ import static org.mockito.Mockito.*;
 import static org.zexnocs.teaneko.mc.feature.breeding.api.CropLineage.Component.*;
 
 /**
- * 用独立的策划对照值检查所有已开放组合，并通过作物族入口检验跨族编译和临界比例。
+ * 回放起步组合的独立策划对照值，并用本次构建的全部种袋检验实际配对和采样。
  *
  * @author zExNocs
  * @date 2026/12/26
@@ -92,8 +93,10 @@ class CropLineageTest {
 
     @Test
     void allSeventyEightPairsMatchBothProbabilityColumnsInEitherOrder() {
-        assertEquals(Set.copyOf(PLANTS), breeding.seedKeys());
-        assertEquals(breeding.seedKeys(), crops.lineages().keySet());
+        HybridBaseline.restore(breeding);
+        assertEquals(Set.copyOf(PLANTS), HybridBaseline.ids());
+        assertTrue(breeding.seedKeys().containsAll(PLANTS));
+        assertEquals(breeding.seedKeys(), HybridFile.bundled().species().keySet());
         var counts = new HashMap<NamespacedKey, Integer>();
         int productive = 0;
         for (int i = 0; i < PLANTS.size(); i++) {
@@ -123,7 +126,97 @@ class CropLineageTest {
     }
 
     @Test
-    void allHybridsAreReachableFromVanillaStartersEvenWithoutTheDrop() {
+    void craftedOrchidCanSupplyPollenAndReturnAsAParentButCannotBeCreatedByACross() {
+        var orchid = new NamespacedKey("teaneko", "spider_orchid");
+        var pod = new NamespacedKey("teaneko", "foldstar_pod");
+        for (String name : List.of("nether_wart_seedling", "mushroom_seedling", "candlecap")) {
+            var partner = new NamespacedKey("teaneko", name);
+            var parents = pair(breeding, TWIN, partner);
+            var result = breeding.forecast(parents);
+            assertFalse(result.containsKey(orchid));
+            if (name.equals("mushroom_seedling")) {
+                assertEquals(Set.of(TWIN, partner), result.keySet());
+                assertEquals(0.25, result.get(TWIN).perCheck());
+                assertEquals(0.25, result.get(partner).perCheck());
+            }
+        }
+        var pure = breeding.forecast(pair(breeding, orchid, orchid));
+        assertEquals(Set.of(orchid), pure.keySet());
+        assertEquals(1, pure.get(orchid).chance());
+        var mixed = breeding.forecast(pair(breeding, orchid, BEET));
+        assertEquals(0.0144, mixed.get(pod).perCheck(), 1e-12);
+        assertTrue(mixed.get(orchid).perCheck() > 0);
+
+        var extension = mock(ICropFamily.class);
+        doReturn(List.of(new CropCross(WHEAT, BEET, orchid))).when(extension).crosses();
+        var failure = assertThrows(IllegalArgumentException.class, () -> new CropBreeding(List.of(crops, extension)));
+        assertTrue(failure.getMessage().contains(orchid.asString()), failure.getMessage());
+    }
+
+    @Test
+    void newParentsRespectCapsTiedModifiersPotentialAndPairSelection() {
+        var glow = new NamespacedKey("teaneko", "glowstone_sprout");
+        var candle = new NamespacedKey("teaneko", "candlecap");
+        var rose = new NamespacedKey("teaneko", "wither_rose_seedling");
+        var sun = new NamespacedKey("teaneko", "sunflower_seedling");
+        var kelp = new NamespacedKey("teaneko", "kelp_seedling");
+        var floating = new NamespacedKey("teaneko", "float_wheat");
+        var mutable = new CropParent(0, new CropStrain(glow, 0, 180, 4, 4, 3, Map.of("mutable", 3)), 0);
+        var mushroom = breeding.species(new NamespacedKey("teaneko", "mushroom_seedling")).initial();
+        var wart = breeding.species(new NamespacedKey("teaneko", "nether_wart_seedling")).initial();
+        assertEquals(0.04, breeding.forecast(List.of(mutable, new CropParent(8, mushroom, 0)))
+                .get(candle).perCheck(), 1e-12);
+        assertEquals(0.01872, breeding.forecast(List.of(mutable, new CropParent(8, wart, 0)))
+                .get(candle).perCheck(), 1e-12);
+        var tied = breeding.forecast(List.of(
+                new CropParent(0, new CropStrain(rose, 0, 180, 4, 4, 3, Map.of("mutable", 3)), 0),
+                new CropParent(8, breeding.species(sun).initial(), 0)));
+        for (String target : List.of("dusk_lily", "mirror_sunflower")) {
+            assertEquals(0.0115, tied.get(new NamespacedKey("teaneko", target)).perCheck(), 1e-12);
+        }
+        var high = new CropParent(0, new CropStrain(WHEAT, 9, 120, 4, 5, 2, Map.of()), 0);
+        var sea = new CropParent(2, breeding.species(kelp).initial(), 0);
+        assertEquals(0.008805296984007675, breeding.forecast(List.of(high, sea)).get(floating).perCheck(), 1e-12);
+        var three = new ArrayList<>(pair(breeding, WHEAT, FLOWER));
+        three.add(sea);
+        var mixed = breeding.forecast(three);
+        assertEquals(0.1 / 3, mixed.get(TWIN).perCheck(), 1e-12);
+        assertEquals(0.04 / 3, mixed.get(floating).perCheck(), 1e-12);
+    }
+
+    @Test
+    void eachPublishedMutationCanBeDrawnInsideItsForecastInterval() {
+        var keys = List.copyOf(breeding.seedKeys());
+        assertEquals(HybridFile.bundled().species().keySet(), Set.copyOf(keys));
+        for (int i = 0; i < keys.size(); i++) {
+            var first = keys.get(i);
+            for (var second : keys.subList(i + 1, keys.size())) {
+                var parents = pair(breeding, first, second);
+                var odds = breeding.forecast(parents);
+                var label = first + " × " + second;
+                assertEquals(odds, breeding.forecast(parents.reversed()), label);
+                double lower = 0;
+                for (var entry : odds.entrySet()) {
+                    var target = entry.getKey();
+                    if (target.equals(first) || target.equals(second)) {
+                        continue;
+                    }
+                    double share = entry.getValue().chance();
+                    assertTrue(share > 0, label);
+                    var random = mock(RandomGenerator.class);
+                    when(random.nextDouble()).thenReturn(0.0, lower + share / 2, 0.5);
+                    var result = breeding.detect(parents, 1, random);
+                    assertNotNull(result, label);
+                    assertEquals(target, result.strain().species(), label);
+                    lower += share;
+                }
+            }
+        }
+    }
+
+    @Test
+    void allInitialHybridsAreReachableFromVanillaStartersEvenWithoutTheDrop() {
+        HybridBaseline.restore(breeding);
         var reachable = new HashSet<NamespacedKey>();
         for (var material : List.of(Material.WHEAT_SEEDS, Material.DANDELION, Material.BEETROOT_SEEDS,
                 Material.PUMPKIN_SEEDS, Material.MELON_SEEDS, Material.CARROT, Material.POTATO)) {
@@ -146,11 +239,12 @@ class CropLineageTest {
         } while (reachable.size() > previous);
         assertFalse(reachable.contains(MOSS));
         reachable.add(MOSS);
-        assertEquals(breeding.seedKeys(), reachable);
+        assertEquals(HybridBaseline.ids(), reachable);
     }
 
     @Test
     void eightDifferentStartersCanShowAllTwelveSpeciesWithoutOpeningDirectedTargets() {
+        HybridBaseline.restore(breeding);
         var parents = new ArrayList<CropParent>();
         for (int slot : List.of(0, 1, 2, 3, 5, 6, 7, 8)) {
             var type = breeding.species(PLANTS.get(parents.size()));
@@ -158,7 +252,7 @@ class CropLineageTest {
             parents.add(new CropParent(slot, type.initial(), 0));
         }
         var odds = breeding.forecast(parents);
-        assertEquals(breeding.seedKeys(), odds.keySet());
+        assertEquals(HybridBaseline.ids(), odds.keySet());
         assertEquals(1, odds.values().stream().mapToDouble(CropForecast::chance).sum(), 1e-12);
         assertEquals(0.5, odds.values().stream().mapToDouble(CropForecast::perCheck).sum(), 1e-12);
         assertEquals(0.0095, odds.get(TWIN).perCheck(), 1e-12);
@@ -174,6 +268,7 @@ class CropLineageTest {
 
     @Test
     void eachPairContributesItsOwnSproutRateBeforeCombiningSpecies() {
+        HybridBaseline.restore(breeding);
         var parents = new ArrayList<>(pair(breeding, WHEAT, FLOWER));
         var beet = breeding.species(BEET).initial();
         parents.add(new CropParent(2, new CropStrain(BEET, 11, beet.baseSeconds(), beet.growth(),
@@ -188,6 +283,7 @@ class CropLineageTest {
 
     @Test
     void twoTargetsUseTheSameIntervalsInForecastAndDetection() {
+        HybridBaseline.restore(breeding);
         var parents = pair(breeding, PUMPKIN, FIRE);
         var odds = breeding.forecast(parents);
         assertEquals(List.of(TWIN, DAISY, PUMPKIN, FIRE), List.copyOf(odds.keySet()));
@@ -249,9 +345,12 @@ class CropLineageTest {
             var line = new CropLineage(Map.of(RED, 100), Map.of(FLUFF, amount, PULP, 100 - amount));
             when(extra.lineages()).thenReturn(Map.of(key, line));
             var rules = new CropBreeding(List.of(extra, crops));
+            var reversed = new CropBreeding(List.of(crops, extra));
+            HybridBaseline.restore(rules);
+            HybridBaseline.restore(reversed);
             var parents = pair(rules, WHEAT, key);
             var odds = rules.forecast(parents);
-            assertEquals(odds, new CropBreeding(List.of(crops, extra)).forecast(parents.reversed()));
+            assertEquals(odds, reversed.forecast(parents.reversed()));
             switch (amount) {
                 case 49 -> assertFalse(odds.containsKey(TWIN));
                 case 50 -> assertEquals(0.05, odds.get(TWIN).chance(), 1e-12);
@@ -272,11 +371,13 @@ class CropLineageTest {
                 left, new CropLineage(Map.of(RED, 100), Map.of(GRAIN, 50, PULP, 50)),
                 right, new CropLineage(Map.of(RED, 100), Map.of(FLUFF, 50, RED, 50))));
         var rules = new CropBreeding(List.of(crops, extra));
+        HybridBaseline.restore(rules);
         var parents = pair(rules, left, right);
         assertFalse(rules.forecast(parents).containsKey(TWIN));
         var route = new CropCross(right, left, TWIN, (a, b) -> a.species().equals(right) ? 0.12 : 0);
         doReturn(List.of(route)).when(extra).crosses();
         var explicit = new CropBreeding(List.of(extra, crops));
+        HybridBaseline.restore(explicit);
         assertEquals(0.12, explicit.forecast(parents).get(TWIN).chance(), 1e-12);
         assertFalse(rules.forecast(parents).containsKey(TWIN));
     }

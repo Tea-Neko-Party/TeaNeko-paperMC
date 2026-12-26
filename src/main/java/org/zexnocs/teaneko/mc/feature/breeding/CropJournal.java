@@ -31,7 +31,7 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  * @since MC-1.3.1
  * @version MC-1.8.0
  */
-@FoliaMenuIcons(value = "teaneko:crops/journal/bed", focus = NekoCrops.FOCUS, numbered = {
+@FoliaMenuIcons(value = "teaneko:crops/journal/bed", focus = CropItemModels.FOCUS, numbered = {
         "teaneko:crops/journal/hourglass", "teaneko:crops/journal/basket", "teaneko:crops/journal/shield"
 })
 record CropJournal(boolean textured, CropLabels labels, IFoliaItemRegistry items) {

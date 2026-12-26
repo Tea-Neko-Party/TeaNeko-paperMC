@@ -104,13 +104,13 @@ public final class MarkFamily implements ICropFamily {
 
 ### 杂交与回交
 
-本批物种在 `ICropFamily.lineages()` 按物种标识提供 [CropLineage](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/api/CropLineage.java)。育出需求和成熟供粉分别校验，注册时取不可变快照。它们只用于服务端配对，不能写进种袋、田地、亲本记录、用户界面或客户端资源。原版首种由 `starter()` 表示，夜苔没有对应的原版材料，仍按零阶的固定时长校验。
+内置物种由 `ICropFamily.usesHybridRules()` 接入[共享规则](breeding-rules.md)，按完整物种 ID 读取 `target` 和 `pollen`。独立 Java 扩展仍可用 `ICropFamily.lineages()` 提供 [CropLineage](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/api/CropLineage.java)。育出需求和成熟供粉分别校验，注册时取不可变快照。它们只用于服务端配对，不能写进种袋、田地、亲本记录、用户界面或客户端资源。原版首种由 `starter()` 表示，夜苔没有对应的原版材料，仍按零阶的固定时长校验。
 
-[CropBreeding](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/genetics/CropBreeding.java) 收齐物种后，一次性为声明了血统的物种编译可用路线，按无序亲本对索引、目标键排序。实际检测与面板预报使用同一份索引。可对照[配对回归样例](../src/test/java/org/zexnocs/teaneko/mc/feature/breeding/CropLineageTest.java)核对门槛、权重和未命中的路线。未声明血统的扩展仍可显式登记配对，也可参加同种繁育。
+[CropBreeding](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/genetics/CropBreeding.java) 在每次构建不可变规则快照时为声明了血统的物种编译路线，按无序亲本对索引、目标键排序。实际检测与面板预报使用同一代索引和公式。热加载成功时按代次使预测失效，进行中的检测仍用开始时的快照。可对照[配对回归样例](../src/test/java/org/zexnocs/teaneko/mc/feature/breeding/CropLineageTest.java)核对门槛、权重和未命中的路线。未声明血统的扩展仍可显式登记配对，也可参加同种繁育。
 
-[CropCross](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/api/CropCross.java) 显式声明无序亲本对和一个目标。同一对可给出不同目标，重复目标或与自动路线冲突会让初始化失败。显式路线按声明顺序传入双方，自动路线按物种键降序确定方向，`partner.first()` 标明当前一侧。固定配对默认吻合度 100，默认基础率来自目标物种。普通一至四阶为 15%、10%、6%、4%，双尾麦单独指定 20%。
+[CropCross](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/api/CropCross.java) 显式声明无序亲本对和一个目标。同一对可给出不同目标，重复目标或与自动路线冲突会让初始化失败。显式路线按声明顺序传入双方，自动路线按物种键降序确定方向，`partner.first()` 标明当前一侧。固定配对默认吻合度 100，默认基础率来自目标物种。正式 r2 公式下普通一至四阶为 15%、10%、6%、4%，双尾麦单独指定 20%。
 
-[CropMutation](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/genetics/CropMutation.java) 仅结算已登记、非零阶、不高于最高亲本一阶且吻合度超过 50 的目标。每个合格目标分别调用双方的概率系统。同一配对的多个目标须给出方向一致的回交比例。易变按双亲最高等级加成，只给最吻合的一组目标，同分均分加成。定向特性按目标单独计算。合计机会最高 30%，按吻合度从高到低分配，同分依各自的机会按比例分。随后只给升阶目标应用亲本阶差补正，繁花最后乘 0.70，剩余机会回交。
+[CropMutation](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/genetics/CropMutation.java) 在正式 r2 下只结算已登记、非零阶、不高于最高亲本一阶且吻合度超过 50 的目标。每个合格目标分别调用双方的概率系统。同一配对的多个目标须给出方向一致的回交比例。易变按双亲最高等级加成，只给最吻合的一组目标，同分均分加成。定向特性按目标单独计算。有组限时先在组内按每检概率分层分配。正式 r2 不设组限，合计机会最高 30%，按吻合度从高到低分配，同分依各自的机会按比例分。随后只给升阶目标应用亲本阶差补正，繁花最后乘 0.70，剩余机会回交。
 
 `Chances(hybrid, first)` 先给出目标机会，再用 `first` 分配剩余机会。在没有其他修正、仅一个满吻合目标时，`new CropCross.Chances(0.20, 0.75)` 对应新品种 20%、第一亲本物种 60%、第二亲本物种 20%。没有合格目标或锁变时，`partner.target()` 为空，`hybrid` 必须为 0，仍可调整回交偏向。同种选育直接保留物种。
 

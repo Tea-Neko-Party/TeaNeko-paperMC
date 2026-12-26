@@ -21,7 +21,9 @@
 
 ## 作物与形态
 
-[田间杂交](../docs/crop-breeding.md)使用 [300 张 16×16 作物原图](assets/teaneko/textures/item/crops)，其中 192 张是十二种作物、每种两种形态的八个生长阶段，3 张是杂草，70 张用于田间面板，包含 40 张特性图标。另有 24 张种袋印记与 5 张插件产物图。土面、架子和[菜单数字图标](#菜单数字图标)由构建任务派生。1×1、2×2、4×4、8×4、4×8、8×8 共用同一份外观声明和[尺寸与槽位规则](../docs/block-rendering.md#运行边界)，新增外观无需按尺寸另写模型。
+[田间杂交扩种版](../docs/crop-breeding.md)的[作物原图目录](assets/teaneko/textures/item/crops)有 613 个 16×16 PNG 文件。29 种作物各备两种形态和八个阶段，共 464 个阶段位、58 枚种袋印记。另有 12 张插件产物图、3 张杂草图、70 张田间面板图（含 40 张特性图标），以及 6 张基肥、土面和架子原图。文件数包含复用同一图稿的路径。本批新增部分见[原图与成袋核对](../docs/review/MC-1.8.0/r3.md#资源与渲染)。
+
+构建任务根据原图派生土面、架子和[菜单数字图标](#菜单数字图标)。1×1、2×2、4×4、8×4、4×8、8×8 共用同一份外观声明和[尺寸与槽位规则](../docs/block-rendering.md#运行边界)，新增外观无需按尺寸另写模型。
 
 ![育种田连片时的连续土面、水池与外沿，原版 26.3 客户端实拍](../docs/images/render-field-soil.png)
 
@@ -29,7 +31,9 @@
 - [观察面板图标](assets/teaneko/textures/item/crops/journal) 使用 `teaneko:crops/journal/<小写图标名>`。[CropJournal](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropJournal.java) 同时指定原版替代材料。特性图标沿用 `trait_<标识>.png`。新增 28 张均使用绘画师交付的原图，图鉴和面板只显示当前物种开放的特性。构建时按 PNG 路径生成物品与模型 JSON。这些按钮不注册为可领取的物品，邻株复用未熟或成熟的阶段原图，接粉预测复用已有种子袋。查看[面板布局和点击说明](../docs/crop-breeding.md#看苗和留种)。
 - 作物架的背包图标仍为 `teaneko:crops/rack`。搭在空育种田上时使用[青釉矮架](assets/teaneko/models/item/crops/rack_single.json) `teaneko:crops/rack_single`。旧版[青耳双层架](assets/teaneko/models/item/crops/rack_double.json) `teaneko:crops/rack_double` 保留在包内，当前不再叠架。可查看[育种田与作物架实拍](../docs/images/field-panel-irregular.png)。
 
-物品栏显示袋装种子，田里按实际品系使用阶段模型。小麦和火绒麦使用四排双面麦苗，另外十种使用两片交叉的双面枝叶。全部植株以土面为起点，外观从 0 到 7 变化，不随玩家视角转动。
+物品栏显示袋装种子，田里按实际品系使用阶段模型。小麦、火绒麦和浮囊麦使用四排双面麦苗，其余作物使用两片交叉的双面枝叶。全部植株以土面为起点，外观从 0 到 7 变化，不随玩家视角转动。
+
+下表保留 r2 的形态键。扩种版新增形态由[育种配置](../src/main/resources/breeding/hybrid.json)的 `model`、`binding.specialModel` 和 `binding.shape` 声明，按物种的模型路径在[作物原图目录](assets/teaneko/textures/item/crops/)查图。本批新株的特殊外观仅备图，未开放专属特性。
 
 | 种子 | 初始样品模型 | 另一种外观 |
 | --- | --- | --- |
@@ -48,13 +52,13 @@
 
 `@FoliaItemModel` 的 `value` 指定默认模型，`variants` 声明需要额外检查的模型路径。两者都使用完整命名空间。注册表只登记一个物品身份，扩展在独立物品副本上切换模型。实际声明见 [NekoCrops](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/NekoCrops.java)。
 
-同一物种的两种外观收获相同的主产物。五种插件材料为[猫尾穗](assets/teaneko/textures/item/crops/cat_tail_ear.png)、[夜露](assets/teaneko/textures/item/crops/night_dew.png)、[火绒穗](assets/teaneko/textures/item/crops/fire_ear.png)、[骨绒球](assets/teaneko/textures/item/crops/bone_tuft.png)和[胶珠](assets/teaneko/textures/item/crops/gel_bead.png)，模型用 `teaneko:crops/` 加同名文件的短名。其余七种主产物沿用客户端原版图标，南瓜收整瓜，西瓜收西瓜片。
+同一物种的两种外观收获相同的主产物。r2 沿用[猫尾穗](assets/teaneko/textures/item/crops/cat_tail_ear.png)、[夜露](assets/teaneko/textures/item/crops/night_dew.png)、[火绒穗](assets/teaneko/textures/item/crops/fire_ear.png)、[骨绒球](assets/teaneko/textures/item/crops/bone_tuft.png)和[胶珠](assets/teaneko/textures/item/crops/gel_bead.png)。[扩种版七种新产物](../src/main/resources/breeding/hybrid.json)按配置的 `binding.product.model` 取图。其余 17 种主产物沿用客户端原版图标，南瓜收整瓜，西瓜收西瓜片。
 
 ## 工坊外观
 
 [猫猫工坊](../docs/workshop-development.md)使用[交付清单](../docs/schema/neko-pilot-art.md)对应的 16×16 原图。机身和菜单图见 [machines](assets/teaneko/textures/item/machines)，除草剂见 [supplies](assets/teaneko/textures/item/supplies)。四款一级插件与除草剂由模板套印，成品预览图不打包。
 
-栽培盆沿用二十四种田间形态的八个阶段。构建任务派生 192 组盆内物品入口和模型，引用原贴图，按声明缩放和抬高。单品仓的空白牌随仓体展示，授权连接另收品样和四位数字。数字引用原版字形，深色仓牌使用浅色数字，菜单的数字阴影保持独立。检查方法见[工坊实施记录](../docs/plan/old/neko-pilot-implementation.md)。
+栽培盆复用田间形态的八个阶段。扩种构建派生 464 组盆内物品入口和模型，引用原贴图，按声明缩放和抬高。单品仓的空白牌随仓体展示，授权连接另收品样和四位数字。数字引用原版字形，深色仓牌使用浅色数字，菜单的数字阴影保持独立。检查方法见[工坊实施记录](../docs/plan/old/neko-pilot-implementation.md)。
 
 ## 共用种子袋
 
@@ -220,7 +224,7 @@ assets/teaneko/textures/item/icons/example.png
 
 本地验证可使用[猫猫抹茶](#猫猫抹茶)。测试其他贴图时，可在模型预览中领取已注册物品，或替换对照指令中的模型标识。物品身份与配方识别应使用注册表创建的物品验证。
 
-本版 [TeaNeko Render](../client-mod/README.md)对应 26.3 `v1.2.0` 和 26.2 `v1.2.0-beta.1`。使用 26.2 客户端时，服务器还需支持跨版本连接。教程里的合成示例使用游戏内工作台、物品图和数量。缺少正式模型时，配套 Mod 使用同一物品的原图。复核硝磷基肥、作物架和栽培盆时，分别对照材料、数量、摆放位置和成品。
+本版 [TeaNeko Render](../client-mod/README.md)对应 26.3 `v1.2.1` 和 26.2 `v1.2.1-beta.1`。使用 26.2 客户端时，服务器还需支持跨版本连接。教程里的合成示例使用游戏内工作台、物品图和数量。缺少正式模型时，配套 Mod 使用同一物品的原图。复核硝磷基肥、作物架和栽培盆时，分别对照材料、数量、摆放位置和成品。
 
 验证田间面板时，先用原版客户端接受服务端下发的同版 ZIP。加载完成后重新潜行右键育种田。手动加载本地 ZIP 不会发送成功回执。拒收时检查原版替代图标，翻页选种和单株说明应保持可用。配套 Mod 的同版内置素材通过协商时可省去本服可选包，强制包仍按服务器要求下发。虚拟展示的其他启用条件见[运行模式](../docs/block-rendering.md#运行模式)。
 

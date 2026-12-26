@@ -42,25 +42,25 @@ class CropBreedingTest {
         var parents = List.of(northWest, southEast);
         var random = mock(RandomGenerator.class);
         var empty = CropFieldState.empty(0);
-        assertSame(empty, PollenWindow.calculate(empty, parents, 999_000, breeding, random).state());
+        assertSame(empty, PollenWindow.calculate(empty, parents, 999_000, breeding, breeding.snapshot(), random).state());
         var rack = CropFieldState.rack(0);
-        assertEquals(117_231, PollenWindow.calculate(rack, parents, 110_000, breeding, random).next());
-        var first = PollenWindow.calculate(rack, parents, 120_000, breeding, random);
+        assertEquals(117_231, PollenWindow.calculate(rack, parents, 110_000, breeding, breeding.snapshot(), random).next());
+        var first = PollenWindow.calculate(rack, parents, 120_000, breeding, breeding.snapshot(), random);
         assertEquals(117_231, first.state().pollenSince());
         assertEquals(127_231, first.next());
         verifyNoInteractions(random);
         when(random.nextDouble()).thenReturn(0.50, 0.499, 0.199, 0.5);
-        var failed = PollenWindow.calculate(first.state(), parents, first.next(), breeding, random);
+        var failed = PollenWindow.calculate(first.state(), parents, first.next(), breeding, breeding.snapshot(), random);
         assertNull(failed.state().plant());
         assertEquals(137_231, failed.next());
-        var born = PollenWindow.calculate(failed.state(), parents, failed.next(), breeding, random).state();
+        var born = PollenWindow.calculate(failed.state(), parents, failed.next(), breeding, breeding.snapshot(), random).state();
         assertTrue(born.supported());
         assertEquals(NekoCrops.CAT_TAIL, born.plant().strain().species());
         assertEquals(137_231, born.plant().plantedAt());
         assertEquals(-1, born.pollenSince());
-        assertSame(born, PollenWindow.calculate(born, parents, Long.MAX_VALUE / 2, breeding, random).state());
+        assertSame(born, PollenWindow.calculate(born, parents, Long.MAX_VALUE / 2, breeding, breeding.snapshot(), random).state());
         assertEquals(210_000, PollenWindow.calculate(CropFieldState.rack(200_000), parents, 201_000,
-                breeding, random).next());
+                breeding, breeding.snapshot(), random).next());
     }
 
     @Test
@@ -70,16 +70,16 @@ class CropBreedingTest {
         var all = List.of(northWest, southEast, third);
         var random = mock(RandomGenerator.class);
         when(random.nextDouble()).thenReturn(0.9);
-        var pending = PollenWindow.calculate(CropFieldState.rack(0), all, 126_000, breeding, random);
+        var pending = PollenWindow.calculate(CropFieldState.rack(0), all, 126_000, breeding, breeding.snapshot(), random);
         assertEquals(127_231, pending.next());
-        var failed = PollenWindow.calculate(pending.state(), all, pending.next(), breeding, random);
+        var failed = PollenWindow.calculate(pending.state(), all, pending.next(), breeding, breeding.snapshot(), random);
         assertEquals(134_231, failed.next());
         assertTrue(failed.parents().contains(third));
-        var fewer = PollenWindow.calculate(failed.state(), List.of(northWest, southEast), 128_000, breeding, random);
+        var fewer = PollenWindow.calculate(failed.state(), List.of(northWest, southEast), 128_000, breeding, breeding.snapshot(), random);
         assertEquals(134_231, fewer.next());
-        var gone = PollenWindow.calculate(fewer.state(), List.of(southEast), 131_000, breeding, random);
+        var gone = PollenWindow.calculate(fewer.state(), List.of(southEast), 131_000, breeding, breeding.snapshot(), random);
         assertEquals(-1, gone.state().pollenSince());
-        var resumed = PollenWindow.calculate(gone.state(), all, 132_000, breeding, random);
+        var resumed = PollenWindow.calculate(gone.state(), all, 132_000, breeding, breeding.snapshot(), random);
         assertEquals(138_000, resumed.next());
     }
 
@@ -88,11 +88,11 @@ class CropBreedingTest {
         var random = mock(RandomGenerator.class);
         when(random.nextDouble()).thenReturn(0.8, 0.4, 0.1, 0.5);
         var born = PollenWindow.calculate(CropFieldState.rack(0), List.of(northWest, southEast),
-                14_000_000_000L, breeding, random).state();
+                14_000_000_000L, breeding, breeding.snapshot(), random).state();
         assertEquals(147_231, born.plant().plantedAt());
         assertEquals(NekoCrops.CAT_TAIL, born.plant().strain().species());
         assertEquals(born, CropData.field(CropData.field(born), breeding, 15_000_000_000L));
-        assertEquals(born, PollenWindow.calculate(born, List.of(), 16_000_000_000L, breeding, random).state());
+        assertEquals(born, PollenWindow.calculate(born, List.of(), 16_000_000_000L, breeding, breeding.snapshot(), random).state());
     }
 
     @Test

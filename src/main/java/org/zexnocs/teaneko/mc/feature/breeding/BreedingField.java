@@ -479,16 +479,27 @@ final class BreedingField implements IFoliaBlockDefinition {
         }
 
         /** 田块变更要求重读现场，单纯到期只需要按原快照重新计算时间。 */
-        private AutoCloseable subscribe(CropField field, Runnable signal) {
+        private AutoCloseable subscribe(CropField field, CropBreeding breeding, Runnable signal) {
             refresh = signal;
             var fields = field.watch(position, () -> {
                 changed.set(true);
                 signal.run();
             });
-            return () -> {
-                deadlines.close();
-                fields.close();
-            };
+            try {
+                var rules = selection.watch(breeding, signal);
+                return () -> {
+                    try (fields; rules) {
+                        deadlines.close();
+                    }
+                };
+            } catch (RuntimeException failure) {
+                try {
+                    fields.close();
+                } catch (Exception closeFailure) {
+                    failure.addSuppressed(closeFailure);
+                }
+                throw failure;
+            }
         }
     }
 
@@ -509,7 +520,7 @@ final class BreedingField implements IFoliaBlockDefinition {
 
     /** 先登记九格，后补读首屏。实体域仅在首次进入或田间通知后读取原实例。 */
     private CompletionStage<Void> watch(InspectionPage page, UUID session) {
-        return menus.watchForViewer(page.player, session, null, signal -> page.subscribe(field, signal), viewer -> {
+        return menus.watchForViewer(page.player, session, null, signal -> page.subscribe(field, breeding, signal), viewer -> {
             if (page.timer != null) {
                 page.timer.cancel(false);
                 page.timer = null;

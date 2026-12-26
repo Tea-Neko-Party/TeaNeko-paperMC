@@ -18,6 +18,7 @@ import org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeItem;
 import org.zexnocs.teaneko.mc.feature.breeding.ICropSeedItem;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopProduction.InvalidStateException;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Module;
@@ -208,6 +209,29 @@ class PlanterCycleTest extends PlanterTestFixture {
         assertEquals(harvest.productCount(), taken.productCount());
         assertFalse(taken.removable());
         assertTrue(cycle.takeProduct(taken, taken.productCount(), duration + 2).removable());
+    }
+
+    @Test
+    void standardPacketsResumeWithTheirOwnProductAndCannotBeCollectedAsStock() {
+        for (var row : HybridFile.bundled().species().values()) {
+            var product = row.binding().product();
+            if (product == null) {
+                continue;
+            }
+            var packet = StackSample.of(items.create(row.id(), 1));
+            assertThrows(IllegalArgumentException.class, () -> PlanterProduct.identify(items, packet));
+            var planted = cycle.apply(EMPTY, PUT_SEED, packet, 1, 0);
+            assertEquals(1, planted.amount(), row.id().asString());
+            var running = restore(act(planted.state(), START, 0));
+            var harvest = restore(cycle.advanceTo(running, running.round().duration()));
+            assertEquals(packet, cycle.seed(harvest));
+            var output = harvest.product().item(1);
+            assertEquals(product.id(), items.keyOf(output).orElseGet(() -> output.getType().getKey()));
+            assertFalse(output.getPersistentDataContainer().has(ICropSeedItem.STRAIN));
+            var route = PlanterProduct.identify(items, harvest.product());
+            assertTrue(output.isSimilar(route.create(items)));
+            assertEquals(0, cycle.apply(EMPTY, PUT_SEED, harvest.product(), 1, 0).amount());
+        }
     }
 
     @Test

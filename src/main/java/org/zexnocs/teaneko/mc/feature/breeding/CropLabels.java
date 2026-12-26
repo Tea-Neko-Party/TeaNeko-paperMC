@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -21,9 +22,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import static net.kyori.adventure.text.Component.text;
 import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
@@ -47,11 +50,24 @@ public final class CropLabels {
     final TextColor warning;
     final TextColor danger;
     private final Map<String, TraitStyle> styles;
+    private final Set<NamespacedKey> standardItems;
 
     /** 在 Spring 启动配置阶段载入，物品注册必须看到完整的名称、提示和分组。 */
     CropLabels(@Value("${teaneko.mc.data-directory}") String dataDirectory) {
         var directory = Path.of(dataDirectory);
         messages = FoliaMessages.load(directory, "breeding", "breeding-panel", "breeding-guide");
+        // 实物和文案随构建固定。这里不反查依赖本服务的物品工厂。
+        var shared = new HashSet<NamespacedKey>();
+        for (var row : HybridFile.bundled().species().values()) {
+            if (row.binding().kind().equals("standard")) {
+                shared.add(row.id());
+                var product = Objects.requireNonNull(row.binding().product());
+                if (product.kind().equals("paper")) {
+                    shared.add(product.id());
+                }
+            }
+        }
+        standardItems = Set.copyOf(shared);
         String file = "styles/breeding.json";
         var external = directory.resolve(file);
         var mapper = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
@@ -147,17 +163,22 @@ public final class CropLabels {
     ItemStack ordinary(NamespacedKey key, Material material, Map<String, ?> usage) {
         var stack = ItemStack.of(material);
         String prefix = "item." + key.getNamespace() + "." + key.getKey();
+        String title = messages.text(prefix + ".name");
+        boolean standard = standardItems.contains(key);
+        String description = standard && !messages.contains(prefix + ".story")
+                ? messages.format("product.standard.story", Map.of("product", title))
+                : messages.text(prefix + ".story");
         var arguments = new HashMap<String, Object>();
         usage.forEach((name, value) -> arguments.put(name, value instanceof Component ? "{" + name + "}" : value));
         if (!stack.editMeta(meta -> {
-            Component line = text(messages.format(prefix + ".use", arguments), body);
+            Component line = text(messages.format(standard ? "product.standard.use" : prefix + ".use", arguments), body);
             for (var entry : usage.entrySet()) {
                 if (entry.getValue() instanceof Component item) {
                     line = line.replaceText(rule -> rule.matchLiteral("{" + entry.getKey() + "}").replacement(item));
                 }
             }
-            meta.itemName(text(messages.text(prefix + ".name"), name));
-            meta.lore(List.of(text(messages.text(prefix + ".story"), story).decoration(ITALIC, false),
+            meta.itemName(text(title, name));
+            meta.lore(List.of(text(description, story).decoration(ITALIC, false),
                     line.decoration(ITALIC, false)));
         })) {
             throw new IllegalStateException("无法写入育种物品说明：" + key);
@@ -169,7 +190,11 @@ public final class CropLabels {
     List<Component> seedLore(CropSpecies species, CropStrain strain) {
         var lines = new ArrayList<Component>();
         var key = strain.species();
-        lines.add(text(messages.text("item." + key.getNamespace() + "." + key.getKey() + ".story"), story));
+        String storyKey = "item." + key.getNamespace() + "." + key.getKey() + ".story";
+        String description = standardItems.contains(key) && !messages.contains(storyKey)
+                ? messages.format("seed.standard.story", Map.of("species", species.name()))
+                : messages.text(storyKey);
+        lines.add(text(description, story));
         lines.add(text(messages.format("seed.teaneko.potential",
                 Map.of("potential", strain.potential(), "cap", strain.limit())), body));
         lines.add(text(messages.format("seed.teaneko.stats", Map.of("growth", strain.growth(),

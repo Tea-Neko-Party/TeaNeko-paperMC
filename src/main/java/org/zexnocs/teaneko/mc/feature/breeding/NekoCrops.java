@@ -12,32 +12,36 @@ import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemDefinition;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaMenuIcons;
+import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredientMatchers;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaIngredientMatcher;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
-import org.zexnocs.teaneko.mc.feature.breeding.api.CropLineage;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropTrait;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropTraitConflict;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropTraitScope;
 import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridConfig;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.random.RandomGenerator;
 
 import static net.kyori.adventure.text.Component.translatable;
 import static org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils.parse;
-import static org.zexnocs.teaneko.mc.feature.breeding.api.CropLineage.Component.FLUFF;
-import static org.zexnocs.teaneko.mc.feature.breeding.api.CropLineage.Component.GRAIN;
-import static org.zexnocs.teaneko.mc.feature.breeding.api.CropLineage.Component.PULP;
-import static org.zexnocs.teaneko.mc.feature.breeding.api.CropLineage.Component.RED;
+import static org.zexnocs.teaneko.mc.feature.breeding.CropItemModels.CATEGORY;
+import static org.zexnocs.teaneko.mc.feature.breeding.CropItemModels.FOCUS;
+import static org.zexnocs.teaneko.mc.feature.breeding.CropItemModels.PACKET;
 
 /**
  * 登记起步作物、专属特性、种袋、收成和配方。原版材料直接起种，夜苔和一阶作物用带品系的种袋复种。
@@ -64,10 +68,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.api.CropLineage.Component.
 @CropTraitScope(trait = "rooted", tiers = 3)
 @CropTraitConflict({"early", "late"})
 @CropTraitConflict(value = {"fertile", "shriveled"}, legacy = true)
-@FoliaItemCategory(value = NekoCrops.CATEGORY, name = "i18n:breeding:category.teaneko.neko_tech", icon = Material.WHEAT,
+@FoliaItemCategory(value = CATEGORY, name = "i18n:breeding:category.teaneko.neko_tech", icon = Material.WHEAT,
         model = NekoCrops.TAIL_MODEL)
 final class NekoCrops implements ICropFamily, IFoliaContentModule {
-    static final String CATEGORY = "neko_tech";
     static final NamespacedKey FIELD = new NamespacedKey("teaneko", "breeding_field");
     static final NamespacedKey FERTILIZER = new NamespacedKey("teaneko", "nitrophosphate");
     static final String FIELD_MODEL = "teaneko:crops/breeding_field";
@@ -76,9 +79,9 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
     static final String DOUBLE_MODEL = "teaneko:crops/rack_double";
     static final NamespacedKey CAT_TAIL = new NamespacedKey("teaneko", "cat_tail");
     static final NamespacedKey CAT_TAIL_EAR = new NamespacedKey("teaneko", "cat_tail_ear");
+    private static final NamespacedKey SPIDER_ORCHID = new NamespacedKey("teaneko", "spider_orchid");
+    private static final NamespacedKey SPIDER_RECIPE = new NamespacedKey("teaneko", "spider_orchid_seed");
     static final String TAIL_MODEL = "teaneko:crops/cat_tail";
-    private static final String PACKET = "teaneko:crops/seed_packet";
-    static final String FOCUS = "teaneko:crops/journal/field_focus";
     static final String CROSS = "teaneko:crops/cross";
     private static final String HEART_MODEL = "teaneko:crops/cat_tail_curled";
     private static final String WHEAT_MODEL = "teaneko:crops/wheat_seedling";
@@ -110,7 +113,6 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
     private static final NamespacedKey FIRE_EAR = new NamespacedKey("teaneko", "fire_ear");
     private static final NamespacedKey BONE_TUFT = new NamespacedKey("teaneko", "bone_tuft");
     private static final NamespacedKey GEL_BEAD = new NamespacedKey("teaneko", "gel_bead");
-    static final Set<NamespacedKey> PRODUCTS = Set.of(CAT_TAIL_EAR, NIGHT_DEW, FIRE_EAR, BONE_TUFT, GEL_BEAD);
     private static final int DEW_COST = 1;
     private static final int FLESH_COST = 4;
     private static final int BEAD_COST = 4;
@@ -118,6 +120,8 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
 
     private final CropLabels labels;
     private final List<ICropSeedItem> seeds;
+    private final List<ICropHarvest> harvests;
+    final Set<NamespacedKey> products;
 
     /**
      * 额外一粒夜苔的机会与原版稀有池中一项等值。用整数票数保留三等分精度。
@@ -130,6 +134,12 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
         return rolls.nextInt(600) < 5 + 2 * looting;
     }
 
+    /**
+     * 在装配作物族时核对首粒配方，避免配方服务尚未启动时发布没有实际来源的种袋。
+     *
+     * @param labels 当前物品和作物共用的文案
+     * @throws IllegalArgumentException 物种、模型、首粒来源或收成与实物声明冲突
+     */
     NekoCrops(CropLabels labels) {
         this.labels = labels;
         var msg = labels.messages;
@@ -168,8 +178,9 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
                         parse(TAIL_MODEL, "直尾双尾麦"), parse(HEART_MODEL, "卷尾双尾麦")),
                 "spring",
                 strain -> 0, strain -> 0,
-                List.of(msg.text("guide.teaneko.plant.cat_tail")), 0.20);
-        seeds = List.of(new Wheat(wheat, labels), new CatTail(twin, labels), new Dandelion(dandelion, labels),
+                List.of(msg.text("guide.teaneko.plant.cat_tail")));
+        var bags = new ArrayList<ICropSeedItem>(List.of(
+                new Wheat(wheat, labels), new CatTail(twin, labels), new Dandelion(dandelion, labels),
                 new Beetroot(crop(new CropStrain(new NamespacedKey("teaneko", BEETROOT), 0, 120, 3, 5, 3, Map.of()),
                         0, Material.BEETROOT_SEEDS, BEETROOT_FORM, msg.text("product.teaneko.beetroot_seedling.name"),
                         (items, count) -> ItemStack.of(Material.BEETROOT, count)), labels),
@@ -196,7 +207,116 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
                         (items, count) -> items.create(BONE_TUFT, count)), labels),
                 new GelFlower(crop(new CropStrain(new NamespacedKey("teaneko", GEL_FLOWER), 0, 200, 4, 4, 3, Map.of()),
                         1, null, GEL_FLOWER_FORM, msg.text("item.teaneko.gel_bead.name"),
-                        (items, count) -> items.create(GEL_BEAD, count)), labels));
+                        (items, count) -> items.create(GEL_BEAD, count)), labels)));
+        var declarations = HybridFile.bundled().species();
+        if (!declarations.containsKey(SPIDER_ORCHID)) {
+            throw new IllegalArgumentException("育种配置缺少配方 " + SPIDER_RECIPE + " 的产出物种：" + SPIDER_ORCHID);
+        }
+        for (var declaration : declarations.values()) {
+            var binding = declaration.binding();
+            var recipe = declaration.id().equals(SPIDER_ORCHID) ? SPIDER_RECIPE : null;
+            if (!Objects.equals(binding.firstRecipe(), recipe)) {
+                throw new IllegalArgumentException("育种配置中的首粒配方与工作台产物不符：" + declaration.id()
+                        + "，登记配方为 " + binding.firstRecipe() + "，实际配方为 " + recipe);
+            }
+            if (Material.FERMENTED_SPIDER_EYE.getKey().equals(binding.starter())) {
+                throw new IllegalArgumentException("发酵蜘蛛眼不能直接作为育种种源：" + declaration.id());
+            }
+            if (binding.kind().equals("standard")) {
+                bags.add(standard(declaration));
+            }
+        }
+        var ids = new HashSet<NamespacedKey>();
+        for (var seed : bags) {
+            var id = seed.key();
+            var row = declarations.get(id);
+            if (!ids.add(id) || row == null || row.tier() != seed.species().tier()
+                    || !row.model().equals(seed.species().form().normalModel())
+                    || !row.model().equals(FoliaItemModelUtils.declaredBy(seed.getClass()))) {
+                throw new IllegalArgumentException("hybrid.json 与种袋标识、阶位或模型不符：" + id);
+            }
+        }
+        if (!ids.equals(declarations.keySet())) {
+            var missing = new HashSet<>(declarations.keySet());
+            missing.removeAll(ids);
+            throw new IllegalArgumentException("hybrid.json 缺少对应种袋：" + missing);
+        }
+        seeds = List.copyOf(bags);
+
+        var yields = new ArrayList<ICropHarvest>(List.of(new CatTailEar(CAT_TAIL_EAR, labels),
+                new NightDew(NIGHT_DEW, labels), new FireEar(FIRE_EAR, labels),
+                new BoneTuft(BONE_TUFT, labels), new GelBead(GEL_BEAD, labels)));
+        GeneratedCropItems.PRODUCTS.entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .forEach(entry -> yields.add(entry.getValue().apply(entry.getKey(), labels)));
+        var keys = new HashSet<NamespacedKey>();
+        for (var item : yields) {
+            if (!keys.add(item.key()) || ids.contains(item.key()) || item.key().equals(FERTILIZER)
+                    || item.key().equals(RACK)) {
+                throw new IllegalArgumentException("育种收成与已有物品标识冲突：" + item.key());
+            }
+        }
+        harvests = List.copyOf(yields);
+        products = Set.copyOf(keys);
+    }
+
+    /** 同模板物种共用起始品系与收获规则，只有物品类型及资源注解随构建生成。 */
+    private ICropSeedItem standard(HybridConfig.Species row) {
+        var id = row.id();
+        var binding = row.binding();
+        var initial = Objects.requireNonNull(binding.initial());
+        var product = Objects.requireNonNull(binding.product());
+        var msg = labels.messages;
+        String suffix = id.getNamespace() + "." + id.getKey();
+        String name = msg.text("species." + suffix);
+        var values = Map.of("species", name);
+        String packet = "item." + suffix + ".name";
+        String seedName = msg.contains(packet) ? msg.text(packet) : msg.format("seed.standard.name", values);
+        var strain = new CropStrain(id, 0, initial.seconds(), initial.growth(), initial.yield(), initial.resistance(),
+                Map.of());
+        String unitKey = "product." + suffix + ".unit";
+        String unit = msg.text(msg.contains(unitKey) ? unitKey : "product.standard.unit");
+        boolean sowsHarvest = product.kind().equals("vanilla") && product.id().equals(binding.starter());
+        CropSpecies.Product harvest;
+        if (product.kind().equals("vanilla")) {
+            var material = material(product.id());
+            String productKey = "product." + suffix + ".name";
+            String output = msg.contains(productKey) ? msg.text(productKey)
+                    : sowsHarvest ? name : msg.format("product.standard.name", values);
+            harvest = new CropSpecies.Product(output, unit, (items, count) -> ItemStack.of(material, count));
+        } else {
+            String output = product.kind().equals("paper")
+                    ? msg.text("item." + product.id().getNamespace() + "." + product.id().getKey() + ".name")
+                    : msg.format("product.standard.name", values);
+            harvest = new CropSpecies.Product(output, unit, (items, count) -> items.create(product.id(), count));
+        }
+        var form = new CropSpecies.Form(msg.text("form.teaneko.normal"), msg.text("form.standard.special"),
+                row.model(), Objects.requireNonNull(binding.specialModel()));
+        List<String> hints;
+        if (sowsHarvest) {
+            hints = List.of(msg.format("guide.standard.starter", Map.of("starter", harvest.name())));
+        } else if (row.tier() > 0 && binding.starter() == null) {
+            // 合成来源和当前规则下的杂交推荐由图鉴在建页时补充。
+            hints = List.of();
+        } else {
+            hints = List.of(msg.format("guide.standard.plant", values));
+        }
+        var species = new CropSpecies(strain, name, seedName, row.tier(),
+                initial.difficulty(), binding.starter() == null ? null : material(binding.starter()),
+                harvest, form, null, seed -> 0, seed -> 0, hints);
+        var factory = GeneratedCropItems.SEEDS.get(id);
+        if (factory == null) {
+            throw new IllegalArgumentException("未生成育种配置对应的种袋：" + id);
+        }
+        return factory.apply(species, labels);
+    }
+
+    /** 构建时只读取枚举，原版物品注册表须等到服务端初始化后才能访问。 */
+    private static Material material(NamespacedKey id) {
+        var material = Material.getMaterial(id.getKey().toUpperCase(Locale.ROOT));
+        if (!id.getNamespace().equals("minecraft") || material == null || material == Material.AIR) {
+            throw new IllegalArgumentException("育种配置声明的原版材料无效：" + id);
+        }
+        return material;
     }
 
     /** 起步作物沿用相同的成长和收获流程。新增种袋没有旧基因位点，不能借旧格式凭空恢复专属特性。 */
@@ -230,34 +350,10 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
         return NekoTraits.definitions(labels.messages);
     }
 
-    /** 育出需求与成熟供粉分别声明。旧双尾麦也由此编译，不再额外登记固定配对。 */
+    /** {@inheritDoc} */
     @Override
-    public Map<NamespacedKey, CropLineage> lineages() {
-        return Map.ofEntries(
-                Map.entry(new NamespacedKey("teaneko", "wheat_seedling"),
-                        new CropLineage(Map.of(GRAIN, 100), Map.of(GRAIN, 100))),
-                Map.entry(new NamespacedKey("teaneko", "dandelion_seedling"),
-                        new CropLineage(Map.of(FLUFF, 100), Map.of(FLUFF, 100))),
-                Map.entry(new NamespacedKey("teaneko", BEETROOT),
-                        new CropLineage(Map.of(RED, 100), Map.of(RED, 100))),
-                Map.entry(new NamespacedKey("teaneko", PUMPKIN),
-                        new CropLineage(Map.of(FLUFF, 80, RED, 20), Map.of(FLUFF, 70, RED, 30))),
-                Map.entry(new NamespacedKey("teaneko", MELON),
-                        new CropLineage(Map.of(RED, 20, PULP, 80), Map.of(FLUFF, 20, PULP, 80))),
-                Map.entry(new NamespacedKey("teaneko", CARROT),
-                        new CropLineage(Map.of(RED, 80, PULP, 20), Map.of(GRAIN, 20, RED, 80))),
-                Map.entry(new NamespacedKey("teaneko", POTATO),
-                        new CropLineage(Map.of(GRAIN, 80, PULP, 20), Map.of(GRAIN, 90, PULP, 10))),
-                Map.entry(MOSS_SEED,
-                        new CropLineage(Map.of(PULP, 100), Map.of(PULP, 100))),
-                Map.entry(CAT_TAIL,
-                        new CropLineage(Map.of(GRAIN, 50, FLUFF, 50), Map.of(GRAIN, 60, FLUFF, 40))),
-                Map.entry(FIRE_SEED,
-                        new CropLineage(Map.of(GRAIN, 50, RED, 50), Map.of(GRAIN, 70, RED, 30))),
-                Map.entry(new NamespacedKey("teaneko", BONE_DAISY),
-                        new CropLineage(Map.of(FLUFF, 50, RED, 50), Map.of(FLUFF, 30, RED, 70))),
-                Map.entry(new NamespacedKey("teaneko", GEL_FLOWER),
-                        new CropLineage(Map.of(FLUFF, 50, PULP, 50), Map.of(FLUFF, 60, PULP, 40))));
+    public boolean usesHybridRules() {
+        return true;
     }
 
     /** {@inheritDoc} */
@@ -267,19 +363,39 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
         items.add(new Fertilizer(FERTILIZER, labels));
         items.add(new Rack(RACK, labels));
         items.addAll(seeds);
-        items.add(new CatTailEar(CAT_TAIL_EAR, labels));
-        items.add(new NightDew(NIGHT_DEW, labels));
-        items.add(new FireEar(FIRE_EAR, labels));
-        items.add(new BoneTuft(BONE_TUFT, labels));
-        items.add(new GelBead(GEL_BEAD, labels));
+        items.addAll(harvests);
         return List.copyOf(items);
+    }
+
+    /**
+     * 在全局域等待物品表完整发布后核实通用收成。不能将另一种种袋当作无品系的材料发放。
+     *
+     * @param items 已初始化的物品注册表
+     * @throws IllegalArgumentException 原版材料不可存放，或登记的收成不存在、带品系
+     */
+    void validateProducts(IFoliaItemRegistry items) {
+        for (var row : HybridFile.bundled().species().values()) {
+            var binding = row.binding();
+            var product = binding.product();
+            if (product == null) {
+                continue;
+            }
+            if (binding.starter() != null && !material(binding.starter()).isItem()
+                    || product.kind().equals("vanilla") && !material(product.id()).isItem()) {
+                throw new IllegalArgumentException("育种配置中的播种物或收成不是原版物品：" + row.id());
+            }
+            if (product.kind().equals("registered")
+                    && items.create(product.id(), 1).getPersistentDataContainer().has(ICropSeedItem.STRAIN)) {
+                throw new IllegalArgumentException("育种收成不能指向带品系的种子：" + product.id());
+            }
+        }
     }
 
     /**
      * 初始化时展开栅栏门标签，让任意木种共用一个合成结果和同一份图鉴条目。
      *
      * @param items 已初始化的物品注册表
-     * @return 基肥与作物架可在背包合成，两种材料转化仅限工作台，每份原料独占一格
+     * @return 基肥与作物架可在背包合成，种袋与材料转化仅限工作台，每份原料独占一格
      */
     @Override
     public List<FoliaStationRecipe> recipes(IFoliaItemRegistry items) {
@@ -299,10 +415,37 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
                 FoliaStationRecipe.shapeless(RACK, items.create(RACK, 1),
                         FoliaIngredientMatchers.anyOf(gates),
                         FoliaIngredientMatchers.custom(FERTILIZER)),
+                FoliaStationRecipe.shapeless(SPIDER_RECIPE, items.create(SPIDER_ORCHID, 1),
+                        new EarIngredient(CAT_TAIL_EAR),
+                        FoliaIngredientMatchers.plain(Material.FERMENTED_SPIDER_EYE)).workbenchOnly(),
                 FoliaStationRecipe.shapeless(new NamespacedKey("teaneko", "night_dew_leather"),
                         ItemStack.of(Material.LEATHER, CRAFT_AMOUNT), leather).workbenchOnly(),
                 FoliaStationRecipe.shapeless(new NamespacedKey("teaneko", "gel_bead_slime_ball"),
                         ItemStack.of(Material.SLIME_BALL, CRAFT_AMOUNT), slime).workbenchOnly());
+    }
+
+    /**
+     * 蛛瞳兰首粒配方按收成身份取穗，不依赖登记作物时的标签和工厂。
+     *
+     * @author zExNocs
+     * @date 2026/12/26
+     * @since MC-1.8.0
+     * @version MC-1.8.0
+     */
+    private record EarIngredient(NamespacedKey key) implements IFoliaIngredientMatcher {
+        /** 旧穗可能保留旧说明和物品名，铁砧另写的自定义名才表示玩家改名。 */
+        @Override
+        public boolean matches(ItemStack stack, IFoliaItemRegistry registry) {
+            return registry.keyOf(stack).filter(key::equals).isPresent()
+                    && !stack.getPersistentDataContainer().has(ICropSeedItem.STRAIN)
+                    && stack.getItemMeta().displayName() == null;
+        }
+
+        /** {@inheritDoc} */
+        @Override
+        public List<ItemStack> examples(IFoliaItemRegistry registry) {
+            return List.of(registry.create(key, 1));
+        }
     }
 
     /**
@@ -539,30 +682,6 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
     }
 
     /**
-     * 自定义收成只共用纸载体，物品标识、名称、用途和模型分别登记。
-     *
-     * @author zExNocs
-     * @date 2026/12/26
-     * @since MC-1.8.0
-     * @version MC-1.8.0
-     */
-    private interface IHarvest extends IFoliaItemDefinition {
-        /** @return 与种袋和田间共用的文案 */
-        CropLabels labels();
-
-        /** @return 由实际配方提供的用量及可翻译原版材料，普通材料不需要参数 */
-        default Map<String, ?> usage() {
-            return Map.of();
-        }
-
-        /** {@inheritDoc} */
-        @Override
-        default ItemStack createStack() {
-            return labels().ordinary(key(), Material.PAPER, usage());
-        }
-    }
-
-    /**
      * 不带品系的猫尾穗。直尾与卷尾的产物共用相同身份和外观。
      *
      * @author zExNocs
@@ -574,7 +693,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
             icon = Material.WHEAT, model = "teaneko:crops/cat_tail_ear")
     @FoliaItemModel(value = "teaneko:crops/cat_tail_ear",
             category = CATEGORY, recipeCategory = "products", menuFallback = Material.WHEAT)
-    private record CatTailEar(NamespacedKey key, CropLabels labels) implements IHarvest {
+    private record CatTailEar(NamespacedKey key, CropLabels labels) implements ICropHarvest {
     }
 
     /**
@@ -587,7 +706,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      */
     @FoliaItemModel(value = "teaneko:crops/night_dew",
             category = CATEGORY, recipeCategory = "products", menuFallback = Material.GHAST_TEAR)
-    private record NightDew(NamespacedKey key, CropLabels labels) implements IHarvest {
+    private record NightDew(NamespacedKey key, CropLabels labels) implements ICropHarvest {
         /** {@inheritDoc} */
         @Override
         public Map<String, ?> usage() {
@@ -606,7 +725,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      */
     @FoliaItemModel(value = "teaneko:crops/fire_ear",
             category = CATEGORY, recipeCategory = "products", menuFallback = Material.BLAZE_POWDER)
-    private record FireEar(NamespacedKey key, CropLabels labels) implements IHarvest {
+    private record FireEar(NamespacedKey key, CropLabels labels) implements ICropHarvest {
     }
 
     /**
@@ -619,7 +738,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      */
     @FoliaItemModel(value = "teaneko:crops/bone_tuft",
             category = CATEGORY, recipeCategory = "products", menuFallback = Material.BONE_MEAL)
-    private record BoneTuft(NamespacedKey key, CropLabels labels) implements IHarvest {
+    private record BoneTuft(NamespacedKey key, CropLabels labels) implements ICropHarvest {
     }
 
     /**
@@ -632,7 +751,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      */
     @FoliaItemModel(value = "teaneko:crops/gel_bead",
             category = CATEGORY, recipeCategory = "products", menuFallback = Material.SLIME_BALL)
-    private record GelBead(NamespacedKey key, CropLabels labels) implements IHarvest {
+    private record GelBead(NamespacedKey key, CropLabels labels) implements ICropHarvest {
         /** {@inheritDoc} */
         @Override
         public Map<String, ?> usage() {

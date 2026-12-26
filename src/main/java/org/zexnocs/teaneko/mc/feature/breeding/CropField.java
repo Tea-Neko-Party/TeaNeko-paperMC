@@ -35,7 +35,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * 移走亲本时先兑现邻田已到期的子代，由后续唤醒通知更远的育种田，避免递归结算整片田地。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.1.0
  * @version MC-1.8.0
  */
@@ -369,6 +369,8 @@ final class CropField implements AutoCloseable {
     private CropFieldState pollen(Block block, FoliaBlockInstance instance, CropFieldState plot,
                                   Map<Integer, CropPlant> adjacent, long now, Update update,
                                   int slot, @Nullable CropPlant removed) {
+        // 结算开始后即使发布新规则，移除亲本前后两次补算也共用这一代。
+        var snapshot = breeding.snapshot();
         var parents = new ArrayList<CropParent>();
         adjacent.forEach((index, plant) -> {
             if (plant.matureAt() != Long.MAX_VALUE) {
@@ -379,10 +381,10 @@ final class CropField implements AutoCloseable {
         var current = plot;
         if (removed != null && removed.matureAt() <= now) {
             parents.add(new CropParent(slot, removed.strain(), removed.matureAt()));
-            current = PollenWindow.calculate(plot, parents, now, breeding, random).state();
+            current = PollenWindow.calculate(plot, parents, now, breeding, snapshot, random).state();
             parents.removeLast();
         }
-        var window = PollenWindow.calculate(current, parents, now, breeding, random);
+        var window = PollenWindow.calculate(current, parents, now, breeding, snapshot, random);
         var result = window.state();
         if (result.plant() != null) {
             var active = new ArrayList<CropPlant>(8);

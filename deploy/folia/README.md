@@ -43,6 +43,12 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 - 每次替换核心前保留上一版 `folia.jar.bak`，原有校验记录匹配时一并保留 `.folia-stable.json.bak`。跨版本更新前另行备份世界、数据库、插件及配置。回退前先停服，使用同一版本的核心、校验记录和数据备份，再用离线模式启动。避免用旧核心直接打开已被新版写入的世界。
 - 脚本不更新插件，不更改种子，不移动或删除世界。更新插件时按目标版本单独核对兼容性并停服替换。
 
+## r3 的育种配置
+
+配套规则为 [`MC-1.8.0-crops-29`](../../docs/breeding-rules.md)，共 29 种作物。停服前核对已有 `plugins/TeaNekoMC/breeding/hybrid.json`，将定制项与新文件逐项比较。完成同点备份及恢复核验后，再把最终规则与插件、完整引导和资源包一起安装。外置文件只放在插件数据目录。十二种旧文件与本版物品登记不匹配。
+
+启动后执行 `/hybrid status` 和 `/hybrid check`，核对数据版本、代次及[发布摘要](../../docs/changelog/MC-1.8.0.md#r3-修订版)。定制规则应与本次核验过的本地输入比对。原版玩家可选下载同版资源包，客户端 Mod 由独立仓库分发。
+
 ## 同机分发资源包
 
 > MC-1.8.0 的虚拟展示仍锁定 Folia 26.3 Build 31。单品仓的[私有标牌](../../docs/block-rendering.md#私有标牌)需要支持缩放的新引导，ZIP 文件名未变，请停服后同步更新引导、插件和资源包。启用工坊时只能使用[受保护入口](guarded/README.md)。不得自动更新核心或用普通入口启动受保护的存档。客户端可选装 [Fabric Mod](../../client-mod/README.md)。
@@ -53,21 +59,21 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 
 可用独立的静态站点分发[客户端资源包](../../resourcepack/README.md#客户端验证与发布)。只提供指定 ZIP 的下载，避免暴露服务器目录、日志或配置。
 
-1. 正常停服，完成同一停写点的备份、隔离还原和核账。使用同一批 Shadow JAR、完整独立引导、资源包 ZIP 和 `.zip.sha1`。只把资源包 ZIP 放入下载目录，每个版本使用独立地址。
+1. 正常停服，完成同一停写点的备份、隔离还原和核账。使用同一批 Shadow JAR、完整独立引导、育种规则、资源包 ZIP 和 `.zip.sha1`。只把资源包 ZIP 放入下载目录，每个版本使用独立地址。
 2. 保留旧地址供回退。更新站点后从外部实际下载新文件，比对 ZIP 内容和 SHA-1，通过后再切换游戏配置。
 3. 保持停服。按[启动保护手册](guarded/README.md)核准升级，同步更换插件、引导和依赖。将完整下载地址和 SHA-1 写入 `resource-pack` 和 `resource-pack-sha1`，保留 `resource-pack-id` 和 `require-resource-pack=false`。
 4. 从受保护入口启动，核对本轮 `ready`、`/teaneko`、Core、工坊、[方块渲染](../../docs/block-rendering.md#部署和回退)与资源包。分别验证原版接包和配套 Mod 免收可选包。遇到异常先隔离并保全现场，按手册核账后成套恢复。
 
 ### 选装下载页
 
-客户端由[独立公开仓库](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render)的 GitHub Releases 分发。每个发布页都有中文安装说明、JAR 和 SHA-256。[玩家安装表](../../client-mod/README.md#给玩家)列出配套 Fabric API。资源包按上节独立分发。不要将服务端插件、引导或私有代码复制到公开仓库。
+客户端由[独立公开仓库](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render)的 GitHub Releases 分发。每个发布页都有中文安装说明、JAR 和 SHA-256。[玩家安装表](../../client-mod/README.md#给玩家)列出配套 Fabric API。资源包按上节独立分发。客户端仓库只分发选装 Mod、校验文件和安装说明。
 
-下表对应 [MC-1.8.0-r2](../../docs/changelog/MC-1.8.0.md#同版修订-r2)。启用推荐前，分别下载两个版本的 JAR 和校验文件并验证 SHA-256。
+下表对应 [MC-1.8.0-r3](../../docs/changelog/MC-1.8.0.md#同版修订-r3)。启用推荐前，分别下载两个版本的 JAR 和校验文件并验证 SHA-256。
 
 | 客户端 | 协议号 | 安装指南 | 下载文件 |
 | --- | --- | --- | --- |
-| 26.3 | 777 | [1.2.0 稳定版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.0) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0/TeaNeko-Render-26.3-1.2.0.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0/TeaNeko-Render-26.3-1.2.0.jar.sha256) |
-| 26.2 | 776 | [1.2.0-beta.1 测试版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.0-beta.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0-beta.1/TeaNeko-Render-26.2-1.2.0-beta.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0-beta.1/TeaNeko-Render-26.2-1.2.0-beta.1.jar.sha256) |
+| 26.3 | 777 | [1.2.1 稳定版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1/TeaNeko-Render-26.3-1.2.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1/TeaNeko-Render-26.3-1.2.1.jar.sha256) |
+| 26.2 | 776 | [1.2.1-beta.1 测试版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.1-beta.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1-beta.1/TeaNeko-Render-26.2-1.2.1-beta.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1-beta.1/TeaNeko-Render-26.2-1.2.1-beta.1.jar.sha256) |
 
 虚拟展示和可选通道开启时，客户端首次加载世界后收到一次私聊推荐。已登记绘制通道的客户端或没有匹配版本的连接不收到提示。跨版本连接可通过 [ViaVersion API](https://github.com/ViaVersion/ViaVersion/wiki/Basic-API-usage) 读取原始协议，未装时读取 Folia 看到的协议。如果只有前置代理进行协议转换，后端可能只看到转换后的版本。
 

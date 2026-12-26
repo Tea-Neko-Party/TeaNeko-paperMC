@@ -19,6 +19,7 @@ import org.zexnocs.teaneko.mc.feature.breeding.CropTestData;
 import org.zexnocs.teaneko.mc.feature.breeding.ICropSeedItem;
 import org.zexnocs.teaneko.mc.feature.breeding.PlanterCropFixture;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Action;
@@ -27,6 +28,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.State;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -57,6 +59,7 @@ abstract class PlanterTestFixture {
     @BeforeAll
     static void registries() {
         FoliaMenuTypeFixture.initialize();
+        var materials = new HashSet<NamespacedKey>();
         for (var material : List.of(Material.PAPER, Material.SUGAR, Material.OAK_FENCE_GATE, Material.GLASS,
                 Material.DIRT, Material.COMPOSTER, Material.FLOWER_POT, Material.COPPER_INGOT, Material.BONE_MEAL,
                 Material.SHEARS, Material.WHEAT, Material.GLASS_BOTTLE, Material.REDSTONE_TORCH, Material.STONE_BUTTON,
@@ -66,9 +69,22 @@ abstract class PlanterTestFixture {
                 Material.MOSS_CARPET, Material.OXEYE_DAISY, Material.PINK_TULIP, Material.GHAST_TEAR,
                 Material.BLAZE_POWDER, Material.SLIME_BALL, Material.ROTTEN_FLESH, Material.LEATHER,
                 Material.BEETROOT, Material.PUMPKIN, Material.MELON_SLICE)) {
+            materials.add(material.getKey());
+        }
+        for (var row : HybridFile.bundled().species().values()) {
+            var binding = row.binding();
+            if (binding.menuFallback() != null) {
+                materials.add(binding.menuFallback());
+            }
+            var output = binding.product();
+            if (output != null && output.menuFallback() != null) {
+                materials.add(output.menuFallback());
+            }
+        }
+        for (var key : materials) {
             var item = mock(ItemType.class);
-            when(item.translationKey()).thenReturn("item.minecraft." + material.getKey().getKey());
-            doReturn(item).when(Registry.ITEM).get(material.getKey());
+            when(item.translationKey()).thenReturn("item.minecraft." + key.getKey());
+            doReturn(item).when(Registry.ITEM).get(key);
         }
     }
 

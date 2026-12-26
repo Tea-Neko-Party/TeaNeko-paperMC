@@ -36,7 +36,7 @@ public record CropLineage(Map<Component, Integer> target, Map<Component, Integer
     }
 
     /**
-     * 已开放的血统成分，依次为谷、绒、赤、浆。
+     * 已开放的血统成分，依次为谷、绒、赤、浆、潮、蜜、孢、辉、幽。
      *
      * @author zExNocs
      * @date 2026/12/26
@@ -47,6 +47,11 @@ public record CropLineage(Map<Component, Integer> target, Map<Component, Integer
         GRAIN,
         FLUFF,
         RED,
-        PULP
+        PULP,
+        TIDE,
+        NECTAR,
+        SPORE,
+        GLOW,
+        SHADE
     }
 }

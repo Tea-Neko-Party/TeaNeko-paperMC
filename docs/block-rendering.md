@@ -41,7 +41,13 @@
 
 [资源清单](../src/renderProtocol/java/org/zexnocs/teaneko/view/ViewAssets.java)按相对路径排序，记录正式包中每个 `assets/` 文件的 SHA-256。仅改一张 PNG 或字体也会改变指纹。客户端在资源准备线程检查自带文件和实际生效文件，网络回调只拿最终结果。[连接状态](../src/foliaBootstrap/java/org/zexnocs/folia/FoliaRenderChannel.java)区分配套内置和本服同 ID、同摘要的原版成功回执。菜单、机身、玻璃投影和私有标牌共用这项判断。失效只影响相应连接，原版主动换包仍以真实回执为准。
 
-[选框](../client-mod/src/main/java/org/zexnocs/teaneko/client/SelectionOutline.java)由模型几何预先求得。渲染时按真实命中的格子、视线、基础层、上层和可穿过的架子选取轮廓。植株阶段和机器方向沿用外观目录。实物的碰撞、可交互范围、玩家权限、背包和存档不受选框影响。
+客户端从发出 `Hello` 起记录订阅所属连接。网络线程收到断开事件时，将连接身份交回客户端线程复核。仅当前订阅可以撤销自身，旧回调无法关闭新世界的网格或向新连接发送停止消息。客户端先摘下会话引用，再释放每个自有顶点缓冲，保留首个异常和后续异常。换世界、重载和停机沿用同一清理入口。
+
+### 模型选框
+
+[轮廓几何](../client-mod/src/main/java/org/zexnocs/teaneko/client/OutlineGeometry.java)使用网格提交前的同一批顶点，包含机身朝向、部件抬升和局部变换。静态贴图按实际取用的 UV 范围保留可见像素，单面数量牌、斜杆和双面叶片均可独立成形。动画贴图按面边界处理。首次选中时合并共线重叠区间并缓存，每帧由原版的 `forAllEdges` 绘制实际线段。`bounds()` 仅表示外部范围，不能据此判断孔洞和斜面是否正确。
+
+[选层](../client-mod/src/main/java/org/zexnocs/teaneko/client/SelectionOutline.java)只在原版已命中方块后执行。不可见的整格载体可能挡在盆口之前，视觉比较最多延伸到该格远侧。可见田土仍会遮挡背面的部件。按视线比较机身或田面、附层和正上方可穿过的架子，只有最近的可见层显示轮廓。植株阶段和机器方向沿用外观目录。原版命中结果、碰撞、可交互范围、权限和存档不受影响。
 
 ### 光影切换核对
 

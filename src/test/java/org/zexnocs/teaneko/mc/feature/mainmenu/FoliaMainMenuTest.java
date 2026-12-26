@@ -22,6 +22,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.type.filter.AnnotationTypeFilter;
 import org.springframework.core.type.filter.AssignableTypeFilter;
 import org.zexnocs.teaneko.core.actuator.task.result.ITaskResult;
@@ -51,6 +52,7 @@ import org.zexnocs.teaneko.mc.feature.breeding.CropTutorial;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropTrait;
 import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridConfig;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.home.HomeService;
 import org.zexnocs.teaneko.mc.feature.itembrowser.FoliaItemBrowser;
@@ -64,6 +66,8 @@ import org.zexnocs.teaneko.mc.feature.rtp.RtpMenuEntry;
 import org.zexnocs.teaneko.mc.feature.rtp.RtpService;
 import org.zexnocs.teaneko.mc.feature.tpa.TpaService;
 import org.zexnocs.teaneko.view.GuideFormat;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -74,6 +78,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -123,7 +128,9 @@ class FoliaMainMenuTest {
 
     /** 保留真实注解、Bean 和作用域，只有材料注册表查询及库存展示由夹具接管。 */
     @BeforeEach
-    void prepare() {
+    void prepare(@TempDir Path directory) {
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("育种测试",
+                Map.of("teaneko.mc.data-directory", directory.toString())));
         var beans = context.getBeanFactory();
         beans.registerSingleton("mainMenuService", service);
         beans.registerSingleton("menus", menus);
@@ -383,6 +390,79 @@ class FoliaMainMenuTest {
     }
 
     @Test
+    void openShelfReadsTheLatestForecastTraitsAndPairings() throws Exception {
+        var guide = context.getBean(FoliaGuideCommand.class);
+        var tutorial = context.getBean(CropTutorial.class);
+        var breeding = context.getBean(CropBreeding.class);
+        var previous = tutorial.volumes();
+        assertSame(previous, tutorial.volumes());
+        var previousEffects = previous.get(1).chapters().stream().map(page -> page.body())
+                .collect(Collectors.joining("\n"));
+        assertTrue(previousEffects.contains("出苗率 ×0.85"));
+        assertTrue(previousEffects.contains("出苗率 ×1.2\n新品种分配后 ×0.7"));
+        assertTrue(previousEffects.contains("按基础率增 30%"));
+        guide.open(data(), List.of("breeding")).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var mapper = JsonMapper.builder().build();
+        ObjectNode root;
+        try (var input = getClass().getResourceAsStream("/" + HybridConfig.RESOURCE)) {
+            root = (ObjectNode) mapper.readTree(Objects.requireNonNull(input));
+        }
+        var formula = (ObjectNode) root.at("/rules/formula");
+        formula.put("r0", 0.25);
+        formula.set("U", mapper.readTree("""
+                ["/",["*",0.07,"E"],"N"]
+                """));
+        for (var row : root.required("species")) {
+            if ("teaneko:cat_tail".equals(row.required("id").asString())) {
+                ((ObjectNode) row).put("base", 0.12);
+            }
+            if ("teaneko:fire_wheat".equals(row.required("id").asString())) {
+                ((ObjectNode) row).putObject("boosts").put("spring", 0.13);
+            }
+        }
+        var before = breeding.snapshot();
+        breeding.publish(before, before.prepare(mapper.writeValueAsBytes(root)));
+        window.click(buttons, 11, ClickType.LEFT);
+        var books = ArgumentCaptor.forClass(Book.class);
+        verify(player).openBook(books.capture());
+        String timing = text(books.getValue().pages().get(4));
+        assertTrue(timing.contains("25% 出苗"), timing);
+        assertTrue(timing.contains("双尾麦占 12%"), timing);
+        assertTrue(timing.contains("合计每次有 3% 机会"), timing);
+        var current = tutorial.volumes();
+        assertSame(current, tutorial.volumes());
+        guide.open(data(), List.of("breeding")).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        window.click(buttons, 13, ClickType.LEFT);
+        verify(player, times(2)).openBook(books.capture());
+        String traits = books.getValue().pages().stream().map(FoliaMainMenuTest::text)
+                .collect(Collectors.joining("\n"));
+        assertTrue(traits.contains("按基础率增 21%"), traits);
+        assertTrue(traits.contains("按基础率增 39%"), traits);
+        assertFalse(traits.contains("血统"));
+        assertFalse(traits.contains("teaneko:fire_wheat"));
+        guide.open(data(), List.of("breeding")).toCompletableFuture().get(1, TimeUnit.SECONDS);
+        window.click(buttons, 15, ClickType.LEFT);
+        verify(player, times(3)).openBook(books.capture());
+        String twin = books.getValue().pages().stream().map(FoliaMainMenuTest::text)
+                .filter(page -> page.startsWith("双尾麦 · 1 阶")).findFirst().orElseThrow();
+        assertTrue(twin.contains("每次检测有 3% 机会"), twin);
+
+        formula.put("r", 0);
+        formula.put("q", 0);
+        var next = breeding.snapshot();
+        breeding.publish(next, next.prepare(mapper.writeValueAsBytes(root)));
+        var latest = tutorial.volumes();
+        assertTrue(latest.getFirst().chapters().get(3).body().contains("目前无法出苗"));
+        assertTrue(latest.getLast().chapters().stream().anyMatch(page -> page.title().equals("双尾麦 · 1 阶")
+                && page.body().contains("无法育出这个品种") && !page.body().contains("%")));
+        var notes = latest.get(1).chapters();
+        assertTrue(notes.stream().anyMatch(page -> page.title().equals("繁花")
+                && !page.body().contains("×") && page.body().contains("作物架")));
+        assertFalse(notes.stream().anyMatch(page -> page.body().contains("按基础率增")));
+        verify(scanner, times(1)).getBeansWithAnnotation(FoliaMainMenuEntry.class);
+    }
+
+    @Test
     void readsAllTraitsAndPlantsAndReturnsToEachSourceIndex() throws Exception {
         var guide = context.getBean(FoliaGuideCommand.class);
         guide.open(data(), List.of("breeding")).toCompletableFuture().get(1, TimeUnit.SECONDS);
@@ -423,8 +503,13 @@ class FoliaMainMenuTest {
             assertNotNull(page, key.asString());
             assertTrue(page.contains("复种用" + species.seedName()));
             assertTrue(page.contains("产物为" + species.product().name()));
-            assertTrue(page.contains(String.join("\n", species.hints())));
-            assertEquals(species.tier() == 1, page.contains("三项由亲本决定"));
+            for (var hint : species.hints()) {
+                assertTrue(page.contains(hint), page);
+            }
+            var declaration = breeding.snapshot().config().species().get(key);
+            boolean hybrid = species.tier() > 0 && species.starter() == null
+                    && (declaration == null || declaration.binding().firstRecipe() == null);
+            assertEquals(hybrid, page.contains("三项由亲本决定"), page);
             assertFalse(page.contains("血统"));
             for (var trait : species.traits().enabled()) {
                 String name = labels.traitName(trait.id());
@@ -447,6 +532,21 @@ class FoliaMainMenuTest {
         assertTrue(plants.get("火绒麦 · 1 阶").contains("火绒穗留作材料"));
         assertTrue(plants.get("骨绒菊 · 1 阶").contains("骨绒球留作材料"));
         assertTrue(plants.get("夜苔 · 0 阶").contains("击败普通僵尸"));
+        assertTrue(plants.get("蘑菇 · 0 阶").contains("种下红蘑菇"));
+        assertTrue(plants.get("萤石苗 · 0 阶").contains("种下萤石粉"));
+        String orchid = plants.get("蛛瞳兰 · 1 阶");
+        assertEquals(List.of("蛛瞳兰 · 1 阶"), atlas.pages().stream()
+                .filter(page -> page.children().stream().anyMatch(child ->
+                        (GuideFormat.BODY + "spider_orchid_seed").equals(child.insertion())))
+                .map(page -> text(page).lines().findFirst().orElseThrow()).toList());
+        assertTrue(orchid.contains("首粒只在工作台合成") && orchid.contains("猫尾穗和发酵蜘蛛眼"), orchid);
+        assertTrue(orchid.contains("复种用蜘蛛种子") && orchid.contains("产物为梦丝茧"), orchid);
+        String mirror = plants.get("镜盘葵 · 1 阶");
+        assertTrue(mirror.contains("每次检测有 4% 机会") && mirror.contains("并列最高"), mirror);
+        assertTrue(mirror.contains("金蒲公英") && mirror.contains("向日葵")
+                && mirror.contains("萤石苗") && mirror.contains("铃兰"), mirror);
+        String wheat = plants.get("浮囊麦 · 1 阶");
+        assertTrue(wheat.contains("每次检测有 4% 机会") && wheat.contains("另试") && wheat.contains("3.24%"), wheat);
         verify(player, never()).performCommand(anyString());
     }
 

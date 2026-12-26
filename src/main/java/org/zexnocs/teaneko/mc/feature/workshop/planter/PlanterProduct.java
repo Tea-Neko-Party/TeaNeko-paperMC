@@ -6,10 +6,12 @@ import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.feature.breeding.ICropSeedItem;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -35,7 +37,24 @@ public enum PlanterProduct {
     NIGHT_DEW("night_moss", "night_dew"),
     FIRE_EAR("fire_wheat", "fire_ear"),
     BONE_TUFT("bone_daisy", "bone_tuft"),
-    GEL_BEAD("gel_flower", "gel_bead");
+    GEL_BEAD("gel_flower", "gel_bead"),
+    CHORUS_SEEDLING,
+    GOLDEN_DANDELION_SEEDLING,
+    KELP_SEEDLING,
+    NETHER_WART_SEEDLING,
+    SUGAR_CANE_SEEDLING,
+    MUSHROOM_SEEDLING,
+    GLOWSTONE_SPROUT,
+    WITHER_ROSE_SEEDLING,
+    LILY_SEEDLING,
+    SUNFLOWER_SEEDLING,
+    CANDLECAP,
+    BRINE_REED,
+    MIRROR_SUNFLOWER,
+    DUSK_LILY,
+    FOLDSTAR_POD,
+    FLOAT_WHEAT,
+    SPIDER_ORCHID;
 
     static final Map<NamespacedKey, PlanterProduct> SEEDS = Arrays.stream(values())
             .collect(Collectors.toUnmodifiableMap(product -> product.seed, Function.identity()));
@@ -44,6 +63,18 @@ public enum PlanterProduct {
     private final NamespacedKey seed;
     private final NamespacedKey key;
     private final @Nullable Material vanilla;
+
+    /** 标准作物按物种短名准入。主产物身份只取包内静态绑定，不随杂交数值热载改变。 */
+    PlanterProduct() {
+        seed = new NamespacedKey("teaneko", name().toLowerCase(Locale.ROOT));
+        var row = HybridFile.bundled().species().get(seed);
+        var product = row == null ? null : row.binding().product();
+        if (product == null) {
+            throw new IllegalArgumentException("栽培盆准入物种缺少标准主产物绑定：" + seed);
+        }
+        key = product.id();
+        vanilla = product.kind().equals("vanilla") ? Material.valueOf(key.getKey().toUpperCase(Locale.ROOT)) : null;
+    }
 
     PlanterProduct(String seed, String product) {
         this.seed = new NamespacedKey("teaneko", seed);
