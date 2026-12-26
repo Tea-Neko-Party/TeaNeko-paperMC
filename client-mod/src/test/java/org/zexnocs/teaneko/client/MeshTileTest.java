@@ -12,9 +12,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * 用两个可区分的材质和局部明暗验证后台合并，不依赖显卡或运行中的世界。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 class MeshTileTest {
     @Test
@@ -40,12 +40,12 @@ class MeshTileTest {
         var first = MeshLibrary.Template.of(2, vertices, 20, 4, 16);
         var second = MeshLibrary.Template.of(3, vertices, 20, 4, 16);
         var motion = new ViewState.Motion(1000, 250_000_000, .25f, 1, 0);
-        var input = List.of(new MeshTile.Part(1, 3, 0x00900020, List.of(first), null),
-                new MeshTile.Part(4, 7, 0x000000e0, List.of(first, second), motion));
+        var input = List.of(new MeshTile.Part(1, 3, 0x00900020, 0, List.of(first), null),
+                new MeshTile.Part(4, 7, 0x000000e0, 1, List.of(first, second), motion));
         var tile = new MeshTile(-28_000_000, -61, 28_000_000);
         var result = tile.build(input);
         var steady = tile.build(List.of(input.getFirst(),
-                new MeshTile.Part(4, 7, 0x000000e0, List.of(first, second), null)));
+                new MeshTile.Part(4, 7, 0x000000e0, 1, List.of(first, second), null)));
         assertEquals(steady.bounds(), result.bounds());
         for (var surface : steady.surfaces()) {
             assertTrue(surface.moving().isEmpty());
@@ -54,7 +54,7 @@ class MeshTileTest {
             assertEquals(surface.indices(), active.indices());
             assertArrayEquals(surface.data(), active.data());
         }
-        assertEquals(2, result.parts());
+        assertEquals(input, result.parts());
         assertEquals(2, result.surfaces().size());
         assertEquals(-59.0625, result.bounds().maxY);
         assertEquals(1.9375, first.bounds().minY);

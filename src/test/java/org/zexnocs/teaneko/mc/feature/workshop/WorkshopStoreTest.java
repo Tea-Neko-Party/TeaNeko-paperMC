@@ -94,7 +94,7 @@ import static org.mockito.Mockito.*;
  * 按持久行、已发布库存、清空缓存后的恢复结果三方核对一次交付。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -569,12 +569,12 @@ class WorkshopStoreTest {
         var records = restore();
         var events = new WorkshopEvents(execution, blocks, presence, mock());
         events.start(List.of(observer));
-        var transactions = new WorkshopTransactions(store, presence, events, execution,
-                new WorkshopProduction(store, List.of()), mock(), mock());
+        var production = new WorkshopProduction(store, List.of());
+        var transactions = new WorkshopTransactions(store, presence, events, execution, production, mock(), mock());
         var persistence = mock(FoliaBlockPersistence.class);
         when(persistence.checkpoint(any(), any(), any(), anyString())).thenReturn(completedFuture(true));
-        var sites = new WorkshopSites(store, events, transactions, presence, blocks, persistence, execution, mock(),
-                path.toString());
+        var sites = new WorkshopSites(store, events, transactions, production, presence, blocks, persistence,
+                execution, mock(), path.toString());
         sites.restore(records);
         events.scanned();
         return sites;

@@ -59,7 +59,7 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.GROWT
  * 页面订阅随会话释放，计时只驱动观察中的倒计时，不推进或保存生产状态。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -154,7 +154,7 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
     private Page snapshot(MachineRef ref, FoliaOnlinePlayerRef player, Player viewer) {
         long revision = workshop.revision(ref);
         var state = workshop.read(ref, GROWTH, State.class, State.empty());
-        var display = new PlanterDisplay(cycle, labels, state, menus.hasMenuResources(viewer));
+        var display = new PlanterDisplay(cycle, items, labels, state, menus.hasMenuResources(viewer));
         return new Page(ref, player, revision, display);
     }
 
@@ -273,7 +273,7 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
      * 本次按钮绑定的实物、连接和部件快照。窗口、背包及其物品只在实体域回调中临时借用。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/26
      * @since MC-1.8.0
      * @version MC-1.8.0
      */
@@ -294,8 +294,7 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
         /** 选物入口和背包选择页使用相同的允许物品说明。 */
         private String selectHint(Action action) {
             return switch (action) {
-                case PUT_SEED -> display.format("mother.select", Map.of("wheat", display.item("wheat_seedling"),
-                        "flower", display.item("dandelion_seedling"), "twin", display.item("cat_tail")));
+                case PUT_SEED -> display.label("mother.select_packet");
                 case PUT_PLUGIN -> display.format("plugin.select", Map.of(
                         "fertilizer", display.item("planter_fertilizer"),
                         "gleaner", display.item("planter_gleaner"), "weeder", display.item("planter_weeder"),
@@ -501,7 +500,9 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
             case PUT_SUPPLY -> display.format("supply.add", Map.of("material", display.supply()));
             default -> throw new IllegalArgumentException("未知的栽培盆装入操作。");
         };
-        buttons.put(40, display.icon("deposit", Material.HOPPER, title, page.selectHint(action),
+        String hint = count == 0 && action == PUT_SEED && state.product() == null
+                ? display.label("mother.invalid") : page.selectHint(action);
+        buttons.put(40, display.icon("deposit", Material.HOPPER, title, hint,
                 display.label(count == 0 ? "select.empty" : "select.deposit")));
         if (action == PUT_PLUGIN) {
             buttons.put(38, FoliaMenuButton.named(Material.BOOK, text(display.label("plugin.recipes"), GOLD))

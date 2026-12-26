@@ -5,6 +5,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
+import org.zexnocs.teaneko.view.MenuHighlights;
 
 import java.util.Map;
 import java.util.Objects;
@@ -17,9 +18,9 @@ import java.util.Objects;
  * @param type 无加工行为的容器界面类型
  * @param buttons 槽位按钮
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/26
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.8.0
  */
 public record FoliaContainerMenu(Component title, InventoryType type,
                                  Map<Integer, FoliaMenuButton> buttons) implements IFoliaInventoryMenu {
@@ -39,6 +40,6 @@ public record FoliaContainerMenu(Component title, InventoryType type,
 
     @Override
     public Inventory createInventory(InventoryHolder holder) {
-        return Bukkit.createInventory(holder, type, title);
+        return Bukkit.createInventory(holder, type, title.insertion(MenuHighlights.TITLE_INSERTION));
     }
 }

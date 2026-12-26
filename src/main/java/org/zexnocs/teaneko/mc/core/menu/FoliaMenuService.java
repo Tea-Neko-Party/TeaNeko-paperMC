@@ -3,6 +3,7 @@ package org.zexnocs.teaneko.mc.core.menu;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -16,6 +17,7 @@ import org.bukkit.event.player.PlayerResourcePackStatusEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Value;
 import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
@@ -28,6 +30,8 @@ import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
+import org.zexnocs.teaneko.mc.core.render.FoliaRenderService;
+import org.zexnocs.teaneko.view.MenuHighlights;
 
 import java.nio.file.Path;
 import java.util.*;
@@ -46,15 +50,18 @@ import java.util.logging.Logger;
  * 同一窗口只保留当前页面的订阅，数据通知合并后在所属实体域更新展示和动作。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.0.0
  * @version MC-1.8.0
  */
 @TeaNekoInitializer(priority = 500, dependsOn = {FoliaExecutionService.class, IFoliaItemRegistry.class})
 public final class FoliaMenuService extends FoliaMenuListener {
+    private static final NamespacedKey ACTION_KEY =
+            Objects.requireNonNull(NamespacedKey.fromString(MenuHighlights.ACTION_KEY));
     private final FoliaExecutionService execution;
     private final FoliaPlayerDirectory players;
     private final IFoliaItemRegistry items;
+    private final FoliaRenderService renderer;
     private final FoliaMessages messages;
     private final UUID serviceId = UUID.randomUUID();
     private final ConcurrentMap<UUID, Session> sessions = new ConcurrentHashMap<>();
@@ -67,13 +74,16 @@ public final class FoliaMenuService extends FoliaMenuListener {
      * @param execution 玩家实体域调度服务
      * @param players 绑定资源包回执的本次连接目录
      * @param items 按物品身份查询未加载资源包时的原版图标
+     * @param renderer 查询独立引导核对过的本次连接内置资源
      * @param dataDirectory 读取服主菜单文案覆盖的插件数据目录
      */
     public FoliaMenuService(FoliaExecutionService execution, FoliaPlayerDirectory players, IFoliaItemRegistry items,
+                            FoliaRenderService renderer,
                             @Value("${teaneko.mc.data-directory}") String dataDirectory) {
         this.execution = Objects.requireNonNull(execution, "菜单执行域服务不能为空。");
         this.players = Objects.requireNonNull(players, "菜单玩家目录不能为空。");
         this.items = Objects.requireNonNull(items, "菜单物品注册表不能为空。");
+        this.renderer = Objects.requireNonNull(renderer, "菜单资源查询服务不能为空。");
         this.messages = FoliaMessages.load(Path.of(dataDirectory), "menu");
     }
 
@@ -89,59 +99,95 @@ public final class FoliaMenuService extends FoliaMenuListener {
             return;
         }
         packId = pack.getId();
-        loaded.addAll(players.onlinePlayers());
+        if (renderer.resources() == null) {
+            loaded.addAll(players.onlinePlayers());
+        }
     }
 
     /**
      * 在每次打开窗口的玩家实体域读取当前连接的加载结果，不把玩家或上次连接的状态保存在菜单中。
      *
      * @param viewer 本次布局工厂借用的玩家
-     * @return 本服发布的同版包已在本次连接成功加载
+     * @return 本服同版资源已由本次连接真实加载或通过内置资源协商
      */
     public boolean hasMenuResources(Player viewer) {
-        var reference = loadedConnection(viewer);
-        if (reference != null && drawing.isBound()) {
-            drawing.get().packConnection = reference;
-        }
-        return reference != null;
+        return loadedConnection(viewer, drawing.isBound() ? drawing.get() : null) != null;
     }
 
-    /** 仅信任本次连接已加载且与插件匹配的服务端资源包。 */
-    private @Nullable FoliaOnlinePlayerRef loadedConnection(Player viewer) {
-        if (!accepting() || packId == null || !viewer.hasResourcePack()) {
+    /** 只有实际用到资源的窗口才订阅失效。不会把内置资源写入原版回执集合。 */
+    private @Nullable FoliaOnlinePlayerRef loadedConnection(Player viewer, @Nullable Session session) {
+        if (!accepting() || packId == null) {
             return null;
         }
         var reference = connection(viewer);
-        return reference != null && loaded.contains(reference) ? reference : null;
+        if (reference == null) {
+            return null;
+        }
+        var resources = renderer.resources();
+        boolean available = resources != null ? resources.available(viewer)
+                : loaded.contains(reference) && viewer.hasResourcePack();
+        if (!available) {
+            return null;
+        }
+        if (session != null && session.packConnection == null) {
+            session.packConnection = reference;
+            if (resources != null) {
+                var watch = resources.watch(reference, () -> closePackWindow(reference, session));
+                session.closed.whenComplete((ignored, error) -> {
+                    try {
+                        watch.close();
+                    } catch (Exception failure) {
+                        logger().log(Level.WARNING, "无法解除菜单资源失效订阅。", failure);
+                    }
+                });
+            }
+        }
+        return reference;
+    }
+
+    /** 只在完成物品识别后的展示副本上同步选择框。静态图标也可能来自带旧标记的物品实样。 */
+    private ItemStack displayedIcon(FoliaMenuButton button, Player viewer, Session session) {
+        var icon = button.createIcon();
+        applyModelFallback(icon, viewer, session);
+        if (button.hasAction() || icon.getPersistentDataContainer().has(ACTION_KEY)) {
+            boolean updated = icon.editPersistentDataContainer(data -> {
+                if (button.hasAction()) {
+                    data.set(ACTION_KEY, PersistentDataType.BYTE, MenuHighlights.ACTION);
+                } else {
+                    data.remove(ACTION_KEY);
+                }
+            });
+            if (!updated) {
+                throw new IllegalStateException("无法更新菜单图标的动作标记。");
+            }
+        }
+        return icon;
     }
 
     /** 物品实样也可携带包内模型。仅在只读图标的独立副本上回退，保留物品身份、名称、数量和说明。 */
-    private ItemStack displayedIcon(FoliaMenuButton button, Player viewer, Session session) {
-        var icon = button.createIcon();
+    private void applyModelFallback(ItemStack icon, Player viewer, Session session) {
         if (session.packConnection != null || !icon.hasItemMeta()) {
-            return icon;
+            return;
         }
         var meta = icon.getItemMeta();
         var model = meta.hasItemModel() ? meta.getItemModel() : null;
         if (model == null || !"teaneko".equals(model.getNamespace())) {
-            return icon;
+            return;
         }
-        session.packConnection = loadedConnection(viewer);
-        if (session.packConnection == null) {
+        if (loadedConnection(viewer, session) == null) {
             // 分类封面和种子可能共用一个模型，只有带有效物品身份的图标才使用声明的替代图。
             var fallback = items.menuFallback(icon).orElse(null);
             if (!icon.editMeta(copy -> copy.setItemModel(fallback))) {
                 throw new IllegalStateException("无法还原菜单图标的原版模型：" + model);
             }
         }
-        return icon;
     }
 
     /** #31 配置阶段不派发带 ID 的游戏期事件，只有本服单包配置可按入服时的成功状态确认。 */
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
         var viewer = event.getPlayer();
-        if (accepting() && packId != null && viewer.hasResourcePack()) {
+        if (accepting() && packId != null && renderer.resources() == null && viewer.hasResourcePack()) {
             var reference = connection(viewer);
             if (reference != null) {
                 loaded.add(reference);
@@ -153,7 +199,7 @@ public final class FoliaMenuService extends FoliaMenuListener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPackStatus(PlayerResourcePackStatusEvent event) {
         var expected = packId;
-        if (!accepting() || expected == null) {
+        if (!accepting() || expected == null || renderer.resources() != null) {
             return;
         }
         var reference = connection(event.getPlayer());
@@ -167,7 +213,14 @@ public final class FoliaMenuService extends FoliaMenuListener {
         }
         loaded.remove(reference);
         var session = sessions.get(reference.uuid());
-        if (session != null && reference.equals(session.packConnection)) {
+        if (session != null) {
+            closePackWindow(reference, session);
+        }
+    }
+
+    /** 只关闭原先使用资源的会话，旧通知不得影响重连后的同名窗口。 */
+    private void closePackWindow(FoliaOnlinePlayerRef reference, Session session) {
+        if (reference.equals(session.packConnection) && sessions.get(reference.uuid()) == session) {
             closeSession(session).whenComplete((ignored, failure) -> {
                 if (failure != null && !(TaskFuture.unwrapException(failure) instanceof CancellationException)) {
                     logger().log(Level.WARNING, "资源包失效后关闭菜单失败。", TaskFuture.unwrapException(failure));

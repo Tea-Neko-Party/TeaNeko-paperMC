@@ -29,9 +29,9 @@ import static org.mockito.Mockito.when;
  * 用独立作物族复算阶差、并列候选与定向比例，不向正式内容注册任何新物种。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.6.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 class CropMutationTest {
     private static final NamespacedKey ONE = new NamespacedKey("test", "one");
@@ -45,7 +45,8 @@ class CropMutationTest {
     private final CropStrain wheat = base.starter(Material.WHEAT_SEEDS).orElseThrow();
     private final CropStrain flower = base.starter(Material.DANDELION).orElseThrow();
     private final CropStrain twin = base.species(NekoCrops.CAT_TAIL).initial();
-    private final CropBreeding extended = new CropBreeding(List.of(crops, new Family(crops.species().getFirst())));
+    private final Family family = new Family(base.species(wheat.species()));
+    private final CropBreeding extended = new CropBreeding(List.of(crops, family));
 
     private static CropStrain marked(CropStrain strain, Map<String, Integer> traits) {
         return new CropStrain(strain.species(), 0, strain.baseSeconds(), 4, 4, 3, traits);
@@ -99,7 +100,7 @@ class CropMutationTest {
         assertEquals(0, child.level("spring"));
         when(random.nextDouble()).thenReturn(0.0, 0.18567, 0.9);
         assertNotEquals(TWO, extended.detect(cross, 1, random).strain().species());
-        var disabled = new CropBreeding(List.of(new NoSpring(), crops, new Family(crops.species().getFirst())));
+        var disabled = new CropBreeding(List.of(new NoSpring(), crops, family));
         assertEquals(0.097716, disabled.forecast(cross).get(TWO).chance(), 0.000001);
         assertEquals(0.004, extended.forecast(pair(wheat, extended.species(THREE).initial())).get(FOUR).chance(), 1e-12);
         assertEquals(0.03, extended.forecast(pair(wheat, extended.species(TWO).initial())).get(THREE).chance(), 1e-12);

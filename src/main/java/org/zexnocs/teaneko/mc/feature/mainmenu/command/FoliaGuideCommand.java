@@ -10,6 +10,7 @@ import org.zexnocs.teaneko.mc.core.command.api.FoliaCommandContext;
 import org.zexnocs.teaneko.mc.core.command.api.TeaNekoMCCommand;
 import org.zexnocs.teaneko.mc.feature.mainmenu.FoliaMainMenuService;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMenuLinks;
+import org.zexnocs.teaneko.view.GuideFormat;
 
 import java.util.List;
 import java.util.concurrent.CompletionStage;
@@ -18,13 +19,13 @@ import java.util.concurrent.CompletionStage;
  * 通过独立指令打开教程目录或指定手册组。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.1.0
  * @version MC-1.8.0
  */
 @Command(value = "/guide", permission = CommandPermission.ALL, scope = CommandScope.ALL,
         supportedClients = FoliaCommandClient.class, taskNamespace = "mc-guide-command")
-@TeaNekoMCCommand(description = "打开教程目录或一组手册。", usage = "/guide [手册组]",
+@TeaNekoMCCommand(description = "打开教程目录或一组手册。", usage = "/guide [手册组 [页码]]",
         permission = FoliaMenuLinks.GUIDE_PERMISSION, permissionDescription = "允许打开教程目录。")
 public final class FoliaGuideCommand {
     private final FoliaMainMenuService menus;
@@ -42,10 +43,14 @@ public final class FoliaGuideCommand {
     @DefaultCommand
     public CompletionStage<Void> open(CommandData<FoliaCommandContext> data, List<String> args) {
         var actor = data.getRawData().actor();
-        return switch (args.size()) {
-            case 0 -> menus.open(actor, true);
-            case 1 -> menus.openGuide(actor, args.getFirst());
-            default -> actor.sendMessage("用法：/guide [手册组]");
+        if (args.isEmpty()) {
+            return menus.open(actor, true);
+        }
+        int page = switch (args.size()) {
+            case 1 -> 1;
+            case 2 -> GuideFormat.positiveNumber(args.get(1)).orElse(0);
+            default -> 0;
         };
+        return menus.openGuide(actor, args.getFirst(), page);
     }
 }

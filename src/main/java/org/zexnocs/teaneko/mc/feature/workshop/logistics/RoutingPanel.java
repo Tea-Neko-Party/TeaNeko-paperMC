@@ -10,8 +10,8 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsSettings.Preview;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsSettings.Request;
-import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Product;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Selection;
+import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterProduct;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -28,11 +28,13 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
  * 出货方向、接管、分仓和断开的交互流程。只在确认页提交一次变更，翻页、取消不影响当前线路。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
 final class RoutingPanel extends LogisticsDisplay {
+    private static final List<Integer> PRODUCT_SLOTS = List.of(19, 21, 23, 25, 28, 30, 32, 34);
+    private static final List<PlanterProduct> PRODUCTS = List.of(PlanterProduct.values());
     private final LogisticsPage page;
     private final LogisticsPage.Window window;
     private final MachineRef entry;
@@ -50,7 +52,7 @@ final class RoutingPanel extends LogisticsDisplay {
         var current = routes.binding(entry).collector();
         var options = routes.nearby(entry, COLLECTOR);
         var offer = panel.workshop.offer(entry);
-        var product = offer == null ? null : Product.identify(panel.items, offer.sample());
+        var product = offer == null ? null : PlanterProduct.identify(panel.items, offer.sample());
         page.list(options, index, 27, next -> p -> new RoutingPanel(p).shipment(next), collector -> {
             var hints = new ArrayList<Component>();
             hints.add(page.location(collector, page.world));
@@ -175,42 +177,45 @@ final class RoutingPanel extends LogisticsDisplay {
         page.backHome();
     }
 
+    /** 首页与分仓页只汇总指定数。每件产品的实际去向由对应格显示。 */
     List<Component> rules() {
         var hub = routes.hub(entry);
-        var lines = new ArrayList<Component>();
-        lines.add(tr(H + "routes.entry", "product", tr(H + "routes.default"),
-                "destination", selected(entry, hub.fallback())));
-        for (var product : Product.values()) {
-            if (hub.products().containsKey(product)) {
-                lines.add(tr(H + "routes.entry", "product", product.create(panel.items).effectiveName(),
-                        "destination", selected(entry, hub.products().get(product))));
-            }
-        }
-        lines.add(tr(H + "routes.keep"));
-        return lines;
+        return List.of(tr(H + "routes.entry", "product", tr(H + "routes.default"),
+                        "destination", selected(entry, hub.fallback())),
+                tr(H + "routes.assigned", "count", hub.products().size()), tr(H + "routes.keep"),
+                tr(H + "routes.inspect").color(AQUA));
     }
 
-    /** 默认仓和三种产品分别维护，撤销指定才允许此产品再次走默认路线。 */
-    void products() {
+    /** 保留原有指定的失效状态，不能把失效指定显示成走默认仓。 */
+    private Component routeLine(MachineRef hub, PlanterProduct product) {
+        var rules = routes.hub(hub);
+        var destination = selected(hub, rules.route(product));
+        return tr(H + (rules.products().containsKey(product) ? "routes.direct" : "routes.via_default"),
+                "destination", destination);
+    }
+
+    /** 默认仓每页均可选，产品按可用槽位翻页，底栏只留给导航。 */
+    void products(int index) {
         page.overview(tr(H + "routes"), rules().toArray(Component[]::new));
-        page.link(13, icon("flow", Material.HOPPER, tr(H + "routes.default"), tr(H + "routes.fallback")),
-                p -> new RoutingPanel(p).warehouses(null));
-        int slot = 20;
-        for (var product : Product.values()) {
+        int start = page.pageStart(PRODUCTS.size(), index, PRODUCT_SLOTS.size(),
+                next -> p -> new RoutingPanel(p).products(next));
+        page.link(13, icon("flow", Material.HOPPER, tr(H + "routes.default"),
+                        selected(entry, routes.hub(entry).fallback()), tr(H + "routes.fallback")),
+                p -> new RoutingPanel(p).warehouses(null, index));
+        for (int i = start; i < Math.min(PRODUCTS.size(), start + PRODUCT_SLOTS.size()); i++) {
+            var product = PRODUCTS.get(i);
             var item = product.create(panel.items);
-            var destination = routes.hub(entry).products().get(product);
-            var title = tr(H + "routes.entry", "product", item.effectiveName(),
-                    "destination", destination == null ? tr(H + "routes.default") : selected(entry, destination));
-            page.link(slot, button(item, title, List.of(tr(H + "routes.choose"))),
-                    p -> new RoutingPanel(p).warehouses(product));
-            slot += 2;
+            var choice = button(item, item.effectiveName(), List.of(routeLine(entry, product), tr(H + "routes.choose")));
+            page.link(PRODUCT_SLOTS.get(i - start), choice, p -> new RoutingPanel(p).warehouses(product, index));
         }
         page.backHome();
     }
 
-    private void warehouses(@Nullable Product product) {
+    /** 选仓时显示当前去向，返回原来的产品页。 */
+    private void warehouses(@Nullable PlanterProduct product, int productPage) {
         var sample = product == null ? null : StackSample.of(product.create(panel.items));
-        page.overview(product == null ? tr(H + "routes.default") : name(sample), tr(H + "routes.choose"));
+        var current = product == null ? selected(entry, routes.hub(entry).fallback()) : routeLine(entry, product);
+        page.overview(sample == null ? tr(H + "routes.default") : name(sample), current, tr(H + "routes.choose"));
         var silos = routes.members(entry, SILO);
         if (silos.isEmpty()) {
             page.buttons.put(22, icon("no_silo", Material.BARREL, reason("no_silo"), tr(H + "members.hint")));
@@ -241,10 +246,11 @@ final class RoutingPanel extends LogisticsDisplay {
         var hub = routes.hub(entry);
         if (product == null ? hub.fallback() != null : hub.products().containsKey(product)) {
             review(40, icon("disconnect", Material.SHEARS, tr(L + "action.clear"),
-                            tr(H + (product == null ? "routes.clear_default" : "routes.clear"))),
+                            product == null ? tr(H + "routes.clear_default")
+                                    : tr(H + "routes.after_clear", "destination", selected(entry, hub.fallback()))),
                     new Request(ROUTE, entry, null, null, Set.of(), product, false));
         }
-        page.back(p -> new RoutingPanel(p).products());
+        page.back(p -> new RoutingPanel(p).products(productPage));
     }
 
     private Component selected(MachineRef hub, @Nullable Selection selection) {
@@ -255,7 +261,7 @@ final class RoutingPanel extends LogisticsDisplay {
         return silo == null ? tr(H + "routes.missing").color(RED) : device(silo);
     }
 
-    private Component proposed(MachineRef collector, @Nullable Product product) {
+    private Component proposed(MachineRef collector, @Nullable PlanterProduct product) {
         var route = routes.collector(collector);
         var hub = routes.find(route.hub());
         if (hub != null) {
@@ -269,7 +275,7 @@ final class RoutingPanel extends LogisticsDisplay {
     }
 
     /** 只推演本次指定影响的货品。不同品种原有的单独指定优先于新默认仓。 */
-    private Component destinationChange(Request request, @Nullable Product product) {
+    private Component destinationChange(Request request, @Nullable PlanterProduct product) {
         var target = request.target();
         return switch (request.action()) {
             case LOCAL -> {
@@ -297,7 +303,7 @@ final class RoutingPanel extends LogisticsDisplay {
     }
 
     /** 确认重新核对原对象。库存或关联发生变化时撤下原确认按钮，防止翻页、旧窗口和连点改到别处。 */
-    void confirm(Preview original, int index) {
+    private void confirm(Preview original, int index, @Nullable Integer productPage) {
         var request = original.request();
         var current = panel.settings.preview(routes, request);
         page.backHome();
@@ -325,15 +331,35 @@ final class RoutingPanel extends LogisticsDisplay {
         if (request.machine().type().equals(SILO) && (request.action() == LEAVE || request.action() == DISMANTLE)) {
             var hub = routes.network(request.machine());
             if (hub != null) {
-                for (var product : Product.values()) {
-                    var selection = routes.hub(hub).route(product);
-                    var destination = request.machine().equals(routes.selected(hub, selection))
-                            ? reason("no_silo").color(RED) : selected(hub, selection);
-                    hints.add(tr(H + "routes.entry", "product", product.create(panel.items).effectiveName(),
-                            "destination", destination));
+                var rules = routes.hub(hub);
+                var lost = PRODUCTS.stream().filter(product ->
+                        request.machine().equals(routes.selected(hub, rules.route(product)))).toList();
+                var summary = tr(H + "routes.affected", "count", lost.size());
+                if (productPage != null) {
+                    page.overview(summary, device(request.machine()), tr(H + "routes.left_in_pot"));
+                    page.list(lost, productPage, PRODUCT_SLOTS.size(),
+                            next -> p -> new RoutingPanel(p).confirm(original, index, next), product -> {
+                                var item = product.create(panel.items);
+                                return button(item, item.effectiveName(), List.of(routeLine(hub, product),
+                                        tr(L + "preview.next", "destination", reason("no_silo").color(RED))));
+                            });
+                    page.back(p -> new RoutingPanel(p).confirm(original, index, null));
+                    return;
+                }
+                if (request.machine().equals(routes.selected(hub, rules.fallback()))) {
+                    hints.add(tr(H + "routes.default_lost").color(YELLOW));
+                }
+                hints.add(summary);
+                if (!lost.isEmpty()) {
+                    hints.add(tr(H + "routes.check_loss").color(AQUA));
+                    page.link(40, icon("flow", Material.HOPPER, tr(H + "routes.loss_details"), summary),
+                            p -> new RoutingPanel(p).confirm(original, index, 0));
                 }
             }
         } else if (request.action() != DISMANTLE || request.machine().type().equals(HUB)) {
+            if (request.action() == ROUTE) {
+                hints.add(request.product() == null ? tr(H + "routes.default") : routeLine(entry, request.product()));
+            }
             hints.add(tr(L + "preview.next", "destination", destinationChange(request, null)));
         }
         hints.add(tr(L + "preview.affected", "machines", original.affected().size() - planters.size(),
@@ -344,7 +370,7 @@ final class RoutingPanel extends LogisticsDisplay {
         }
         page.overview(tr(L + "preview"), hints.toArray(Component[]::new));
         var members = original.affected().keySet().stream().sorted(BY_POSITION).toList();
-        page.list(members, index, 27, next -> p -> new RoutingPanel(p).confirm(original, next),
+        page.list(members, index, 27, next -> p -> new RoutingPanel(p).confirm(original, next, null),
                 member -> impact(member, original));
         var success = committed(request).color(GREEN);
         page.buttons.put(39, page.act(icon("accept", Material.LIME_DYE,
@@ -363,7 +389,7 @@ final class RoutingPanel extends LogisticsDisplay {
         var hints = new ArrayList<>(List.of(page.location(member, page.world), page.online(member)));
         if (member.type().equals(PLANTER)) {
             var offer = panel.workshop.offer(member);
-            var product = offer == null ? null : Product.identify(panel.items, offer.sample());
+            var product = offer == null ? null : PlanterProduct.identify(panel.items, offer.sample());
             var old = routes.path(panel.workshop, member, product, null);
             if (offer != null) {
                 hints.add(productLine(offer));
@@ -372,7 +398,7 @@ final class RoutingPanel extends LogisticsDisplay {
             var machine = request.machine();
             if (machine.type().equals(SILO) && (request.action() == LEAVE || request.action() == DISMANTLE)) {
                 if (product == null && old.hub() != null) {
-                    hints.add(tr(L + "preview.see_routes"));
+                    hints.add(tr(H + "routes.no_offer"));
                 } else if (machine.equals(old.silo())) {
                     hints.add(tr(L + "preview.next", "destination", reason("no_silo").color(RED)));
                 } else {
@@ -429,7 +455,7 @@ final class RoutingPanel extends LogisticsDisplay {
     FoliaMenuButton reviewed(FoliaMenuButton button, Request request) {
         return page.act(button, click -> {
             var preview = panel.settings.preview(routes, request);
-            return page.show(click, request.external(), next -> new RoutingPanel(next).confirm(preview, 0));
+            return page.show(click, request.external(), next -> new RoutingPanel(next).confirm(preview, 0, null));
         });
     }
 }

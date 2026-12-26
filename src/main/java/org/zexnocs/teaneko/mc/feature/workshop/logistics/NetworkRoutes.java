@@ -1,14 +1,11 @@
 package org.zexnocs.teaneko.mc.feature.workshop.logistics;
 
-import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
-import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
-import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
-import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
+import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterProduct;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -29,7 +26,7 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
  * 视图不授予扣货权，执行前须在主人串行队列内重新核对。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -49,45 +46,6 @@ final class NetworkRoutes {
     private final Map<UUID, Collector> collectors = new HashMap<>();
     private final Map<UUID, Membership> silos = new HashMap<>();
     private final Map<UUID, Hub> hubs = new HashMap<>();
-
-    /**
-     * 只从盆产品报价识别分仓规则。仓内是否可以合并还须独立比较完整组件。
-     *
-     * @author zExNocs
-     * @date 2026/12/25
-     * @since MC-1.8.0
-     * @version MC-1.8.0
-     */
-    enum Product {
-        EAR, WHEAT, DANDELION;
-
-        private static final NamespacedKey EAR_KEY = new NamespacedKey("teaneko", "cat_tail_ear");
-
-        /** 在玩家域用本次注册表构造可供选择的产品。 */
-        ItemStack create(IFoliaItemRegistry items) {
-            return switch (this) {
-                case EAR -> items.create(EAR_KEY, 1);
-                case WHEAT -> ItemStack.of(Material.WHEAT);
-                case DANDELION -> ItemStack.of(Material.DANDELION);
-            };
-        }
-
-        /** 在所属域核对身份，不能按载体把自定义物品当作原版产品。 */
-        static Product identify(IFoliaItemRegistry items, StackSample sample) {
-            var stack = sample.item(1);
-            var key = items.keyOf(stack);
-            if (key.filter(EAR_KEY::equals).isPresent()) {
-                return EAR;
-            }
-            if (key.isEmpty() && stack.getType() == Material.WHEAT) {
-                return WHEAT;
-            }
-            if (key.isEmpty() && stack.getType() == Material.DANDELION) {
-                return DANDELION;
-            }
-            throw new IllegalStateException("栽培盆报价含有未开放的产品，已停止交付。");
-        }
-    }
 
     /**
      * 已明确手取的盆在下次加载时不重新抢占。新盆仅在第一次定归属时考虑自动加入。
@@ -187,26 +145,26 @@ final class NetworkRoutes {
      * 网络只保存去向和开关。按产品优先选择，指定失效时不能悄悄转回默认仓。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/26
      * @since MC-1.8.0
      * @version MC-1.8.0
      */
-    record Hub(boolean automatic, @Nullable Selection fallback, Map<Product, Selection> products) {
+    record Hub(boolean automatic, @Nullable Selection fallback, Map<PlanterProduct, Selection> products) {
         static final Hub EMPTY = new Hub(false, null, Map.of());
 
         Hub {
             products = Map.copyOf(products);
         }
 
-        @Nullable Selection route(@Nullable Product product) {
+        @Nullable Selection route(@Nullable PlanterProduct product) {
             return product == null ? fallback : products.getOrDefault(product, fallback);
         }
 
-        Hub assign(@Nullable Product product, @Nullable Selection selection) {
+        Hub assign(@Nullable PlanterProduct product, @Nullable Selection selection) {
             if (product == null) {
                 return new Hub(automatic, selection, products);
             }
-            var rules = new EnumMap<Product, Selection>(Product.class);
+            var rules = new EnumMap<PlanterProduct, Selection>(PlanterProduct.class);
             rules.putAll(products);
             if (selection == null) {
                 rules.remove(product);
@@ -305,7 +263,7 @@ final class NetworkRoutes {
     /** 只有至少一种实际产品的有效去向命中本次入网的仓，才将该网络纳入报价与退网预览。 */
     boolean uses(MachineRef hub, MachineRef silo) {
         var rules = hub(hub);
-        for (var product : Product.values()) {
+        for (var product : PlanterProduct.values()) {
             if (silo.equals(selected(hub, rules.route(product)))) {
                 return true;
             }
@@ -342,7 +300,7 @@ final class NetworkRoutes {
     }
 
     /** 面板显示、单品指定和实际交付共用相同的优先级和失效判定。 */
-    Path path(IWorkshop workshop, MachineRef planter, @Nullable Product product, @Nullable UUID manualHub) {
+    Path path(IWorkshop workshop, MachineRef planter, @Nullable PlanterProduct product, @Nullable UUID manualHub) {
         var machine = find(binding(planter).collector());
         if (machine == null) {
             return new Path(null, null, null, null, "unassigned");

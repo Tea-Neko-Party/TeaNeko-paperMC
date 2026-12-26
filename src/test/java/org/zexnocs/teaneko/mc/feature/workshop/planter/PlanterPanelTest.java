@@ -3,6 +3,7 @@ package org.zexnocs.teaneko.mc.feature.workshop.planter;
 import io.papermc.paper.event.player.PlayerInventorySlotChangeEvent;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
@@ -11,6 +12,8 @@ import org.bukkit.inventory.PlayerInventory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
@@ -57,7 +60,7 @@ import static org.mockito.Mockito.*;
  * 在实体域夹具通过真实按钮执行选物、确认、提货与计时订阅，仅替代工坊事务和外部库存回执。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -226,6 +229,41 @@ class PlanterPanelTest extends PlanterTestFixture {
         actions.click(buttons, 43, LEFT);
         assertNotEquals(confirming, actions.session());
         assertEquals(Status.IDLE, state.status());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"cat_tail,cat_tail_ear", "night_moss,night_dew", "fire_wheat,fire_ear",
+            "bone_daisy,bone_tuft", "gel_flower,gel_bead"})
+    void packetAndHarvestPreviewsUseTheRegisteredProductEvenWhenAllSharePaper(String seed, String product)
+            throws Exception {
+        storage[0] = ItemStack.of(Material.CARROT);
+        storage[1] = items.create(new NamespacedKey("teaneko", product), 1);
+        storage[2] = items.create(new NamespacedKey("teaneko", seed), 4);
+        panel.open(ref, actor);
+        var plain = PlainTextComponentSerializer.plainText();
+        assertTrue(actions.icon(buttons, 10).getItemMeta().lore().stream().map(plain::serialize)
+                .anyMatch(content.messages.text("planter.teaneko.mother.select_packet")::equals));
+        actions.click(buttons, 10, LEFT);
+        assertFalse(buttons.containsKey(0));
+        assertFalse(buttons.containsKey(1));
+        actions.click(buttons, 2, LEFT);
+        verify(edit).deposit(eq(2), any(StackSample.class), eq(4), eq(1));
+        var name = content.messages.text("item.teaneko." + product + ".name");
+        for (int slot : List.of(10, 12, 16)) {
+            var lines = actions.icon(buttons, slot).getItemMeta().lore();
+            assertTrue(lines.stream().map(plain::serialize).anyMatch(line -> line.contains(name)));
+        }
+        var running = act(state, Action.START, state.at());
+        state = cycle.advanceTo(running, running.at() + 86_400_000);
+        assertEquals(Status.FULL, state.status());
+        revision++;
+        panel.changed(ref, IWorkshopObserver.Change.UPDATED);
+        redraw.run();
+        var stock = content.messages.format("planter.teaneko.product.stock",
+                Map.of("product", name, "amount", state.productCount(), "limit", state.product().maxStackSize()));
+        assertTrue(actions.icon(buttons, 16).getItemMeta().lore().stream().map(plain::serialize).anyMatch(stock::equals));
+        actions.click(buttons, 16, RIGHT);
+        verify(edit).withdraw(eq(state.product()), eq(1));
     }
 
     @Test

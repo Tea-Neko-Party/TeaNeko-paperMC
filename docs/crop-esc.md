@@ -2,7 +2,7 @@
 
 给现有作物加一个属性、一个基因位点或一条繁育规则，只需在扫描范围内贡献 [ICropFamily](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/api/ICropFamily.java)。仅提供规则时让 `species()` 返回空列表。新增物种及配套物品时，再按[物种与物品登记](crop-breeding.md#扩展与存档)接入。
 
-本页描述 [MC-1.4.0](changelog/MC-1.4.0.md) 引入的作物 ESC 接口。内置小麦、蒲公英和双尾麦使用[潜力、三项点数和特性](crop-breeding.md#看苗和留种)完成普通选育。
+本页描述 [MC-1.4.0](changelog/MC-1.4.0.md) 引入的作物 ESC 接口。[八种零阶与四种一阶](crop-breeding.md)共用[潜力、三项点数和特性](crop-breeding.md#看苗和留种)完成普通选育。
 
 ## 实体和组件
 
@@ -88,7 +88,7 @@ public final class MarkFamily implements ICropFamily {
 
 ### 特性范围与旧种
 
-[特性声明](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/NekoTraits.java)由 `ICropFamily.traits()` 提供。每个 `CropTrait` 定义一个稳定标识、所属池、最高等级、池内权重、单方入选百分数及各级的文案参数。定向特性另有每级加成百分数。**新增权重只管随机新增，单方入选率只管继承**。等级上限为 1、2 或 3。内置定义共 40 项，首批只展示 19 项公共特性和分蘖、绒长、回弹。
+[特性声明](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/NekoTraits.java)由 `ICropFamily.traits()` 提供。每个 `CropTrait` 定义一个稳定标识、所属池、最高等级、池内权重、单方入选百分数及各级的文案参数。定向特性另有每级加成百分数。**新增权重只管随机新增，单方入选率只管继承**。等级上限为 1、2 或 3。内置定义共 40 项，本批开放 19 项公共特性和十二种作物各自的专属特性。物种尚未登记的专属项不参与抽取和展示。
 
 以下为 [NekoCrops](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/NekoCrops.java) 上的声明节选。扩展只需在所属的 Spring 作物族实现类补充自己的范围。
 
@@ -98,13 +98,17 @@ public final class MarkFamily implements ICropFamily {
 @CropTraitConflict({"early", "late"})
 ```
 
-- `@CropTraitScope` 可重复使用。公共项默认对全部物种开放，植物专属按 `include`，阶位项按 `tiers`。合并完所有声明后再处理 `exclude`。`@CropTraitTarget` 由目标物种所在的作物族提供，修改指定目标的机会，不授予目标该项特性。暂未注册的物种不能作为目标。
+- `@CropTraitScope` 可重复使用。公共项默认对全部物种开放，植物专属按 `include`，阶位项按 `tiers`。合并完所有声明后再处理 `exclude`。`@CropTraitTarget` 由目标物种所在的作物族提供，修改指定目标的机会，不授予目标该项特性。暂未注册的物种不能作为目标。 `CropBreeding.hasTraitTarget(id)` 只判断是否存在已登记的目标。共用说明写触发条件，田间提示只讲当前特性的效果。没有目标时使用外观和遗传说明。
 - [CropTraitRegistry](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/genetics/CropTraitRegistry.java) 在装配期间校验范围、冲突、历史映射和重复标识。`CropBreeding.species(key)` 取回绑定后的物种，`traits().enabled()` 用于图鉴，`traits().effective(strain)` 提供计算快照。田间读写和图鉴均无需重新扫描注解。
 - 既有扩展把原 `CropSpecies.Trait` 移至 `ICropFamily.traits()`，改用独立的 `CropTrait`。`CropSpecies.legacyTrait` 明确指定第一版特殊外观的映射。停用一项时保留定义和原有范围，另加排除声明。原始种袋、亲本记录和原样退回均保留其标识与等级，重新启用后可以恢复。新子代只占用有效项的槽位。`@CropTraitConflict` 的 `legacy = true` 只给存量合法的结实与瘪籽组合使用。
 
 ### 杂交与回交
 
-[CropCross](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/api/CropCross.java) 声明无序亲本对和一个目标。同一对可给出不同目标，同一目标不能重复。声明顺序决定该目标传给概率系统的亲本顺序，`partner.first()` 标明当前一侧。固定配对默认吻合度 100，默认基础率来自目标物种。普通一至四阶为 15%、10%、6%、4%，双尾麦单独指定 20%。
+本批物种在 `ICropFamily.lineages()` 按物种标识提供 [CropLineage](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/api/CropLineage.java)。育出需求和成熟供粉分别校验，注册时取不可变快照。它们只用于服务端配对，不能写进种袋、田地、亲本记录、用户界面或客户端资源。原版首种由 `starter()` 表示，夜苔没有对应的原版材料，仍按零阶的固定时长校验。
+
+[CropBreeding](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/genetics/CropBreeding.java) 收齐物种后，一次性为声明了血统的物种编译可用路线，按无序亲本对索引、目标键排序。实际检测与面板预报使用同一份索引。可对照[配对回归样例](../src/test/java/org/zexnocs/teaneko/mc/feature/breeding/CropLineageTest.java)核对门槛、权重和未命中的路线。未声明血统的扩展仍可显式登记配对，也可参加同种繁育。
+
+[CropCross](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/api/CropCross.java) 显式声明无序亲本对和一个目标。同一对可给出不同目标，重复目标或与自动路线冲突会让初始化失败。显式路线按声明顺序传入双方，自动路线按物种键降序确定方向，`partner.first()` 标明当前一侧。固定配对默认吻合度 100，默认基础率来自目标物种。普通一至四阶为 15%、10%、6%、4%，双尾麦单独指定 20%。
 
 [CropMutation](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/genetics/CropMutation.java) 仅结算已登记、非零阶、不高于最高亲本一阶且吻合度超过 50 的目标。每个合格目标分别调用双方的概率系统。同一配对的多个目标须给出方向一致的回交比例。易变按双亲最高等级加成，只给最吻合的一组目标，同分均分加成。定向特性按目标单独计算。合计机会最高 30%，按吻合度从高到低分配，同分依各自的机会按比例分。随后只给升阶目标应用亲本阶差补正，繁花最后乘 0.70，剩余机会回交。
 
@@ -118,7 +122,7 @@ public final class MarkFamily implements ICropFamily {
 
 ### 留种与重试
 
-系统应是可重复的同步计算。物种效果和概率系统不抽随机数。出苗与留种使用上下文提供的随机源，不读取系统时钟或另建随机源。收获时使用由植株 UUID 派生的序列判产物增收、两次结籽、保种和分蘖，再按序号逐粒执行直属留种。杂草在发生时固定生长进度，退化种独立按原株身份确定，不进入普通留种系统。挖掘和空手收获共用结果。背包容不下所有分堆时，植株与背包都保持原状。
+系统应是可重复的同步计算。物种效果和概率系统不抽随机数。出苗与留种使用上下文提供的随机源，不读取系统时钟或另建随机源。收获时使用由植株 UUID 派生的序列判产物增收、两次结籽、保种和分蘖，再按序号逐粒执行直属留种。杂草在发生时固定生长进度，退化种独立按原株身份确定，不进入普通留种系统。破坏田块时复用基础收成，只有正常田收才结算专属加成。背包容不下所有分堆时，植株与背包都保持原状。重试时不重抽基础收成，昼夜和邻株条件以本次收获现场为准。
 
 可运行示例见 [CropExtensionFixture](../src/test/java/org/zexnocs/teaneko/mc/feature/breeding/CropExtensionFixture.java)。[CropSystemsTest](../src/test/java/org/zexnocs/teaneko/mc/feature/breeding/CropSystemsTest.java) 验证了概率边界、遗传和旧存档，[BreedingFieldTest](../src/test/java/org/zexnocs/teaneko/mc/feature/breeding/BreedingFieldTest.java) 验证了满包、重载、掉落和复种。
 

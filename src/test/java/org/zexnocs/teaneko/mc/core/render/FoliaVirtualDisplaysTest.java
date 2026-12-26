@@ -40,6 +40,7 @@ import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaPrivateLabel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
+import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaBundledPackTransport;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayConnection;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayTransport;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaScaledDisplayConnection;
@@ -49,6 +50,7 @@ import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.view.IViewChange.ViewCell;
 import org.zexnocs.teaneko.view.IViewChange;
 import org.zexnocs.teaneko.view.IViewPacket;
+import org.zexnocs.teaneko.view.ViewAssets;
 import org.zexnocs.teaneko.view.ViewCatalog;
 import org.zexnocs.teaneko.view.ViewPacketCodec;
 
@@ -71,7 +73,7 @@ import static org.mockito.Mockito.*;
  * 控制区块和资源包通知的先后顺序，以真实的玩家订阅入口核对跨域合并及连接隔离。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.3.2
  * @version MC-1.8.0
  */
@@ -571,6 +573,95 @@ class FoliaVirtualDisplaysTest {
         tasks.remove().run();
         verify(link).spawn(eq(player), anyDouble(), anyDouble(), anyDouble(), anyFloat(), anyFloat(), any(), any());
         verifyNoMoreInteractions(link);
+    }
+
+    @Test
+    void bundledPackRegistrationUsesThePackagedIndexAndClosesWithTheDisplay() throws Exception {
+        var plugin = mock(JavaPlugin.class);
+        var server = mock(Server.class);
+        when(plugin.getServer()).thenReturn(server);
+        when(plugin.getConfig()).thenReturn(new YamlConfiguration());
+        when(server.getMessenger()).thenReturn(mock(Messenger.class));
+        var supported = mock(IFoliaBundledPackTransport.class);
+        String fingerprint;
+        try (var input = getClass().getResourceAsStream("/" + ViewAssets.FILE)) {
+            assertNotNull(input);
+            var assets = ViewAssets.read(input.readAllBytes());
+            assertTrue(assets.hashes().containsKey(ViewCatalog.FILE));
+            fingerprint = assets.fingerprint();
+        }
+        var registration = mock(AutoCloseable.class);
+        when(supported.registerPack(pack, digest, fingerprint)).thenReturn(registration);
+        when(supported.resourcesAvailable(player, pack, digest)).thenReturn(true);
+        var display = new FoliaVirtualDisplays(execution, players, supported, pack, digest, logger);
+        FoliaPackResources resources;
+        try (display) {
+            display.open(plugin);
+            resources = display.resources();
+            assertNotNull(resources);
+            assertTrue(resources.available(player));
+            assertFalse(resources.available(mock(Player.class)));
+            verify(supported).registerPack(pack, digest, fingerprint);
+            verifyNoInteractions(registration);
+        }
+        display.close();
+        assertNull(display.resources());
+        assertFalse(resources.available(player));
+        verify(registration).close();
+    }
+
+    @Test
+    void emptyWorldDoesNotAuthorizeRenderingAndOutlineSubscribersKeepVirtualDisplays() throws Exception {
+        var plugin = mock(JavaPlugin.class);
+        var server = mock(Server.class);
+        var messenger = mock(Messenger.class);
+        when(plugin.getServer()).thenReturn(server);
+        when(plugin.getConfig()).thenReturn(new YamlConfiguration());
+        when(server.getMessenger()).thenReturn(messenger);
+        var packets = new ArrayList<IViewPacket>();
+        doAnswer(call -> packets.add(ViewPacketCodec.decode(call.getArgument(2), false)))
+                .when(player).sendPluginMessage(eq(plugin), eq(IViewPacket.CHANNEL), any());
+        output.open(plugin);
+        var listener = ArgumentCaptor.forClass(PluginMessageListener.class);
+        verify(messenger).registerIncomingPluginChannel(eq(plugin), eq(IViewPacket.CHANNEL), listener.capture());
+        Consumer<IViewPacket> send = packet -> listener.getValue().onPluginMessageReceived(
+                IViewPacket.CHANNEL, player, ViewPacketCodec.encode(packet));
+        output.connect(player);
+        var observer = observers.getFirst();
+        observer.ready(true);
+        observer.chunk(-1, 1, true);
+        try (var input = getClass().getResourceAsStream("/" + ViewCatalog.FILE)) {
+            assertNotNull(input);
+            send.accept(new IViewPacket.Hello(7, ViewCatalog.digest(input.readAllBytes())));
+        }
+        tasks.remove().run();
+        assertEquals(1, packets.size());
+        var begin = assertInstanceOf(IViewPacket.Begin.class, packets.getFirst());
+        var layers = output.layers();
+        assertNotNull(layers);
+        var view = new FoliaBlockView(UUID.randomUUID(), new NamespacedKey("test", "soil"),
+                FoliaViewRotation.NONE, null);
+        layers.show(new FoliaViewFrame(key.origin(), 1, view), 1, -1, null);
+        output.put(block, key, image());
+        tasks.remove().run();
+        assertEquals(new IViewPacket.Signal(begin.token(), IViewPacket.Action.FENCE), packets.getLast());
+        var outlines = new IViewPacket.Signal(begin.token(), IViewPacket.Action.OUTLINE);
+        assertThrows(IllegalArgumentException.class, () -> ViewPacketCodec.decode(ViewPacketCodec.encode(outlines), false));
+        send.accept(outlines);
+        send.accept(new IViewPacket.Signal(begin.token(), IViewPacket.Action.READY));
+        tasks.remove().run();
+        layers.border(key.origin(), 3);
+        output.put(block, key, image());
+        tasks.remove().run();
+        var change = assertInstanceOf(IViewPacket.Layer.class, packets.getLast());
+        assertTrue(change.previous() > 0);
+        assertEquals(3, change.changes().get(12).base());
+        assertFalse(packets.contains(new IViewPacket.Signal(begin.token(), IViewPacket.Action.ACTIVATE)));
+        verify(links.getFirst(), never()).remove(any(), any());
+        observer.ready(false);
+        tasks.remove().run();
+        assertEquals(new IViewPacket.Signal(begin.token(), IViewPacket.Action.STOP), packets.getLast());
+        verify(links.getFirst()).remove(player, new int[]{41});
     }
 
     @Test

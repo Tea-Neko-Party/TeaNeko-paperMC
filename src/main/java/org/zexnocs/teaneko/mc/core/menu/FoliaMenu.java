@@ -4,6 +4,7 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
+import org.zexnocs.teaneko.view.MenuHighlights;
 
 import java.util.Map;
 import java.util.Objects;
@@ -15,9 +16,9 @@ import java.util.Objects;
  * @param rows 箱式菜单行数，范围为一至六
  * @param buttons 槽位与按钮，未声明的槽位为空
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/26
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.8.0
  */
 public record FoliaMenu(Component title, int rows, Map<Integer, FoliaMenuButton> buttons)
         implements IFoliaInventoryMenu {
@@ -58,6 +59,6 @@ public record FoliaMenu(Component title, int rows, Map<Integer, FoliaMenuButton>
 
     @Override
     public Inventory createInventory(InventoryHolder holder) {
-        return Bukkit.createInventory(holder, size(), title);
+        return Bukkit.createInventory(holder, size(), title.insertion(MenuHighlights.TITLE_INSERTION));
     }
 }

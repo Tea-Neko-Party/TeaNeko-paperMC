@@ -20,9 +20,9 @@ import java.util.UUID;
  * 两端共用的有界二进制编解码器。消息类型只描述数据和自身约束，不依赖传输实现。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 public final class ViewPacketCodec {
     private ViewPacketCodec() {
@@ -108,7 +108,7 @@ public final class ViewPacketCodec {
                     int index = Byte.toUnsignedInt(in.get());
                     var actions = Action.values();
                     if (index >= actions.length || actions[index] != Action.STOP
-                            && request != (actions[index] == Action.READY)) {
+                            && request != (actions[index] == Action.READY || actions[index] == Action.OUTLINE)) {
                         throw new IllegalArgumentException("外观控制消息无效。");
                     }
                     yield new Signal(token, actions[index]);

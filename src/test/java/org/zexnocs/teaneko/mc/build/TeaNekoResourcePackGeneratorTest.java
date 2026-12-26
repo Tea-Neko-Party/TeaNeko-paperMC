@@ -17,6 +17,7 @@ import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModels;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
+import org.zexnocs.teaneko.view.ViewAssets;
 import org.zexnocs.teaneko.view.ViewCatalog;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -25,9 +26,11 @@ import tools.jackson.databind.node.ObjectNode;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -35,7 +38,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * 在临时源目录中执行构建入口，检查生产类发现、资源路径、生成文档和重复构建结果。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.0.0
  * @version MC-1.8.0
  */
@@ -76,6 +79,34 @@ class TeaNekoResourcePackGeneratorTest {
         }
         assertTrue(Files.isRegularFile(root.resolve("output/assets/other/items/plain.json")));
         assertFalse(Files.exists(root.resolve("assets/icons/items")));
+        var index = ViewAssets.read(Files.readAllBytes(root.resolve("output").resolve(ViewAssets.FILE)));
+        assertFalse(index.hashes().containsKey("pack.mcmeta"));
+        assertFalse(index.hashes().containsKey(FoliaGridModel.FILE));
+        for (var asset : index.hashes().entrySet()) {
+            assertEquals(asset.getValue(), ViewCatalog.digest(Files.readAllBytes(
+                    root.resolve("output").resolve(asset.getKey()))));
+        }
+        assertTrue(index.hashes().containsKey("assets/icons/textures/item/shared/test.png"));
+        assertTrue(index.hashes().containsKey("assets/other/items/plain.json"));
+    }
+
+    @Test
+    void fullAssetIdentityChangesWithNonWorldFilesAndRejectsTruncatedOrAmbiguousInput() {
+        String image = "assets/teaneko/textures/gui/menu/field.png";
+        String font = "assets/teaneko/font/menu/field.json";
+        var a = new byte[]{1};
+        var b = new byte[]{2};
+        var index = ViewAssets.index(Map.of(image, a, font, b));
+        assertArrayEquals(index, ViewAssets.index(Map.of("pack.mcmeta", b, font, b, image, a)));
+        var original = ViewAssets.read(index);
+        assertNotEquals(original.fingerprint(), ViewAssets.read(ViewAssets.index(Map.of(image, b, font, b))).fingerprint());
+        assertNotEquals(original.fingerprint(), ViewAssets.read(ViewAssets.index(Map.of(image, a, font, a))).fingerprint());
+        assertNotEquals(original.fingerprint(), ViewAssets.read(ViewAssets.index(Map.of(font, b))).fingerprint());
+        var text = new String(index, StandardCharsets.UTF_8);
+        for (var invalid : List.of(text.strip(), text.replace("v1", "v2"), text.replace(font, image),
+                text.replace(image, "assets/../bad.png"), text.replace(image, "assets//bad.png"))) {
+            assertThrows(IllegalArgumentException.class, () -> ViewAssets.read(invalid.getBytes(StandardCharsets.UTF_8)));
+        }
     }
 
     @Test

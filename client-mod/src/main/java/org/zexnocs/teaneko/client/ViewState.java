@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.client;
 
+import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.view.IViewChange.ViewCell;
 import org.zexnocs.teaneko.view.IViewChange;
@@ -17,9 +18,9 @@ import java.util.Set;
  * 异常增量只请求一次所在区块的纠偏，其余区块仍可更新。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 final class ViewState {
     /**
@@ -48,9 +49,9 @@ final class ViewState {
      * 从当前部件底部依次摆向两侧再归位。只保留时间和模型参数，无延时任务或结束回调。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/26
      * @since MC-1.4.0
-     * @version MC-1.5.0
+     * @version MC-1.8.0
      */
     record Motion(long start, long duration, float radians, float lift, int rotation) {
         float angle(long now) {
@@ -63,6 +64,12 @@ final class ViewState {
 
         long end() {
             return start + 3 * duration;
+        }
+
+        /** 两条绘制路径围绕同一部件底部摆动，朝向取自目录，光影切换不重播。 */
+        void rotate(Matrix4f matrix, float x, float z, float angle) {
+            float yaw = rotation * (float) (Math.PI / 2);
+            matrix.translate(x, lift, z).rotateY(yaw).rotateZ(angle).rotateY(-yaw).translate(-x, -lift, -z);
         }
     }
 

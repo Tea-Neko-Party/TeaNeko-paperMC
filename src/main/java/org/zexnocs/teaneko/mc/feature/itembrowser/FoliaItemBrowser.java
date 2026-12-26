@@ -31,7 +31,7 @@ import java.util.concurrent.CompletionStage;
  * 分类声明只在初始化时扫描，玩家实体域按需创建当前页图标。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.0.0
  * @version MC-1.8.0
  */
@@ -176,9 +176,9 @@ public final class FoliaItemBrowser implements ITeaNekoInitializer {
                         NamedTextColor.AQUA))
                 .withPlayerStage((click, viewer) -> {
                     boolean usage = click.click() == ClickType.RIGHT;
-                    var detail = new FoliaRecipePages(menus, items, item, usage, usage ? uses : outputs, messages,
+                    var detail = new FoliaRecipePages(menus, items, recipes, messages,
                             menus.hasMenuResources(viewer), () -> itemPages(category, origin, false).page(page));
-                    return detail.show(click, 0, 0, false);
+                    return detail.show(click, new FoliaRecipePages.Page(item, usage, null), false);
                 });
     }
 

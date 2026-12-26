@@ -1,0 +1,7 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "org.zexnocs.teaneko.client.reader.mixin",
+  "client": ["GuideOpenMixin"],
+  "injectors": {"defaultRequire": 0}
+}

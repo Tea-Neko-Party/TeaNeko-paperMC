@@ -53,7 +53,7 @@ import static net.kyori.adventure.text.format.NamedTextColor.*;
  * 普通耕地的原地转化、播种、观察与收获入口。只有当前事件同时拥有玩家和方块时才修改手持物与田间记录。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.2.0
  * @version MC-1.8.0
  */
@@ -185,7 +185,7 @@ final class BreedingField implements IFoliaBlockDefinition {
         field.remove(block, instance, System.currentTimeMillis());
     }
 
-    /** 破坏育种田时成熟株掉落与左键收获相同的种子和产物，杂草按拔除规则返种。 */
+    /** 破坏成熟田只结算基础收成，不触发正常田收专属效果。杂草按拔除规则返种。 */
     @Override
     public List<ItemStack> drops(Block block, FoliaBlockInstance instance, Supplier<ItemStack> defaultItem) {
         long now = System.currentTimeMillis();
@@ -373,7 +373,7 @@ final class BreedingField implements IFoliaBlockDefinition {
                 ? block.getWorld().getTime() : 0;
         boolean companion = normal && strain.level("companion") > 0 && field.neighbors(block, now).values().stream()
                 .anyMatch(other -> other.matureAt() <= now
-                        && other.strain().species().asString().equals("teaneko:fire_wheat"));
+                        && other.strain().species().equals(NekoCrops.FIRE_SEED));
         var result = CropHarvest.roll(type, strain, normal, time, companion, rolls);
         var groups = breeding.systems().seeds(plant, result.seeds(), rolls);
         var stacks = new ArrayList<ItemStack>(groups.size() + result.extras().size() + 1);
@@ -450,10 +450,11 @@ final class BreedingField implements IFoliaBlockDefinition {
     }
 
     /**
-     * 观察和确认各自独占一组田块订阅和一个到期任务，切换时先撤销旧页，再重新读取现场。
+     * 观察和确认各自独占一组田块订阅和一个到期任务。查看同架其他候选只刷新当前视图，
+     * 不更换订阅或重读世界。进入确认时先撤销旧页，再重新读取现场。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/26
      * @since MC-1.8.0
      * @version MC-1.8.0
      */
@@ -467,6 +468,7 @@ final class BreedingField implements IFoliaBlockDefinition {
         private @Nullable FieldSnapshot snapshot;
         private @Nullable CompletableFuture<Void> timer;
         private Runnable refresh;
+        private final CropPrediction.Selection selection = new CropPrediction.Selection(() -> refresh.run());
 
         private InspectionPage(FoliaOnlinePlayerRef player, FoliaBlockPosition position, FoliaBlockInstance instance,
                                @Nullable Confirmation pending) {
@@ -492,11 +494,11 @@ final class BreedingField implements IFoliaBlockDefinition {
 
     /** 同一代的按钮绑定同一次观察值，确认前仍由修改入口复核世界和交互距离。 */
     private CropInspection inspection(InspectionPage page, Player viewer, FieldSnapshot data, long now) {
-        var journal = new CropJournal(menus.hasMenuResources(viewer), labels);
+        var journal = new CropJournal(menus.hasMenuResources(viewer), labels, items);
         if (page.pending != null && (!page.pending.valid(data, now) || !canFarm(viewer))) {
             page.pending = null;
         }
-        return new CropInspection(breeding, items, journal, data.plot(), data.neighbors(), now,
+        return new CropInspection(breeding, journal, data.plot(), data.neighbors(), now, page.selection,
                 page.pending == null ? null : page.pending.action(),
                 (current, action) -> modify(current, page.position, page.instance, data.rack(), data.plot(), now, action),
                 (click, action) -> {

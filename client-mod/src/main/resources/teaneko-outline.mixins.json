@@ -1,0 +1,7 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "org.zexnocs.teaneko.client.outline.mixin",
+  "client": ["OutlineMixin"],
+  "injectors": {"defaultRequire": 0}
+}

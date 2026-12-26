@@ -19,7 +19,7 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
  * 三种物流设备的首页、接线选择和成员列表。页面只保留绘图时的快照，具体操作由各功能页复核。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -92,12 +92,10 @@ final class MachinePanel extends LogisticsDisplay {
         var info = new ArrayList<Component>();
         if (sources.isEmpty()) {
             info.add(tr(C + "sources.none"));
+        } else {
+            info.add(tr(C + "sources.bound", "count", sources.size()));
         }
-        for (var planter : sources) {
-            info.add(device(planter));
-            info.add(page.sourceStatus(planter));
-        }
-        info.add(tr(C + "sources.select").color(AQUA));
+        info.add(tr(C + "sources.inspect").color(AQUA));
         page.link(12, button(WorkshopIcons.icon("range", Material.FLOWER_POT, textured), tr(C + "sources"), info),
                 next -> new RoutingPanel(next).choose(new Request(SOURCES, entry, null), null));
         localNetwork(14);
@@ -177,12 +175,11 @@ final class MachinePanel extends LogisticsDisplay {
             page.link(type.equals(COLLECTOR) ? 10 : 12, button(panel.items.create(type, 1), title,
                     List.of(tr(H + "members.offline"), tr(L + "details"))), p -> new MachinePanel(p).members(type));
         }
-        var lines = new SiloPanel(page).stockSummary();
-        lines.add(tr(H + "stock.hint").color(AQUA));
-        page.link(14, button(WorkshopIcons.icon("stock", Material.CHEST, textured), tr(H + "stock"), lines),
+        page.link(14, icon("stock", Material.CHEST, tr(H + "stock"),
+                        new SiloPanel(page).stockSummary(), tr(H + "stock.hint").color(AQUA)),
                 p -> new SiloPanel(p).stocks(0));
         page.link(16, button(WorkshopIcons.icon("flow", Material.HOPPER, textured), tr(H + "routes"),
-                routing.rules()), p -> new RoutingPanel(p).products());
+                routing.rules()), p -> new RoutingPanel(p).products(0));
         new CollectionPanel(page).controls(entry);
         dismantle();
     }

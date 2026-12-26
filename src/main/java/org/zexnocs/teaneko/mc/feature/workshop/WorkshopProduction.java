@@ -17,7 +17,7 @@ import java.util.function.Function;
  * 在线生产规则按机型绑定到已核对的库存字段。离线核账只需要字段声明，不加载生产服务。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -66,11 +66,20 @@ final class WorkshopProduction {
      *
      * @param <T> 声明的库存类型
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/26
      * @since MC-1.8.0
      * @version MC-1.8.0
      */
     record Snapshot<T extends IState>(String field, T state, IWorkshopProduction<T> rule) {
+        /**
+         * 仅在机器所属 Region 放行前调用，异步报价和结算不还原物品。
+         *
+         * @throws IWorkshopProduction.InvalidStateException 本机的库存与已登记身份不符
+         */
+        void validateLoad() {
+            rule.validateLoad(state);
+        }
+
         Transfer.@Nullable Offer offer(MachineRecord row) {
             var product = state.product();
             return product == null ? null

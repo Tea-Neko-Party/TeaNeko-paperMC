@@ -14,7 +14,7 @@ import java.util.List;
  * 配方图鉴的主菜单入口与分章教程。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.1.0
  * @version MC-1.8.0
  */
@@ -30,8 +30,10 @@ public final class FoliaRecipeTutorial implements IFoliaGuide {
     public FoliaRecipeTutorial(@Value("${teaneko.mc.data-directory}") String dataDirectory) {
         var messages = FoliaMessages.load(Path.of(dataDirectory), "item-browser");
         chapters = List.of("find", "read", "planter", "collect", "network").stream()
-                .map(key -> "browser.teaneko.guide." + key)
-                .map(prefix -> new FoliaGuidePage(messages.text(prefix + ".title"), messages.text(prefix + ".body")))
+                .map(key -> {
+                    String prefix = "browser.teaneko.guide." + key;
+                    return new FoliaGuidePage(messages.text(prefix + ".title"), messages.text(prefix + ".body"), key);
+                })
                 .toList();
     }
 

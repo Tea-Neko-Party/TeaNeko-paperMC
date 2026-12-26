@@ -13,6 +13,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsSettings.Request;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
+import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterProduct;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
@@ -33,7 +34,7 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.WorkshopFixture.
  * 经关系预览和正式确认入口覆盖多网、离线占位、指定过期、拆除接替及旧页面失效。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -137,7 +138,7 @@ class NetworkRoutesTest {
         assertEquals(1, confirm(new Request(ATTACH, silo, hub)).amount());
         assertNull(routes().selected(hub, assignment));
         assertFalse(f.access.allowed(new SiloAccess.Access(hub, silo, membership)));
-        assertEquals(silo, routes().path(f, plot, Product.EAR, null).silo());
+        assertEquals(silo, routes().path(f, plot, PlanterProduct.EAR, null).silo());
         assertEquals(1, confirm(new Request(BIND, plot, null)).amount());
         assertEquals(Binding.MANUAL, routes().binding(plot));
     }
@@ -157,7 +158,7 @@ class NetworkRoutesTest {
         assertEquals(Set.of(hub, linked), f.settings.preview(routes(), leaving).affected().keySet());
         assertEquals(1, confirm(new Request(ROUTE, hub, linked)).amount());
         assertEquals(Set.of(hub, linked, network, plot), f.settings.preview(routes(), leaving).affected().keySet());
-        for (var kind : Product.values()) {
+        for (var kind : PlanterProduct.values()) {
             assertEquals(1, confirm(new Request(ROUTE, hub, spare, null, Set.of(), kind, false)).amount());
         }
         assertEquals(Set.of(hub, linked), f.settings.preview(routes(), leaving).affected().keySet());
@@ -166,7 +167,7 @@ class NetworkRoutesTest {
         assertEquals(List.of(local), routes().feeding(linked));
         assertEquals(1, confirm(leaving).amount());
         assertEquals(List.of(local), routes().feeding(linked));
-        assertEquals(spare, routes().path(f, plot, Product.EAR, null).silo());
+        assertEquals(spare, routes().path(f, plot, PlanterProduct.EAR, null).silo());
     }
 
     @Test
@@ -184,7 +185,7 @@ class NetworkRoutesTest {
         f.route(near, new Collector(hub.instanceId(), null, null, false));
         assertNull(routes().successor(plot, null, null, f.containers::problem));
         f.offline.add(left);
-        assertEquals("unloaded", routes().path(f, plot, Product.EAR, null).reason());
+        assertEquals("unloaded", routes().path(f, plot, PlanterProduct.EAR, null).reason());
         assertEquals(left.instanceId(), routes().binding(plot).collector());
         f.offline.clear();
         assertFalse(f.settings.removable(left));
@@ -279,7 +280,7 @@ class NetworkRoutesTest {
         assertEquals(1, confirm(new Request(ATTACH, silo, hub)).amount());
         f.data.get(silo).put(SiloStock.KEY, new SiloStock(f.ear, 20, null));
         assertFalse(f.settings.removable(silo));
-        assertEquals(0, confirm(new Request(ROUTE, hub, silo, null, Set.of(), Product.WHEAT, false)).amount());
+        assertEquals(0, confirm(new Request(ROUTE, hub, silo, null, Set.of(), PlanterProduct.WHEAT, false)).amount());
         f.offline.add(collector);
         await(f.submit(hub, WorkshopRequest.of(UUID.randomUUID(), "remove"), edit -> {
             f.settings.removing(hub, edit);
@@ -373,7 +374,13 @@ class NetworkRoutesTest {
         var choice = new Selection(UUID.randomUUID(), UUID.randomUUID());
         var target = new ContainerSeal.Ref(new FoliaBlockPosition(f.world, -1, 65, 0),
                 Material.CHEST, UUID.randomUUID());
-        var values = Map.of(HUB, new Hub(true, choice, Map.of(Product.EAR, choice)),
+        var old = mapper.writeValueAsString(Map.of("automatic", true, "fallback", choice,
+                "products", Map.of("EAR", choice, "WHEAT", choice, "DANDELION", choice)));
+        var restored = mapper.readValue(old, Hub.class);
+        assertEquals(Map.of(PlanterProduct.EAR, choice, PlanterProduct.WHEAT, choice, PlanterProduct.DANDELION, choice),
+                restored.products());
+        assertEquals(choice, restored.route(PlanterProduct.GEL_BEAD));
+        var values = Map.of(HUB, restored.assign(PlanterProduct.GEL_BEAD, choice),
                 SILO, new Membership(hub.instanceId(), choice.ticket()), PLANTER, Binding.MANUAL,
                 COLLECTOR, new Collector(null, null, target, false));
         values.forEach((key, value) -> assertEquals(value, mapper.readValue(mapper.writeValueAsBytes(value),

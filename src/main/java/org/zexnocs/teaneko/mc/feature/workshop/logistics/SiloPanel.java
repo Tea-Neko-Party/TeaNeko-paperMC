@@ -4,17 +4,21 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
+import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryPacking;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuClick;
+import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.SiloAccess.Access;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.SiloAccess.Slot;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletionStage;
 
 import static net.kyori.adventure.text.format.NamedTextColor.*;
@@ -29,7 +33,7 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
  * 单品仓的实体域页面。仓前和中枢选择的实仓共用存取动作，跨页只保留实仓、凭证和已选槽位的快照。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -40,50 +44,55 @@ final class SiloPanel {
         this.page = page;
     }
 
-    /** 仅统计在线且已核清的实际货物，按同一组件标准归并，未定品和空仓另在选仓页显示。 */
-    List<Component> stockSummary() {
-        var samples = new ArrayList<StackSample>();
-        var counts = new ArrayList<Integer>();
-        for (var ref : page.routes.members(page.entry, SILO)) {
-            if (!page.available(ref)) {
-                continue;
+    /** 只从在线且核账完毕的实仓取数，待收产品不计入库存。 */
+    private Map<MachineRef, SiloStock> onlineStocks(List<MachineRef> silos) {
+        var stocks = new HashMap<MachineRef, SiloStock>();
+        for (var silo : silos) {
+            if (page.available(silo)) {
+                stocks.put(silo, page.panel.settings.stock(silo));
             }
-            var stock = page.panel.settings.stock(ref);
-            if (stock.sample() == null || stock.amount() == 0) {
-                continue;
-            }
-            int i = 0;
-            while (i < samples.size() && !samples.get(i).similar(stock.sample())) {
-                i++;
-            }
-            if (i == samples.size()) {
-                samples.add(stock.sample());
-                counts.add(0);
-            }
-            counts.set(i, counts.get(i) + stock.amount());
         }
-        var lines = new ArrayList<Component>();
-        for (int i = 0; i < samples.size(); i++) {
-            lines.add(page.tr(H + "stock.amount", "product", page.name(samples.get(i)), "amount", counts.get(i)));
-        }
-        if (lines.isEmpty()) {
-            lines.add(page.tr(H + "stock.empty"));
-        }
-        return lines;
+        return stocks;
     }
 
+    Component stockSummary() {
+        var stocks = onlineStocks(page.routes.members(page.entry, SILO));
+        int total = stocks.values().stream().mapToInt(SiloStock::amount).sum();
+        return total == 0 ? page.tr(H + "stock.empty") : page.tr(H + "routes.total", "amount", total);
+    }
+
+    /** 同一格只显示该仓实存和全网可与该样品合堆的总量，未定品仓只显示操作说明。 */
     void stocks(int index) {
-        page.overview(page.tr(H + "stock.choose"), stockSummary().toArray(Component[]::new));
         var silos = page.routes.members(page.entry, SILO);
+        var stocks = onlineStocks(silos);
+        // 只在本次绘制时还原品样，比较同品合计时不反复反序列化各仓的库存。
+        var samples = new HashMap<MachineRef, ItemStack>();
+        stocks.forEach((ref, stock) -> {
+            if (stock.sample() != null) {
+                samples.put(ref, stock.sample().item(1));
+            }
+        });
+        int total = stocks.values().stream().mapToInt(SiloStock::amount).sum();
+        page.overview(page.tr(H + "stock.choose"), page.tr(H + "routes.total", "amount", total),
+                page.tr(H + "stock.inspect"));
         if (silos.isEmpty()) {
             page.buttons.put(22, page.icon("no_silo", Material.BARREL, page.tr(H + "stock.none")));
         }
         page.list(silos, index, 36, next -> p -> new SiloPanel(p).stocks(next), silo -> {
             var info = new ArrayList<>(List.of(page.location(silo, page.world), page.online(silo)));
-            if (!page.available(silo)) {
+            var stock = stocks.get(silo);
+            if (stock == null) {
                 return page.button(page.panel.items.create(SILO, 1), page.device(silo), info);
             }
-            info.addAll(page.stockLines(page.panel.settings.stock(silo)));
+            info.addAll(page.stockLines(stock));
+            var sample = samples.get(silo);
+            if (sample != null) {
+                int same = samples.entrySet().stream()
+                        .filter(other -> sample.getMaxStackSize() == other.getValue().getMaxStackSize()
+                                && sample.isSimilar(other.getValue()))
+                        .mapToInt(other -> stocks.get(other.getKey()).amount()).sum();
+                info.add(page.tr(H + "stock.same_kind", "amount", same));
+            }
             var access = new SiloAccess.Access(page.entry, silo, page.routes.membership(silo));
             return page.act(page.button(page.panel.items.create(SILO, 1), page.device(silo), info),
                     click -> page.show(click, p -> new SiloPanel(p).draw(access)));

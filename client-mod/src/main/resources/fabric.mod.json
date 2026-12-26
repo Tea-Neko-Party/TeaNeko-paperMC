@@ -3,12 +3,17 @@
   "id": "teaneko_render",
   "version": "${version}",
   "name": "TeaNeko Render",
-  "description": "使用服务器资源包在本地绘制方块与植株，可随时回退至原版展示。",
+  "description": "内置配套材质，按方块绘制植株与机器，支持模型选框和原版展示回退。",
   "environment": "client",
   "entrypoints": {
     "client": ["org.zexnocs.teaneko.client.TeaNekoRenderClient"],
     "teaneko:geometry": ["org.zexnocs.teaneko.client.ItemModelSource"]
   },
+  "mixins": [
+    "teaneko-outline.mixins.json",
+    "teaneko-reader.mixins.json",
+    "teaneko.menu.mixins.json"
+  ],
   "depends": {
     "fabricloader": ">=${loader}",
     "minecraft": "${game}",

@@ -54,9 +54,9 @@ import static org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils.parse;
  * 通过区域内的实体集合观察土面和植株的创建、复用、变换与回收。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.2.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 class CropVisualsTest {
     private final World world = mock(World.class);
@@ -183,10 +183,11 @@ class CropVisualsTest {
     }
 
     static Stream<CropStrain> seedlingForms() {
-        return new NekoCrops(CropTestData.LABELS).species().stream().flatMap(type -> {
+        var crops = CropTestData.breeding();
+        return crops.seedKeys().stream().map(crops::species).flatMap(type -> {
             var initial = type.initial();
             var other = new CropStrain(initial.species(), 0, initial.baseSeconds(), 5, 5, 5,
-                    Map.of(type.legacyTrait(), 1));
+                    Map.of(type.traits().plants().getFirst().id(), 1));
             return Stream.of(initial, other);
         });
     }

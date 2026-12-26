@@ -14,7 +14,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
-import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Product;
+import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterProduct;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -28,7 +28,7 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  * 仅在玩家实体域构造按钮。装包时使用工坊图标，未装包时保留同样的物品名、状态和操作说明。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -185,7 +185,7 @@ class LogisticsDisplay {
     /** 与实际汇收使用相同去向。当前实存优先，历史箱桶报价只用于提示，不参与本轮扣货。 */
     FoliaMenuButton shipment(MachineRef planter) {
         var offer = panel.workshop.offer(planter);
-        var product = offer == null ? null : Product.identify(panel.items, offer.sample());
+        var product = offer == null ? null : PlanterProduct.identify(panel.items, offer.sample());
         var path = routes.path(panel.workshop, planter, product, null);
         var hints = new ArrayList<Component>();
         String problem = path.reason();

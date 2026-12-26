@@ -30,7 +30,7 @@ import java.util.jar.JarFile;
  * 所有转换只发生在内存中，存档读写在已核验的保护层下运行。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.3.2
  * @version MC-1.8.0
  */
@@ -45,6 +45,7 @@ public final class FoliaBootstrap {
             Map.entry("net.minecraft.world.level.chunk.storage.SerializableChunkData", "FoliaChunkSnapshotMixin"),
             Map.entry("net.minecraft.world.level.chunk.storage.RegionFileStorage", "FoliaChunkStorageMixin"),
             Map.entry("net.minecraft.network.Connection", "FoliaConnectionMixin"),
+            Map.entry("net.minecraft.server.network.ServerConfigurationPacketListenerImpl", "FoliaPackConfigurationMixin"),
             Map.entry("net.minecraft.server.level.ServerPlayerGameMode", "FoliaContainerBreakMixin"),
             Map.entry("net.minecraft.world.level.chunk.LevelChunk", "FoliaContainerChunkMixin"),
             Map.entry("net.minecraft.world.level.block.entity.BlockEntity", "FoliaContainerDataMixin"),

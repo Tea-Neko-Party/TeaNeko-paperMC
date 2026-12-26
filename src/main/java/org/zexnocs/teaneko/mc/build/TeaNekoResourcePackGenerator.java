@@ -1,6 +1,7 @@
 package org.zexnocs.teaneko.mc.build;
 
 import org.bukkit.NamespacedKey;
+import org.zexnocs.teaneko.view.ViewAssets;
 import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -18,7 +19,7 @@ import java.util.TreeMap;
  * 生成客户端资源包的描述、模型与最终贴图。所有源素材都只读，Gradle 只打包生成目录。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.0.0
  * @version MC-1.8.0
  */
@@ -67,6 +68,7 @@ public final class TeaNekoResourcePackGenerator {
         for (var entry : documents.entrySet()) {
             files.put(entry.getKey(), (JSON.writeValueAsString(entry.getValue()) + "\n").getBytes(StandardCharsets.UTF_8));
         }
+        files.put(ViewAssets.FILE, ViewAssets.index(files));
         writePack(Path.of(args[1]), files);
         System.out.println("已校验并生成资源包，包含 " + models.textures().size()
                 + " 个物品模型，其中 " + (models.geometry().size() + stages.size())

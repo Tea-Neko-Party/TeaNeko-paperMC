@@ -9,6 +9,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -17,14 +18,21 @@ import org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeItem;
 import org.zexnocs.teaneko.mc.feature.breeding.ICropSeedItem;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopProduction.InvalidStateException;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Module;
+import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Mother;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.State;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.zip.GZIPInputStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -35,7 +43,7 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Statu
  * 用真实育种物品、身份服务和可恢复的物品副本核对基础盆的生命周期、结算与库存。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -44,6 +52,7 @@ class PlanterCycleTest extends PlanterTestFixture {
 
     private State restore(State state) {
         var decoded = JSON.readValue(JSON.writeValueAsBytes(state), State.class);
+        cycle.validateLoad(decoded);
         assertEquals(state, decoded);
         return decoded;
     }
@@ -107,7 +116,9 @@ class PlanterCycleTest extends PlanterTestFixture {
         when(inventory.getSize()).thenReturn(41);
         when(event.getPlayer()).thenReturn(player);
         when(event.getNewItemStack()).thenReturn(ear);
-        when(inventory.getItem(0)).thenReturn(seed, ear);
+        var dew = sample("night_dew").item(1);
+        when(inventory.getItem(0)).thenReturn(seed, dew, ear);
+        guide.onSlotChange(event);
         guide.onSlotChange(event);
         verify(player, never()).sendMessage(any(Component.class));
         guide.onSlotChange(event);
@@ -160,29 +171,82 @@ class PlanterCycleTest extends PlanterTestFixture {
     }
 
     @ParameterizedTest
-    @CsvSource({"wheat_seedling,WHEAT,370984", "dandelion_seedling,DANDELION,303572", "cat_tail,PAPER,556475"})
-    void acceptsOneRegisteredSeedAndKeepsOnlyItsProduct(String id, Material material, long duration) {
-        var mother = breeding.species(new NamespacedKey("teaneko", id)).initial();
+    @CsvSource({
+            "wheat_seedling,WHEAT,370984,", "dandelion_seedling,DANDELION,303572,",
+            "beetroot_seedling,BEETROOT,377894,", "pumpkin_seedling,PUMPKIN,513370,",
+            "melon_seedling,MELON_SLICE,432813,", "carrot_seedling,CARROT,303572,",
+            "potato_seedling,POTATO,377894,", "night_moss,PAPER,503859,night_dew",
+            "cat_tail,PAPER,556475,cat_tail_ear", "fire_wheat,PAPER,618307,fire_ear",
+            "bone_daisy,PAPER,556475,bone_tuft", "gel_flower,PAPER,618307,gel_bead"
+    })
+    void acceptsOneRegisteredSeedAndKeepsOnlyItsProduct(String id, Material material, long duration,
+                                                        @Nullable String custom) {
+        var key = new NamespacedKey("teaneko", id);
+        var type = breeding.species(key);
+        var mother = type.tier() == 0 ? type.initial()
+                : new CropStrain(key, 0, type.initial().baseSeconds(), 4, 4, 3, Map.of());
         var ready = seed(mother);
         assertEquals(duration, cycle.duration(ready));
         var running = act(ready, START, 0);
         assertEquals((duration + 1) / 2, running.nextAt());
         assertEquals(0, cycle.apply(running, START, null, 1, 1).amount());
-        var harvest = cycle.advanceTo(restore(running), duration);
+        var harvest = restore(cycle.advanceTo(restore(running), duration));
         var output = harvest.product().item(1);
         assertEquals(material, output.getType());
-        if (material == Material.PAPER) {
-            assertEquals(PlanterContent.EAR, items.keyOf(output).orElseThrow());
+        assertEquals(running.round().harvest(), harvest.productCount());
+        assertEquals(PlanterProduct.SEEDS.get(key), PlanterProduct.identify(items, harvest.product()));
+        assertTrue(harvest.product().similar(StackSample.of(PlanterProduct.SEEDS.get(key).create(items))));
+        if (custom != null) {
+            assertEquals(new NamespacedKey("teaneko", custom), items.keyOf(output).orElseThrow());
         } else {
             assertTrue(items.keyOf(output).isEmpty());
         }
         assertFalse(output.getPersistentDataContainer().has(ICropSeedItem.STRAIN));
         assertEquals(cycle.seed(ready), cycle.seed(harvest));
-        var taken = act(harvest, ABORT_SEED, duration + 1);
+        var taken = restore(act(harvest, ABORT_SEED, duration + 1));
         assertNull(cycle.seed(taken));
         assertEquals(harvest.productCount(), taken.productCount());
         assertFalse(taken.removable());
         assertTrue(cycle.takeProduct(taken, taken.productCount(), duration + 2).removable());
+    }
+
+    @Test
+    void versionOneSeedNamedLikeTheHarvestKeepsItsIdentityAndExactBytesAfterRecovery() {
+        // MC-1.3.0 双尾麦样本与田间旧种兼容测试共用同一份原始字节。
+        var bytes = Base64.getDecoder().decode("AQAQdGVhbmVrbzpjYXRfdGFpbAYEBQALR2cgWXkgUnIgVHQAAAABAAZzcHJpbmcG");
+        var seed = items.create(TWIN, 2);
+        seed.editMeta(meta -> {
+            meta.itemName(Component.text("猫尾穗"));
+            meta.getPersistentDataContainer().set(ICropSeedItem.STRAIN, PersistentDataType.BYTE_ARRAY, bytes);
+        });
+        var original = StackSample.of(seed);
+        var planted = cycle.apply(EMPTY, PUT_SEED, original, 2, 0);
+        assertEquals(1, planted.amount());
+        var running = restore(act(planted.state(), START, 0));
+        var stopped = act(running, STOP, 1);
+        var harvested = restore(cycle.advanceTo(stopped, running.round().duration()));
+        assertEquals(IDLE, harvested.status());
+        assertEquals(PlanterProduct.EAR, PlanterProduct.identify(items, harvested.product()));
+        assertEquals(original, cycle.seed(harvested));
+        assertArrayEquals(bytes, cycle.seed(harvested).item(1).getPersistentDataContainer()
+                .get(ICropSeedItem.STRAIN, PersistentDataType.BYTE_ARRAY));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"beetroot_seedling,sugar", "melon_seedling,juicy", "carrot_seedling,fork",
+            "potato_seedling,eyes", "night_moss,dew", "fire_wheat,sunny", "bone_daisy,companion"})
+    void fieldOnlyBonusesCannotAddProductsOrSeedsToPlanterRounds(String id, String trait) {
+        var key = new NamespacedKey("teaneko", id);
+        int seconds = breeding.species(key).initial().baseSeconds();
+        var plain = seed(new CropStrain(key, 11, seconds, 100, 100, 100, Map.of()));
+        var special = seed(new CropStrain(key, 11, seconds, 100, 100, 100, Map.of(trait, 3)));
+        var baseline = act(plain, START, 0);
+        var running = act(special, START, 0);
+        assertEquals(baseline.round(), running.round());
+        var harvest = restore(cycle.advanceTo(running, running.round().duration()));
+        assertEquals(baseline.round().harvest(), harvest.productCount());
+        assertEquals(PlanterProduct.SEEDS.get(key), PlanterProduct.identify(items, harvest.product()));
+        assertEquals(special.mother(), harvest.mother());
     }
 
     @Test
@@ -191,8 +255,12 @@ class PlanterCycleTest extends PlanterTestFixture {
         var invalid = items.create(TWIN, 1);
         invalid.editPersistentDataContainer(pdc ->
                 pdc.set(ICropSeedItem.STRAIN, PersistentDataType.BYTE_ARRAY, new byte[]{3}));
-        for (var input : List.of(StackSample.of(ItemStack.of(Material.WHEAT_SEEDS)),
-                StackSample.of(ItemStack.of(Material.DANDELION)), sample("cat_tail_ear"), StackSample.of(invalid))) {
+        for (var material : List.of(Material.WHEAT_SEEDS, Material.DANDELION, Material.BEETROOT_SEEDS,
+                Material.PUMPKIN_SEEDS, Material.MELON_SEEDS, Material.CARROT, Material.POTATO, Material.PAPER)) {
+            assertEquals(0, cycle.apply(EMPTY, PUT_SEED, StackSample.of(ItemStack.of(material)), 1, 0).amount());
+        }
+        for (var input : List.of(sample("cat_tail_ear"), sample("night_dew"), sample("fire_ear"), sample("bone_tuft"),
+                sample("gel_bead"), StackSample.of(invalid))) {
             assertEquals(0, cycle.apply(EMPTY, PUT_SEED, input, 1, 0).amount());
         }
         var ready = seed(breeding.species(TWIN).initial());
@@ -201,6 +269,117 @@ class PlanterCycleTest extends PlanterTestFixture {
         var taken = act(stopped, TAKE_SEED, 556_475);
         assertEquals(0, cycle.apply(taken, PUT_SEED, sample("wheat_seedling"), 1, taken.at()).amount());
         assertEquals(1, cycle.apply(taken, PUT_SEED, sample("cat_tail"), 1, taken.at()).amount());
+    }
+
+    private static State idle(@Nullable Mother mother, @Nullable StackSample stock) {
+        return new State(1, 0, 0, 0, IDLE, mother, null, false, Module.NONE, null, false, false, 1, 0,
+                null, 0, stock, stock == null ? 0 : 1);
+    }
+
+    @Test
+    void recoveryRejectsWrongOriginalStrainLockedProductAndOrphanStockWithoutRewriting() {
+        var valid = seed(breeding.species(TWIN).initial()).mother();
+        var key = valid.species();
+        var data = valid.data();
+        var original = valid.original();
+        var product = valid.product();
+        var altered = ICropSeedItem.encode(new CropStrain(TWIN, 0, 180, 5, 4, 3, Map.of()));
+        var renamed = product.item(1);
+        renamed.editMeta(meta -> meta.displayName(Component.text("旧版收获物")));
+        var old = StackSample.of(renamed);
+        var preserved = new Mother(original, key, data, false, old);
+        assertEquals(old, restore(idle(preserved, old)).mother().product());
+        var damaged = original.item(1);
+        damaged.editMeta(meta -> meta.getPersistentDataContainer().set(
+                ICropSeedItem.STRAIN, PersistentDataType.BYTE_ARRAY, new byte[]{3}));
+        var corrupt = StackSample.of(damaged);
+        assertEquals(0, cycle.apply(EMPTY, PUT_SEED, corrupt, 1, 0).amount());
+        assertEquals(0, cycle.apply(idle(null, old), PUT_SEED, original, 1, 0).amount());
+        for (var invalid : List.of(
+                idle(new Mother(sample("wheat_seedling"), key, data, false, product), null),
+                idle(new Mother(sample("cat_tail_ear"), key, data, false, product), null),
+                idle(new Mother(corrupt, key, data, false, product), null),
+                idle(new Mother(original, key, "!", false, product), null),
+                idle(new Mother(original, key, altered, false, product), null),
+                idle(new Mother(original, key, altered, true, product), null),
+                idle(new Mother(original, key, data, false, sample("fire_ear")), null),
+                idle(new Mother(original, "teaneko:unknown", data, false, product), null),
+                idle(valid, old), idle(valid, sample("gel_bead")), idle(null, original),
+                idle(null, StackSample.of(ItemStack.of(Material.SUGAR))),
+                idle(null, new StackSample(1, product.encoded(), 16)))) {
+            var before = JSON.writeValueAsString(invalid);
+            assertThrows(InvalidStateException.class, () -> cycle.validateLoad(invalid));
+            assertEquals(before, JSON.writeValueAsString(invalid));
+        }
+        items.close();
+        assertThrows(IllegalStateException.class, () -> cycle.validateLoad(idle(valid, null)));
+    }
+
+    @Test
+    void unreadableCompressedSampleRejectsOnlyTheAffectedMotherOrHarvest() {
+        var valid = seed(breeding.species(TWIN).initial()).mother();
+        var bytes = new byte[]{0, 0, 0, 0, 1};
+        var broken = new StackSample(1, Base64.getEncoder().encodeToString(bytes), 64);
+        // 与 Folia 26.3 构建 31 的物品解码桥一致，压缩头读取失败时只包装一次。
+        factory.when(() -> ItemStack.deserializeBytes(bytes)).thenAnswer(call -> {
+            try (var stream = new GZIPInputStream(new ByteArrayInputStream(call.getArgument(0)))) {
+                stream.readAllBytes();
+            } catch (IOException failure) {
+                throw new RuntimeException(failure);
+            }
+            return fail("损坏样品不应通过解压校验。");
+        });
+        var badSeed = new Mother(broken, valid.species(), valid.data(), false, valid.product());
+        var badOutput = new Mother(valid.original(), valid.species(), valid.data(), false, broken);
+        for (var invalid : List.of(idle(badSeed, null), idle(badOutput, null),
+                idle(valid, broken), idle(null, broken))) {
+            var failure = assertThrows(InvalidStateException.class, () -> restore(invalid));
+            assertInstanceOf(IOException.class, failure.getCause().getCause().getCause());
+        }
+        var refused = cycle.apply(EMPTY, PUT_SEED, broken, 1, 0);
+        assertEquals(0, refused.amount());
+        assertEquals(EMPTY, refused.state());
+        var healthy = idle(valid, valid.product());
+        assertEquals(healthy, restore(healthy));
+    }
+
+    @Test
+    void invalidItemContentFromTheServerCodecIsIsolatedLikeAnExpiredSample() {
+        var valid = seed(breeding.species(TWIN).initial()).mother();
+        var bytes = Base64.getDecoder().decode(valid.product().encoded());
+        // 物品编解码器解析失败时，DataResult.getOrThrow() 使用 IllegalStateException。
+        var malformed = new IllegalStateException("无法解析物品组件。");
+        factory.when(() -> ItemStack.deserializeBytes(bytes)).thenThrow(malformed);
+        var failure = assertThrows(InvalidStateException.class, () -> restore(idle(valid, null)));
+        assertSame(malformed, failure.getCause().getCause());
+    }
+
+    @Test
+    void unknownDecoderFailuresStillAbortRecovery() {
+        var valid = seed(breeding.species(TWIN).initial());
+        var bytes = Base64.getDecoder().decode(valid.mother().original().encoded());
+        var unknown = new RuntimeException("物品服务出现其他故障。");
+        var wrapped = new UncheckedIOException(new IOException("其他读写异常。"));
+        var fatal = new LinkageError("物品解码器无法链接。");
+        factory.when(() -> ItemStack.deserializeBytes(bytes)).thenThrow(unknown, wrapped, fatal);
+        assertSame(unknown, assertThrows(RuntimeException.class, () -> cycle.validateLoad(valid)));
+        assertSame(wrapped, assertThrows(UncheckedIOException.class, () -> cycle.validateLoad(valid)));
+        assertSame(fatal, assertThrows(LinkageError.class, () -> cycle.validateLoad(valid)));
+    }
+
+    @Test
+    void damagedRoundMustDecodeForTheSameSpeciesBeforeItCanDegradeTheSeed() {
+        var ready = seed(new CropStrain(TWIN, 21, 171, 200, 200, 200, Map.of("clean", 1)));
+        var running = act(ready, START, 0);
+        var locked = running.round().damage();
+        assertNotNull(locked);
+        var json = JSON.writeValueAsString(running);
+        var other = ICropSeedItem.encode(breeding.species(new NamespacedKey("teaneko", "night_moss")).initial());
+        for (var damage : List.of("!", other)) {
+            var invalid = JSON.readValue(json.replace(locked, damage), State.class);
+            assertThrows(InvalidStateException.class, () -> cycle.validateLoad(invalid));
+        }
+        assertEquals(running, restore(running));
     }
 
     @Test

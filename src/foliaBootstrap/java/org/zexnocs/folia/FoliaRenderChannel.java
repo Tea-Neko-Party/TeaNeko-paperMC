@@ -7,20 +7,27 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.shorts.Short2ObjectLinkedOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPopPacket;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPushPacket;
+import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ServerboundResourcePackPacket;
+import net.minecraft.network.protocol.common.custom.DiscardedPayload;
+import net.minecraft.network.protocol.configuration.ServerboundSelectKnownPacks;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.MinecraftServer.ServerResourcePackInfo;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaViewObserver;
+import org.zexnocs.teaneko.view.EarlyPack;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -31,13 +38,17 @@ import java.util.UUID;
  * 监听者可在玩家域绑定和解绑，网络线程不读取 Bukkit、世界存档或插件上下文。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.3.2
  * @version MC-1.8.0
  */
 public final class FoliaRenderChannel extends ChannelDuplexHandler {
+    private static final Identifier PACK_CHANNEL = Identifier.parse(EarlyPack.CHANNEL);
     private final LongOpenHashSet visible = new LongOpenHashSet();
     private final Map<UUID, Pack> packs = new HashMap<>();
+    private @Nullable FoliaBundledPack candidate;
+    private @Nullable EarlyPack local;
+    private boolean selected;
     private String dimension = "";
     private @Nullable Binding binding;
     private boolean closed;
@@ -159,12 +170,83 @@ public final class FoliaRenderChannel extends ChannelDuplexHandler {
         return new ClientboundSectionBlocksUpdatePacket(section, updates);
     }
 
-    /** 客户端回执仍由服务端原有处理器消费，不改变登录流程。 */
+    /**
+     * 在配置任务入队时开始新一轮协商。强制包始终沿用原版任务，已有同 ID 请求时不能混用两种来源。
+     *
+     * @param info 原版从服务端配置读取的资源包
+     * @return 匹配时发送一次询问，其他情况保留原版流程
+     */
+    public synchronized @Nullable ClientboundCustomPayloadPacket offerPack(ServerResourcePackInfo info) {
+        var registered = FoliaBundledPack.REGISTERED.get();
+        selected = false;
+        candidate = null;
+        local = null;
+        if (closed || info.isRequired() || registered == null
+                || !registered.matches(info.id(), info.hash()) || packs.containsKey(info.id())) {
+            return null;
+        }
+        candidate = registered;
+        local = new EarlyPack(UUID.randomUUID(), -1, "");
+        return new ClientboundCustomPayloadPacket(new DiscardedPayload(PACK_CHANNEL, local.encode()));
+    }
+
+    /**
+     * 推包前复核登记代次和最新指纹。无有效答复时立即撤销候选，迟到的答复不能撤销原版任务。
+     *
+     * @param info 原版实际即将推送的资源包
+     * @return 本连接可使用自带资源，无需创建原版推包任务
+     */
+    public synchronized boolean selectPack(ServerResourcePackInfo info) {
+        if (info.isRequired() || candidate == null || candidate != FoliaBundledPack.REGISTERED.get()
+                || !candidate.matches(info.id(), info.hash()) || local == null
+                || !candidate.fingerprint().equals(local.fingerprint())) {
+            local = null;
+            candidate = null;
+            return false;
+        }
+        selected = true;
+        return true;
+    }
+
+    /** 已选用的资源可以跨同内容插件重启复用，不将旧登记的在途询问算作新登记的答复。 */
+    synchronized boolean bundledPack(UUID pack, String digest) {
+        return selected && candidate != null && candidate.matches(pack, digest)
+                && candidate.equals(FoliaBundledPack.REGISTERED.get())
+                && local != null && candidate.fingerprint().equals(local.fingerprint());
+    }
+
+    /** 首次答复必须属于本次询问。后续重载只影响已确认过的连接，旧序号不能恢复已撤销的资源。 */
+    private synchronized void updateLocal(EarlyPack status) {
+        if (local == null || !local.nonce().equals(status.nonce()) || status.revision() <= local.revision()) {
+            return;
+        }
+        if (local.revision() == -1 && (status.revision() != 0 || candidate == null
+                || !candidate.fingerprint().equals(status.fingerprint()))) {
+            local = null;
+            return;
+        }
+        local = status;
+        if (selected && binding != null) {
+            reportPack(binding);
+        }
+    }
+
+    /** 原版回执和自定义消息仍由服务端原有处理器消费，不代发任何资源包回执。 */
     @Override
     public void channelRead(ChannelHandlerContext context, Object message) throws Exception {
         try {
             if (message instanceof ServerboundResourcePackPacket packet && packet.action().isTerminal()) {
                 response(packet.id(), packet.action() == ServerboundResourcePackPacket.Action.SUCCESSFULLY_LOADED);
+            } else if (message instanceof ServerboundCustomPayloadPacket packet
+                    && packet.payload() instanceof DiscardedPayload payload && PACK_CHANNEL.equals(payload.id())) {
+                EarlyPack.decode(payload.data()).ifPresent(this::updateLocal);
+            } else if (message instanceof ServerboundSelectKnownPacks) {
+                // 按网络到达次序截止首次答复。不能利用服务端排队或玩家阅读行为准则的时间补答。
+                synchronized (this) {
+                    if (local != null && local.revision() == -1) {
+                        local = null;
+                    }
+                }
             }
         } finally {
             context.fireChannelRead(message);
@@ -203,6 +285,11 @@ public final class FoliaRenderChannel extends ChannelDuplexHandler {
         if (closed) {
             return;
         }
+        if (candidate != null && (id == null || candidate.id().equals(id))) {
+            selected = false;
+            candidate = null;
+            local = null;
+        }
         if (id == null) {
             packs.clear();
         } else if (hash == null) {
@@ -229,9 +316,15 @@ public final class FoliaRenderChannel extends ChannelDuplexHandler {
         }
     }
 
+    /** 菜单和世界展示共享本连接的资源事实。仅靠其他包的加载成功不能取得资格。 */
+    synchronized boolean resourcesAvailable(UUID pack, String digest) {
+        var remote = packs.get(pack);
+        return !closed && (bundledPack(pack, digest)
+                || remote != null && remote.loaded() && digest.equalsIgnoreCase(remote.hash()));
+    }
+
     private void reportPack(Binding target) {
-        var pack = packs.get(target.pack());
-        target.observer().ready(pack != null && pack.loaded() && target.digest().equalsIgnoreCase(pack.hash()));
+        target.observer().ready(resourcesAvailable(target.pack(), target.digest()));
     }
 
     /** 断开时先撤销连接状态，再通知监听方取消任务。 */
@@ -242,6 +335,9 @@ public final class FoliaRenderChannel extends ChannelDuplexHandler {
             closed = true;
             visible.clear();
             packs.clear();
+            candidate = null;
+            local = null;
+            selected = false;
             previous = binding;
             binding = null;
         }

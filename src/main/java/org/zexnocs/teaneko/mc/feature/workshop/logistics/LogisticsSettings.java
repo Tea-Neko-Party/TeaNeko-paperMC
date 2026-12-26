@@ -12,6 +12,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
+import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterProduct;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -33,7 +34,7 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
  * 物流关系的预览、确认和回收。每次只提交已预览的变更，跨网不能直接覆盖原接入。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -70,12 +71,12 @@ final class LogisticsSettings {
      * 玩家预览的意图。选盆集合只影响本次要求接入的盆，其余已接入的盆保持原归属。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/26
      * @since MC-1.8.0
      * @version MC-1.8.0
      */
     record Request(Action action, MachineRef machine, @Nullable MachineRef target, ContainerSeal.@Nullable Ref external,
-                   Set<MachineRef> chosen, @Nullable Product product, boolean enabled) {
+                   Set<MachineRef> chosen, @Nullable PlanterProduct product, boolean enabled) {
         Request {
             chosen = Set.copyOf(chosen);
         }

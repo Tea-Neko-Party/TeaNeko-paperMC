@@ -8,9 +8,9 @@ import java.util.UUID;
  * 不接受实物状态或操作请求。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 public sealed interface IViewPacket {
     String CHANNEL = "teaneko:view";
@@ -50,14 +50,15 @@ public sealed interface IViewPacket {
 
     /**
      * 双向控制。首批传输结束后客户端才能确认就绪，服务器撤下展示后才允许绘制。
+     * OUTLINE 只订阅状态，不接管展示。末尾追加，保留旧版四种动作的线序。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/26
      * @since MC-1.4.0
-     * @version MC-1.5.0
+     * @version MC-1.8.0
      */
     enum Action {
-        FENCE, READY, ACTIVATE, STOP
+        FENCE, READY, ACTIVATE, STOP, OUTLINE
     }
 
     /**

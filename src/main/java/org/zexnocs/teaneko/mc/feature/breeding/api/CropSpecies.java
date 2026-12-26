@@ -20,16 +20,16 @@ import java.util.function.ToIntFunction;
  * @param initial 原版入口或新物种的时长与扩展属性模板
  * @param tier 作物阶位，影响杂草等级
  * @param difficulty 越界后突破难度系数
- * @param starter 原版入口材料，仅能杂交得到的物种为空
+ * @param starter 原版入口材料，掉落种袋与杂交种均为空
  * @param legacyTrait 旧性状的稳定标识，没有旧存档的物种可留空
  * @param mutationRate 完全吻合时本物种的基础突变率，零阶不参与突变
  * @param traits 当前装配的特性表
  * @param pollenSeconds 成熟邻株使下一段等待缩短的秒数
  * @param bonusSeedPercent 已有种子时额外收一粒的百分比
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.1.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 public record CropSpecies(CropStrain initial, String name, String seedName, int tier, double difficulty,
                           @Nullable Material starter, Product product, Form form, @Nullable String legacyTrait,
@@ -77,11 +77,16 @@ public record CropSpecies(CropStrain initial, String name, String seedName, int 
                 pollenSeconds, bonusSeedPercent, hints, mutationRate, rules);
     }
 
-    /** 读取存档和生成物品时检查物种、基础时长和特性等级。 */
+    /**
+     * 零阶种源的后代只能沿用固定基础时长。没有原版入口的零阶掉落种也不能取得杂交时长。
+     *
+     * @param strain 待读取或装袋的品系
+     * @throws IllegalArgumentException 物种、基础时长或特性与声明不符
+     */
     public void validate(CropStrain strain) {
         int seconds = initial.baseSeconds();
         int time = strain.baseSeconds();
-        if (!strain.species().equals(initial.species()) || time != seconds && (starter != null
+        if (!strain.species().equals(initial.species()) || time != seconds && (tier == 0 || starter != null
                 || time != Math.round(seconds * 0.95) && time != Math.round(seconds * 1.05))) {
             throw new IllegalArgumentException("种子物种或基础时长无效：" + strain.species());
         }

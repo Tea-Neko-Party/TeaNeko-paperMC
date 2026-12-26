@@ -53,19 +53,21 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 
 可用独立的静态站点分发[客户端资源包](../../resourcepack/README.md#客户端验证与发布)。只提供指定 ZIP 的下载，避免暴露服务器目录、日志或配置。
 
-1. 先验证停服备份，再从同一次构建取出 Shadow JAR、ZIP 和 `.zip.sha1`。只把资源包 ZIP 放入下载目录，每个版本使用独立地址。
+1. 正常停服，完成同一停写点的备份、隔离还原和核账。使用同一批 Shadow JAR、完整独立引导、资源包 ZIP 和 `.zip.sha1`。只把资源包 ZIP 放入下载目录，每个版本使用独立地址。
 2. 保留旧地址供回退。更新站点后从外部实际下载新文件，比对 ZIP 内容和 SHA-1，通过后再切换游戏配置。
-3. 确认已备份旧 JAR 和 `server.properties`，保持停服。替换插件，将完整下载地址和 SHA-1 写入 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。保持 `require-resource-pack=false`，玩家可以拒绝下载。
-4. 启动后用 `/teaneko` 核对版本和 Core 就绪状态，检查日志中已启用预期的[方块渲染模式](../../docs/block-rendering.md#部署和回退)。客户端将服务器资源包设为「提示」或「启用」后重新连接，按[猫猫抹茶的验证步骤](../../resourcepack/README.md#猫猫抹茶)查看图标。回退时正常停服，成套恢复数据备份、旧插件和下载配置。
+3. 保持停服。按[启动保护手册](guarded/README.md)核准升级，同步更换插件、引导和依赖。将完整下载地址和 SHA-1 写入 `resource-pack` 和 `resource-pack-sha1`，保留 `resource-pack-id` 和 `require-resource-pack=false`。
+4. 从受保护入口启动，核对本轮 `ready`、`/teaneko`、Core、工坊、[方块渲染](../../docs/block-rendering.md#部署和回退)与资源包。分别验证原版接包和配套 Mod 免收可选包。遇到异常先隔离并保全现场，按手册核账后成套恢复。
 
 ### 选装下载页
 
 客户端由[独立公开仓库](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render)的 GitHub Releases 分发。每个发布页都有中文安装说明、JAR 和 SHA-256。[玩家安装表](../../client-mod/README.md#给玩家)列出配套 Fabric API。资源包按上节独立分发。不要将服务端插件、引导或私有代码复制到公开仓库。
 
+下表对应 [MC-1.8.0-r2](../../docs/changelog/MC-1.8.0.md#同版修订-r2)。启用推荐前，分别下载两个版本的 JAR 和校验文件并验证 SHA-256。
+
 | 客户端 | 协议号 | 安装指南 | 下载文件 |
 | --- | --- | --- | --- |
-| 26.3 | 777 | [1.0.0 稳定版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.0.0) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.0.0/TeaNeko-Render-26.3-1.0.0.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.0.0/TeaNeko-Render-26.3-1.0.0.jar.sha256) |
-| 26.2 | 776 | [1.1.0-beta.1 测试版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.1.0-beta.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.1.0-beta.1/TeaNeko-Render-26.2-1.1.0-beta.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.1.0-beta.1/TeaNeko-Render-26.2-1.1.0-beta.1.jar.sha256) |
+| 26.3 | 777 | [1.2.0 稳定版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.0) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0/TeaNeko-Render-26.3-1.2.0.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0/TeaNeko-Render-26.3-1.2.0.jar.sha256) |
+| 26.2 | 776 | [1.2.0-beta.1 测试版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.0-beta.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0-beta.1/TeaNeko-Render-26.2-1.2.0-beta.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.0-beta.1/TeaNeko-Render-26.2-1.2.0-beta.1.jar.sha256) |
 
 虚拟展示和可选通道开启时，客户端首次加载世界后收到一次私聊推荐。已登记绘制通道的客户端或没有匹配版本的连接不收到提示。跨版本连接可通过 [ViaVersion API](https://github.com/ViaVersion/ViaVersion/wiki/Basic-API-usage) 读取原始协议，未装时读取 Folia 看到的协议。如果只有前置代理进行协议转换，后端可能只看到转换后的版本。
 

@@ -38,7 +38,7 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Statu
  * 在无服务端环境装配育种与栽培盆物品，供规则和菜单测试共用。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -50,19 +50,24 @@ abstract class PlanterTestFixture {
     final CropBreeding breeding = CropTestData.breeding();
     private final FoliaItemStackFixture stacks = new FoliaItemStackFixture();
     final PlanterContent content = new PlanterContent("build/test-classes/planter-defaults");
-    private MockedStatic<ItemStack> factory;
+    MockedStatic<ItemStack> factory;
     FoliaItemService items;
     PlanterCycle cycle;
 
     @BeforeAll
     static void registries() {
         FoliaMenuTypeFixture.initialize();
-        var item = mock(ItemType.class);
         for (var material : List.of(Material.PAPER, Material.SUGAR, Material.OAK_FENCE_GATE, Material.GLASS,
                 Material.DIRT, Material.COMPOSTER, Material.FLOWER_POT, Material.COPPER_INGOT, Material.BONE_MEAL,
                 Material.SHEARS, Material.WHEAT, Material.GLASS_BOTTLE, Material.REDSTONE_TORCH, Material.STONE_BUTTON,
                 Material.FERMENTED_SPIDER_EYE, Material.CHARCOAL, Material.IRON_HOE, Material.CLOCK,
-                Material.HONEY_BOTTLE, Material.WHEAT_SEEDS, Material.DANDELION, Material.TORCHFLOWER_SEEDS)) {
+                Material.HONEY_BOTTLE, Material.WHEAT_SEEDS, Material.DANDELION, Material.TORCHFLOWER_SEEDS,
+                Material.BEETROOT_SEEDS, Material.PUMPKIN_SEEDS, Material.MELON_SEEDS, Material.CARROT, Material.POTATO,
+                Material.MOSS_CARPET, Material.OXEYE_DAISY, Material.PINK_TULIP, Material.GHAST_TEAR,
+                Material.BLAZE_POWDER, Material.SLIME_BALL, Material.ROTTEN_FLESH, Material.LEATHER,
+                Material.BEETROOT, Material.PUMPKIN, Material.MELON_SLICE)) {
+            var item = mock(ItemType.class);
+            when(item.translationKey()).thenReturn("item.minecraft." + material.getKey().getKey());
             doReturn(item).when(Registry.ITEM).get(material.getKey());
         }
     }

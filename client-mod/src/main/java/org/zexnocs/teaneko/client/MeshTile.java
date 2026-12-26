@@ -21,9 +21,9 @@ import java.util.List;
  * @param z 网格西北角世界 Z
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 record MeshTile(int x, int y, int z) {
     static final int WIDTH = 8;
@@ -39,14 +39,15 @@ record MeshTile(int x, int y, int z) {
     }
 
     /**
-     * 单个部件在网格中的位置、局部光照与不可变模板。
+     * 单个部件在网格中的位置、局部光照与不可变模板。后台只拿目录索引，不接触客户端图层。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/26
      * @since MC-1.4.0
-     * @version MC-1.5.0
+     * @version MC-1.8.0
      */
-    record Part(int x, int z, int light, List<MeshLibrary.Template> templates, ViewState.@Nullable Motion motion) {
+    record Part(int x, int z, int light, int model, List<MeshLibrary.Template> templates,
+                ViewState.@Nullable Motion motion) {
     }
 
     /**
@@ -72,14 +73,14 @@ record MeshTile(int x, int y, int z) {
     }
 
     /**
-     * 一批已合并的四边形和实际模型包围盒，包含超出网格边缘的部件。
+     * 一批已合并的四边形、原始部件与实际包围盒，两个通道使用同一批构建完成的数据。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/26
      * @since MC-1.4.0
-     * @version MC-1.5.0
+     * @version MC-1.8.0
      */
-    record Geometry(List<Surface> surfaces, AABB bounds, int parts, long nanos) {
+    record Geometry(List<Surface> surfaces, AABB bounds, List<Part> parts, long nanos) {
     }
 
     /** 按同高局部坐标直接索引，堆叠层独立选模。 */
@@ -100,10 +101,10 @@ record MeshTile(int x, int y, int z) {
                 }
                 pos.set(x + col, y + 1, z + row);
                 int light = LightCoordsUtil.getLightCoords(level, pos);
-                parts.add(new Part(col, row, light, library.model(cell.base()), null));
+                parts.add(new Part(col, row, light, cell.base(), library.model(cell.base()), null));
                 if (cell.detail() >= 0) {
                     var motion = snapshot.motions().get(index);
-                    parts.add(new Part(col, row, light, library.model(cell.detail()),
+                    parts.add(new Part(col, row, light, cell.detail(), library.model(cell.detail()),
                             motion != null && motion.end() > now ? motion : null));
                 }
             }
@@ -169,6 +170,6 @@ record MeshTile(int x, int y, int z) {
         layouts.forEach((id, layout) -> surfaces.add(new Surface(id, buffers.get(id).array(), layout.indices,
                 List.copyOf(layout.moving))));
         var bounds = new AABB(x + minX, y + minY, z + minZ, x + maxX, y + maxY, z + maxZ);
-        return new Geometry(List.copyOf(surfaces), bounds, parts.size(), System.nanoTime() - started);
+        return new Geometry(List.copyOf(surfaces), bounds, List.copyOf(parts), System.nanoTime() - started);
     }
 }

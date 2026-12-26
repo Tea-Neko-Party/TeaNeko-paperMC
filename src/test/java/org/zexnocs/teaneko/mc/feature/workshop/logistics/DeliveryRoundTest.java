@@ -16,6 +16,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
+import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterProduct;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
@@ -38,7 +39,7 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.WorkshopFixture.
  * 两片田按策划坐标走手动、自动、玩家实收和异常路径，不通过界面数字推断已交货。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -312,7 +313,7 @@ class DeliveryRoundTest {
         var member = new Membership(hub.instanceId(), UUID.randomUUID());
         f.route(alternate, member);
         var wheat = new Selection(alternate.instanceId(), member.ticket());
-        f.route(hub, new Hub(false, selected, Map.of(Product.WHEAT, wheat)));
+        f.route(hub, new Hub(false, selected, Map.of(PlanterProduct.WHEAT, wheat)));
         f.product(plots.getFirst(), f.ear, 7);
         f.product(plots.getLast(), f.wheat, 3);
         f.due.add(plots.getLast());
@@ -333,7 +334,7 @@ class DeliveryRoundTest {
         var member = new Membership(hub.instanceId(), UUID.randomUUID());
         f.route(alternate, member);
         var wheat = new Selection(alternate.instanceId(), member.ticket());
-        f.route(hub, new Hub(true, selected, Map.of(Product.WHEAT, wheat)));
+        f.route(hub, new Hub(true, selected, Map.of(PlanterProduct.WHEAT, wheat)));
         f.product(plots.getFirst(), f.ear, 7);
         f.product(plots.getLast(), f.wheat, 3);
         await(f.round.deliver(silo));
@@ -435,7 +436,7 @@ class DeliveryRoundTest {
         try {
             f.route(other, member);
             var wheat = new Selection(other.instanceId(), member.ticket());
-            f.route(hub, new Hub(true, selected, Map.of(Product.WHEAT, wheat)));
+            f.route(hub, new Hub(true, selected, Map.of(PlanterProduct.WHEAT, wheat)));
             f.data.get(other).put(SiloStock.KEY, new SiloStock(f.wheat, 4096, null));
             f.product(plots.getFirst(), f.wheat, 3);
             f.beforeSubmit = () -> fail("分仓时不应为无实际来货的默认仓提交操作");
@@ -483,7 +484,7 @@ class DeliveryRoundTest {
         var member = new Membership(hub.instanceId(), UUID.randomUUID());
         f.route(alternate, member);
         var wheat = new Selection(alternate.instanceId(), member.ticket());
-        f.route(hub, new Hub(false, selected, Map.of(Product.WHEAT, wheat)));
+        f.route(hub, new Hub(false, selected, Map.of(PlanterProduct.WHEAT, wheat)));
         f.product(plots.getFirst(), f.ear, 7);
         f.product(plots.getLast(), f.wheat, 3);
         doReturn(CompletableFuture.failedFuture(new CancellationException("已卸载")))

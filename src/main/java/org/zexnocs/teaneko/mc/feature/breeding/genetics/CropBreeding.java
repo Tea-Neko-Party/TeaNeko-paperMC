@@ -5,11 +5,13 @@ import org.bukkit.NamespacedKey;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropCross;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropLineage;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -19,26 +21,28 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.random.RandomGenerator;
+import java.util.stream.Collectors;
 
 /**
  * 汇总作物声明，按植株而非物种枚举无序配对。预测与实际出苗共用同一组候选和概率。
  * 计算只依赖传入的邻格快照，跨区域不共享随机数状态。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.1.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 @Component
 public final class CropBreeding {
     private final Map<NamespacedKey, CropSpecies> species;
     private final Map<Material, CropStrain> starters;
+    private final Set<String> directedTraits;
     private final Map<Set<NamespacedKey>, List<CropCross>> crosses;
     private final CropSystems systems;
 
     /**
      * @param families 所有作物家族
-     * @throws IllegalArgumentException 物种、原版入口或配对重复，或配对引用未知物种
+     * @throws IllegalArgumentException 物种、原版入口、血统或配对重复，或声明引用未知物种
      */
     public CropBreeding(List<ICropFamily> families) {
         var types = new LinkedHashMap<NamespacedKey, CropSpecies>();
@@ -55,24 +59,87 @@ public final class CropBreeding {
             }
         }
         species = new CropTraitRegistry(families, types).compile();
+        directedTraits = species.values().stream().flatMap(type -> type.traits().boosts().keySet().stream())
+                .collect(Collectors.toUnmodifiableSet());
         starters = Map.copyOf(ordinary);
-        var rules = new HashMap<Set<NamespacedKey>, List<CropCross>>();
+        crosses = compileCrosses(families);
+        systems = new CropSystems(families, species);
+    }
+
+    /**
+     * 汇总各族后再匹配。自动配对按物种键降序固定亲本方向，保留原有小麦先于蒲公英的亲本记录。
+     * 显式配对保留声明方向，两种来源共用同一套去重与排序规则。
+     *
+     * @param families 本次装配的作物族
+     * @return 按无序亲本对索引、按目标键排序的只读配对
+     * @throws IllegalArgumentException 声明引用未知物种，或血统、配对目标重复
+     */
+    private Map<Set<NamespacedKey>, List<CropCross>> compileCrosses(List<ICropFamily> families) {
+        var lineages = new HashMap<NamespacedKey, CropLineage>();
+        var declarations = new ArrayList<CropCross>();
         for (var family : families) {
-            for (var rule : family.crosses()) {
-                species(rule.first());
-                species(rule.second());
-                species(rule.child());
-                var routes = rules.computeIfAbsent(Set.of(rule.first(), rule.second()), ignored -> new ArrayList<>());
-                if (routes.stream().anyMatch(route -> route.child().equals(rule.child()))) {
-                    throw new IllegalArgumentException("作物配对的目标重复：" + rule.first() + " × " + rule.second()
-                            + " → " + rule.child());
+            declarations.addAll(family.crosses());
+            family.lineages().forEach((key, lineage) -> {
+                species(key);
+                if (lineage == null || lineages.putIfAbsent(key, lineage) != null) {
+                    throw new IllegalArgumentException("作物血统为空或重复：" + key);
                 }
-                routes.add(rule);
+            });
+        }
+        var parents = lineages.keySet().stream().sorted(Comparator.reverseOrder()).toList();
+        for (int i = 0; i < parents.size(); i++) {
+            var first = parents.get(i);
+            for (int j = i + 1; j < parents.size(); j++) {
+                var second = parents.get(j);
+                int highest = Math.max(species(first).tier(), species(second).tier());
+                for (var child : parents) {
+                    int tier = species(child).tier();
+                    if (child.equals(first) || child.equals(second) || tier == 0 || tier - highest > 1) {
+                        continue;
+                    }
+                    double score = match(lineages.get(first), lineages.get(second), lineages.get(child));
+                    if (score > 50) {
+                        declarations.add(new CropCross(first, second, child, null, (a, b) -> score));
+                    }
+                }
             }
         }
+        var rules = new HashMap<Set<NamespacedKey>, List<CropCross>>();
+        for (var rule : declarations) {
+            species(rule.first());
+            species(rule.second());
+            species(rule.child());
+            var routes = rules.computeIfAbsent(Set.of(rule.first(), rule.second()), ignored -> new ArrayList<>());
+            if (routes.stream().anyMatch(route -> route.child().equals(rule.child()))) {
+                throw new IllegalArgumentException("作物配对的目标重复：" + rule.first() + " × " + rule.second()
+                        + " → " + rule.child());
+            }
+            routes.add(rule);
+        }
         rules.replaceAll((key, routes) -> routes.stream().sorted(Comparator.comparing(CropCross::child)).toList());
-        crosses = Map.copyOf(rules);
-        systems = new CropSystems(families, species);
+        return Map.copyOf(rules);
+    }
+
+    /**
+     * 以半个百分点为单位累计两株供粉与目标的重合量，任一成分不足需求一半即淘汰。
+     *
+     * @param first 第一株亲本
+     * @param second 第二株亲本
+     * @param child 候选新物种
+     * @return 未折算概率的吻合度，未通过门槛时为零
+     */
+    private static double match(CropLineage first, CropLineage second, CropLineage child) {
+        int overlap = 0;
+        for (var entry : child.target().entrySet()) {
+            var component = entry.getKey();
+            int combined = first.pollen().getOrDefault(component, 0) + second.pollen().getOrDefault(component, 0);
+            int required = entry.getValue();
+            if (combined < required) {
+                return 0;
+            }
+            overlap += Math.min(combined, 2 * required);
+        }
+        return overlap / 2.0;
     }
 
     /** @return 与本物种表一起完成校验的组件和系统 */
@@ -96,6 +163,16 @@ public final class CropBreeding {
     /** @return 按物种声明顺序排列的种苗身份，用于区分普通材料、其他特殊物品与可播种的品系 */
     public Set<NamespacedKey> seedKeys() {
         return species.keySet();
+    }
+
+    /**
+     * 定向加成由育出目标声明。携带特性的亲本自身不必是目标。
+     *
+     * @param trait 特性标识
+     * @return 是否有已登记的目标可受这项特性加成
+     */
+    public boolean hasTraitTarget(String trait) {
+        return directedTraits.contains(trait);
     }
 
     /**
@@ -128,7 +205,7 @@ public final class CropBreeding {
         for (var entry : totals.entrySet()) {
             result.put(entry.getKey(), entry.getValue().finish(all, pairs.size()));
         }
-        return Map.copyOf(result);
+        return Collections.unmodifiableMap(result);
     }
 
     /** 每株只过滤一次，原始快照留给亲本记录。不同目标按各自声明的方向计算。 */

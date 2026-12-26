@@ -21,10 +21,15 @@ import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
 import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.workshop.WorkshopProductionTest.Batch;
+import org.zexnocs.teaneko.mc.feature.workshop.WorkshopProductionTest.Rule;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver.Change;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopProduction.InvalidStateException;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopRecords;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
+import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -36,6 +41,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -46,7 +53,7 @@ import static org.mockito.Mockito.*;
  * 把同一方块事件的准入、平台终态、数据库回执和 Region 回调分别推进，验证排空等待真实写者。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -72,6 +79,9 @@ final class WorkshopSitesTest {
     private final MachineRef ref = new MachineRef(FoliaBlockPosition.capture(block), instance.type(),
             instance.instanceId(), UUID.randomUUID());
     private final MachineRecord row = new MachineRecord(ref, 1, Map.of(), "空机");
+    private final Rule rule = spy(new Rule(instance.type(), "batch"));
+    private final Batch stock = new Batch(Long.MAX_VALUE, new StackSample(1, "AQ==", 64), 4);
+    private WorkshopProduction production;
     private WorkshopSites sites;
     private Consumer<Block> visit;
 
@@ -87,15 +97,27 @@ final class WorkshopSitesTest {
             Supplier<CompletionStage<Transfer>> work = call.getArgument(1);
             return work.get();
         });
-        when(store.codec()).thenReturn(new WorkshopCodec(List.of(() -> Set.of(instance.type()))));
+        var format = new IWorkshopRecords() {
+            @Override
+            public Set<NamespacedKey> machines() {
+                return Set.of(instance.type());
+            }
+
+            @Override
+            public Map<String, Field<?>> fields(NamespacedKey type) {
+                return Map.of("batch", Field.inventory(Batch.class, null, batch -> batch.productCount() == 0));
+            }
+        };
+        when(store.codec()).thenReturn(new WorkshopCodec(List.of(format)));
+        production = new WorkshopProduction(store, List.of(rule));
         when(store.finish(any(), any())).thenReturn(receipt);
         when(execution.runAtBlock(eq(ref.position()), any())).thenAnswer(call -> {
             visit = call.getArgument(1);
             return scheduled;
         });
         when(persistence.checkpoint(any(), any(), any(), anyString())).thenReturn(CompletableFuture.completedFuture(true));
-        sites = new WorkshopSites(store, events, transactions, presence, blocks, persistence, execution, mock(),
-                directory.toString());
+        sites = new WorkshopSites(store, events, transactions, production, presence, blocks, persistence,
+                execution, mock(), directory.toString());
     }
 
     @AfterEach
@@ -117,6 +139,139 @@ final class WorkshopSitesTest {
         sites.restore(new WorkshopStore.Recovery(registered ? List.of(ref) : List.of(), Map.of()));
         assertTrue(presence.scanned());
         presence.activate();
+    }
+
+    /** 恢复已有成品的生产机，停在正式区块回读完成、首次 Region 复访尚未执行的时刻。 */
+    private MachineRecord restoreProduction() {
+        restore(true);
+        var batch = store.codec().encode(ref, 3, Map.of("batch", stock));
+        when(store.current(ref)).thenReturn(batch);
+        var isolated = new AtomicBoolean();
+        doAnswer(call -> {
+            isolated.set(true);
+            return null;
+        }).when(store).isolate(List.of(ref));
+        when(store.uncertain(ref)).thenAnswer(call -> isolated.get());
+        when(blocks.find(block)).thenReturn(Optional.of(instance));
+        anchors.write(fixture.chunk, ref.position(), new WorkshopAnchor(ref, ticket, 0).encode());
+        sites.scan(fixture.chunk);
+        assertNotNull(visit);
+        verify(rule, never()).validateLoad(any());
+        return batch;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"首次复访", "补扫抢先", "卸载重载"})
+    void invalidStockNeverOpensAndDoesNotStopAnotherMachine(String path) throws Exception {
+        var original = restoreProduction();
+        if ("卸载重载".equals(path)) {
+            visit.accept(block);
+            assertTrue(presence.authorized(actor, ref));
+            sites.unloaded(ref.position(), instance);
+            clearInvocations(rule, events);
+        }
+        doThrow(new InvalidStateException("样品与登记的产物不符。")).when(rule).validateLoad(stock);
+        if (!"首次复访".equals(path)) {
+            sites.loaded(block, instance);
+        }
+        if (!"卸载重载".equals(path)) {
+            visit.accept(block);
+        }
+        sites.initialRegistrations().toCompletableFuture().get(1, TimeUnit.SECONDS);
+        sites.scan(fixture.chunk);
+        sites.loaded(block, instance);
+        verify(rule).validateLoad(stock);
+        verify(store).isolate(List.of(ref));
+        verify(events, never()).changed(ref, Change.LOADED);
+        verify(persistence).checkpoint(eq(ref.position()), eq(instance), any(), anyString());
+        assertEquals(new WorkshopAnchor(ref, ticket, 0).encode(),
+                anchors.read(fixture.chunk, ref.position()).orElseThrow());
+        assertEquals(ref, presence.at(ref.position()));
+        assertSame(original, store.current(ref));
+        var access = new WorkshopAccess(presence, store, transactions, production, sites, execution, mock());
+        assertTrue(access.pending(ref));
+        assertFalse(access.online(ref));
+        assertFalse(access.authorized(actor, ref));
+        assertNull(access.offer(ref));
+        access.advance(ref);
+        verify(transactions, never()).advance(any(), anyLong());
+        var identity = new WorkshopJournal.Identity(ref.ownerId(), null, ref.instanceId(), false,
+                WorkshopRequest.of(UUID.randomUUID(), "test"));
+        var edit = new WorkshopEdit(identity, original, null, presence, store, execution, mock(), production);
+        assertFalse(edit.take(new Transfer.Offer(ref, original.revision(), stock.product(), stock.productCount()), 1));
+        verify(rule, never()).takeProduct(any(), anyInt(), anyLong());
+        verify(store, never()).finish(any(), any());
+
+        // 同主新机器仍能取得放置许可、写入空机并发布在线代次。
+        var other = fixture.block(4, 64, 7, Material.GLASS);
+        var next = new FoliaBlockInstance(instance.type(), UUID.randomUUID(), Material.GLASS);
+        var member = new MachineRef(FoliaBlockPosition.capture(other), next.type(), next.instanceId(), ref.ownerId());
+        var operation = UUID.randomUUID();
+        when(blocks.find(other)).thenReturn(Optional.of(next));
+        when(execution.runAtBlock(eq(member.position()), any())).thenAnswer(call -> {
+            Consumer<Block> action = call.getArgument(1);
+            action.accept(other);
+            return CompletableFuture.completedFuture(null);
+        });
+        assertTrue(sites.reserve(other, actor, next.type(), operation));
+        sites.placed(other, next);
+        var committed = new Transfer(operation, 1, Transfer.Status.COMMITTED);
+        verify(store).finish(any(), eq(committed));
+        var empty = store.codec().initial(member);
+        when(store.current(member)).thenReturn(empty);
+        receipt.complete(committed);
+        assertTrue(access.online(member));
+        verify(events).changed(member, Change.LOADED);
+        writers.drain().toCompletableFuture().get(1, TimeUnit.SECONDS);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void replacementDuringValidationDiscardsBothSuccessfulAndFailedOldResults(boolean oldInvalid) throws Exception {
+        var current = new AtomicReference<>(restoreProduction());
+        var updated = new Batch(Long.MAX_VALUE, stock.product(), 3);
+        var replacement = store.codec().encode(ref, 4, Map.of("batch", updated));
+        when(store.current(ref)).thenAnswer(call -> current.get());
+        doAnswer(call -> {
+            assertFalse(Thread.holdsLock(presence));
+            assertFalse(Thread.holdsLock(store));
+            assertEquals(-1, presence.epoch(ref));
+            current.set(replacement);
+            if (oldInvalid) {
+                throw new InvalidStateException("旧修订样品失效。");
+            }
+            return null;
+        }).when(rule).validateLoad(stock);
+        if (!oldInvalid) {
+            doThrow(new InvalidStateException("新修订样品失效。")).when(rule).validateLoad(updated);
+        }
+        sites.loaded(block, instance);
+        visit.accept(block);
+        sites.scan(fixture.chunk);
+        sites.initialRegistrations().toCompletableFuture().get(1, TimeUnit.SECONDS);
+        verify(rule).validateLoad(stock);
+        verify(rule).validateLoad(updated);
+        assertSame(replacement, store.current(ref));
+        assertEquals(oldInvalid, presence.authorized(actor, ref));
+        assertEquals(!oldInvalid, store.uncertain(ref));
+        verify(events, times(oldInvalid ? 1 : 0)).changed(ref, Change.LOADED);
+        writers.drain().toCompletableFuture().get(1, TimeUnit.SECONDS);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void unknownValidationFailureAndUncertainWritesStillFailRegistration(boolean infrastructure) {
+        restoreProduction();
+        if (infrastructure) {
+            doThrow(new IllegalStateException("物品还原服务不可用。")).when(rule).validateLoad(stock);
+        } else {
+            when(store.uncertain(ref)).thenReturn(true);
+        }
+        visit.accept(block);
+        assertThrows(ExecutionException.class,
+                () -> sites.initialRegistrations().toCompletableFuture().get(1, TimeUnit.SECONDS));
+        assertThrows(ExecutionException.class, () -> writers.drain().toCompletableFuture().get(1, TimeUnit.SECONDS));
+        verify(events, never()).changed(ref, Change.LOADED);
     }
 
     @Test

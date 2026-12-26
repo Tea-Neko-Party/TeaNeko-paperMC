@@ -17,9 +17,9 @@ import java.util.concurrent.ThreadLocalRandom;
  * 借用 Region 的不可变层作差分基准。原版组合边长和展示编号都不进入同步。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 final class FoliaClientStream {
     /**
@@ -40,6 +40,7 @@ final class FoliaClientStream {
     private long sequence;
     private long fenced = -1;
     private boolean active;
+    private boolean outlines;
 
     FoliaClientStream(FoliaClientChannel channel, Player player, UUID world, long request) {
         this.channel = channel;
@@ -52,6 +53,20 @@ final class FoliaClientStream {
 
     boolean active() {
         return active;
+    }
+
+    /** 本轮只取选框，迟到的 READY 不能将其提升为网格绘制。重新接管要重新协商。 */
+    void outlinesOnly() {
+        outlines = true;
+        active = false;
+    }
+
+    boolean outlines() {
+        return outlines;
+    }
+
+    boolean awaitingUpload() {
+        return fenced >= 0 && !active && !outlines;
     }
 
     /** 等待确认时不继续发送。已撤销的订阅即使马上重进，也必须丢弃旧差分基准。 */
@@ -72,6 +87,11 @@ final class FoliaClientStream {
 
     /** 首批构建期间若发生变更，需要等客户端对补齐后的网格再次确认。 */
     boolean prepared(Player player) {
+        // 空世界没有可供上传的模型，首个实际可见区块到达时再启动准备屏障。
+        if (sent.isEmpty()) {
+            fenced = -1;
+            return false;
+        }
         if (fenced == sequence) {
             return true;
         }

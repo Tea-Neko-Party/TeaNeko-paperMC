@@ -157,10 +157,8 @@ val resourcePackZip = tasks.register<Zip>("resourcePackZip") {
     includeEmptyDirs = false
     duplicatesStrategy = DuplicatesStrategy.FAIL
     from(generateResourcePack) {
-        include("pack.mcmeta", "assets/*/items/**/*.json", "assets/*/models/item/**/*.json",
-            "assets/*/textures/item/**/*.png", "assets/minecraft/atlases/items.json",
-            "assets/*/textures/gui/menu/**/*.png", "assets/*/font/menu/**/*.json",
-            "assets/teaneko/render/catalog.json")
+        // 生成器只向该目录输出已登记的资源，并移除失去来源的图像和模型。
+        include("pack.mcmeta", "teaneko-assets.index", "assets/**/*.json", "assets/**/*.png")
     }
 }
 
@@ -193,7 +191,7 @@ tasks.processResources {
     exclude("application-dev.properties")
     from(generatedPluginResourcesDirectory)
     from(generatedPackDirectory) {
-        include("teaneko-render.json", "assets/teaneko/render/catalog.json")
+        include("teaneko-render.json", "teaneko-assets.index", "assets/teaneko/render/catalog.json")
     }
     from(packChecksum) {
         rename { "teaneko-render.sha1" }
@@ -471,4 +469,6 @@ tasks.register<Copy>("deployPlugin") {
 
 tasks.test {
     useJUnitPlatform()
+    // 合版全测在同一进程装载游戏注册表、模拟对象和多轮 Spring 恢复上下文，默认测试堆会耗尽。
+    maxHeapSize = "1g"
 }

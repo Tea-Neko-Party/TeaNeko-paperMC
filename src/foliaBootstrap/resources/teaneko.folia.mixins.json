@@ -24,6 +24,7 @@
     "FoliaDropperMixin",
     "FoliaFinalSaveMixin",
     "FoliaHopperMixin",
+    "FoliaPackConfigurationMixin",
     "FoliaPlayerArrowMixin",
     "FoliaPlayerCraftInventoryMixin",
     "FoliaPlayerCraftMixin",

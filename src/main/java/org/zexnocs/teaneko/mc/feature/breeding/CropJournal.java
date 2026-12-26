@@ -7,6 +7,7 @@ import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaMenuIcons;
+import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
@@ -24,15 +25,16 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  *
  * @param textured 当前连接是否已加载服务器资源包
  * @param labels 本次启动的育种文案和颜色
+ * @param items 本次启动登记的种袋图标与产品工厂
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.3.1
  * @version MC-1.8.0
  */
 @FoliaMenuIcons(value = "teaneko:crops/journal/bed", focus = NekoCrops.FOCUS, numbered = {
         "teaneko:crops/journal/hourglass", "teaneko:crops/journal/basket", "teaneko:crops/journal/shield"
 })
-record CropJournal(boolean textured, CropLabels labels) {
+record CropJournal(boolean textured, CropLabels labels, IFoliaItemRegistry items) {
     /**
      * 专用菜单图标及无包替代物。扩展特性没有专属图标时仍可用通用基因图。
      *
@@ -190,28 +192,31 @@ record CropJournal(boolean textured, CropLabels labels) {
     FoliaMenuButton plant(CropSpecies type, CropPlant plant, long now, boolean center, Component name,
                           List<Component> lore) {
         int grade = plant.weed(now);
-        var model = grade > 0 ? CropVisuals.WEEDS.get(grade - 1)
-                : FoliaItemModelUtils.stage(type.model(plant.strain()), plant.matureAt() <= now ? 7 : 5);
-        Material fallback = grade > 0 ? Material.DEAD_BUSH : type.starter();
-        if (fallback == null) {
-            fallback = Material.TORCHFLOWER_SEEDS;
+        if (grade > 0) {
+            var weed = CropVisuals.WEEDS.get(grade - 1);
+            return picture(ItemStack.of(textured ? Material.PAPER : Material.DEAD_BUSH),
+                    textured ? FoliaItemModelUtils.menuIcon(weed, center) : null, name, lore);
         }
-        return picture(ItemStack.of(textured ? Material.PAPER : fallback),
-                textured ? FoliaItemModelUtils.menuIcon(model, center) : null, name, lore);
+        var stage = FoliaItemModelUtils.stage(type.model(plant.strain()), plant.matureAt() <= now ? 7 : 5);
+        return crop(type, FoliaItemModelUtils.menuIcon(stage, center), name, lore);
     }
 
-    /** 种袋模型保留物种标识，候选展示普通形态，避免暗示已抽到特殊外观。 */
-    FoliaMenuButton seed(CropSpecies type, NamespacedKey model, Component name, List<Component> lines) {
-        var fallback = type.starter() == null ? Material.TORCHFLOWER_SEEDS : type.starter();
-        return picture(ItemStack.of(textured ? Material.PAPER : fallback), textured ? model : null, name, lines);
+    /** 植株和种袋只取图案。无包且没有原版种源时借用种袋声明的替代图，不把样品品系带到按钮。 */
+    FoliaMenuButton crop(CropSpecies type, NamespacedKey model, Component name, List<Component> lines) {
+        if (textured) {
+            return picture(ItemStack.of(Material.PAPER), model, name, lines);
+        }
+        if (type.starter() != null) {
+            return picture(ItemStack.of(type.starter()), null, name, lines);
+        }
+        var seed = items.create(type.initial().species(), 1);
+        return picture(ItemStack.of(Material.TORCHFLOWER_SEEDS), items.menuFallback(seed).orElse(null), name, lines);
     }
 
-    /** 沿用真实产物的外观，只在缺包时替换自定义模型。 */
-    FoliaMenuButton product(ItemStack item, Component name, Component line) {
-        if (!textured && item.getItemMeta().hasItemModel()) {
-            item = ItemStack.of(Material.HAY_BLOCK);
-        }
-        return picture(item, null, name, List.of(line));
+    /** 保留产物的登记身份，缺包时由菜单服务按该物品声明的原版图标回退。 */
+    FoliaMenuButton product(CropSpecies.Product product, Component line) {
+        var sample = product.factory().apply(items, 1);
+        return picture(sample, null, text(product.name(), labels.name), List.of(line));
     }
 
     /** 本次绘制独占物品。只对菜单物品隐藏原版工具属性。 */

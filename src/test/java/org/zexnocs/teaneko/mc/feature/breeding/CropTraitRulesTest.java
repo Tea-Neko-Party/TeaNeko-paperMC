@@ -35,9 +35,9 @@ import static org.mockito.Mockito.when;
  * 通过作物族装配、田块与种子入口验证范围、权重、停用项和历史组合。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.6.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 class CropTraitRulesTest {
     private final NekoCrops crops = new NekoCrops(CropTestData.LABELS);
@@ -56,7 +56,7 @@ class CropTraitRulesTest {
         for (var trait : definitions) {
             assertEquals(rates.getOrDefault(trait.id(), 50), trait.inheritance(), trait.id());
         }
-        assertEquals(3, base.seedKeys().size());
+        assertEquals(12, base.seedKeys().size());
         for (var key : base.seedKeys()) {
             var rules = base.species(key).traits();
             assertEquals(20, rules.enabled().size());
@@ -215,9 +215,15 @@ class CropTraitRulesTest {
         assertEquals("旧服的回弹说明", labels.messages.text("guide.teaneko.trait.spring.effect"));
         var spring = cat.traits().get("spring");
         assertNotNull(spring);
-        assertTrue(labels.traitTargets(base, spring).isEmpty());
+        assertFalse(base.hasTraitTarget(spring.id()));
         var extended = new CropBreeding(List.of(crops, new ExtraSpecies(cat)));
-        assertEquals("all", labels.traitTargets(extended, spring));
+        assertTrue(extended.hasTraitTarget(spring.id()));
+        assertFalse(extended.species(NekoCrops.CAT_TAIL).traits().boosts().containsKey(spring.id()));
+        var directed = new CropTutorial(extended, labels).volumes().get(1).chapters().stream()
+                .filter(page -> page.title().equals("双尾麦 · 回弹")).findFirst().orElseThrow();
+        assertFalse(directed.body().contains("all"));
+        assertTrue(directed.body().contains("配对本就能育出目标时"));
+        assertTrue(directed.body().contains("按基础率增 90%"));
         assertEquals("按基础率增 90%", labels.messages.format("guide.teaneko.trait.directed.effect",
                 spring.parameters().apply(3)));
     }
@@ -238,7 +244,7 @@ class CropTraitRulesTest {
             var failure = assertThrows(IllegalArgumentException.class, () -> new CropBreeding(List.of(crops, family)));
             assertTrue(failure.getMessage().contains(family.getClass().getName()), failure::getMessage);
         }
-        assertEquals(3, base.seedKeys().size());
+        assertEquals(12, base.seedKeys().size());
         assertEquals(Set.of("spring"), base.species(NekoCrops.CAT_TAIL).traits().plants().stream()
                 .map(CropTrait::id).collect(Collectors.toSet()));
     }

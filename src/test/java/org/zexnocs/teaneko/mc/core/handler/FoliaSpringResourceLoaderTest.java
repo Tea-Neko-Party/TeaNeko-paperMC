@@ -14,6 +14,7 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
+import org.zexnocs.teaneko.mc.core.render.FoliaRenderService;
 
 import java.io.FileNotFoundException;
 import java.net.URL;
@@ -27,7 +28,7 @@ import static org.mockito.Mockito.mock;
  * 在类可加载但服务端资源对插件不可见的条件下，验证 Spring 对真实菜单组件的配置解析。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.0.0
  * @version MC-1.8.0
  */
@@ -69,6 +70,7 @@ class FoliaSpringResourceLoaderTest {
             context.getBeanFactory().registerSingleton("execution", mock(FoliaExecutionService.class));
             context.getBeanFactory().registerSingleton("players", mock(FoliaPlayerDirectory.class));
             context.getBeanFactory().registerSingleton("items", mock(IFoliaItemRegistry.class));
+            context.getBeanFactory().registerSingleton("renderer", mock(FoliaRenderService.class));
             var scanner = new ClassPathBeanDefinitionScanner(context);
             scanner.setResourcePattern("FoliaMenuService.class");
             scanner.scan(FoliaMenuService.class.getPackageName());

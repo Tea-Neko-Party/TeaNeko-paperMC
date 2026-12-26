@@ -4,15 +4,19 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.DeliveryRound.Line;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsSettings.Action;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsSettings.Request;
-import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Product;
+import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterProduct;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.IntSummaryStatistics;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static net.kyori.adventure.text.format.NamedTextColor.*;
@@ -23,7 +27,7 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.BY
  * 中枢和在线收集器看到的是同一份待收清单。历史汇收回执只展示实际结果，不再次执行交付。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -35,15 +39,22 @@ final class CollectionPanel extends LogisticsDisplay {
         this.page = page;
     }
 
-    /** 同一盆只归属于一台收集器，待收汇总与可取的仓内库存分开。 */
-    private List<MachineRef> planters(MachineRef hub) {
-        return routes.members(hub, COLLECTOR).stream().flatMap(collector -> routes.sources(collector).stream())
-                .distinct().sorted(BY_POSITION).toList();
+    /**
+     * 本帧的逐盆报价与总量。未核清的交付只计笔数，不参与按产品汇总。
+     *
+     * @author zExNocs
+     * @date 2026/12/26
+     * @since MC-1.8.0
+     * @version MC-1.8.0
+     */
+    private record Pending(List<MachineRef> planters, Map<MachineRef, Transfer.Offer> offers, List<Component> summary) {
     }
 
-    private List<Component> summary(List<MachineRef> planters) {
-        var amounts = new EnumMap<Product, Integer>(Product.class);
-        var counts = new EnumMap<Product, Integer>(Product.class);
+    /** 同一盆只统计一次。首页和明细标题均不随产品种类逐行增长。 */
+    private Pending snapshot(MachineRef hub) {
+        var planters = routes.members(hub, COLLECTOR).stream().flatMap(collector -> routes.sources(collector).stream())
+                .distinct().sorted(BY_POSITION).toList();
+        var offers = new HashMap<MachineRef, Transfer.Offer>();
         int pending = 0;
         int total = 0;
         for (var planter : planters) {
@@ -53,28 +64,24 @@ final class CollectionPanel extends LogisticsDisplay {
             }
             var offer = panel.workshop.offer(planter);
             if (offer != null) {
-                var product = Product.identify(panel.items, offer.sample());
+                offers.put(planter, offer);
                 total += offer.available();
-                amounts.merge(product, offer.available(), Integer::sum);
-                counts.merge(product, 1, Integer::sum);
             }
         }
         var lines = new ArrayList<Component>();
         lines.add(tr(ALL + "total_pending", "amount", total));
-        amounts.forEach((product, count) -> lines.add(tr(ALL + "count", "planters", counts.get(product),
-                "product", product.create(panel.items).effectiveName(), "amount", count)));
+        lines.add(tr(ALL + "inspect", "count", offers.size()));
         if (pending != 0) {
             lines.add(tr(ALL + "waiting", "count", pending).color(RED));
         }
         lines.add(tr(ALL + "hint"));
-        return lines;
+        return new Pending(planters, offers, lines);
     }
 
     /** 一次手动汇收不改自动设置，按钮观察到完整回执后再显示按盆明细。 */
     void controls(MachineRef hub) {
-        var planters = planters(hub);
         page.link(28, button(WorkshopIcons.icon("pending", Material.FLOWER_POT, textured), tr(ALL + "pending"),
-                summary(planters)), p -> new CollectionPanel(p).pending(hub, 0));
+                snapshot(hub).summary()), p -> new CollectionPanel(p).pending(hub, 0));
         var collect = icon("collect_all", Material.HOPPER, tr(ALL + "collect_all"), tr(ALL + "once"));
         page.buttons.put(30, page.act(collect, click ->
                 panel.service.collect(page.entry, click.player(), click.clickId(), hub)
@@ -100,18 +107,30 @@ final class CollectionPanel extends LogisticsDisplay {
             page.overview(reason("offline"), tr(L + "help.offline"));
             return;
         }
-        var planters = planters(hub);
-        page.overview(tr(ALL + "pending"), summary(planters).toArray(Component[]::new));
-        if (planters.isEmpty()) {
+        var pending = snapshot(hub);
+        page.overview(tr(ALL + "pending"), pending.summary().toArray(Component[]::new));
+        var products = new HashMap<MachineRef, PlanterProduct>();
+        var totals = new EnumMap<PlanterProduct, IntSummaryStatistics>(PlanterProduct.class);
+        pending.offers().forEach((planter, offer) -> {
+            var product = PlanterProduct.identify(panel.items, offer.sample());
+            products.put(planter, product);
+            totals.computeIfAbsent(product, ignored -> new IntSummaryStatistics()).accept(offer.available());
+        });
+        if (pending.planters().isEmpty()) {
             page.buttons.put(22, icon("idle", Material.PAPER, tr(ALL + "none_pending")));
         }
-        page.list(planters, index, 36, next -> p -> new CollectionPanel(p).pending(hub, next), planter -> {
-            var offer = panel.workshop.offer(planter);
-            var path = routes.path(panel.workshop, planter, offer == null ? null
-                    : Product.identify(panel.items, offer.sample()), null);
+        page.list(pending.planters(), index, 36, next -> p -> new CollectionPanel(p).pending(hub, next), planter -> {
+            var offer = pending.offers().get(planter);
+            var product = products.get(planter);
+            var path = routes.path(panel.workshop, planter, product, null);
             var title = path.collector() == null ? device(planter)
                     : tr(ALL + "source", "collector", device(path.collector()), "planter", device(planter));
-            var info = new ArrayList<>(List.of(page.sourceStatus(planter), destination(path)));
+            var status = page.available(planter) ? productLine(offer) : page.online(planter);
+            var info = new ArrayList<>(List.of(status, destination(path)));
+            if (product != null) {
+                var sum = totals.get(product);
+                info.add(tr(ALL + "same_kind", "planters", sum.getCount(), "amount", sum.getSum()));
+            }
             var problem = path.reason() == null && offer != null ? panel.service.problem(planter) : path.reason();
             if (problem != null) {
                 info.add(reason(problem).color(YELLOW));

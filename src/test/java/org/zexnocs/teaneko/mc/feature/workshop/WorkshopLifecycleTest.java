@@ -56,7 +56,7 @@ import static org.mockito.Mockito.*;
  * 控制补扫和观察者完成的时机，核对真实区块凭证、方块守卫与业务入口同时开放。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -98,7 +98,7 @@ class WorkshopLifecycleTest {
         when(store.grant(anyString(), any(), any())).thenReturn(completedFuture(null));
         try (var fixture = new FoliaChunkDataFixture(0, 0);
              var presence = new WorkshopPresence(tasks, blocks, store);
-             var sites = new WorkshopSites(store, mock(), mock(), presence, blocks, mock(), tasks, logger,
+             var sites = new WorkshopSites(store, mock(), mock(), mock(), presence, blocks, mock(), tasks, logger,
                      directory.toString())) {
             var block = fixture.block(15, 64, 3, Material.GLASS);
             var position = FoliaBlockPosition.capture(block);
@@ -147,7 +147,7 @@ class WorkshopLifecycleTest {
         when(store.writers()).thenReturn(new WorkshopWriters());
         try (var fixture = new FoliaChunkDataFixture(0, 0);
              var presence = new WorkshopPresence(tasks, blocks, store);
-             var sites = new WorkshopSites(store, mock(), mock(), presence, blocks, mock(), tasks, logger,
+             var sites = new WorkshopSites(store, mock(), mock(), mock(), presence, blocks, mock(), tasks, logger,
                      directory.toString())) {
             var block = fixture.block(15, 64, 3, Material.GLASS);
             var position = FoliaBlockPosition.capture(block);
@@ -214,7 +214,7 @@ class WorkshopLifecycleTest {
         var persistence = mock(FoliaBlockPersistence.class);
         var saved = new CompletableFuture<Boolean>();
         when(persistence.checkpoint(any(), any(), any(), anyString())).thenReturn(saved);
-        var sites = new WorkshopSites(store, events, mock(), presence, blocks, persistence, tasks, logger,
+        var sites = new WorkshopSites(store, events, mock(), mock(), presence, blocks, persistence, tasks, logger,
                 directory.toString());
         var access = new WorkshopAccess(presence, store, mock(), mock(), sites, tasks, logger);
         var declarations = mock(IFoliaBlockDeclarations.class);

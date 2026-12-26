@@ -22,9 +22,9 @@ import static java.util.Map.of;
  * 杂交选育的三册手册。图鉴从选育使用的物种和特性声明编排，新增作物会同时出现在两本图鉴中。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.1.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 @FoliaMainMenuEntry(id = "breeding", slot = 21, icon = Material.WHEAT,
         title = "i18n:breeding-guide:guide.teaneko.entry",
@@ -62,7 +62,7 @@ public final class CropTutorial implements IFoliaGuideCollection {
 
     private FoliaGuidePage chapter(String key) {
         var prefix = "guide.teaneko." + key;
-        return new FoliaGuidePage(messages.text(prefix + ".title"), messages.text(prefix + ".body"));
+        return new FoliaGuidePage(messages.text(prefix + ".title"), messages.text(prefix + ".body"), key);
     }
 
     /** 共用特性按声明顺序排列，专属特性与植物图鉴顺序一致。 */
@@ -106,10 +106,10 @@ public final class CropTutorial implements IFoliaGuideCollection {
             String exclusion = messages.format("guide.teaneko.trait.excludes", of("trait", labels.traitName(opposite)));
             scope = messages.format("guide.teaneko.trait.conflict", of("scope", scope, "exclusion", exclusion));
         }
-        String targets = labels.traitTargets(breeding, trait);
-        String prefix = "guide.teaneko.trait." + (targets.isEmpty() ? trait.id() : "directed");
+        boolean directed = breeding.hasTraitTarget(trait.id());
+        String prefix = "guide.teaneko.trait." + (directed ? "directed" : trait.id());
         var levels = IntStream.rangeClosed(1, trait.max()).mapToObj(level ->
-                messages.format(prefix + ".effect", trait.bonus() > 0 && targets.isEmpty()
+                messages.format(prefix + ".effect", trait.bonus() > 0 && !directed
                         ? of("form", species.form().curled()) : trait.parameters().apply(level))).toList();
         String effects = levels.getFirst();
         if (!levels.stream().allMatch(levels.getFirst()::equals)) {
@@ -120,7 +120,7 @@ public final class CropTutorial implements IFoliaGuideCollection {
             effects = String.join("\n", rows);
         }
         String single = messages.format("guide.teaneko.trait.single", of("chance", trait.inheritance()));
-        String advice = messages.format(prefix + ".advice", of("targets", targets));
+        String advice = messages.text(prefix + (directed ? ".condition" : ".advice"));
         String description = messages.format("guide.teaneko.trait.details", of("single", single, "advice", advice));
         return new FoliaGuidePage(title, messages.format("guide.teaneko.trait.page", of("scope", scope,
                 "max", trait.max(), "advice", description, "effects", effects)));
@@ -129,7 +129,8 @@ public final class CropTutorial implements IFoliaGuideCollection {
     /** 杂交新品种的三项由亲本决定，不能把展示样品的点数当成固定初值。 */
     private FoliaGuidePage plant(CropSpecies type) {
         var initial = type.initial();
-        String key = type.starter() == null ? "guide.teaneko.plant.hybrid" : "guide.teaneko.plant.stats";
+        String key = type.tier() > 0 && type.starter() == null
+                ? "guide.teaneko.plant.hybrid" : "guide.teaneko.plant.stats";
         String stats = messages.format(key, of("seconds", initial.baseSeconds(), "growth", initial.growth(),
                 "yield", initial.yield(), "resistance", initial.resistance()));
         String title = messages.format("guide.teaneko.plant.title", of("species", type.name(), "tier", type.tier()));

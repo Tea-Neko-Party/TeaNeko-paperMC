@@ -1,6 +1,8 @@
 package org.zexnocs.teaneko.mc.feature.breeding;
 
 import io.papermc.paper.event.player.PlayerInventorySlotChangeEvent;
+import io.papermc.paper.registry.RegistryAccess;
+import io.papermc.paper.registry.RegistryKey;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -8,6 +10,7 @@ import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
+import org.bukkit.GameRules;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -22,8 +25,13 @@ import org.bukkit.block.BlockState;
 import org.bukkit.block.BlockType;
 import org.bukkit.block.data.type.Farmland;
 import org.bukkit.block.data.type.Light;
+import org.bukkit.damage.DamageSource;
+import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Item;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Zombie;
 import org.bukkit.event.Event;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
@@ -31,14 +39,17 @@ import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockMultiPlaceEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.ItemType;
 import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.loot.LootTable;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -48,6 +59,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
@@ -72,8 +84,11 @@ import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeItem;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropCross;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropGenes;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
+import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
 
@@ -85,12 +100,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.random.RandomGenerator;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.random.RandomGenerator;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -102,7 +118,7 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropExtensionFixture.LOCUS
  * 在模拟区域内通过真实物品注册、育种田回调、区块字段和库存提交走完施肥、两类收获和复种。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.1.0
  * @version MC-1.8.0
  */
@@ -151,7 +167,13 @@ class BreedingFieldTest {
             doReturn(item).when(Registry.ITEM).get(material.getKey());
         }
         for (var material : List.of(Material.GUNPOWDER, Material.BONE_MEAL, Material.SUGAR, Material.PAPER,
-                Material.WHEAT_SEEDS, Material.DANDELION, Material.TORCHFLOWER_SEEDS, Material.WHEAT)) {
+                Material.WHEAT_SEEDS, Material.DANDELION, Material.TORCHFLOWER_SEEDS, Material.WHEAT,
+                Material.BEETROOT_SEEDS, Material.PUMPKIN_SEEDS, Material.MELON_SEEDS, Material.CARROT,
+                Material.POTATO, Material.BEETROOT, Material.PUMPKIN, Material.MELON_SLICE, Material.MOSS_CARPET,
+                Material.OXEYE_DAISY, Material.PINK_TULIP, Material.ROTTEN_FLESH, Material.LEATHER, Material.SLIME_BALL,
+                Material.GHAST_TEAR, Material.BLAZE_POWDER, Material.WRITABLE_BOOK, Material.ENCHANTED_BOOK,
+                Material.POISONOUS_POTATO, Material.BAKED_POTATO, Material.GOLDEN_CARROT, Material.MELON,
+                Material.MOSS_BLOCK, Material.VINE)) {
             doReturn(item).when(Registry.ITEM).get(material.getKey());
         }
         try (var bukkit = mockStatic(Bukkit.class)) {
@@ -175,7 +197,7 @@ class BreedingFieldTest {
             assertSame(tag, Tag.ITEMS_FENCE_GATES);
         }
         var type = mock(BlockType.class);
-        for (var name : List.of("stone", "oak_fence_gate", "dandelion")) {
+        for (var name : List.of("stone", "oak_fence_gate", "dandelion", "pumpkin", "melon", "moss_block", "vine")) {
             doReturn(type).when(Registry.BLOCK).get(NamespacedKey.minecraft(name));
         }
     }
@@ -429,7 +451,7 @@ class BreedingFieldTest {
             assertEquals(8, binding.stages());
             assertFalse(binding.stageTemplate().isEmpty());
             var other = new CropStrain(initial.species(), 0, initial.baseSeconds(), 5, 5, 5,
-                    Map.of(type.legacyTrait(), 1));
+                    Map.of(type.traits().plants().getFirst().id(), 1));
             assertArrayEquals(new String[]{type.model(other).asString()}, binding.variants());
             var stack = ICropSeedItem.create(items, type, other, 2, CropTestData.LABELS);
             verify(stack.getItemMeta()).setItemModel(type.model(other));
@@ -443,11 +465,16 @@ class BreedingFieldTest {
         var recipes = new FoliaRecipeService(catalog(crops), items);
         try {
             recipes.initialize(mock(JavaPlugin.class));
-            assertEquals(Set.of(NekoCrops.FERTILIZER, NekoCrops.RACK), recipes.entries().keySet());
-            assertEquals(Map.of(NekoCrops.FERTILIZER, "supplies", NekoCrops.RACK, "supplies",
-                    new NamespacedKey("teaneko", "wheat_seedling"), "seeds",
-                    new NamespacedKey("teaneko", "dandelion_seedling"), "seeds",
-                    NekoCrops.CAT_TAIL, "seeds", NekoCrops.CAT_TAIL_EAR, "products"), items.recipeCategories());
+            assertEquals(Set.of(NekoCrops.FERTILIZER, NekoCrops.RACK,
+                    new NamespacedKey("teaneko", "night_dew_leather"),
+                    new NamespacedKey("teaneko", "gel_bead_slime_ball")), recipes.entries().keySet());
+            var categories = new HashMap<NamespacedKey, String>();
+            categories.put(NekoCrops.FERTILIZER, "supplies");
+            categories.put(NekoCrops.RACK, "supplies");
+            breeding.seedKeys().forEach(key -> categories.put(key, "seeds"));
+            NekoCrops.PRODUCTS.forEach(key -> categories.put(key, "products"));
+            assertEquals(19, categories.size());
+            assertEquals(categories, items.recipeCategories());
             var rack = recipes.entries().get(NekoCrops.RACK);
             var rule = assertInstanceOf(FoliaStationRecipe.class, rack.recipe());
             assertEquals(FoliaStationRecipe.Station.SHAPELESS, rule.station());
@@ -467,6 +494,94 @@ class BreedingFieldTest {
             assertFalse(rack.matches(0, ItemStack.of(Material.STICK)));
             assertTrue(rack.matches(1, items.create(NekoCrops.FERTILIZER, 1)));
             assertFalse(rack.matches(1, ItemStack.of(Material.SUGAR)));
+        } finally {
+            recipes.close();
+        }
+    }
+
+    @Test
+    void guideListsEveryPlantAndItsExclusiveTraitAndKeepsNightMossAtFixedStartingStats() {
+        var volumes = new CropTutorial(breeding, CropTestData.LABELS).volumes();
+        assertEquals(3, volumes.size());
+        var basics = volumes.getFirst().chapters();
+        assertTrue(basics.stream().anyMatch(page -> page.body().contains("合计每次有 10% 机会")));
+        var traits = volumes.get(1).chapters();
+        var plants = volumes.get(2).chapters();
+        assertEquals(12, plants.size());
+        for (var key : breeding.seedKeys()) {
+            var type = breeding.species(key);
+            String title = type.name() + " · " + type.tier() + " 阶";
+            var plant = plants.stream().filter(page -> title.equals(page.title())).findFirst().orElseThrow();
+            String trait = CropTestData.LABELS.traitName(type.traits().plants().getFirst().id());
+            String forms = type.form().normal() + " → " + type.form().curled();
+            assertTrue(plant.body().contains("复种用" + type.seedName()));
+            assertTrue(plant.body().contains("产物为" + type.product().name()));
+            assertTrue(plant.body().contains(forms + "（" + trait + "）"));
+            assertTrue(traits.stream().anyMatch(page -> page.title().equals(type.name() + " · " + trait)
+                    && page.body().contains(forms)), title);
+            if (key.equals(NekoCrops.MOSS_SEED)) {
+                assertTrue(plant.body().contains("击败普通僵尸"));
+                assertTrue(plant.body().contains("基础 160 秒\n生长 3 产量 3 抗性 5"));
+            }
+            var initial = type.initial();
+            String stats = type.tier() == 0
+                    ? " 秒\n生长 " + initial.growth() + " 产量 " + initial.yield() + " 抗性 " + initial.resistance()
+                    : " 秒，可浮动\n三项由亲本决定";
+            assertTrue(plant.body().contains("基础 " + initial.baseSeconds() + stats), title);
+        }
+        for (var volume : volumes) {
+            for (var page : volume.chapters()) {
+                for (var hidden : List.of("血统", "吻合度", "阈值", "纺线花", "木芯草")) {
+                    assertFalse(page.body().contains(hidden), page.title());
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "night_dew_leather, night_dew, LEATHER, 1, 4",
+            "gel_bead_slime_ball, gel_bead, SLIME_BALL, 4, 0"
+    })
+    void workbenchConversionsRequireSeparateRegisteredIngredientsAndProduceVanillaItems(
+            String recipe, String ingredient, Material output, int customCount, int fleshCount) {
+        var recipes = new FoliaRecipeService(catalog(crops), items);
+        try {
+            recipes.initialize(mock(JavaPlugin.class));
+            var key = new NamespacedKey("teaneko", ingredient);
+            var entry = recipes.entries().get(new NamespacedKey("teaneko", recipe));
+            var rule = assertInstanceOf(FoliaStationRecipe.class, entry.recipe());
+            assertEquals(FoliaStationRecipe.Station.SHAPELESS, rule.station());
+            assertTrue(rule.requiresWorkbench());
+            assertEquals(customCount + fleshCount, rule.inputs().size());
+            assertEquals(1, rule.outputs().size());
+            var result = rule.outputs().getFirst();
+            assertEquals(output, result.getType());
+            assertEquals(1, result.getAmount());
+            assertFalse(items.hasIdentity(result));
+            assertEquals(List.of(entry), recipes.producing(new IFoliaRecipeItem.Vanilla(output)));
+            assertEquals(List.of(entry), recipes.using(new IFoliaRecipeItem.Registered(key)));
+            var custom = items.create(key, 1);
+            var flesh = ItemStack.of(Material.ROTTEN_FLESH);
+            var paper = ItemStack.of(Material.PAPER);
+            var renamed = paper.clone();
+            var name = custom.getItemMeta().itemName();
+            assertNotNull(name);
+            assertTrue(renamed.editMeta(meta -> meta.displayName(name)));
+            var rejected = new ArrayList<>(List.of(paper, renamed, items.create(NekoCrops.MOSS_SEED, 1),
+                    items.create(new NamespacedKey("teaneko", "gel_flower"), 1)));
+            for (var other : NekoCrops.PRODUCTS) {
+                if (!other.equals(key)) {
+                    rejected.add(items.create(other, 1));
+                }
+            }
+            for (int slot = 0; slot < rule.inputs().size(); slot++) {
+                assertEquals(slot < customCount, entry.matches(slot, custom));
+                assertEquals(slot >= customCount, entry.matches(slot, flesh));
+                for (var stack : rejected) {
+                    assertFalse(entry.matches(slot, stack));
+                }
+            }
         } finally {
             recipes.close();
         }
@@ -597,6 +712,64 @@ class BreedingFieldTest {
         verify(inventory, never()).setItem(anyInt(), nullable(ItemStack.class));
         verify(center.getWorld(), never()).playSound(any(Location.class), nullable(Sound.class),
                 eq(SoundCategory.BLOCKS), anyFloat(), anyFloat());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "WHEAT_SEEDS, wheat_seedling, 120, 4, 5, 2",
+            "DANDELION, dandelion_seedling, 100, 5, 2, 4",
+            "BEETROOT_SEEDS, beetroot_seedling, 120, 3, 5, 3",
+            "PUMPKIN_SEEDS, pumpkin_seedling, 160, 2, 5, 4",
+            "MELON_SEEDS, melon_seedling, 140, 4, 4, 3",
+            "CARROT, carrot_seedling, 100, 5, 3, 3",
+            "POTATO, potato_seedling, 120, 3, 4, 4"
+    })
+    void vanillaStarterConsumesOneAndCreatesOnlyTheStartingStrain(
+            Material material, String id, int seconds, int growth, int yield, int resistance) {
+        slots[0] = ItemStack.of(material, 2);
+        interact(center, false);
+        assertEquals(1, slots[0].getAmount());
+        var expected = new CropStrain(new NamespacedKey("teaneko", id), 0, seconds, growth, yield, resistance, Map.of());
+        var plant = state(center).plant();
+        assertEquals(expected, plant.strain());
+        assertEquals(expected.growthMillis(), plant.duration());
+        assertNull(plant.pedigree());
+        assertNull(state(wheat).plant());
+        assertNull(state(flower).plant());
+    }
+
+    @Test
+    void ordinaryLookalikesAndHarvestedMaterialsCannotReplacePackets() {
+        var rejected = new ArrayList<ItemStack>();
+        for (var material : List.of(Material.POISONOUS_POTATO, Material.BAKED_POTATO, Material.GOLDEN_CARROT,
+                Material.PUMPKIN, Material.MELON, Material.MELON_SLICE, Material.WHEAT, Material.BEETROOT,
+                Material.MOSS_BLOCK, Material.MOSS_CARPET, Material.VINE, Material.PAPER)) {
+            rejected.add(ItemStack.of(material, 2));
+        }
+        NekoCrops.PRODUCTS.forEach(key -> rejected.add(items.create(key, 2)));
+        for (var stack : rejected) {
+            slots[0] = stack;
+            // 原版方块可继续交给建造流程，只核对育种田没有吞物或播种。
+            bed.onInteract(center, placed.get(center), new FoliaBlockInteraction(reference, false));
+            assertNull(state(center).plant());
+            assertSame(stack, slots[0]);
+            assertEquals(2, stack.getAmount());
+        }
+        verify(inventory, never()).setItem(anyInt(), nullable(ItemStack.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {152, 168})
+    void droppedMossPacketRejectsHybridTimingWithoutConsumingIt(int seconds) {
+        var altered = new CropStrain(NekoCrops.MOSS_SEED, 0, seconds, 3, 3, 5, Map.of());
+        slots[0] = items.create(NekoCrops.MOSS_SEED, 1);
+        slots[0].editPersistentDataContainer(data ->
+                data.set(ICropSeedItem.STRAIN, PersistentDataType.BYTE_ARRAY, CropData.seed(altered)));
+        interact(center, false);
+        assertNull(state(center).plant());
+        assertEquals(1, slots[0].getAmount());
+        assertThrows(IllegalArgumentException.class, () -> decode(slots[0]));
+        verify(inventory, never()).setItem(anyInt(), nullable(ItemStack.class));
     }
 
     @Test
@@ -858,6 +1031,52 @@ class BreedingFieldTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "wheat_seedling, 120, WHEAT",
+            "dandelion_seedling, 100, DANDELION",
+            "beetroot_seedling, 120, BEETROOT",
+            "pumpkin_seedling, 160, PUMPKIN",
+            "melon_seedling, 140, MELON_SLICE",
+            "carrot_seedling, 100, CARROT",
+            "potato_seedling, 120, POTATO",
+            "night_moss, 160, teaneko:night_dew",
+            "cat_tail, 171, teaneko:cat_tail_ear",
+            "fire_wheat, 210, teaneko:fire_ear",
+            "bone_daisy, 189, teaneko:bone_tuft",
+            "gel_flower, 190, teaneko:gel_bead"
+    })
+    void allCropsKeepTheirSelectedPacketAndReturnTheCorrectOrdinaryProduct(String id, int seconds, String output) {
+        var key = new NamespacedKey("teaneko", id);
+        var strain = new CropStrain(key, 1, seconds, 8, 1, 7, Map.of("locked", 1, "reserve", 1));
+        sow(center, strain, 0);
+        bed.onLoaded(center, placed.get(center));
+        leftClick(center);
+        assertNull(state(center).plant());
+        assertEquals(2, slots[0].getAmount());
+        assertEquals(strain, decode(slots[0]));
+        var product = slots[1];
+        assertEquals(1, product.getAmount());
+        assertFalse(product.getPersistentDataContainer().has(ICropSeedItem.STRAIN));
+        if (output.startsWith("teaneko:")) {
+            assertEquals(output, items.keyOf(product).orElseThrow().asString());
+        } else {
+            assertEquals(Material.valueOf(output), product.getType());
+            assertFalse(items.hasIdentity(product));
+        }
+        interact(center, false);
+        assertEquals(strain, state(center).plant().strain());
+        assertEquals(1, slots[0].getAmount());
+        if (Set.of(Material.DANDELION, Material.CARROT, Material.POTATO).contains(product.getType())) {
+            slots[1] = slots[0];
+            slots[0] = product;
+            interact(wheat, false);
+            assertNull(slots[0]);
+            assertEquals(strain, decode(slots[1]));
+            assertEquals(breeding.species(key).initial(), state(wheat).plant().strain());
+        }
+    }
+
     @Test
     void failedInventoryWriteRestoresTheSameCropAndLetsThePlayerRetry() {
         var strain = breeding.species(NekoCrops.CAT_TAIL).initial();
@@ -982,26 +1201,47 @@ class BreedingFieldTest {
     }
 
     @Test
-    void ordinaryPollenShowsAllCandidatesAndExactGroupedRatesWithoutOpeningAnotherWindow() throws Exception {
+    void ordinaryPollenLetsPlayersChooseOneSeedEvenWhenBaselinesAreIdentical() throws Exception {
         pollinate(System.currentTimeMillis() - 119_000);
         slots[0] = items.create(NekoCrops.CAT_TAIL, 1);
         interact(center, true);
         assertTrue(buttons.keySet().containsAll(List.of(10, 13, 14, 15, 22, 23, 24, 26)));
         assertFalse(buttons.containsKey(5));
+        assertFalse(buttons.containsKey(8));
         assertEquals("小麦 · 每次检测 20%", tooltip(13).getFirst());
         assertEquals("蒲公英 · 每次检测 20%", tooltip(15).getFirst());
         assertEquals(List.of("双尾麦 · 每次检测 10%", "出苗后占 20%", "潜力 0 级 · 单项上限 5",
-                "新物种本轮不能突破", "双尾麦中卷尾 4%"), tooltip(14));
-        assertEquals(List.of("生长基准 5 点", "3 种苗共用 · 封顶前", "升40.6%　平20.3%　降39.1%"), tooltip(22));
+                "新物种本轮不能突破", "双尾麦中卷尾 4%", "左键查看这种苗的三项基准"), tooltip(14));
+        assertEquals(List.of("生长基准 5 点", "小麦 · 封顶前", "升40.6%　平20.3%　降39.1%"), tooltip(22));
         assertTrue(tooltip(10).contains("无苗 50%"));
         var original = buttons;
-        for (int slot : List.of(13, 14, 15, 22, 23, 24)) {
+        actions.click(buttons, 14, ClickType.RIGHT);
+        assertSame(original, buttons);
+        assertNull(pending);
+        choose(14, ClickType.LEFT);
+        assertEquals("已选中 · 下方三项对应此种", tooltip(14).getLast());
+        assertEquals(List.of("生长基准 5 点", "双尾麦 · 封顶前", "升40.6%　平20.3%　降39.1%"), tooltip(22));
+        for (int slot : List.of(22, 23, 24)) {
+            assertEquals("双尾麦 · 封顶前", tooltip(slot).get(1));
             actions.click(buttons, slot, ClickType.LEFT);
-            assertSame(original, buttons);
+            assertNull(pending);
         }
+        elapsed.accept(player);
+        pending.run();
+        assertEquals("双尾麦 · 封顶前", tooltip(24).get(1));
+        verify(menus, times(1)).watchForViewer(eq(reference), eq(actions.session()), isNull(), any(), any());
         verify(player, never()).closeInventory();
         assertEquals(1, slots[0].getAmount());
         assertNull(state(center).plant());
+    }
+
+    /** 通过当前按钮触发订阅刷新，空操作、关闭或另开窗口均不能冒充翻页。 */
+    private void choose(int slot, ClickType click) throws Exception {
+        pending = null;
+        actions.click(buttons, slot, click);
+        assertNotNull(pending);
+        pending.run();
+        pending = null;
     }
 
     /** 真实配对取数，在刚搭架后的首次检测前观察。 */
@@ -1144,7 +1384,193 @@ class BreedingFieldTest {
     }
 
     @Test
-    void multipleParentsProduceOneReadOnlyBagPerSpeciesInDeclarationOrder() {
+    void eightParentsKeepAllTwelveOddsAcrossPagesAndOnlyShowSelectedBaselines() throws Exception {
+        var neighbors = List.of(wheat, place(6, 5), place(7, 5), place(5, 6), place(7, 6),
+                place(5, 7), place(6, 7), flower);
+        var starters = breeding.seedKeys().stream().map(breeding::species).filter(type -> type.tier() == 0).toList();
+        assertEquals(neighbors.size(), starters.size());
+        for (int i = 0; i < neighbors.size(); i++) {
+            sow(neighbors.get(i), starters.get(i).initial(), 0);
+        }
+        long now = System.currentTimeMillis();
+        field.change(center, placed.get(center), state(center), CropFieldState.rack(now),
+                new FoliaInventoryChanges(), now);
+        interact(center, true);
+
+        // 八种起始品系的 28 对等权。条件占比由未舍入的每检概率除以总出苗率 50%。
+        var names = List.of("小麦", "双尾麦", "蒲公英", "甜菜", "南瓜", "西瓜", "胡萝卜", "马铃薯",
+                "夜苔", "火绒麦", "骨绒菊", "凝胶花");
+        var rates = List.of("5.76%", "0.95%", "5.49%", "5.81%", "5.84%", "6.1%", "5.93%", "5.85%",
+                "6.05%", "0.83%", "0.7%", "0.7%");
+        var shares = List.of("11.53%", "1.9%", "10.98%", "11.62%", "11.67%", "12.2%", "11.85%", "11.69%",
+                "12.1%", "1.66%", "1.4%", "1.4%");
+        var baselines = List.of("3", "3～4", "3～5", "3～4", "3～5", "3～4", "3～4", "3～5", "3～5", "3～4", "4", "4～5");
+        var summary = tooltip(10);
+        assertTrue(summary.get(1).startsWith("供粉 8 株"));
+        assertEquals("出苗 50% · 共 12 种候选", summary.get(2));
+        assertEquals("无苗 50%", summary.getLast());
+        assertTrue(names.stream().noneMatch(name -> summary.stream().anyMatch(line -> line.contains(name))));
+        for (int index = 0; index < names.size(); index++) {
+            int column = index % 3;
+            if (index > 0) {
+                choose(column == 0 ? 8 : 13 + column, ClickType.LEFT);
+            }
+            String name = names.get(index);
+            assertEquals("候选种苗 · 第 " + (index / 3 + 1) + "/4 页", tooltip(8).getFirst());
+            var bag = tooltip(13 + column);
+            assertEquals(name + " · 每次检测 " + rates.get(index), bag.getFirst());
+            assertEquals("出苗后占 " + shares.get(index), bag.get(1));
+            assertEquals("已选中 · 下方三项对应此种", bag.getLast());
+            assertEquals(1, bag.stream().filter(line -> line.contains("每次检测")).count());
+            assertEquals("抗性基准 " + baselines.get(index) + " 点", tooltip(24).getFirst());
+            for (int slot : List.of(22, 23, 24)) {
+                assertEquals(3, tooltip(slot).size());
+                assertEquals(name + " · 封顶前", tooltip(slot).get(1));
+            }
+            assertEquals(summary.get(2), tooltip(10).get(2));
+        }
+        choose(8, ClickType.LEFT);
+        assertEquals("小麦 · 封顶前", tooltip(24).get(1));
+        choose(8, ClickType.RIGHT);
+        assertTrue(tooltip(15).getFirst().startsWith("凝胶花"));
+        choose(14, ClickType.LEFT);
+
+        // 小麦退出后候选向前挪一格，选择仍跟着骨绒菊。已无该物种时才回到首项。
+        field.change(wheat, placed.get(wheat), state(wheat), CropFieldState.empty(now), new FoliaInventoryChanges(), now);
+        pending.run();
+        assertEquals("骨绒菊 · 封顶前", tooltip(24).get(1));
+        assertTrue(tooltip(13).getFirst().startsWith("骨绒菊"));
+        assertTrue(tooltip(15).getFirst().startsWith("凝胶花"));
+        assertFalse(buttons.containsKey(14));
+        for (int i = 1; i < neighbors.size(); i++) {
+            sow(neighbors.get(i), starters.getFirst().initial(), 0);
+        }
+        pending.run();
+        assertFalse(buttons.containsKey(8));
+        assertEquals("小麦 · 封顶前", tooltip(24).get(1));
+        assertFalse(buttons.containsKey(13));
+        assertFalse(buttons.containsKey(15));
+        assertNull(slots[0]);
+        assertNull(state(center).plant());
+    }
+
+    @Test
+    void twoNewTargetsKeepTheFourthCandidateCenteredAndResetAfterPollinationStops() throws Exception {
+        var pumpkin = breeding.starter(Material.PUMPKIN_SEEDS).orElseThrow();
+        var fire = breeding.species(new NamespacedKey("teaneko", "fire_wheat")).initial();
+        sow(wheat, pumpkin, 0);
+        sow(flower, fire, 0);
+        long now = System.currentTimeMillis();
+        field.change(center, placed.get(center), state(center), CropFieldState.rack(now),
+                new FoliaInventoryChanges(), now);
+        interact(center, true);
+        assertEquals("双尾麦 · 每次检测 1.6%", tooltip(13).getFirst());
+        assertEquals("出苗 50% · 共 4 种候选", tooltip(10).get(3));
+        choose(8, ClickType.RIGHT);
+        assertEquals("候选种苗 · 第 2/2 页", tooltip(8).getFirst());
+        assertFalse(buttons.containsKey(13));
+        assertFalse(buttons.containsKey(15));
+        assertEquals("骨绒菊 · 每次检测 " + CropTestData.LABELS.odds(0.00675), tooltip(14).getFirst());
+        assertEquals("出苗后占 1.35%", tooltip(14).get(1));
+        assertEquals("骨绒菊 · 封顶前", tooltip(24).get(1));
+
+        field.change(flower, placed.get(flower), state(flower), CropFieldState.empty(now),
+                new FoliaInventoryChanges(), now);
+        pending.run();
+        assertFalse(buttons.containsKey(8));
+        assertFalse(buttons.containsKey(24));
+        assertTrue(tooltip(10).stream().noneMatch(line -> line.contains("南瓜") || line.contains("火绒麦")));
+        assertTrue(tooltip(0).getFirst().contains("南瓜"));
+        sow(flower, fire, 0);
+        pending.run();
+        assertEquals("双尾麦 · 封顶前", tooltip(24).get(1));
+        assertEquals("候选种苗 · 第 1/2 页", tooltip(8).getFirst());
+    }
+
+    @Test
+    void multiplePotentialLevelsAndAllThreeAxesStayWithTheSameBag() throws Exception {
+        var base = breeding.starter(Material.DANDELION).orElseThrow();
+        sow(wheat, breeding.starter(Material.WHEAT_SEEDS).orElseThrow(), 0);
+        sow(flower, new CropStrain(base.species(), 9, base.baseSeconds(), 80, 79, 77, Map.of()), 0);
+        long now = System.currentTimeMillis();
+        field.change(center, placed.get(center), state(center), CropFieldState.rack(now),
+                new FoliaInventoryChanges(), now);
+        interact(center, true);
+        assertTrue(tooltip(4).getFirst().startsWith("小麦"));
+        assertFalse(buttons.containsKey(5));
+        assertTrue(tooltip(6).getFirst().startsWith("蒲公英"));
+        for (int slot : List.of(22, 23, 24)) {
+            assertTrue(tooltip(slot).getFirst().startsWith("小麦 · "));
+            assertEquals(4, tooltip(slot).size());
+        }
+        choose(14, ClickType.LEFT);
+        assertEquals("双尾麦 · 封顶前", tooltip(24).get(1));
+        assertEquals(3, tooltip(24).size());
+        choose(15, ClickType.LEFT);
+        for (int slot : List.of(22, 23, 24)) {
+            assertTrue(tooltip(slot).getFirst().startsWith("蒲公英 · "));
+            assertTrue(tooltip(slot).get(1).startsWith("4级 → "));
+            assertEquals(4, tooltip(slot).size());
+        }
+    }
+
+    @Test
+    void addingThirteenEligibleSpeciesOnlyAddsPagesAndNeverRecalculatesOnSelection() throws Exception {
+        var sample = breeding.species(NekoCrops.CAT_TAIL);
+        var extra = IntStream.rangeClosed(1, 13).mapToObj(i -> new CropSpecies(
+                new CropStrain(new NamespacedKey("test", "new_" + i), 0, 120, 4, 4, 3, Map.of()),
+                "试种" + i, "试种袋" + i, 1, 1, null, sample.product(), sample.form(), null,
+                strain -> 0, strain -> 0, List.of())).toList();
+        var left = breeding.starter(Material.WHEAT_SEEDS).orElseThrow();
+        var right = breeding.starter(Material.DANDELION).orElseThrow();
+        var extended = spy(new CropBreeding(List.of(crops, new ICropFamily() {
+            @Override
+            public List<CropSpecies> species() {
+                return extra;
+            }
+
+            @Override
+            public List<CropCross> crosses() {
+                return extra.stream().map(type -> new CropCross(left.species(), right.species(),
+                        type.initial().species())).toList();
+            }
+        })));
+        var labels = CropTestData.LABELS;
+        var original = new CropTutorial(breeding, labels).volumes();
+        var updated = new CropTutorial(extended, labels).volumes();
+        assertEquals(original.getFirst(), updated.getFirst());
+        assertEquals(original.get(1), updated.get(1));
+        assertTrue(updated.get(2).chapters().containsAll(original.get(2).chapters()));
+        assertEquals(original.get(2).chapters().size() + extra.size(), updated.get(2).chapters().size());
+
+        sow(wheat, left, 0);
+        sow(flower, right, 0);
+        var changed = new AtomicBoolean();
+        var panel = new CropInspection(extended, new CropJournal(true, labels, items),
+                new CropFieldState(true, 0, 120_000, 130_000, null),
+                Map.of(0, state(wheat).plant(), 8, state(flower).plant()), 120_000,
+                new CropPrediction.Selection(() -> changed.set(true)), null,
+                (viewer, action) -> fail(), (click, action) -> fail());
+        buttons = panel.layout().buttons();
+        assertEquals("候选种苗 · 第 1/6 页", tooltip(8).getFirst());
+        assertEquals("出苗 50% · 共 16 种候选", tooltip(10).get(3));
+        assertEquals(6, tooltip(10).size());
+        assertEquals(3, tooltip(24).size());
+        assertTrue(tooltip(13).size() <= 6);
+        actions.click(buttons, 8, ClickType.RIGHT);
+        assertTrue(changed.get());
+        buttons = panel.layout().buttons();
+        assertEquals("候选种苗 · 第 6/6 页", tooltip(8).getFirst());
+        assertTrue(tooltip(14).getFirst().startsWith("试种13 · "));
+        assertEquals("试种13 · 封顶前", tooltip(24).get(1));
+        assertEquals(3, tooltip(24).size());
+        assertTrue(tooltip(14).size() <= 6);
+        assertTrue(tooltip(10).stream().noneMatch(line -> line.contains("试种")));
+        verify(extended, times(1)).forecast(anyList());
+    }
+
+    @Test
+    void multipleParentsProduceOneBagPerSpeciesInDeclarationOrder() {
         when(menus.hasMenuResources(player)).thenReturn(true);
         long time = System.currentTimeMillis() - 119_000;
         pollinate(time);
@@ -1248,12 +1674,34 @@ class BreedingFieldTest {
         assertEquals(Long.MAX_VALUE, risk.nextProgressAt(100_000, false));
         var rack = new CropFieldState(true, 0, 13_000, 23_000, null);
         var ready = Map.of(0, plant.stopped(), 1, plant.stopped());
-        var panel = new CropInspection(breeding, items, new CropJournal(false, CropTestData.LABELS), rack, ready,
-                22_000, null, (viewer, action) -> fail(), (click, action) -> fail());
+        var panel = new CropInspection(breeding, new CropJournal(false, CropTestData.LABELS, items), rack, ready,
+                22_000, new CropPrediction.Selection(() -> fail()), null, (viewer, action) -> fail(),
+                (click, action) -> fail());
         assertEquals(23_000L, panel.nextChangeAt());
-        var due = new CropInspection(breeding, items, panel.journal(), rack, ready, 23_000, null,
-                panel.modify(), panel.navigate());
+        var due = new CropInspection(breeding, panel.journal(), rack, ready, 23_000, panel.selection(),
+                null, panel.modify(), panel.navigate());
         assertEquals(Long.MAX_VALUE, due.nextChangeAt());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "night_moss, MOSS_CARPET, GHAST_TEAR",
+            "cat_tail, TORCHFLOWER_SEEDS, WHEAT",
+            "fire_wheat, WHEAT_SEEDS, BLAZE_POWDER",
+            "bone_daisy, OXEYE_DAISY, BONE_MEAL",
+            "gel_flower, PINK_TULIP, SLIME_BALL"
+    })
+    void plainFieldUsesTheRegisteredFallbackWithoutCopyingStrainData(String id, Material plant, Material product) {
+        var strain = breeding.species(new NamespacedKey("teaneko", id)).initial();
+        sow(center, strain, System.currentTimeMillis());
+        interact(center, false);
+        for (int slot : List.of(6, 10)) {
+            var icon = actions.icon(buttons, slot);
+            assertEquals(plant.getKey(), icon.getItemMeta().getItemModel());
+            assertFalse(items.hasIdentity(icon));
+            assertFalse(icon.getPersistentDataContainer().has(ICropSeedItem.STRAIN));
+        }
+        assertEquals(product.getKey(), items.menuFallback(actions.icon(buttons, 5)).orElseThrow());
     }
 
     @Test
@@ -1927,6 +2375,111 @@ class BreedingFieldTest {
                 CropTestData.LABELS.action));
         assertNotNull(state(wheat).plant());
         assertNotNull(state(flower).plant());
+    }
+
+    @Test
+    void nightMossRollsOneIndependentTicketForEachValidKill() {
+        var rolls = mock(RandomGenerator.class);
+        for (int looting = 0; looting <= 3; looting++) {
+            int tickets = 5 + looting * 2;
+            when(rolls.nextInt(600)).thenReturn(tickets - 1, tickets);
+            assertTrue(NekoCrops.dropsNightMoss(looting, rolls));
+            assertFalse(NekoCrops.dropsNightMoss(looting, rolls));
+        }
+        verify(rolls, times(8)).nextInt(600);
+    }
+
+    @Test
+    void ordinaryZombieRequiresPlayerCreditAndUsesTheActualLivingAttackerForLooting() {
+        var death = mock(EntityDeathEvent.class);
+        var zombie = mock(Zombie.class);
+        var table = mock(LootTable.class);
+        var source = mock(DamageSource.class);
+        var actor = mock(LivingEntity.class);
+        var equipment = mock(EntityEquipment.class);
+        var sword = mock(ItemStack.class);
+        var vanilla = ItemStack.of(Material.CARROT);
+        var drops = new ArrayList<>(List.of(vanilla));
+        when(death.getEntity()).thenReturn(zombie);
+        when(death.getEntityType()).thenReturn(EntityType.ZOMBIE);
+        when(death.getDrops()).thenReturn(drops);
+        when(death.getDamageSource()).thenReturn(source);
+        var world = region.chunk.getWorld();
+        when(zombie.getWorld()).thenReturn(world);
+        when(zombie.getLootTable()).thenReturn(table);
+        when(table.getKey()).thenReturn(NamespacedKey.minecraft("entities/zombie"));
+        try (var registry = mockStatic(RegistryAccess.class); var draws = mockStatic(NekoCrops.class)) {
+            var access = mock(RegistryAccess.class);
+            registry.when(RegistryAccess::registryAccess).thenReturn(access);
+            Registry<Enchantment> enchantments = mock();
+            when(access.getRegistry(RegistryKey.ENCHANTMENT)).thenReturn(enchantments);
+            var enchantment = Enchantment.LOOTING;
+            var mobDrops = GameRules.MOB_DROPS;
+            when(world.getGameRuleValue(mobDrops)).thenReturn(true);
+            when(source.getCausingEntity()).thenReturn(actor);
+            when(Bukkit.isOwnedByCurrentRegion(actor)).thenReturn(true);
+            when(actor.getEquipment()).thenReturn(equipment);
+            when(equipment.getItemInMainHand()).thenReturn(sword);
+            when(sword.getEnchantmentLevel(enchantment)).thenReturn(3);
+            events.dropNightMoss(death);
+            when(zombie.getKiller()).thenReturn(player);
+            for (var type : List.of(EntityType.HUSK, EntityType.DROWNED, EntityType.ZOMBIE_VILLAGER)) {
+                when(death.getEntityType()).thenReturn(type);
+                events.dropNightMoss(death);
+            }
+            when(death.getEntityType()).thenReturn(EntityType.ZOMBIE);
+            when(world.getGameRuleValue(mobDrops)).thenReturn(false);
+            events.dropNightMoss(death);
+            when(world.getGameRuleValue(mobDrops)).thenReturn(true);
+            when(zombie.getLootTable()).thenReturn(null);
+            events.dropNightMoss(death);
+            when(zombie.getLootTable()).thenReturn(table);
+            when(table.getKey()).thenReturn(NamespacedKey.minecraft("empty"));
+            events.dropNightMoss(death);
+            draws.verifyNoInteractions();
+            when(table.getKey()).thenReturn(NamespacedKey.minecraft("entities/zombie"));
+            draws.when(() -> NekoCrops.dropsNightMoss(eq(3), any())).thenReturn(true);
+            events.dropNightMoss(death);
+            draws.verify(() -> NekoCrops.dropsNightMoss(eq(3), any()));
+            assertEquals(2, drops.size());
+            assertSame(vanilla, drops.getFirst());
+            assertEquals(1, drops.getLast().getAmount());
+            assertEquals(breeding.species(NekoCrops.MOSS_SEED).initial(), decode(drops.getLast()));
+            when(Bukkit.isOwnedByCurrentRegion(actor)).thenReturn(false);
+            events.dropNightMoss(death);
+            verify(actor).getEquipment();
+            when(source.getCausingEntity()).thenReturn(null);
+            events.dropNightMoss(death);
+            draws.verify(() -> NekoCrops.dropsNightMoss(eq(0), any()), times(2));
+            verify(player, never()).getEquipment();
+            assertEquals(2, drops.size());
+        }
+    }
+
+    @Test
+    void firstMossHintChecksTheActualSlotAndKeepsTheOriginalSourceSeed() {
+        var data = player.getPersistentDataContainer();
+        var hint = new NamespacedKey("teaneko", "crop/first_night_moss");
+        var change = mock(PlayerInventorySlotChangeEvent.class);
+        var packet = items.create(NekoCrops.MOSS_SEED, 1);
+        when(inventory.getSize()).thenReturn(slots.length);
+        when(inventory.getItem(0)).thenAnswer(call -> slots[0]);
+        when(change.getPlayer()).thenReturn(player);
+        when(change.getSlot()).thenReturn(0);
+        when(change.getNewItemStack()).thenReturn(packet);
+        slots[0] = items.create(new NamespacedKey("teaneko", "night_dew"), 1);
+        events.onSlotChange(change);
+        verify(data, never()).set(eq(hint), any(), any());
+        slots[0] = packet;
+        events.onSlotChange(change);
+        when(data.has(hint)).thenReturn(true);
+        events.onSlotChange(change);
+        verify(data).set(hint, PersistentDataType.BOOLEAN, true);
+        verify(player).sendActionBar(argThat((Component message) -> message instanceof TextComponent text
+                && text.content().contains("夜苔种子")));
+        interact(center, false);
+        assertNull(slots[0]);
+        assertEquals(breeding.species(NekoCrops.MOSS_SEED).initial(), state(center).plant().strain());
     }
 
     @Test

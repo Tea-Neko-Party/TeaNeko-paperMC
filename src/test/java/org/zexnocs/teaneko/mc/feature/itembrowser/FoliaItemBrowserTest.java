@@ -39,12 +39,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -53,7 +55,7 @@ import static org.mockito.Mockito.*;
  * 验证浏览指令的权限与反馈，以及分类声明通过真实浏览器入口生成首屏时的按需渲染。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.0.0
  * @version MC-1.8.0
  */
@@ -133,11 +135,23 @@ class FoliaItemBrowserTest {
             }
             // 图鉴首页只需要注册标识与分类。使用独立标识，避免共用模型的物品被合并。
             Map<NamespacedKey, String> published = new HashMap<>();
-            for (var model : scanner.getClassesWithAnnotation(FoliaItemModel.class).values()) {
+            var models = scanner.getClassesWithAnnotation(FoliaItemModel.class).values();
+            for (var model : models) {
                 if (!model.recipeCategory().isEmpty()) {
                     published.put(new NamespacedKey("test", "item_" + published.size()), model.recipeCategory());
                 }
             }
+            var byCategory = models.stream().collect(Collectors.groupingBy(FoliaItemModel::recipeCategory,
+                    Collectors.mapping(FoliaItemModel::value, Collectors.toSet())));
+            assertEquals(Set.of("teaneko:machines/parts/paddle_wheel", "teaneko:machines/parts/reed"),
+                    byCategory.get("materials"));
+            assertEquals(Set.of("teaneko:crops/cat_tail_ear", "teaneko:crops/night_dew", "teaneko:crops/fire_ear",
+                    "teaneko:crops/bone_tuft", "teaneko:crops/gel_bead"), byCategory.get("products"));
+            assertEquals(Set.of("teaneko:crops/wheat_seedling", "teaneko:crops/dandelion_seedling",
+                    "teaneko:crops/beetroot_seedling", "teaneko:crops/pumpkin_seedling", "teaneko:crops/melon_seedling",
+                    "teaneko:crops/carrot_seedling", "teaneko:crops/potato_seedling", "teaneko:crops/night_moss",
+                    "teaneko:crops/cat_tail", "teaneko:crops/fire_wheat", "teaneko:crops/bone_daisy",
+                    "teaneko:crops/gel_flower"), byCategory.get("seeds"));
             when(items.recipeCategories()).thenReturn(published);
             var stacks = new FoliaItemStackFixture();
             factory.when(() -> ItemStack.of(any(Material.class)))
@@ -149,7 +163,7 @@ class FoliaItemBrowserTest {
                 Function<Player, ? extends IFoliaInventoryMenu> layout = call.getArgument(2);
                 var buttons = layout.apply(window.player()).buttons();
                 var names = List.of("全部物品", "机器", "材料", "栽培插件", "产物", "种子", "农用物资");
-                var counts = List.of(17, 4, 2, 4, 1, 3, 3);
+                var counts = List.of(30, 4, 2, 4, 5, 12, 3);
                 assertEquals(names.size() + 1, buttons.size());
                 for (int slot = 0; slot < names.size(); slot++) {
                     var meta = window.icon(buttons, slot).getItemMeta();

@@ -10,8 +10,6 @@ import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
-import org.zexnocs.teaneko.mc.feature.breeding.api.CropTrait;
-import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -34,9 +32,9 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  * 一次启动共用的育种文案与样式。物品工厂、背包更新和田间面板只读同一份快照。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.6.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 @Service
 public final class CropLabels {
@@ -145,14 +143,22 @@ public final class CropLabels {
         return value;
     }
 
-    /** 只更新插件物品名称和用途，不覆盖铁砧设置的自定义名。 */
-    ItemStack ordinary(NamespacedKey key, Material material) {
+    /** 用量按配方写入，原版原料与成品交给客户端翻译，不覆盖铁砧设置的自定义名。 */
+    ItemStack ordinary(NamespacedKey key, Material material, Map<String, ?> usage) {
         var stack = ItemStack.of(material);
         String prefix = "item." + key.getNamespace() + "." + key.getKey();
+        var arguments = new HashMap<String, Object>();
+        usage.forEach((name, value) -> arguments.put(name, value instanceof Component ? "{" + name + "}" : value));
         if (!stack.editMeta(meta -> {
+            Component line = text(messages.format(prefix + ".use", arguments), body);
+            for (var entry : usage.entrySet()) {
+                if (entry.getValue() instanceof Component item) {
+                    line = line.replaceText(rule -> rule.matchLiteral("{" + entry.getKey() + "}").replacement(item));
+                }
+            }
             meta.itemName(text(messages.text(prefix + ".name"), name));
             meta.lore(List.of(text(messages.text(prefix + ".story"), story).decoration(ITALIC, false),
-                    text(messages.text(prefix + ".use"), body).decoration(ITALIC, false)));
+                    line.decoration(ITALIC, false)));
         })) {
             throw new IllegalStateException("无法写入育种物品说明：" + key);
         }
@@ -189,17 +195,6 @@ public final class CropLabels {
      */
     public String traitName(String id) {
         return messages.text("trait.teaneko." + id);
-    }
-
-    /** 面板和图鉴只列已登记的目标，分批接入时不能提前显示后续物种。 */
-    String traitTargets(CropBreeding breeding, CropTrait trait) {
-        if (trait.bonus() == 0) {
-            return "";
-        }
-        var names = breeding.seedKeys().stream().map(breeding::species)
-                .filter(type -> type.traits().boosts().containsKey(trait.id()))
-                .map(CropSpecies::name).sorted().toList();
-        return String.join(messages.text("guide.teaneko.trait.separator"), names);
     }
 
     Component trait(CropSpecies species, String id, int level) {

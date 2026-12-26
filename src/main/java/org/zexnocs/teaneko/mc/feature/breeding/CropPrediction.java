@@ -1,6 +1,7 @@
 package org.zexnocs.teaneko.mc.feature.breeding;
 
 import net.kyori.adventure.text.Component;
+import org.bukkit.event.inventory.ClickType;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.feature.breeding.CropJournal.Icon;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
@@ -11,10 +12,8 @@ import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
 
 import static java.util.Map.of;
 import static net.kyori.adventure.text.Component.text;
@@ -25,30 +24,29 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropText.percent;
  * 一次接粉检测的面板快照。候选共用真实配对权重，排序与精度只影响显示。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.3.1
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 final class CropPrediction {
+    private static final int COLUMNS = 3;
     private final CropJournal journal;
     private final CropLabels labels;
-    private final List<Candidate> candidates;
-    private final List<CropParent> parents;
+    private final Selection selection;
     private final int highestParent;
 
-    CropPrediction(CropBreeding breeding, CropJournal journal, List<CropParent> parents) {
+    CropPrediction(CropBreeding breeding, CropJournal journal, List<CropParent> parents, Selection selection) {
         this.journal = journal;
         this.labels = journal.labels();
-        this.parents = List.copyOf(parents);
+        this.selection = selection;
         highestParent = parents.stream().mapToInt(parent -> parent.strain().potential()).max().orElseThrow();
-        var forecast = breeding.forecast(parents);
-        candidates = breeding.seedKeys().stream().filter(forecast::containsKey)
-                .map(key -> new Candidate(breeding.species(key), forecast.get(key))).toList();
+        selection.update(breeding, parents);
     }
 
-    /** 中心以一次检测为分母，物种格和潜力格再分别说明条件概率。 */
+    /** 中心只概括整架的检测，具体结果分别在种袋、上方潜力和当前选中的三项基准中展示。 */
     String place(Map<Integer, FoliaMenuButton> buttons, CropFieldState plot, long now, String rack) {
-        double total = candidates.stream().mapToDouble(entry -> entry.odds().perCheck()).sum();
+        var parents = selection.parents;
+        var candidates = selection.candidates;
         var lines = new ArrayList<Component>();
         lines.add(journal.line("pollen.timing", of("current", parents.size(),
                 "interval", Math.ceilDiv(plot.pollenDue() - plot.pollenSince(), 1000L))));
@@ -56,42 +54,67 @@ final class CropPrediction {
             int low = Math.min(parents.getFirst().strain().potential(), parents.getLast().strain().potential());
             lines.add(journal.line("pollen.parents", of("low", low, "high", highestParent)));
         }
-        for (var entry : candidates) {
-            lines.add(journal.line("pollen.result", of("species", entry.species().name(),
-                    "odds", labels.odds(entry.odds().perCheck()))));
+        lines.add(journal.line("pollen.overview", of("count", candidates.size(), "odds", labels.odds(selection.total))));
+        if (candidates.size() > COLUMNS) {
+            lines.add(journal.line("pollen.browse"));
         }
-        columns(buttons);
-        lines.add(text(labels.field("pollen.none", of("odds", labels.odds(Math.max(0, 1 - total)))), labels.story));
+        lines.add(text(labels.field("pollen.none", of("odds", labels.odds(Math.max(0, 1 - selection.total)))),
+                labels.story));
         var center = labels.field("pollen.next", of("rack", rack,
                 "seconds", Math.max(0, Math.ceilDiv(plot.pollenDue() - now, 1000L))));
         buttons.put(10, journal.button(Icon.FIELD_POLLEN, journal.focus(center), lines.toArray(Component[]::new)));
-        buttons.put(22, axis(Icon.HOURGLASS, "growth", CropForecast::growth));
-        buttons.put(23, axis(Icon.BASKET, "yield", CropForecast::yield));
-        buttons.put(24, axis(Icon.SHIELD, "resistance", CropForecast::resistance));
-        return labels.field("title.pollinating", of("rack", rack, "chance", percent(total)));
+        columns(buttons);
+        var active = candidates.get(selection.index);
+        buttons.put(22, axis(Icon.HOURGLASS, "growth", active, active.odds().growth()));
+        buttons.put(23, axis(Icon.BASKET, "yield", active, active.odds().yield()));
+        buttons.put(24, axis(Icon.SHIELD, "resistance", active, active.odds().resistance()));
+        return labels.field("title.pollinating", of("rack", rack, "chance", percent(selection.total)));
     }
 
-    /** 每个候选的种袋与潜力占同一列。扩展超过三种时，按注册顺序追加到各列的说明中。 */
+    /** 一列只对应一个候选。翻页选中该页首项，最后一页不足三列时仍按原有单列、双列布局居中。 */
     private void columns(Map<Integer, FoliaMenuButton> buttons) {
-        for (int column = 0; column < Math.min(3, candidates.size()); column++) {
-            int slot = switch (candidates.size()) {
+        var candidates = selection.candidates;
+        int page = selection.index / COLUMNS;
+        int pages = Math.ceilDiv(candidates.size(), COLUMNS);
+        if (pages > 1) {
+            var title = labels.field("candidate.page", of("page", page + 1, "pages", pages));
+            buttons.put(8, journal.button(Icon.FAMILY, text(title, labels.action),
+                    journal.line("candidate.turn")).withPlayerAction((click, player) -> {
+                if (click.click() == ClickType.LEFT) {
+                    selection.choose((page + 1) % pages * COLUMNS);
+                } else if (click.click() == ClickType.RIGHT) {
+                    selection.choose(Math.floorMod(page - 1, pages) * COLUMNS);
+                }
+            }));
+        }
+        int start = page * COLUMNS;
+        int count = Math.min(COLUMNS, candidates.size() - start);
+        for (int column = 0; column < count; column++) {
+            int slot = switch (count) {
                 case 1 -> 14;
                 case 2 -> 13 + column * 2;
                 default -> 13 + column;
             };
-            var type = candidates.get(column).species();
-            var details = new ArrayList<Component>();
-            var levels = new ArrayList<Component>();
-            for (int index = column; index < candidates.size(); index += 3) {
-                var entry = candidates.get(index);
-                details.addAll(candidate(entry));
-                if (entry.odds().levels().size() > 1) {
-                    levels.addAll(potential(entry));
-                }
-            }
+            int index = start + column;
+            var entry = candidates.get(index);
+            var type = entry.species();
+            var details = candidate(entry);
             var name = details.removeFirst();
-            buttons.put(slot, journal.seed(type, type.form().normalModel(), name, details));
-            if (!levels.isEmpty()) {
+            boolean selected = selection.index == index;
+            if (candidates.size() > 1) {
+                details.add(text(labels.field(selected ? "candidate.selected" : "candidate.select"), labels.action));
+            }
+            var bag = journal.crop(type, type.form().normalModel(), name, details);
+            if (!selected) {
+                bag = bag.withPlayerAction((click, player) -> {
+                    if (click.click() == ClickType.LEFT) {
+                        selection.choose(index);
+                    }
+                });
+            }
+            buttons.put(slot, bag);
+            if (entry.odds().levels().size() > 1) {
+                var levels = potential(entry);
                 var title = levels.removeFirst();
                 buttons.put(slot - 9, journal.button(Icon.GENES, title, levels.toArray(Component[]::new)));
             }
@@ -115,7 +138,8 @@ final class CropPrediction {
         if (odds.breakthrough() > 0) {
             lines.add(journal.line("candidate.break", of("species", type.name(),
                     "odds", labels.odds(odds.breakthrough()))));
-        } else if (parents.stream().noneMatch(parent -> parent.strain().species().equals(type.initial().species()))) {
+        } else if (selection.parents.stream().noneMatch(parent ->
+                parent.strain().species().equals(type.initial().species()))) {
             lines.add(journal.line("candidate.new"));
         } else if (entry.high() < highestParent) {
             lines.add(journal.line("candidate.below"));
@@ -162,56 +186,21 @@ final class CropPrediction {
         return lines;
     }
 
-    /** 单档时只比较本项真实基准和两个未舍入的方向概率。跨级时三项复用潜力格的档次顺序。 */
-    private FoliaMenuButton axis(Icon icon, String id, Function<CropForecast, CropForecast.Axis> select) {
+    /** 仅用当前种袋的基准和方向概率。跨级时三项复用该种潜力格的档次顺序。 */
+    private FoliaMenuButton axis(Icon icon, String id, Candidate entry, CropForecast.Axis axis) {
         String stat = labels.field("stat." + id);
-        var lines = new ArrayList<Component>();
-        var title = labels.field("inherit.grouped", of("stat", stat));
-        boolean multiple = candidates.stream().anyMatch(candidate -> candidate.odds().levels().size() > 1);
-        if (multiple) {
-            for (var entry : candidates) {
-                var axis = select.apply(entry.odds());
-                String species = entry.species().name();
-                var baselines = points(entry.common(), axis);
-                if (candidates.size() == 1) {
-                    title = labels.field("inherit.main", of("species", species, "stat", stat));
-                    lines.add(text(baselines, labels.body));
-                    lines.add(text(labels.field("inherit.all"), labels.story));
-                } else {
-                    lines.add(journal.line("inherit.multiple", of("species", species, "baseline", baselines)));
-                }
-                lines.add(rates(axis.up(), axis.down()));
-            }
-        } else {
-            var groups = new LinkedHashMap<Group, List<String>>();
-            for (var entry : candidates) {
-                var axis = select.apply(entry.odds());
-                var group = new Group(axis.baselines().get(entry.low()), axis.up(), axis.down());
-                groups.computeIfAbsent(group, ignored -> new ArrayList<>()).add(entry.species().name());
-            }
-            for (var entry : groups.entrySet()) {
-                var group = entry.getKey();
-                var names = entry.getValue();
-                String value = span(group.baseline());
-                if (groups.size() == 1) {
-                    title = labels.field("inherit.name", of("stat", stat, "value", value));
-                    String hint = names.size() == 1 ? labels.field("inherit.only", of("species", names.getFirst()))
-                            : labels.field("inherit.shared", of("count", names.size()));
-                    lines.add(text(hint, labels.story));
-                } else {
-                    String joined = names.stream().reduce((a, b) -> labels.field("inherit.names",
-                            of("first", a, "second", b))).orElseThrow();
-                    lines.add(journal.line("inherit.group", of("species", joined, "value", value)));
-                }
-                lines.add(rates(group.up(), group.down()));
-            }
+        String species = entry.species().name();
+        var rates = journal.line("inherit.rates", of("up", direction(axis.up()),
+                "even", direction(1 - axis.up() - axis.down()), "down", direction(axis.down())));
+        if (entry.low() == entry.high()) {
+            String value = span(axis.baselines().get(entry.low()));
+            String title = labels.field("inherit.name", of("stat", stat, "value", value));
+            String hint = labels.field("inherit.only", of("species", species));
+            return journal.button(icon, text(title, labels.name), text(hint, labels.story), rates);
         }
-        return journal.button(icon, text(title, labels.name), lines.toArray(Component[]::new));
-    }
-
-    private Component rates(double up, double down) {
-        return journal.line("inherit.rates", of("up", direction(up), "even", direction(1 - up - down),
-                "down", direction(down)));
+        String title = labels.field("inherit.main", of("species", species, "stat", stat));
+        return journal.button(icon, text(title, labels.name), text(points(entry.common(), axis), labels.body),
+                text(labels.field("inherit.all"), labels.story), rates);
     }
 
     /** 同一级有多对亲本时保留区间，不能把不同潜力的上下界当作该级基准。 */
@@ -268,13 +257,59 @@ final class CropPrediction {
     }
 
     /**
-     * 不比较恰好增减一点的细分，因为同组只展示基准和全部上调、下调的合计。
+     * 每个观察窗口的独立选择。仅在查看者实体域使用，翻页和秒级刷新共享整架预测，不抽取子代。
+     * 亲本变化后按物种身份找回选择，原候选不再可用时回到首项。
      *
      * @author zExNocs
-     * @date 2026/12/24
-     * @since MC-1.6.0
-     * @version MC-1.7.0
+     * @date 2026/12/26
+     * @since MC-1.8.0
+     * @version MC-1.8.0
      */
-    private record Group(CropForecast.Baseline baseline, double up, double down) {
+    static final class Selection {
+        private final Runnable refresh;
+        private List<CropParent> parents = List.of();
+        private List<Candidate> candidates = List.of();
+        private double total;
+        private int index;
+
+        Selection(Runnable refresh) {
+            this.refresh = refresh;
+        }
+
+        private void update(CropBreeding breeding, List<CropParent> mature) {
+            if (parents.equals(mature)) {
+                return;
+            }
+            var previous = candidates.isEmpty() ? null : candidates.get(index).species().initial().species();
+            var forecast = breeding.forecast(mature);
+            var next = new ArrayList<Candidate>(forecast.size());
+            int selected = 0;
+            for (var key : breeding.seedKeys()) {
+                var odds = forecast.get(key);
+                if (odds != null) {
+                    if (key.equals(previous)) {
+                        selected = next.size();
+                    }
+                    next.add(new Candidate(breeding.species(key), odds));
+                }
+            }
+            parents = List.copyOf(mature);
+            candidates = List.copyOf(next);
+            total = candidates.stream().mapToDouble(candidate -> candidate.odds().perCheck()).sum();
+            index = selected;
+        }
+
+        private void choose(int target) {
+            index = target;
+            refresh.run();
+        }
+
+        /** 架子拆除、已经出苗或供粉不足时，下一次预测从新一轮首项开始。 */
+        void clear() {
+            parents = List.of();
+            candidates = List.of();
+            index = 0;
+            total = 0;
+        }
     }
 }

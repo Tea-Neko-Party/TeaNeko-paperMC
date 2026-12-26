@@ -3,6 +3,7 @@ package org.zexnocs.teaneko.mc.core.render;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.plugin.messaging.PluginMessageListener;
+import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.view.IViewPacket;
@@ -19,9 +20,9 @@ import java.util.function.BiConsumer;
  * 插件消息回调只匹配登录身份并投递有界控制消息，不读取世界或在此发包。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 final class FoliaClientChannel implements PluginMessageListener, AutoCloseable {
     private final JavaPlugin plugin;
@@ -29,11 +30,13 @@ final class FoliaClientChannel implements PluginMessageListener, AutoCloseable {
     private final BiConsumer<FoliaOnlinePlayerRef, IViewPacket> receive;
     private final String digest;
     private final FoliaViewLayers layers = new FoliaViewLayers();
+    final @Nullable FoliaPackResources resources;
     private volatile boolean closed;
 
-    FoliaClientChannel(JavaPlugin plugin, FoliaPlayerDirectory players,
+    FoliaClientChannel(JavaPlugin plugin, FoliaPlayerDirectory players, @Nullable FoliaPackResources resources,
                        BiConsumer<FoliaOnlinePlayerRef, IViewPacket> receive) {
         this.plugin = plugin;
+        this.resources = resources;
         this.players = players;
         this.receive = receive;
         try (var input = FoliaClientChannel.class.getResourceAsStream("/" + ViewCatalog.FILE)) {

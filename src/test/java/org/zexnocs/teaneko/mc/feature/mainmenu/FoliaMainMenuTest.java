@@ -47,6 +47,9 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
 import org.zexnocs.teaneko.mc.core.menu.IFoliaInventoryMenu;
 import org.zexnocs.teaneko.mc.feature.breeding.CropLabels;
+import org.zexnocs.teaneko.mc.feature.breeding.CropTutorial;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
+import org.zexnocs.teaneko.mc.feature.breeding.api.CropTrait;
 import org.zexnocs.teaneko.mc.feature.breeding.api.ICropFamily;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.home.HomeService;
@@ -60,6 +63,7 @@ import org.zexnocs.teaneko.mc.feature.menueditor.FoliaMenuEditorService;
 import org.zexnocs.teaneko.mc.feature.rtp.RtpMenuEntry;
 import org.zexnocs.teaneko.mc.feature.rtp.RtpService;
 import org.zexnocs.teaneko.mc.feature.tpa.TpaService;
+import org.zexnocs.teaneko.view.GuideFormat;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -70,7 +74,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -81,7 +84,7 @@ import static org.mockito.Mockito.*;
  * 通过 Spring 发现实际功能入口，验证玩家和管理员目录隔离、权限过滤、书页跳转与子菜单操作。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.1.0
  * @version MC-1.8.0
  */
@@ -380,7 +383,7 @@ class FoliaMainMenuTest {
     }
 
     @Test
-    void readsTraitsAcrossTwoIndexesAndEveryRegisteredPlant() throws Exception {
+    void readsAllTraitsAndPlantsAndReturnsToEachSourceIndex() throws Exception {
         var guide = context.getBean(FoliaGuideCommand.class);
         guide.open(data(), List.of("breeding")).toCompletableFuture().get(1, TimeUnit.SECONDS);
         window.click(buttons, 13, ClickType.LEFT);
@@ -390,27 +393,12 @@ class FoliaMainMenuTest {
         verify(player, times(2)).openBook(books.capture());
         var attributes = books.getAllValues().getFirst();
         assertEquals(Component.text("属性图鉴"), attributes.title());
-        var pages = attributes.pages();
-        assertEquals(30, pages.size());
-        assertTrue(pages.getFirst().children().stream()
-                .anyMatch(link -> ClickEvent.changePage(2).equals(link.clickEvent())));
-        assertTrue(pages.get(1).children().stream()
-                .anyMatch(link -> ClickEvent.changePage(1).equals(link.clickEvent())));
-        for (int i = 4; i < pages.size(); i++) {
-            int index = (i - 4) / 8 + 1;
-            int chapter = i + 1;
-            assertTrue(pages.get(index - 1).children().stream()
-                    .anyMatch(link -> ClickEvent.changePage(chapter).equals(link.clickEvent())));
-            assertTrue(pages.get(i).children().stream()
-                    .anyMatch(link -> ClickEvent.changePage(index).equals(link.clickEvent())));
-        }
-        String traits = pages.subList(4, pages.size()).stream().map(FoliaMainMenuTest::text)
-                .collect(Collectors.joining());
-        for (var name : List.of("阶位", "潜力", "生长", "产量", "抗性", "易变", "破限", "灵性", "结实", "保种",
-                "传承", "锁变", "净苗", "瘪籽", "分蘖", "绒长", "回弹", "早熟", "饱满", "耐阴", "晚熟", "歉收",
-                "少粉", "徒长", "多籽", "繁花", "冒进", "与晚熟互斥", "与结实互斥")) {
-            assertTrue(traits.contains(name), name);
-        }
+        var chapters = context.getBean(CropTutorial.class).volumes().get(1).chapters();
+        var traitPages = verifyBreedingChapters(attributes, 2, chapters.stream().map(page -> page.title()).toList());
+        assertTrue(traitPages.keySet().containsAll(List.of("阶位与潜力", "生长与产量", "抗性与结籽", "特殊属性")));
+        String traits = String.join("\n", traitPages.values());
+        assertTrue(traitPages.get("早熟").contains("与晚熟互斥"));
+        assertTrue(traitPages.get("瘪籽").contains("与结实互斥"));
         assertTrue(traits.contains("结籽减少 10 个百分点"));
         assertTrue(traits.contains("2 级  有种时 40% 加一粒"));
         assertTrue(traits.contains("3 级  有种时 60% 加一粒"));
@@ -423,20 +411,81 @@ class FoliaMainMenuTest {
         assertFalse(traits.contains("血统"));
         var atlas = books.getValue();
         assertEquals(Component.text("植物图鉴"), atlas.title());
-        assertEquals(4, atlas.pages().size());
         var breeding = context.getBean(CropBreeding.class);
+        var labels = context.getBean(CropLabels.class);
+        var titles = breeding.seedKeys().stream().map(breeding::species)
+                .sorted(Comparator.comparingInt(CropSpecies::tier).thenComparing(CropSpecies::name))
+                .map(species -> species.name() + " · " + species.tier() + " 阶").toList();
+        var plants = verifyBreedingChapters(atlas, 3, titles);
         for (var key : breeding.seedKeys()) {
             var species = breeding.species(key);
-            var page = atlas.pages().stream().skip(1).map(FoliaMainMenuTest::text)
-                    .filter(body -> body.startsWith(species.name())).findFirst().orElseThrow();
-            assertTrue(page.contains(species.seedName()));
-            assertTrue(page.contains(species.product().name()));
-            assertTrue(page.contains(context.getBean(CropLabels.class).traitName(species.traits().plants().getFirst().id())));
-            assertTrue(page.contains(species.form().curled()));
+            var page = plants.get(species.name() + " · " + species.tier() + " 阶");
+            assertNotNull(page, key.asString());
+            assertTrue(page.contains("复种用" + species.seedName()));
+            assertTrue(page.contains("产物为" + species.product().name()));
+            assertTrue(page.contains(String.join("\n", species.hints())));
+            assertEquals(species.tier() == 1, page.contains("三项由亲本决定"));
+            assertFalse(page.contains("血统"));
+            for (var trait : species.traits().enabled()) {
+                String name = labels.traitName(trait.id());
+                if (trait.pool() == CropTrait.Pool.COMMON) {
+                    assertTrue(traitPages.containsKey(name), name);
+                }
+            }
+            for (var trait : species.traits().plants()) {
+                String name = labels.traitName(trait.id());
+                String forms = species.form().normal() + " → " + species.form().curled();
+                assertTrue(page.contains(forms + "（") && page.contains(name));
+                var description = traitPages.get(species.name() + " · " + name);
+                assertNotNull(description, name);
+                assertTrue(description.contains(forms + " · 最高 " + trait.max() + " 级"));
+                assertTrue(description.contains("单方入选 " + trait.inheritance() + "%"));
+            }
         }
-        assertTrue(text(atlas.pages().getLast()).contains("小麦和蒲公英"));
-        assertTrue(text(atlas.pages().getLast()).contains("三项由亲本决定"));
+        assertTrue(plants.get("双尾麦 · 1 阶").contains("猫尾穗能做栽培盆"));
+        assertTrue(plants.get("凝胶花 · 1 阶").contains("胶珠能合成黏液球"));
+        assertTrue(plants.get("火绒麦 · 1 阶").contains("火绒穗留作材料"));
+        assertTrue(plants.get("骨绒菊 · 1 阶").contains("骨绒球留作材料"));
+        assertTrue(plants.get("夜苔 · 0 阶").contains("击败普通僵尸"));
         verify(player, never()).performCommand(anyString());
+    }
+
+    /** 按玩家看到的次序核对目录、前后翻页、正文返回和选册动作，同时校验图文阅读用的页标。 */
+    private static Map<String, String> verifyBreedingChapters(Book book, int volume, List<String> titles) {
+        int capacity = GuideFormat.CHAPTERS_PER_INDEX;
+        int indexes = Math.ceilDiv(titles.size(), capacity);
+        var pages = book.pages();
+        assertEquals(indexes + titles.size(), pages.size());
+        var format = new GuideFormat("breeding", volume, indexes);
+        var chapters = new LinkedHashMap<String, String>();
+        for (int i = 0; i < pages.size(); i++) {
+            var page = pages.get(i);
+            assertEquals(format.marker(i + 1), page.insertion());
+            var links = new ArrayList<Map.Entry<String, ClickEvent>>();
+            if (i < indexes) {
+                for (int j = i * capacity; j < Math.min((i + 1) * capacity, titles.size()); j++) {
+                    links.add(Map.entry((j + 1) + ". " + titles.get(j), ClickEvent.changePage(indexes + j + 1)));
+                }
+                if (i > 0) {
+                    links.add(Map.entry("[上页]", ClickEvent.changePage(i)));
+                }
+                if (i + 1 < indexes) {
+                    links.add(Map.entry("[下页]", ClickEvent.changePage(i + 2)));
+                }
+            } else {
+                int chapter = i - indexes;
+                var title = titles.get(chapter);
+                var body = text(page);
+                assertEquals(title, body.lines().findFirst().orElseThrow());
+                assertNull(chapters.put(title, body));
+                links.add(Map.entry("[章节]", ClickEvent.changePage(chapter / capacity + 1)));
+            }
+            links.add(Map.entry("[选手册]", ClickEvent.runCommand("/teanekomc:guide breeding")));
+            var actual = page.children().stream().filter(link -> link.clickEvent() != null)
+                    .map(link -> Map.entry(text(link), link.clickEvent())).toList();
+            assertEquals(links, actual, "书页 " + (i + 1));
+        }
+        return chapters;
     }
 
     @Test

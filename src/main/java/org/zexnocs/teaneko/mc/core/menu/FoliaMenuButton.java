@@ -26,21 +26,21 @@ import java.util.function.UnaryOperator;
  * 保存按钮图标的独立序列化快照与扩展动作。动作闭包只应持有服务和不可变业务数据。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.0.0
  * @version MC-1.8.0
  */
 public final class FoliaMenuButton {
     private final byte[] icon;
     private final BiFunction<FoliaMenuClick, Player, CompletionStage<Void>> action;
-    private final boolean owned;
+    private final Kind kind;
 
     /**
      * @param icon 图标，调用期间必须属于当前执行域或由调用方独占
      * @param action 在玩家实体域启动的动作，会话只观察其返回阶段，不接管共享工作
      */
     public FoliaMenuButton(ItemStack icon, Function<FoliaMenuClick, CompletionStage<Void>> action) {
-        this(snapshot(icon), adapt(action), false);
+        this(snapshot(icon), adapt(action), Kind.ACTION);
     }
 
     /** 保存当前执行域内的独立图标，后续变换保留原动作的所有权约定。 */
@@ -58,7 +58,7 @@ public final class FoliaMenuButton {
      * @param icon 独立的非空图标
      */
     public FoliaMenuButton(ItemStack icon) {
-        this(icon, ignored -> CompletableFuture.completedFuture(null));
+        this(snapshot(icon), (click, viewer) -> CompletableFuture.completedFuture(null), Kind.STATIC);
     }
 
     /**
@@ -162,7 +162,7 @@ public final class FoliaMenuButton {
      * @return 保存独立图标的新按钮
      */
     public FoliaMenuButton withAction(Function<FoliaMenuClick, CompletionStage<Void>> action) {
-        return new FoliaMenuButton(icon, adapt(action), false);
+        return new FoliaMenuButton(icon, adapt(action), Kind.ACTION);
     }
 
     /**
@@ -187,7 +187,7 @@ public final class FoliaMenuButton {
      * @return 绑定新动作的按钮
      */
     public FoliaMenuButton withPlayerStage(BiFunction<FoliaMenuClick, Player, CompletionStage<Void>> action) {
-        return new FoliaMenuButton(icon, Objects.requireNonNull(action, "菜单实体动作不能为空。"), false);
+        return new FoliaMenuButton(icon, Objects.requireNonNull(action, "菜单实体动作不能为空。"), Kind.ACTION);
     }
 
     /**
@@ -198,7 +198,7 @@ public final class FoliaMenuButton {
      * @return 保留当前图标的新按钮
      */
     public FoliaMenuButton withOwnedAction(Function<FoliaMenuClick, CompletionStage<Void>> action) {
-        return new FoliaMenuButton(icon, adapt(action), true);
+        return new FoliaMenuButton(icon, adapt(action), Kind.OWNED_ACTION);
     }
 
     /** 普通异步动作只获得不可变点击信息，不能借用实体。 */
@@ -210,9 +210,9 @@ public final class FoliaMenuButton {
 
     /** 字节数组仅来自本类从未暴露的只读快照，允许多个不可变按钮共享。 */
     private FoliaMenuButton(byte[] icon, BiFunction<FoliaMenuClick, Player, CompletionStage<Void>> action,
-                            boolean owned) {
+                            Kind kind) {
         this.icon = icon;
-        this.owned = owned;
+        this.kind = kind;
         this.action = action;
     }
 
@@ -222,12 +222,17 @@ public final class FoliaMenuButton {
      * @return 转换后的新按钮
      */
     public FoliaMenuButton withIcon(UnaryOperator<ItemStack> transform) {
-        return new FoliaMenuButton(snapshot(transform.apply(createIcon())), action, owned);
+        return new FoliaMenuButton(snapshot(transform.apply(createIcon())), action, kind);
     }
 
-    /** 仅比较展示快照，外观相同的按钮也可能指向不同业务实例。 */
+    /** @return 是否显式绑定了操作，静态提示和装饰无需显示选择框 */
+    boolean hasAction() {
+        return kind != Kind.STATIC;
+    }
+
+    /** 显示相同且都可操作时只替换服务端回调，切换为静态图标或重新启用时须同步高亮。 */
     boolean sameIcon(@Nullable FoliaMenuButton previous) {
-        return previous != null && Arrays.equals(icon, previous.icon);
+        return previous != null && hasAction() == previous.hasAction() && Arrays.equals(icon, previous.icon);
     }
 
     /** @return 只属于本次渲染的新图标 */
@@ -243,9 +248,21 @@ public final class FoliaMenuButton {
      */
     CompletionStage<Void> execute(FoliaMenuClick click, Player player, StageScope work) {
         var stage = Objects.requireNonNull(action.apply(click, player), "菜单动作必须返回完成阶段。");
-        if (owned) {
+        if (kind == Kind.OWNED_ACTION) {
             stage = work.track(stage);
         }
         return work.track(ScopedStage.observe(stage));
+    }
+
+    /**
+     * 构造时显式区分静态图标、共享动作与会话持有的动作。图标变换保留原声明。
+     *
+     * @author zExNocs
+     * @date 2026/12/26
+     * @since MC-1.8.0
+     * @version MC-1.8.0
+     */
+    private enum Kind {
+        STATIC, ACTION, OWNED_ACTION
     }
 }

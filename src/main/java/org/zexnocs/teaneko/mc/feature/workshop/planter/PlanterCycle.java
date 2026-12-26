@@ -14,7 +14,6 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -23,7 +22,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * 装入物品与还原母种需要物品所属域。时间推进、控制和实际取货只依赖持久值及只读育种声明。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -111,20 +110,65 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
      * 原物保留额外组件，当前品系是退化后唯一生效的数据。产品样品在装种时一次生成。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/26
      * @since MC-1.8.0
      * @version MC-1.8.0
      */
     public record Mother(StackSample original, String species, String data, boolean changed, StackSample product) {
-        private static final Set<String> SEEDS = Set.of("teaneko:wheat_seedling", "teaneko:dandelion_seedling",
-                "teaneko:cat_tail");
-
-        /** 恢复与首次装种使用同一组允许的物种。 */
+        /** 离线核账只读结构，原物身份与产品在本次登记就绪后核验。 */
         public Mother {
             Objects.requireNonNull(original);
             Objects.requireNonNull(product);
-            if (!SEEDS.contains(species) || data.isBlank()) {
+            if (NamespacedKey.fromString(species) == null || data.isBlank()) {
                 throw new IllegalArgumentException("栽培盆母种物种或品系缺失。");
+            }
+        }
+
+        /**
+         * 装种和恢复都从原物的登记身份读取品系。只有新装种才调用产物工厂，旧盆沿用封存的完整组件。
+         * 存货可能来自先前一粒母种，仍须能与当前产品合堆。
+         */
+        private static Mother admit(IFoliaItemRegistry items, CropBreeding breeding, StackSample original,
+                                    @Nullable Mother saved, @Nullable StackSample stock) {
+            var item = PlanterProduct.restore(original);
+            var key = items.keyOf(item).orElseThrow(() -> new IllegalArgumentException("栽培盆母种缺少登记身份。"));
+            var expected = PlanterProduct.SEEDS.get(key);
+            if (expected == null) {
+                throw new IllegalArgumentException("该物种未开放栽培盆生产：" + key);
+            }
+            var strain = ICropSeedItem.read(item, key, breeding);
+            if (saved != null) {
+                var current = saved.decode(breeding);
+                if (!key.asString().equals(saved.species) || !saved.changed && !current.equals(strain)) {
+                    throw new IllegalArgumentException("栽培盆母种与原物品系不符。");
+                }
+                if (saved.changed) {
+                    checkDamage(strain, current);
+                }
+            }
+            var output = saved == null ? breeding.species(key).product().factory().apply(items, 1)
+                    : PlanterProduct.restore(saved.product);
+            if (PlanterProduct.identify(items, output) != expected) {
+                throw new IllegalArgumentException("栽培盆产品与母种不符。");
+            }
+            if (stock != null) {
+                var stored = PlanterProduct.restore(stock);
+                if (PlanterProduct.identify(items, stored) != expected
+                        || stored.getMaxStackSize() != output.getMaxStackSize() || !stored.isSimilar(output)) {
+                    throw new IllegalArgumentException("栽培盆已有库存与当前产品不能合堆。");
+                }
+            }
+            return saved != null ? saved
+                    : new Mother(original, key.asString(), ICropSeedItem.encode(strain), false, StackSample.of(output));
+        }
+
+        /** 可能已多次退化。保留原有基础时长和未丢失的特性，不按当前版本重算旧草害。 */
+        private static void checkDamage(CropStrain previous, CropStrain damaged) {
+            if (damaged.baseSeconds() != previous.baseSeconds() || damaged.potential() > previous.potential()
+                    || damaged.growth() > previous.growth() || damaged.yield() > previous.yield()
+                    || damaged.resistance() > previous.resistance()
+                    || !previous.traits().entrySet().containsAll(damaged.traits().entrySet())) {
+                throw new IllegalArgumentException("栽培盆退化品系与原品系不符。");
             }
         }
 
@@ -296,6 +340,32 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
     }
 
     /**
+     * 在实物所属区域、开放生产和取货之前核对旧库存。取种后留盆的产品也必须单独验真。
+     *
+     * @param state 待上线的原始快照
+     * @throws InvalidStateException 母种、产品或锁定的退化品系与本次登记不符
+     */
+    @Override
+    public void validateLoad(State state) {
+        try {
+            var mother = state.mother;
+            if (mother == null) {
+                if (state.product != null) {
+                    PlanterProduct.identify(items, state.product);
+                }
+                return;
+            }
+            Mother.admit(items, breeding, mother.original, mother, state.product);
+            if (state.round != null && state.round.damage != null) {
+                var current = mother.decode(breeding);
+                Mother.checkDamage(current, ICropSeedItem.decode(state.round.damage, current.species(), breeding));
+            }
+        } catch (IllegalArgumentException invalid) {
+            throw new InvalidStateException("栽培盆母种、轮次或产品与登记信息不符", invalid);
+        }
+    }
+
+    /**
      * @param state 盆内快照
      * @return 当前母种的完整品系，空盆返回空值
      * @throws IllegalArgumentException 品系损坏或不属于该物种
@@ -422,7 +492,7 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
      * 单次操作的私有工作副本，只在完成整段状态转换后发布新的不可变快照。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/26
      * @since MC-1.8.0
      * @version MC-1.8.0
      */
@@ -553,6 +623,17 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
 
         /** 只接受注册身份。原版入口材料不经过田间起始种转换，损坏的输入仍留在原槽。 */
         private int put(Action action, StackSample input, int amount) {
+            if (action == Action.PUT_SEED) {
+                if (mother != null || !status.stopped()) {
+                    return 0;
+                }
+                try {
+                    mother = Mother.admit(items, breeding, input, null, product);
+                    return 1;
+                } catch (IllegalArgumentException rejected) {
+                    return 0;
+                }
+            }
             var item = input.item(1);
             NamespacedKey key;
             try {
@@ -583,32 +664,12 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
                 }
                 return accepted;
             }
-            if (!status.stopped()) {
+            var installed = Module.PLUGINS.get(key);
+            if (!status.stopped() || installed == null || plugin != null) {
                 return 0;
             }
-            if (action == Action.PUT_PLUGIN) {
-                var installed = Module.PLUGINS.get(key);
-                if (installed == null || plugin != null) {
-                    return 0;
-                }
-                module = installed;
-                plugin = input;
-                return 1;
-            }
-            if (mother != null || !Mother.SEEDS.contains(id)) {
-                return 0;
-            }
-            CropStrain strain;
-            try {
-                strain = ICropSeedItem.read(item, key, breeding);
-            } catch (IllegalArgumentException damaged) {
-                return 0;
-            }
-            var output = StackSample.of(breeding.species(key).product().factory().apply(items, 1));
-            if (product != null && !product.similar(output)) {
-                return 0;
-            }
-            mother = new Mother(input, id, ICropSeedItem.encode(strain), false, output);
+            module = installed;
+            plugin = input;
             return 1;
         }
 

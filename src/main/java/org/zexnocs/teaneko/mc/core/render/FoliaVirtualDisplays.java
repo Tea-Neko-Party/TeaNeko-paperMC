@@ -15,9 +15,11 @@ import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaPrivateLabel;
+import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaBundledPackTransport;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayTransport;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -31,7 +33,7 @@ import java.util.concurrent.ConcurrentMap;
  * 每个连接的实体域批量比对已发送状态，无人观看时不创建物品或分配实体编号。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.3.2
  * @version MC-1.8.0
  */
@@ -51,6 +53,7 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
     private final ILogger logger;
     private volatile boolean closed;
     private volatile @Nullable FoliaClientChannel channel;
+    private @Nullable FoliaPackResources resources;
     private @Nullable FoliaClientNotice notice;
 
     FoliaVirtualDisplays(FoliaExecutionService execution, FoliaPlayerDirectory players,
@@ -72,14 +75,25 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
     /** 可选通道注册失败不影响现有的虚拟输出。 */
     void open(JavaPlugin plugin) {
         if (Boolean.parseBoolean(System.getProperty("teaneko.render.client", "true"))) {
+            if (transport instanceof IFoliaBundledPackTransport supported) {
+                try {
+                    resources = new FoliaPackResources(supported, pack, digest);
+                } catch (IOException | RuntimeException failure) {
+                    logger.warn("方块渲染", "无法登记同源内置资源，保留服务器推包。", failure);
+                }
+            }
             try {
-                channel = new FoliaClientChannel(plugin, players, (reference, request) -> {
+                channel = new FoliaClientChannel(plugin, players, resources, (reference, request) -> {
                     var viewer = sessions.get(reference.uuid());
                     if (viewer != null) {
                         viewer.receive(reference, request);
                     }
                 });
             } catch (RuntimeException failure) {
+                if (resources != null) {
+                    resources.close();
+                    resources = null;
+                }
                 logger.warn("方块渲染", "无法启用可选客户端通道，保留原版虚拟展示。", failure);
                 return;
             }
@@ -100,6 +114,10 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
                 logger.warn("方块渲染", "无法启用客户端安装提示，保留原版和本地绘制。", failure);
             }
         }
+    }
+
+    @Nullable FoliaPackResources resources() {
+        return resources;
     }
 
     @Override
@@ -284,8 +302,15 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
             labels.clear();
             var current = channel;
             channel = null;
-            if (current != null) {
-                current.close();
+            try {
+                if (current != null) {
+                    current.close();
+                }
+            } finally {
+                if (resources != null) {
+                    resources.close();
+                    resources = null;
+                }
             }
         }
     }

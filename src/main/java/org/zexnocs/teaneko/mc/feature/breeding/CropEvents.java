@@ -3,12 +3,18 @@ package org.zexnocs.teaneko.mc.feature.breeding;
 import io.papermc.paper.event.player.PlayerInventorySlotChangeEvent;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.Bukkit;
+import org.bukkit.GameRules;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
+import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.EntityType;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Zombie;
 import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -20,6 +26,7 @@ import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockMultiPlaceEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -43,15 +50,17 @@ import org.zexnocs.teaneko.mc.core.recipe.station.FoliaStationService;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BiConsumer;
 
 /**
- * 在方块和物品服务就绪后接入改土、农田保护、育种物品更新与拾种引导。关闭时一并注销所有事件。
+ * 在方块和物品服务就绪后接入改土、农田保护、种源掉落、育种物品更新与拾种引导。关闭时一并注销所有事件。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
 @TeaNekoInitializer(dependsOn = {FoliaBlockService.class, IFoliaItemRegistry.class, FoliaStationService.class})
 final class CropEvents implements ITeaNekoInitializer {
@@ -80,13 +89,45 @@ final class CropEvents implements ITeaNekoInitializer {
      * 在事件所属区域处理已登记的育种田，其他地块维持原版规则。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/26
      * @since MC-1.1.0
-     * @version MC-1.6.0
+     * @version MC-1.8.0
      */
     record Handler(IFoliaItemRegistry items, FoliaBlockService blocks, BreedingField field, CropField plots,
                    FoliaExecutionService execution, ILogger logger, CropBreeding breeding, CropLabels labels) implements Listener {
         private static final NamespacedKey SHOWN = new NamespacedKey("teaneko", "crop/first_seed_field");
+        private static final NamespacedKey MOSS_SHOWN = new NamespacedKey("teaneko", "crop/first_night_moss");
+        private static final NamespacedKey EMPTY_LOOT = NamespacedKey.minecraft("empty");
+
+        /**
+         * 在普通僵尸的死亡现场独立追加种袋，允许原稀有掉落同时命中。玩家归属只看击杀记录，
+         * 抢夺看实际伤害来源。环境致死或攻击者已不在本区域时不读取异域装备。
+         *
+         * @param event 含原版掉落物和致死来源的死亡事件
+         */
+        @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+        public void dropNightMoss(EntityDeathEvent event) {
+            if (event.getEntityType() != EntityType.ZOMBIE || !(event.getEntity() instanceof Zombie zombie)
+                    || zombie.getKiller() == null
+                    || !Boolean.TRUE.equals(zombie.getWorld().getGameRuleValue(GameRules.MOB_DROPS))) {
+                return;
+            }
+            var table = zombie.getLootTable();
+            if (table == null || EMPTY_LOOT.equals(table.getKey())) {
+                return;
+            }
+            int looting = 0;
+            if (event.getDamageSource().getCausingEntity() instanceof LivingEntity attacker
+                    && Bukkit.isOwnedByCurrentRegion(attacker)) {
+                var equipment = attacker.getEquipment();
+                if (equipment != null) {
+                    looting = equipment.getItemInMainHand().getEnchantmentLevel(Enchantment.LOOTING);
+                }
+            }
+            if (NekoCrops.dropsNightMoss(looting, ThreadLocalRandom.current())) {
+                event.getDrops().add(items.create(NekoCrops.MOSS_SEED, 1));
+            }
+        }
 
         /**
          * 仅在方块和物品使用都获准时处理主手基肥。拦截原版行为后复核在线玩家和当前手持物。
@@ -254,15 +295,23 @@ final class CropEvents implements ITeaNekoInitializer {
             }
             var inventory = event.getPlayer().getInventory();
             int slot = event.getSlot();
-            if (slot >= 0 && slot < inventory.getSize()) {
-                refreshItem(inventory, slot, inventory.getItem(slot));
+            if (slot < 0 || slot >= inventory.getSize()
+                    || !NekoCrops.MOSS_SEED.equals(refreshItem(inventory, slot, inventory.getItem(slot)))) {
+                return;
+            }
+            var player = event.getPlayer();
+            var data = player.getPersistentDataContainer();
+            if (!data.has(MOSS_SHOWN)) {
+                var seed = breeding.species(NekoCrops.MOSS_SEED).seedName();
+                player.sendActionBar(Component.text(labels.field("guide.first_moss", Map.of("seed", seed)), labels.action));
+                data.set(MOSS_SHOWN, PersistentDataType.BOOLEAN, true);
             }
         }
 
-        /** 只修改已校验身份的真实槽位，比较最终物品避免重复写入触发自身。 */
-        private void refreshItem(PlayerInventory inventory, int slot, @Nullable ItemStack stack) {
+        /** @return 真实槽中通过身份及品系校验的育种物品，未识别或损坏时不触发获得提示 */
+        private @Nullable NamespacedKey refreshItem(PlayerInventory inventory, int slot, @Nullable ItemStack stack) {
             if (stack == null || !items.hasIdentity(stack)) {
-                return;
+                return null;
             }
             try {
                 var key = items.keyOf(stack).orElseThrow();
@@ -270,7 +319,7 @@ final class CropEvents implements ITeaNekoInitializer {
                 if (breeding.seedKeys().contains(key)) {
                     result = ICropSeedItem.refresh(stack, key, breeding, labels);
                 } else if (key.equals(NekoCrops.RACK) || key.equals(NekoCrops.FERTILIZER)
-                        || key.equals(NekoCrops.CAT_TAIL_EAR)) {
+                        || NekoCrops.PRODUCTS.contains(key)) {
                     var sample = items.create(key, 1).getItemMeta();
                     result = stack.clone();
                     if (!result.editMeta(meta -> {
@@ -281,15 +330,17 @@ final class CropEvents implements ITeaNekoInitializer {
                         throw new IllegalStateException("无法更新育种物品：" + key);
                     }
                 } else {
-                    return;
+                    return null;
                 }
                 if (!stack.isSimilar(result)) {
                     var changes = new FoliaInventoryChanges();
                     changes.add(inventory, slot, stack, result);
                     changes.commit();
                 }
+                return key;
             } catch (IllegalArgumentException failure) {
                 logger.error("育种田", "无法识别背包第 " + (slot + 1) + " 格的旧种子或物品，已保留原物品。", failure);
+                return null;
             }
         }
 

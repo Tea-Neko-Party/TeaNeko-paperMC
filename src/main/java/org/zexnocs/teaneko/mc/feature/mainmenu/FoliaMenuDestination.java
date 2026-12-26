@@ -7,10 +7,12 @@ import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
 import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuClick;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
+import org.zexnocs.teaneko.mc.core.menu.FoliaPagedMenu;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMainMenuEntry;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMenuLinks;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.IFoliaMainMenuAction;
@@ -18,31 +20,34 @@ import org.zexnocs.teaneko.mc.feature.mainmenu.api.IFoliaMainMenuAction;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.function.UnaryOperator;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.UnaryOperator;
 
 /**
  * 入口的不可变发布快照。只在注册时读取注解和编排教程，玩家打开界面时根据实时权限附加操作提示。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.1.0
  * @version MC-1.8.0
  */
 record FoliaMenuDestination(int slot, boolean adminOnly, Material icon, String title, List<String> description,
                             String permission, String command, String actionLabel,
-                            @Nullable IFoliaMainMenuAction action, List<FoliaGuideBook> guides, FoliaMenuLinks links) {
+                            @Nullable IFoliaMainMenuAction action, List<FoliaGuideBook> guides, FoliaMenuLinks links,
+                            FoliaMessages messages) {
     /**
      * @param entry 业务模块的声明
      * @param bean 容器创建的入口实例
      * @param resolve 从语言表解析注解中的文案引用
      * @param links 当次注册共用的插件指令导航
+     * @param messages 本轮注册的导航文案
      * @return 已校验且有明确点击行为的入口
      * @throws IllegalArgumentException 展示信息或操作声明不完整、有歧义
      */
     static FoliaMenuDestination bind(FoliaMainMenuEntry entry, Object bean, UnaryOperator<String> resolve,
-                                     FoliaMenuLinks links) {
+                                     FoliaMenuLinks links, FoliaMessages messages) {
         String title = resolve.apply(entry.title());
         String actionLabel = resolve.apply(entry.actionLabel());
         var description = List.of(entry.description()).stream().map(resolve).toList();
@@ -58,12 +63,12 @@ record FoliaMenuDestination(int slot, boolean adminOnly, Material icon, String t
         if (action != null && !entry.command().isEmpty()) {
             throw new IllegalArgumentException("菜单入口不能同时指定指令和自定义操作：" + entry.id());
         }
-        var guides = FoliaGuideBook.bind(entry, bean, title, description.getFirst());
+        var guides = FoliaGuideBook.bind(entry, bean, title, description.getFirst(), messages);
         if (action == null && entry.command().isEmpty() && guides.isEmpty()) {
             throw new IllegalArgumentException("菜单入口缺少指令、操作或教程：" + entry.id());
         }
         return new FoliaMenuDestination(entry.slot(), entry.adminOnly(), entry.icon(), title, description,
-                entry.permission(), entry.command(), actionLabel, action, guides, links);
+                entry.permission(), entry.command(), actionLabel, action, guides, links, messages);
     }
 
     /** @return 当前玩家是否仍拥有此功能的权限 */
@@ -91,13 +96,13 @@ record FoliaMenuDestination(int slot, boolean adminOnly, Material icon, String t
         }
         lore.add(Component.empty());
         if (executable) {
-            lore.add(Component.text("左键 · " + actionLabel, NamedTextColor.GREEN)
-                    .decoration(TextDecoration.ITALIC, false));
+            String actionHint = messages.format("menu.teaneko.action", Map.of("action", actionLabel));
+            lore.add(Component.text(actionHint, NamedTextColor.GREEN).decoration(TextDecoration.ITALIC, false));
         }
         if (readable) {
-            String prompt = guides.size() > 1 ? "选择手册" : "阅读教程";
-            lore.add(Component.text((executable ? "右键" : "点击") + " · " + prompt, NamedTextColor.YELLOW)
-                    .decoration(TextDecoration.ITALIC, false));
+            String key = guides.size() > 1 ? "menu.teaneko.select" : "menu.teaneko.read";
+            String prompt = messages.text(executable ? key + "_secondary" : key);
+            lore.add(Component.text(prompt, NamedTextColor.YELLOW).decoration(TextDecoration.ITALIC, false));
         }
         return FoliaMenuButton.named(icon, Component.text(title, NamedTextColor.GOLD), lore)
                 .withPlayerStage((click, viewer) -> {
@@ -114,9 +119,10 @@ record FoliaMenuDestination(int slot, boolean adminOnly, Material icon, String t
                                            FoliaMenuService menus) {
         if (!allowed(viewer) || read && !viewer.hasPermission(FoliaMenuLinks.GUIDE_PERMISSION)) {
             viewer.closeInventory();
-            viewer.sendMessage(Component.text("该入口的权限已变更，请重新打开菜单。", NamedTextColor.RED));
+            viewer.sendMessage(Component.text(messages.text("menu.teaneko.revoked"), NamedTextColor.RED));
         } else if (read && guides.size() > 1) {
-            return menus.openForViewer(click.player(), FoliaMenuLinks.GUIDE_PERMISSION, this::shelf);
+            return menus.openForViewer(click.player(), FoliaMenuLinks.GUIDE_PERMISSION,
+                    reader -> shelf(reader, menus, 1));
         } else if (read) {
             viewer.closeInventory();
             viewer.openBook(guides.getFirst().book());
@@ -129,40 +135,59 @@ record FoliaMenuDestination(int slot, boolean adminOnly, Material icon, String t
     }
 
     /**
-     * 每次打开和点选时重新核对权限。少量手册在中行居中排列，末行留给返回和关闭。
+     * 少量手册沿用中行布局。超过一窗容量时在同一会话分页，每次重绘都核对入口与管理权限。
      *
      * @param viewer 正在打开选书目录的玩家
+     * @param menus 会话和教程权限的管理者
+     * @param page 从一开始的选书页码
      * @return 当前入口的只读选书目录
      * @throws SecurityException 玩家不再拥有所属功能或管理权限
      */
-    FoliaMenu shelf(Player viewer) {
+    FoliaMenu shelf(Player viewer, FoliaMenuService menus, int page) {
         if (!allowed(viewer) || adminOnly && !viewer.hasPermission(FoliaMenuLinks.ADMIN_PERMISSION)) {
             throw new SecurityException("你没有阅读这组手册的权限。");
         }
         var buttons = new HashMap<Integer, FoliaMenuButton>();
+        var heading = Component.text(messages.format("menu.teaneko.guide.shelf", Map.of("title", title)));
+        String backKey = adminOnly ? "menu.teaneko.guide.admin_back" : "menu.teaneko.guide.back";
+        var back = FoliaMenuButton.named(Material.ARROW, Component.text(messages.text(backKey), NamedTextColor.GREEN))
+                .withPlayerAction((click, reader) -> links.execute(reader, adminOnly ? "adminmenu" : "guide"));
+        var close = FoliaMenuButton.named(Material.BARRIER,
+                        Component.text(messages.text("menu.teaneko.close"), NamedTextColor.RED))
+                .withPlayerAction((click, reader) -> reader.closeInventory());
         int count = guides.size();
+        if (count > FoliaGuideBook.SHELF_CAPACITY) {
+            var pages = new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS, Component.text(title, NamedTextColor.GOLD),
+                    guides, (volume, number) -> bookButton(volume), back);
+            buttons.putAll(pages.page(page, (click, number) ->
+                    menus.updateForViewer(click.player(), click.sessionId(), permission,
+                            reader -> shelf(reader, menus, number).buttons())));
+            buttons.put(FoliaGuideBook.SHELF_CAPACITY + 6, close);
+            return new FoliaMenu(heading, buttons);
+        }
         int rows = Math.max(3, Math.ceilDiv(count, 9) + 1);
         for (int i = 0; i < count; i++) {
-            var volume = guides.get(i);
             int slot = count <= 5 ? 13 + 2 * i - (count - 1) : i;
-            var summary = Component.text(volume.summary(), NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false);
-            buttons.put(slot, FoliaMenuButton.named(volume.icon(), volume.book().title().color(NamedTextColor.GOLD),
-                    List.of(summary)).withPlayerAction((click, reader) -> {
-                        reader.closeInventory();
-                        if (allowed(reader) && reader.hasPermission(FoliaMenuLinks.GUIDE_PERMISSION)
-                                && (!adminOnly || reader.hasPermission(FoliaMenuLinks.ADMIN_PERMISSION))) {
-                            reader.openBook(volume.book());
-                        } else {
-                            reader.sendMessage(Component.text("阅读权限已变更，请重新打开菜单。", NamedTextColor.RED));
-                        }
-                    }));
+            buttons.put(slot, bookButton(guides.get(i)));
         }
         int navigation = FoliaMenu.sizeForRows(rows - 1);
-        buttons.put(navigation, FoliaMenuButton.named(Material.ARROW,
-                Component.text(adminOnly ? "返回管理员菜单" : "返回教程目录", NamedTextColor.GREEN))
-                .withPlayerAction((click, reader) -> links.execute(reader, adminOnly ? "adminmenu" : "guide")));
-        buttons.put(navigation + 4, FoliaMenuButton.named(Material.BARRIER, Component.text("关闭", NamedTextColor.RED))
-                .withPlayerAction((click, reader) -> reader.closeInventory()));
-        return new FoliaMenu(Component.text(title + " · 选择手册"), rows, buttons);
+        buttons.put(navigation, back);
+        buttons.put(navigation + 4, close);
+        return new FoliaMenu(heading, rows, buttons);
+    }
+
+    /** 点击时重新核对所有阅读权限，只打开当前按钮绑定的手册。 */
+    private FoliaMenuButton bookButton(FoliaGuideBook volume) {
+        var summary = Component.text(volume.summary(), NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false);
+        return FoliaMenuButton.named(volume.icon(), Component.text(volume.displayTitle(), NamedTextColor.GOLD),
+                List.of(summary)).withPlayerAction((click, reader) -> {
+            reader.closeInventory();
+            if (allowed(reader) && reader.hasPermission(FoliaMenuLinks.GUIDE_PERMISSION)
+                    && (!adminOnly || reader.hasPermission(FoliaMenuLinks.ADMIN_PERMISSION))) {
+                reader.openBook(volume.book());
+            } else {
+                reader.sendMessage(Component.text(messages.text("menu.teaneko.guide.revoked"), NamedTextColor.RED));
+            }
+        });
     }
 }

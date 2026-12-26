@@ -5,7 +5,6 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
 import org.jspecify.annotations.Nullable;
-import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuClick;
@@ -29,16 +28,18 @@ import static net.kyori.adventure.text.Component.text;
  * 用本次收到的田间快照绘制三行箱子。九宫格北朝上，所有操作只针对中心田。
  * 确认页面保留玩家看到的选择，取消后重新订阅现场。
  *
+ * @param selection 当前观察窗口独有的候选视图和选择
  * @param pending 仍针对原目标有效的待确认动作
  * @param modify 在玩家实体域内复核所选操作、田块、架子及植株身份
  * @param navigate 在原窗口切换至确认页面，传入空动作时退出确认
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.1.0
  * @version MC-1.8.0
  */
-record CropInspection(CropBreeding breeding, IFoliaItemRegistry items, CropJournal journal,
-                      CropFieldState plot, Map<Integer, CropPlant> neighbors, long now, @Nullable Action pending,
+record CropInspection(CropBreeding breeding, CropJournal journal,
+                      CropFieldState plot, Map<Integer, CropPlant> neighbors, long now,
+                      CropPrediction.Selection selection, @Nullable Action pending,
                       BiConsumer<Player, Action> modify,
                       BiFunction<FoliaMenuClick, @Nullable Action, CompletionStage<Void>> navigate) {
     private static final FoliaMenuSkin SKIN = new FoliaMenuSkin(new NamespacedKey("teaneko", "field_inspection"), 3);
@@ -62,13 +63,17 @@ record CropInspection(CropBreeding breeding, IFoliaItemRegistry items, CropJourn
         var buttons = journal.frame();
         var parents = neighbors(buttons);
         var plant = plot.plant();
+        if (plant != null || !plot.supported() || parents.size() < 2) {
+            selection.clear();
+        }
         String title;
         if (plant != null) {
             var type = breeding.species(plant.strain().species());
-            title = new CropDetails(journal, labels, items, breeding, neighbors, now).show(buttons, type, plant);
+            title = new CropDetails(journal, labels, breeding, neighbors, now).show(buttons, type, plant);
             plantActions(buttons, plant, type.name(), rack);
         } else if (plot.supported()) {
-            title = parents.size() >= 2 ? new CropPrediction(breeding, journal, parents).place(buttons, plot, now, rack)
+            title = parents.size() >= 2
+                    ? new CropPrediction(breeding, journal, parents, selection).place(buttons, plot, now, rack)
                     : waiting(buttons, parents, rack);
         } else {
             title = labels.field("title.empty");
@@ -198,21 +203,16 @@ record CropInspection(CropBreeding breeding, IFoliaItemRegistry items, CropJourn
         lines.add(journal.line("wait.count", of("current", parents.size(), "missing", missing)));
         lines.add(journal.line("wait.where"));
         int growing = 0;
-        for (int slot = 0; slot < 9; slot++) {
+        for (int slot = 0; slot < 9 && growing < missing; slot++) {
             var plant = neighbors.get(slot);
-            if (plant == null || plant.weed(now) > 0 || slot == 4) {
+            if (plant == null || plant.weed(now) > 0 || plant.matureAt() <= now || slot == 4) {
                 continue;
             }
             var name = breeding.species(plant.strain().species()).name();
-            boolean ready = plant.matureAt() <= now;
-            var direction = labels.direction(slot);
-            lines.add(journal.line(ready ? "wait.ready" : "wait.growing", of("direction", direction, "species", name)));
-            if (!ready && growing < missing) {
-                buttons.put(13 + growing++, journal.button(Icon.HOURGLASS,
-                        text(labels.field("wait.notReady", of("species", name)), labels.warning),
-                        journal.line("wait.growing", of("direction", direction, "species", name)),
-                        journal.line("guide.wait", of("species", name, "seconds", plant.secondsLeft(now)))));
-            }
+            buttons.put(13 + growing++, journal.button(Icon.HOURGLASS,
+                    text(labels.field("wait.notReady", of("species", name)), labels.warning),
+                    journal.line("wait.growing", of("direction", labels.direction(slot), "species", name)),
+                    journal.line("guide.wait", of("species", name, "seconds", plant.secondsLeft(now)))));
         }
         if (growing < missing) {
             buttons.put(15, journal.button(Icon.SPROUT, text(labels.field("wait.need"), labels.action),

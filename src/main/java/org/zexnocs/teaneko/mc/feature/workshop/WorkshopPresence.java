@@ -26,7 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 等待数据库或调用业务钩子。每次重新加载都领取新代次。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -89,9 +89,14 @@ final class WorkshopPresence implements AutoCloseable {
         checking.remove(marker.ref(), marker);
     }
 
+    /** 启动补扫尚未开放业务时，已核验的加载也不能由重复回调再次接管。 */
+    synchronized boolean canLoad(MachineRef ref) {
+        return !closed && !checking.containsKey(ref) && !loaded.containsKey(ref) && ref.equals(find(ref.instanceId()))
+                && !removing.containsKey(ref) && !store.uncertain(ref);
+    }
+
     synchronized boolean load(MachineRef ref) {
-        if (closed || checking.containsKey(ref) || loaded.containsKey(ref) || !ref.equals(find(ref.instanceId()))
-                || store.current(ref) == null || removing.containsKey(ref)) {
+        if (!canLoad(ref) || store.current(ref) == null) {
             return false;
         }
         loaded.put(ref, ++generation);

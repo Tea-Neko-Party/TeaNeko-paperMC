@@ -22,14 +22,16 @@ import org.joml.Quaternionfc;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
 import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaBundledPackTransport;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayConnection;
-import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayTransport;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaScaledDisplayConnection;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaViewObserver;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 
@@ -37,11 +39,11 @@ import java.util.concurrent.CancellationException;
  * Folia 26.3 Build 31 原版连接适配。只有实体执行域内的同步调用会读取玩家。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.3.2
  * @version MC-1.8.0
  */
-public final class FoliaDisplayTransport implements IFoliaDisplayTransport {
+public final class FoliaDisplayTransport implements IFoliaBundledPackTransport {
     private static final EntityDataAccessor<Integer> DELAY = field(Display.class,
             "DATA_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS_ID", EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DURATION = field(Display.class,
@@ -74,6 +76,27 @@ public final class FoliaDisplayTransport implements IFoliaDisplayTransport {
         } catch (Throwable failure) {
             throw new IllegalStateException("无法核对原版展示元数据：" + name, failure);
         }
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public AutoCloseable registerPack(UUID pack, String digest, String fingerprint) {
+        if (!digest.matches("[0-9a-fA-F]{40}") || !fingerprint.matches("[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("配套资源包摘要或完整资源指纹无效。");
+        }
+        var registration = new FoliaBundledPack(Objects.requireNonNull(pack), digest.toLowerCase(Locale.ROOT), fingerprint);
+        if (!FoliaBundledPack.REGISTERED.compareAndSet(null, registration)) {
+            throw new IllegalStateException("已有配套资源包登记。");
+        }
+        return () -> FoliaBundledPack.REGISTERED.compareAndSet(registration, null);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean resourcesAvailable(Player player, UUID pack, String digest) {
+        var socket = ((CraftPlayer) player).getHandle().connection.connection.channel;
+        var channel = socket.pipeline().get(FoliaRenderChannel.class);
+        return channel != null && channel.resourcesAvailable(pack, digest);
     }
 
     /** {@inheritDoc} */

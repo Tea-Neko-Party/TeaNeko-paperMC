@@ -1,7 +1,7 @@
 package org.zexnocs.teaneko.client;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelTerrainRenderContext;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
@@ -9,6 +9,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.phys.AABB;
+import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -17,8 +18,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
-import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -29,9 +28,9 @@ import java.util.concurrent.Executors;
  * 同一位置的新输入淘汰旧任务，即使卸载后旧任务才结束也不能复活旧网格。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 final class WorldMeshes implements AutoCloseable {
     private static final int MAX_PENDING = 24;
@@ -44,7 +43,7 @@ final class WorldMeshes implements AutoCloseable {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.4.0
-     * @version MC-1.5.0
+     * @version MC-1.6.0
      */
     private record Lighting(@Nullable DataLayer sky, @Nullable DataLayer block, Set<MeshTile> tiles) {
         static Lighting sample(ClientLevel level, SectionPos section, Set<MeshTile> tiles) {
@@ -124,6 +123,7 @@ final class WorldMeshes implements AutoCloseable {
             }
             var geometry = task.getNow(null);
             long started = System.nanoTime();
+            // 新输入到达时会先排除过期任务。两种绘制路径只读同一次成功上传对应的部件。
             var mesh = new GpuMesh(library, geometry);
             var previous = live.put(key, mesh);
             if (previous != null) {
@@ -146,7 +146,7 @@ final class WorldMeshes implements AutoCloseable {
             tasks.put(key, CompletableFuture.supplyAsync(() -> key.build(parts), worker));
             next.remove();
         }
-        return queued.isEmpty() && tasks.isEmpty();
+        return !live.isEmpty() && queued.isEmpty() && tasks.isEmpty();
     }
 
     /** 不为相同的几何与光照重新排队。卸载时立即撤销旧缓冲，已出队的任务也无法重新发布。 */
@@ -182,9 +182,8 @@ final class WorldMeshes implements AutoCloseable {
         return dy > view || horizontal > view * view || horizontal + dy * dy > environment * environment;
     }
 
-    /** 无可见部件时不创建绘制通道。按实际包围盒裁剪，网格内部坐标不受大世界坐标精度影响。 */
-    void draw(LevelTerrainRenderContext context) {
-        CameraRenderState camera = context.levelState().cameraRenderState;
+    /** 两条通道按同一相机和已上传网格的实际包围盒裁剪。 */
+    private void select(CameraRenderState camera) {
         visible.clear();
         blended.clear();
         parts = 0;
@@ -197,20 +196,63 @@ final class WorldMeshes implements AutoCloseable {
                 if (mesh.blended) {
                     blended.add(entry);
                 }
-                parts += mesh.parts;
+                parts += mesh.parts.size();
+                if (mesh.bounds.distanceToSqr(camera.pos) >= STATIC_SQUARED) {
+                    distantParts += mesh.parts.size();
+                }
             }
         }
+    }
+
+    /** 按最近处连续衰减，穿过距离边界时不重建网格，也不会重播已经结束的动作。 */
+    private static float amplitude(CameraRenderState camera, GpuMesh mesh) {
+        double distance = mesh.bounds.distanceToSqr(camera.pos);
+        return Math.clamp((STATIC_SQUARED - (float) distance)
+                / (STATIC_SQUARED - FULL_MOTION_SQUARED), 0f, 1f);
+    }
+
+    /**
+     * 光影开启时沿用原版物品的提交树和深度处理。图层已在资源加载时烘焙，提交完成后
+     * 不持有当帧上下文，也不会把 GPU 的普通顶点格式交给光影。坐标先减相机再转浮点数。
+     */
+    void submit(LevelRenderContext context) {
+        var camera = context.levelState().cameraRenderState;
+        select(camera);
+        var stack = context.poseStack();
+        long now = System.nanoTime();
+        for (var entry : visible) {
+            var tile = entry.getKey();
+            var mesh = entry.getValue();
+            float strength = amplitude(camera, mesh);
+            for (var part : mesh.parts) {
+                stack.pushPose();
+                try {
+                    stack.translate(tile.x() + part.x() - camera.pos.x, tile.y() - camera.pos.y,
+                            tile.z() + part.z() - camera.pos.z);
+                    var motion = part.motion();
+                    if (motion != null && strength > 0 && now < motion.end()) {
+                        var swing = new Matrix4f();
+                        motion.rotate(swing, .5f, .5f, motion.angle(now) * strength);
+                        stack.mulPose(swing);
+                    }
+                    quads += library.item(part.model()).submit(context, part.light());
+                } finally {
+                    stack.popPose();
+                }
+            }
+        }
+    }
+
+    /** 无光影时直接复用已上传的顶点缓冲。无可见部件时不创建绘制通道。 */
+    void draw(LevelTerrainRenderContext context) {
+        CameraRenderState camera = context.levelState().cameraRenderState;
+        select(camera);
         if (visible.isEmpty()) {
             return;
         }
-        var index = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
-        index.getBuffer(maxIndices);
-        var target = context.gameRenderer().mainRenderTarget();
-        var encoder = RenderSystem.getDevice().createCommandEncoder();
         var transforms = RenderSystem.getModelViewStack();
         long now = System.nanoTime();
-        try (var pass = encoder.createRenderPass(() -> "TeaNeko 世界外观", target.getColorTextureView(),
-                Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
+        MeshPass.render(context, maxIndices, pass -> {
             // 先写完整深度，再按相机距离从远到近绘制含半透明像素的部件。
             blended.sort((a, b) -> Double.compare(b.getValue().center.distanceToSqr(camera.pos),
                     a.getValue().center.distanceToSqr(camera.pos)));
@@ -223,21 +265,12 @@ final class WorldMeshes implements AutoCloseable {
                     transforms.translate((float) (key.x() - camera.pos.x), (float) (key.y() - camera.pos.y),
                             (float) (key.z() - camera.pos.z));
                     var mesh = entry.getValue();
-                    double distance = mesh.bounds.distanceToSqr(camera.pos);
-                    if (!transparent && distance >= STATIC_SQUARED) {
-                        distantParts += mesh.parts;
-                    }
-                    // 按最近处连续衰减，穿过距离边界时不重建网格，也不会重播已经结束的动作。
-                    float amplitude = Math.clamp((STATIC_SQUARED - (float) distance)
-                            / (STATIC_SQUARED - FULL_MOTION_SQUARED), 0f, 1f);
-                    quads += mesh.draw(pass, index, transparent, now, amplitude);
+                    quads += mesh.draw(pass, transparent, now, amplitude(camera, mesh));
                 } finally {
                     transforms.popMatrix();
                 }
             }
-        } finally {
-            encoder.submit();
-        }
+        });
     }
 
     /** @return 当前世界的累计工作量，显存只计本模块拥有的顶点缓冲 */

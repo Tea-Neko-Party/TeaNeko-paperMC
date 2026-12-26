@@ -42,7 +42,7 @@ import static org.mockito.Mockito.*;
  * 用内存账本模拟同号重提、端点前后像和排空。物流主流程、匹配、路由、轮转和交付使用生产入口。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -114,6 +114,7 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
     ItemStack stack(int id, int count) {
         var item = mock(ItemStack.class);
         when(item.getAmount()).thenReturn(count);
+        when(item.getPersistentDataContainer()).thenReturn(mock());
         when(item.getMaxStackSize()).thenReturn(id == 4 ? 16 : 64);
         when(item.getType()).thenReturn(id == 2 ? Material.WHEAT : Material.PAPER);
         when(item.serializeAsBytes()).thenReturn(new byte[]{(byte) id});

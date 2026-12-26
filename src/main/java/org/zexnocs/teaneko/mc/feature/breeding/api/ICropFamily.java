@@ -1,17 +1,19 @@
 package org.zexnocs.teaneko.mc.feature.breeding.api;
 
+import org.bukkit.NamespacedKey;
 import org.zexnocs.teaneko.core.esc.EscSystem;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 通过 Spring 贡献作物与配对。所有物种收集完毕后统一验证跨模块引用。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.1.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
 public interface ICropFamily {
     /** @return 当前模块拥有的物种，种苗须同时登记为同键的内容物品 */
@@ -22,7 +24,14 @@ public interface ICropFamily {
         return List.of();
     }
 
-    /** @return 当前模块新增的无序配对，同一对亲本的每个目标只声明一次 */
+    /**
+     * @return 按物种标识登记的后台血统，每种仅声明一次。未登记的物种只参与显式配对和普通繁育
+     */
+    default Map<NamespacedKey, CropLineage> lineages() {
+        return Map.of();
+    }
+
+    /** @return 当前模块新增的显式配对，同一无序亲本对和目标不得与自动或其他显式路线重复 */
     default Collection<CropCross> crosses() {
         return List.of();
     }

@@ -1,7 +1,6 @@
 package org.zexnocs.teaneko.mc.feature.breeding;
 
 import net.kyori.adventure.text.Component;
-import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.feature.breeding.CropJournal.Icon;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
@@ -20,11 +19,11 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropText.percent;
  * 已占用田格的只读说明。只用观察时可见的进度和概率，不提前展示变草、收获或退化抽取结果。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.6.0
- * @version MC-1.7.0
+ * @version MC-1.8.0
  */
-record CropDetails(CropJournal journal, CropLabels labels, IFoliaItemRegistry items, CropBreeding breeding,
+record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding,
                    Map<Integer, CropPlant> neighbors, long now) {
     /** 根据真实收获规则估算上下界，三维与预计收成分别占格。 */
     String show(Map<Integer, FoliaMenuButton> buttons, CropSpecies type, CropPlant plant) {
@@ -51,9 +50,8 @@ record CropDetails(CropJournal journal, CropLabels labels, IFoliaItemRegistry it
         int slot = 22;
         for (var id : labels.traits(strain)) {
             var trait = type.traits().get(id);
-            String targets = trait == null ? "" : labels.traitTargets(breeding, trait);
-            var hint = targets.isEmpty() ? journal.line(trait == null ? "trait.inactive" : "trait." + id)
-                    : journal.line("trait.directed", of("targets", targets));
+            var hint = trait == null ? journal.line("trait.inactive")
+                    : journal.line(breeding.hasTraitTarget(id) ? "trait.conditional" : "trait." + id);
             buttons.put(slot++, journal.button(Icon.trait(id), labels.trait(type, id, strain.level(id)), hint));
         }
         var birth = plant.pedigree();
@@ -100,10 +98,10 @@ record CropDetails(CropJournal journal, CropLabels labels, IFoliaItemRegistry it
 
         center.add(journal.line("center.harvest", of("product", product.name(), "unit", product.unit(),
                 "productMin", minProducts, "productMax", maxProducts, "seedMin", minSeeds, "seedMax", maxSeeds)));
-        buttons.put(5, journal.product(product.factory().apply(items, 1), text(product.name(), labels.name),
+        buttons.put(5, journal.product(product,
                 journal.line(risk ? "product.conditional" : "product.count",
                         of("min", minProducts, "max", maxProducts, "unit", product.unit()))));
-        buttons.put(6, journal.seed(type, type.model(strain), text(type.seedName(), labels.name),
+        buttons.put(6, journal.crop(type, type.model(strain), text(type.seedName(), labels.name),
                 List.of(journal.line(risk ? "seed.conditional" : "seed.count", of("min", minSeeds, "max", maxSeeds)))));
     }
 
@@ -200,7 +198,7 @@ record CropDetails(CropJournal journal, CropLabels labels, IFoliaItemRegistry it
         var kept = plant.active().level("rooted") > 0
                 ? journal.line("weed.rooted", of("potential", plant.retainedPotential(), "portion", portion))
                 : journal.line("weed.kept", of("portion", portion));
-        buttons.put(14, journal.seed(type, type.form().normalModel(),
+        buttons.put(14, journal.crop(type, type.form().normalModel(),
                 text(labels.field("weed.return", of("species", type.name())), labels.name),
                 List.of(kept, journal.line("weed.limit"))));
         buttons.put(15, journal.button(Icon.GENES, text(labels.field("weed.loss"), labels.danger),

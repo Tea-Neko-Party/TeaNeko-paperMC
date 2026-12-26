@@ -23,9 +23,9 @@ import static org.mockito.Mockito.*;
  * 用真实物种验证田间时间轴、每次检测与每次出苗的分母，以及旧等待和新存档的隔离。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.8.0
  */
 class CropBreedingTest {
     private final NekoCrops crops = new NekoCrops(CropTestData.LABELS);
@@ -133,7 +133,7 @@ class CropBreedingTest {
 
     @Test
     void duplicateAndUnknownCrossesAreRejectedBeforePublication() {
-        var cross = crops.crosses().getFirst();
+        var cross = new CropCross(flower.species(), wheat.species(), NekoCrops.CAT_TAIL);
         var family = mock(ICropFamily.class);
         doReturn(List.of(cross)).when(family).crosses();
         assertThrows(IllegalArgumentException.class, () -> new CropBreeding(List.of(crops, family)));

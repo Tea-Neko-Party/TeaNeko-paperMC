@@ -21,6 +21,7 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver.Change;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopProduction.InvalidStateException;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopSites;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
@@ -47,7 +48,7 @@ import java.util.function.Predicate;
  * 先验证正式区块文件再登记或退役，数据库确认后复核现场，实物仍一致才发布在线资格。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -61,10 +62,13 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
     private final Map<UUID, WorkshopWriters.Lease> breaks = new ConcurrentHashMap<>();
     // 每次启动首次加载时也接管历史机器。此后同一锚点的卸载、重载不再触发整块写入。
     private final Map<MachineRef, WorkshopAnchor> verified = new ConcurrentHashMap<>();
+    // 同一坏修订可能先被补扫隔离，随后才轮到登记的 Region 回调。其他未决仍须按写入失败处理。
+    private final Map<MachineRef, Long> invalidInventory = new ConcurrentHashMap<>();
     private final WorkshopPermits permits;
     private final WorkshopStore store;
     private final WorkshopEvents events;
     private final WorkshopTransactions transactions;
+    private final WorkshopProduction production;
     private final WorkshopPresence presence;
     private final FoliaBlockService blocks;
     private final FoliaBlockPersistence persistence;
@@ -76,11 +80,13 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
     private volatile boolean closed;
 
     WorkshopSites(WorkshopStore store, WorkshopEvents events, WorkshopTransactions transactions,
-                  WorkshopPresence presence, FoliaBlockService blocks, FoliaBlockPersistence persistence,
-                  FoliaExecutionService execution, ILogger logger, @Value("${teaneko.mc.data-directory}") String directory) {
+                  WorkshopProduction production, WorkshopPresence presence, FoliaBlockService blocks,
+                  FoliaBlockPersistence persistence, FoliaExecutionService execution, ILogger logger,
+                  @Value("${teaneko.mc.data-directory}") String directory) {
         this.store = store;
         this.events = events;
         this.transactions = transactions;
+        this.production = production;
         this.presence = presence;
         this.blocks = blocks;
         this.persistence = persistence;
@@ -379,8 +385,56 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
             persist(anchor, instance, writer);
         } else if (!saved.equals(anchor)) {
             conflict(position, "机器已核验的放置凭证发生变化");
-        } else if (!store.uncertain(ref) && presence.load(ref)) {
-            events.changed(ref, Change.LOADED);
+        } else {
+            open(ref);
+        }
+    }
+
+    /**
+     * 实物和锚点已由当前 Region 核对。业务校验在锁外执行，提交换行时连同旧结论一起丢弃。
+     * 只在最终仲裁时与账本发布共用内存锁，再向在线目录取代次，锁内不调用业务或观察者。
+     *
+     * @param ref 本次核对的登记实例
+     */
+    private void open(MachineRef ref) {
+        while (!closed && presence.canLoad(ref)) {
+            var row = store.current(ref);
+            if (row == null) {
+                return;
+            }
+            var snapshot = production.snapshot(row);
+            InvalidStateException invalid = null;
+            if (snapshot != null) {
+                try {
+                    snapshot.validateLoad();
+                } catch (InvalidStateException failure) {
+                    invalid = failure;
+                }
+            }
+            synchronized (store) {
+                if (store.current(ref) != row) {
+                    continue;
+                }
+                if (closed) {
+                    return;
+                }
+                if (invalid != null) {
+                    if (!presence.canLoad(ref)) {
+                        return;
+                    }
+                    invalidInventory.put(ref, row.revision());
+                    store.isolate(List.of(ref));
+                } else if (!presence.load(ref)) {
+                    return;
+                }
+            }
+            if (invalid != null) {
+                reportConflict(ref.position(), ref,
+                        "生产库存校验失败，修订 " + row.revision() + "，" + invalid.getMessage());
+            } else {
+                events.changed(ref, Change.LOADED);
+            }
+            return;
         }
     }
 
@@ -388,6 +442,13 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
         var ref = presence.at(position);
         if (ref != null) {
             store.isolate(List.of(ref));
+        }
+        reportConflict(position, ref, reason);
+    }
+
+    /** 隔离已落定后才在锁外撤销在线代次、通知观察者并记录现场。 */
+    private void reportConflict(FoliaBlockPosition position, @Nullable MachineRef ref, String reason) {
+        if (ref != null) {
             presence.unload(ref);
             events.changed(ref, Change.UNLOADED);
         }
@@ -656,13 +717,17 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
                     return;
                 }
                 var anchor = anchors.read(block.getChunk(), ref.position());
-                if (!presence.matches(block, ref) || store.uncertain(ref)
-                        || anchor.filter(marker.encode()::equals).isEmpty()) {
+                if (!presence.matches(block, ref) || anchor.filter(marker.encode()::equals).isEmpty()) {
                     throw new IllegalStateException("登记后实物或锚点已改变：" + ref);
                 }
-                if (presence.load(ref)) {
-                    events.changed(ref, Change.LOADED);
+                if (store.uncertain(ref)) {
+                    var row = store.current(ref);
+                    if (row != null && Objects.equals(invalidInventory.get(ref), row.revision())) {
+                        return;
+                    }
+                    throw new IllegalStateException("登记后机器写入未确认：" + ref);
                 }
+                open(ref);
             });
         }
         if (!store.retiredBy(ref.instanceId(), operation)) {
@@ -773,6 +838,7 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
             });
         }
         verified.clear();
+        invalidInventory.clear();
         permits.close();
         plots.clear();
     }

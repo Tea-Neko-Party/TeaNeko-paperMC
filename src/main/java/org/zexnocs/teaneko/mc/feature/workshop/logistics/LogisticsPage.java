@@ -34,7 +34,7 @@ import static net.kyori.adventure.text.format.NamedTextColor.*;
  * 实体域内的一帧物流页面。槽位只保存展示和操作快照，玩家物品变动仍须经过工坊提交。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -92,12 +92,16 @@ final class LogisticsPage extends LogisticsDisplay {
     /** 可变列表只使用中间四排，翻页后保持原窗口。列表缩短时回到最后一页。 */
     <T> void list(List<T> entries, int requested, int pageSize, IntFunction<Consumer<LogisticsPage>> turn,
                   Function<T, FoliaMenuButton> row) {
-        int pages = Math.max(1, Math.ceilDiv(entries.size(), pageSize));
-        int page = Math.clamp(requested, 0, pages - 1);
-        int start = page * pageSize;
+        int start = pageStart(entries.size(), requested, pageSize, turn);
         for (int index = start; index < Math.min(entries.size(), start + pageSize); index++) {
             buttons.put(9 + index - start, row.apply(entries.get(index)));
         }
+    }
+
+    /** 列表与分仓网格共用底栏，只按本页容量计算首项位置。 */
+    int pageStart(int size, int requested, int pageSize, IntFunction<Consumer<LogisticsPage>> turn) {
+        int pages = Math.max(1, Math.ceilDiv(size, pageSize));
+        int page = Math.clamp(requested, 0, pages - 1);
         if (pages > 1) {
             buttons.put(49, FoliaMenuButton.named(Material.PAPER,
                     tr(L + "page", "page", page + 1, "pages", pages)));
@@ -108,6 +112,7 @@ final class LogisticsPage extends LogisticsDisplay {
                 link(50, FoliaMenuButton.named(Material.ARROW, tr(L + "next")), turn.apply(page + 1));
             }
         }
+        return page * pageSize;
     }
 
     Component sourceStatus(MachineRef planter) {

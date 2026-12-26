@@ -112,7 +112,7 @@
 
 ### 移动与顶点雾复验
 
-世界网格的顶点是局部坐标。直接复用物品顶点着色器时，远方的植株没有随地形一起变淡。为本地网格保留原版图集、光照、深度和片元着色器，单独提供[相机相对距离计算](../client-mod/src/main/resources/assets/teaneko/shaders/core/world_mesh.vsh)。首次加载缺少 GLSL 扩展声明时，`b5fogShader` 的管线预检失败，未发送接管请求。补齐后用 `b5fogRelease` 记录各点，修正首次摆动后再以最终 JAR 跑 `b5fogResult`。两次 130 个采样点的全部字段相同，近景第 300 至 629 行的 RGB 值逐像素相同。
+世界网格的顶点是局部坐标。直接复用物品顶点着色器时，远方的植株没有随地形一起变淡。为本地网格保留原版图集、光照、深度和片元着色器，单独提供[相机相对距离计算](../client-mod/src/26.3/resources/assets/teaneko/shaders/core/world_mesh.vsh)。首次加载缺少 GLSL 扩展声明时，`b5fogShader` 的管线预检失败，未发送接管请求。补齐后用 `b5fogRelease` 记录各点，修正首次摆动后再以最终 JAR 跑 `b5fogResult`。两次 130 个采样点的全部字段相同，近景第 300 至 629 行的 RGB 值逐像素相同。
 
 - [相机记录](client-rendering-camera.csv)的前 80 行每步移动 0.4 格。旧方案 11 个点只画出 264 件，新方案全程 528 件、7,616 个四边形。对照 Z = −24.8 的[旧裁剪](images/client-render-range-before.png)和[新裁剪](images/client-render-range-after.png)。[近景](images/client-render-detail.png)包含各阶段与朝向。将画面第 300 至 629 行与修正顶点雾之前的相同视角比较，RGB 各通道绝对误差 P99 为 2（范围 0 至 255）。
 - 后 50 行以 2 格为步长从 Z = −26 退至 −124。有效视距雾区间 100.8 至 112 格，网格在 −104、−106、−112、−114 分别绘制 400、264、136、0 件。全程构建数保持 8。回到 −16 时与移动前 272 个基础位置逐格相同，随后清场归零。

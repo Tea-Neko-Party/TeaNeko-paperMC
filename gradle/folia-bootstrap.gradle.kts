@@ -90,7 +90,8 @@ val bootstrapJar = tasks.register<Jar>("foliaBootstrapJar") {
     manifest.attributes("Main-Class" to "org.zexnocs.folia.FoliaBootstrap")
     from(bootstrap.output)
     from(mainOutput) {
-        include("org/zexnocs/teaneko/mc/core/render/bridge/**", "org/zexnocs/teaneko/mc/core/storage/bridge/**")
+        include("org/zexnocs/teaneko/mc/core/render/bridge/**", "org/zexnocs/teaneko/mc/core/storage/bridge/**",
+            "org/zexnocs/teaneko/view/EarlyPack*.class")
     }
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true

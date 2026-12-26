@@ -30,7 +30,7 @@ import java.util.function.Consumer;
  * 不在锁内生成物品或发送数据包，发送时重新读取所属区块的最新图像。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.3.2
  * @version MC-1.8.0
  */
@@ -281,6 +281,9 @@ final class FoliaViewSession implements IFoliaViewObserver {
             rebind.accept(player);
             return;
         }
+        if (revoke && channel != null && channel.resources != null && !channel.resources.available(player)) {
+            channel.resources.revoked(reference);
+        }
         boolean wasActive = stream != null && stream.active();
         boolean clientActive = false;
         if (channel != null && (stream != null || !controls.isEmpty())) {
@@ -425,7 +428,11 @@ final class FoliaViewSession implements IFoliaViewObserver {
                 if (request instanceof IViewPacket.Signal signal) {
                     if (signal.action() == IViewPacket.Action.STOP) {
                         stream = null;
-                    } else if (!stream.active()) {
+                    } else if (signal.action() == IViewPacket.Action.OUTLINE && !stream.outlines()) {
+                        stream.outlinesOnly();
+                        stream.catchUp(pending);
+                        includeVisible(pending);
+                    } else if (signal.action() == IViewPacket.Action.READY && stream.awaitingUpload()) {
                         preparing = true;
                         stream.catchUp(pending);
                         includeVisible(pending);
@@ -442,15 +449,15 @@ final class FoliaViewSession implements IFoliaViewObserver {
         if (current == null) {
             return false;
         }
-        if (!preparing && !current.active()) {
+        if (!preparing && current.awaitingUpload()) {
             current.defer(pending);
             return false;
         }
         for (var entry : pending.entrySet()) {
             current.sync(player, entry.getKey(), watching(entry.getKey()), entry.getValue());
         }
-        if (current.active()) {
-            return true;
+        if (current.active() || current.outlines()) {
+            return current.active();
         }
         if (!current.prepared(player)) {
             return false;

@@ -13,7 +13,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
-import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Product;
+import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterProduct;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -38,7 +38,7 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.BY
  * 本对象只存本次生命周期的排队状态，不持有任何物品或游戏对象。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
@@ -114,7 +114,7 @@ final class DeliveryRound implements AutoCloseable {
             for (var planter : routes.sources(collector)) {
                 var offer = workshop.offer(planter);
                 var path = routes.path(workshop, planter, offer == null ? null
-                        : Product.identify(items, offer.sample()), hub.instanceId());
+                        : PlanterProduct.identify(items, offer.sample()), hub.instanceId());
                 summary.put(planter, Line.held(planter, offer, path.reason()));
                 if (path.reason() == null && path.silo() != null && offer != null) {
                     groups.computeIfAbsent(path.silo(), ignored -> new ArrayList<>()).add(planter);
@@ -156,7 +156,7 @@ final class DeliveryRound implements AutoCloseable {
             var sources = new ArrayList<MachineRef>();
             return execution.runAtBlock(silo.position(), block -> {
                 for (var offer : offers) {
-                    var product = Product.identify(items, offer.sample());
+                    var product = PlanterProduct.identify(items, offer.sample());
                     var path = routes.path(workshop, offer.ref(), product, null);
                     if (path.reason() == null && silo.equals(path.silo())) {
                         sources.add(offer.ref());
@@ -279,7 +279,7 @@ final class DeliveryRound implements AutoCloseable {
         var matching = new ArrayList<Transfer.Offer>();
         var related = new ArrayList<MachineRef>();
         return execution.runAtBlock(silo.position(), block -> {
-            var path = routes.path(workshop, planter, Product.identify(items, offer.sample()), permit);
+            var path = routes.path(workshop, planter, PlanterProduct.identify(items, offer.sample()), permit);
             if (!silo.equals(path.silo()) || manual != null && !manual.hub().equals(path.hub())) {
                 if (manual == null) {
                     line.set(null);
@@ -291,7 +291,7 @@ final class DeliveryRound implements AutoCloseable {
                 return;
             }
             for (var other : candidates) {
-                var route = routes.path(workshop, other.ref(), Product.identify(items, other.sample()), permit);
+                var route = routes.path(workshop, other.ref(), PlanterProduct.identify(items, other.sample()), permit);
                 if (route.reason() == null && silo.equals(route.silo())) {
                     if (!offer.sample().similar(other.sample())) {
                         line.set(Line.held(planter, offer, "untyped"));

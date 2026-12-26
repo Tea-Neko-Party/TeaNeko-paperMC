@@ -5,6 +5,6 @@
   "render.teaneko.optional": "原版也能正常游玩。 ",
   "render.teaneko.install": "［安装指南］",
   "render.teaneko.download": " ［下载 Mod］",
-  "render.teaneko.download.details": "把下载的 JAR 和 Fabric API 放进 {version} Fabric 实例的 mods 文件夹。\n重启游戏，进服后接受资源包。",
+  "render.teaneko.download.details": "把下载的 JAR 和 Fabric API 放进 {version} Fabric 实例的 mods 文件夹。\n重启游戏并重新进服。若收到资源包提示，请选择加载。",
   "render.teaneko.details": "适用于 Java 版 {version}，需要 Fabric 和 Fabric API。\n点击查看安装步骤，游戏不会自动安装。"
 }

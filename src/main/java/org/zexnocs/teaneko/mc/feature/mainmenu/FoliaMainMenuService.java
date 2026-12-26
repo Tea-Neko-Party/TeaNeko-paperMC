@@ -30,7 +30,7 @@ import java.util.function.Function;
  * 一次登记玩家与管理员入口。教程目录复用玩家布局，管理员的操作和教程只在独立窗口中展示。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.1.0
  * @version MC-1.8.0
  */
@@ -84,7 +84,7 @@ public final class FoliaMainMenuService implements ITeaNekoInitializer {
                     String menu = entry.adminOnly() ? "管理员菜单" : "主菜单";
                     throw new IllegalArgumentException(menu + "槽位冲突：" + entry.slot() + "，来自 " + previous + " 和 " + name);
                 }
-                entries.put(entry.id(), FoliaMenuDestination.bind(entry, pair.second(), resolve, links));
+                entries.put(entry.id(), FoliaMenuDestination.bind(entry, pair.second(), resolve, links, messages));
             });
             return new Directory(Map.copyOf(entries), messages, links);
         });
@@ -107,15 +107,19 @@ public final class FoliaMainMenuService implements ITeaNekoInitializer {
      *
      * @param actor 指令发送者快照
      * @param id 教程所属入口的标识
+     * @param page 从一开始的选书页码，非法输入为零
      * @return 打开选书目录或发送反馈的阶段
      */
-    public CompletionStage<Void> openGuide(FoliaCommandActor actor, String id) {
+    public CompletionStage<Void> openGuide(FoliaCommandActor actor, String id, int page) {
         var current = directory.requireReady();
         var entry = current.entries().get(id);
         if (entry == null || entry.adminOnly() || entry.guides().size() < 2) {
             return actor.sendMessage(current.messages().text("menu.teaneko.guide_usage"));
         }
-        return open(actor, Panel.GUIDE, entry::shelf);
+        if (page < 1 || page > Math.ceilDiv(entry.guides().size(), FoliaGuideBook.SHELF_CAPACITY)) {
+            return actor.sendMessage(current.messages().text("menu.teaneko.guide.page_usage"));
+        }
+        return open(actor, Panel.GUIDE, reader -> entry.shelf(reader, menus, page));
     }
 
     /**

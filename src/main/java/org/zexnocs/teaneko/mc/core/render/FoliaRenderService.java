@@ -26,7 +26,7 @@ import java.util.UUID;
  * 区域内提交可见状态的入口。展示为可选能力，故障不能撤销实物、库存或存档操作。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.3.2
  * @version MC-1.8.0
  */
@@ -35,6 +35,7 @@ public final class FoliaRenderService implements ITeaNekoInitializer {
     private final FoliaExecutionService execution;
     private final FoliaPlayerDirectory players;
     private final ILogger logger;
+    private volatile @Nullable FoliaPackResources resources;
     private final RegistrationSlot<FoliaRenderScene> scenes =
             new RegistrationSlot<>("方块渲染", FoliaRenderScene::close);
 
@@ -87,6 +88,7 @@ public final class FoliaRenderService implements ITeaNekoInitializer {
             }
             if (output instanceof FoliaVirtualDisplays virtual) {
                 virtual.open(plugin);
+                resources = virtual.resources();
                 for (var name : players.onlinePlayerNames()) {
                     players.findOnline(name).ifPresent(reference ->
                             execution.runForPlayer(reference, virtual::connect).whenComplete((ignored, failure) -> {
@@ -179,9 +181,15 @@ public final class FoliaRenderService implements ITeaNekoInitializer {
         }
     }
 
+    /** @return 当前虚拟输出的内置资源登记。普通实体输出、旧引导或关闭时没有登记 */
+    public @Nullable FoliaPackResources resources() {
+        return resources;
+    }
+
     /** 关闭先撤回可见场景，再解绑所有展示资源。 */
     @Override
     public void close() {
+        resources = null;
         scenes.close();
     }
 }

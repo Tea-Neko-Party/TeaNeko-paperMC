@@ -1,10 +1,6 @@
 package org.zexnocs.teaneko.client;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.buffers.GpuBuffer;
-import com.mojang.renderpearl.api.commands.RenderPass;
-import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import net.minecraft.client.renderer.StagedVertexBuffer;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -18,9 +14,9 @@ import java.util.List;
  * 每帧更新相机相对变换，不再为静止部件重建物品或重新上传顶点。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/26
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.8.0
  */
 final class GpuMesh implements AutoCloseable {
     /**
@@ -29,17 +25,14 @@ final class GpuMesh implements AutoCloseable {
      * @author zExNocs
      * @date 2026/12/24
      * @since MC-1.4.0
-     * @version MC-1.5.0
+     * @version MC-1.6.0
      */
-    private record Surface(WorldMaterial material, GpuBuffer vertices, int indices,
+    private record Surface(WorldMaterial material, MeshPass.Vertices vertices, int indices,
                            List<MeshTile.Span> moving, long end) {
         /** 跳过空区间，绘制相邻静态部件时复用同一份材质和变换。 */
-        void draw(PreparedRenderType prepared, RenderPass pass, RenderSystem.AutoStorageIndexBuffer index,
-                  int first, int count) {
+        void draw(PreparedRenderType prepared, MeshPass pass, int first, int count) {
             if (count > 0) {
-                var draw = new StagedVertexBuffer.ExecuteInfo(vertices, index.getBuffer(), index.type(),
-                        0, first, count, PrimitiveTopology.QUADS);
-                prepared.drawFromBuffer(draw, pass);
+                pass.draw(prepared, vertices, first, count);
             }
         }
     }
@@ -47,7 +40,7 @@ final class GpuMesh implements AutoCloseable {
     private final List<Surface> surfaces = new ArrayList<>();
     final AABB bounds;
     final Vec3 center;
-    final int parts;
+    final List<MeshTile.Part> parts;
     final long bytes;
     final int indices;
     final boolean blended;
@@ -65,12 +58,11 @@ final class GpuMesh implements AutoCloseable {
                 var upload = MemoryUtil.memAlloc(surface.data().length);
                 try {
                     upload.put(surface.data()).flip();
-                    var vertices = RenderSystem.getDevice().createBuffer(() -> "TeaNeko 世界外观",
-                            GpuBuffer.USAGE_VERTEX, upload);
+                    var vertices = new MeshPass.Vertices(upload);
                     long end = surface.moving().stream().mapToLong(span -> span.motion().end()).max().orElse(0L);
                     surfaces.add(new Surface(material, vertices, surface.indices(),
                             surface.moving(), end));
-                    total += vertices.size();
+                    total += vertices.handle().size();
                     longest = Math.max(longest, surface.indices());
                 } finally {
                     MemoryUtil.memFree(upload);
@@ -86,8 +78,7 @@ final class GpuMesh implements AutoCloseable {
     }
 
     /** 共享本帧已确保容量的索引表，使用原版材质的光照、雾和深度测试。 */
-    int draw(RenderPass pass, RenderSystem.AutoStorageIndexBuffer index, boolean transparent, long now,
-             float amplitude) {
+    int draw(MeshPass pass, boolean transparent, long now, float amplitude) {
         int drawn = 0;
         for (var surface : surfaces) {
             if (surface.material().type.hasBlending() != transparent) {
@@ -103,21 +94,18 @@ final class GpuMesh implements AutoCloseable {
                     if (angle == 0) {
                         continue;
                     }
-                    surface.draw(still, pass, index, first, span.first() - first);
+                    surface.draw(still, pass, first, span.first() - first);
                     transforms.pushMatrix();
                     try {
-                        float rotation = motion.rotation() * (float) (Math.PI / 2);
-                        transforms.translate(span.x(), motion.lift(), span.z())
-                                .rotateY(rotation).rotateZ(angle).rotateY(-rotation)
-                                .translate(-span.x(), -motion.lift(), -span.z());
-                        surface.draw(surface.material().prepare(), pass, index, span.first(), span.count());
+                        motion.rotate(transforms, span.x(), span.z(), angle);
+                        surface.draw(surface.material().prepare(), pass, span.first(), span.count());
                     } finally {
                         transforms.popMatrix();
                     }
                     first = span.first() + span.count();
                 }
             }
-            surface.draw(still, pass, index, first, surface.indices() - first);
+            surface.draw(still, pass, first, surface.indices() - first);
             drawn += surface.indices() / 6;
         }
         return drawn;
@@ -125,7 +113,7 @@ final class GpuMesh implements AutoCloseable {
 
     @Override
     public void close() {
-        surfaces.forEach(surface -> surface.vertices().close());
+        surfaces.forEach(surface -> surface.vertices().handle().close());
         surfaces.clear();
     }
 }

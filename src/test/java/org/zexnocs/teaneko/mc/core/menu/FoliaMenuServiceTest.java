@@ -18,6 +18,8 @@ import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.packs.ResourcePack;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
@@ -40,6 +42,8 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
+import org.zexnocs.teaneko.mc.core.render.FoliaPackResources;
+import org.zexnocs.teaneko.mc.core.render.FoliaRenderService;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
@@ -47,12 +51,15 @@ import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredient;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredientMatchers;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaProcessingRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe;
+import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaIngredientMatcher;
+import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeProvider;
 import org.zexnocs.teaneko.mc.feature.itembrowser.FoliaItemBrowser;
 import org.zexnocs.teaneko.mc.feature.itembrowser.FoliaModelTutorial;
 import org.zexnocs.teaneko.mc.feature.mainmenu.FoliaMainMenuService;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMainMenuEntry;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMenuLinks;
+import org.zexnocs.teaneko.view.MenuHighlights;
 
 import java.nio.file.Path;
 import java.util.*;
@@ -70,10 +77,10 @@ import static org.mockito.Mockito.*;
 import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalog;
 
 /**
- * 通过菜单打开、库存事件与受控 Entity 回调验证会话隔离和异步操作生命周期。
+ * 通过菜单打开、库存事件与受控 Entity 回调验证会话隔离、按钮高亮同步和异步操作生命周期。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.0.0
  * @version MC-1.8.0
  */
@@ -81,6 +88,7 @@ class FoliaMenuServiceTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
     private final FoliaPlayerDirectory players = mock(FoliaPlayerDirectory.class);
     private final IFoliaItemRegistry icons = mock(IFoliaItemRegistry.class);
+    private final FoliaRenderService renderer = mock(FoliaRenderService.class);
     private FoliaMenuService menus;
     private final Player player = mock(Player.class);
     private final FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "玩家");
@@ -100,7 +108,7 @@ class FoliaMenuServiceTest {
 
     @BeforeEach
     void prepare(@TempDir Path dataDirectory) {
-        menus = new FoliaMenuService(execution, players, icons, dataDirectory.toString());
+        menus = new FoliaMenuService(execution, players, icons, renderer, dataDirectory.toString());
         when(plugin.getDataFolder()).thenReturn(dataDirectory.toFile());
         when(player.getUniqueId()).thenReturn(reference.uuid());
         when(players.referenceOf(player)).thenReturn(reference);
@@ -157,7 +165,12 @@ class FoliaMenuServiceTest {
         when(icon.serializeAsBytes()).thenReturn(new byte[]{1, 2, 3});
         itemStacks = mockStatic(ItemStack.class);
         itemStacks.when(() -> ItemStack.deserializeBytes(any(byte[].class)))
-                .thenAnswer(call -> mock(ItemStack.class));
+                .thenAnswer(call -> {
+                    var copy = mock(ItemStack.class);
+                    when(copy.getPersistentDataContainer()).thenReturn(mock(PersistentDataContainer.class));
+                    when(copy.editPersistentDataContainer(any())).thenReturn(true);
+                    return copy;
+                });
         var server = mock(Server.class);
         var manager = mock(PluginManager.class);
         when(plugin.getServer()).thenReturn(server);
@@ -239,6 +252,49 @@ class FoliaMenuServiceTest {
         when(player.hasResourcePack()).thenReturn(false);
         assertFalse(menus.hasMenuResources(player));
         verify(pack, times(3)).getHash();
+    }
+
+    @Test
+    void bundledResourcesFollowConnectionAndOnlyRevokeTheSubscribedWindow() throws Exception {
+        var pack = mock(ResourcePack.class);
+        var id = UUID.randomUUID();
+        when(pack.getId()).thenReturn(id);
+        when(pack.getHash()).thenReturn(FoliaItemModelUtils.readPackDigest());
+        bukkit.when(Bukkit::getServerResourcePack).thenReturn(pack);
+        menus.close();
+        menus.initialize(plugin);
+        var resources = mock(FoliaPackResources.class);
+        when(renderer.resources()).thenReturn(resources);
+        when(resources.available(player)).thenReturn(true);
+        var change = new AtomicReference<Runnable>();
+        var subscription = mock(AutoCloseable.class);
+        when(resources.watch(eq(reference), any())).thenAnswer(call -> {
+            change.set(call.getArgument(1));
+            return subscription;
+        });
+        assertFalse(player.hasResourcePack());
+        var themed = menus.openSession(reference, "", viewer -> {
+            assertTrue(menus.hasMenuResources(viewer));
+            assertTrue(menus.hasMenuResources(viewer));
+            return new FoliaMenu(Component.text("主题窗口"), 1, Map.of());
+        });
+        drain();
+        var handle = themed.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        verify(resources).watch(eq(reference), any());
+        menus.onPackStatus(new PlayerResourcePackStatusEvent(player, UUID.randomUUID(),
+                PlayerResourcePackStatusEvent.Status.DECLINED));
+        assertFalse(handle.closed().toCompletableFuture().isDone());
+        when(resources.available(player)).thenReturn(false);
+        change.get().run();
+        drain();
+        handle.closed().toCompletableFuture().get(1, TimeUnit.SECONDS);
+        verify(subscription).close();
+        assertFalse(menus.hasMenuResources(player));
+        var plain = menus.openSession(reference, new FoliaMenu(Component.text("普通窗口"), 1, Map.of()));
+        drain();
+        change.get().run();
+        drain();
+        assertFalse(plain.toCompletableFuture().get(1, TimeUnit.SECONDS).closed().toCompletableFuture().isDone());
     }
 
     @Test
@@ -911,6 +967,44 @@ class FoliaMenuServiceTest {
     }
 
     @Test
+    void passiveRefreshSyncsActionChangesOnIdenticalIconsWithoutMarkingRealItems() throws Exception {
+        preserveMenuIcons();
+        var key = Objects.requireNonNull(NamespacedKey.fromString(MenuHighlights.ACTION_KEY));
+        var source = ItemStack.of(Material.WHEAT);
+        var still = new FoliaMenuButton(source);
+        var title = Component.text("操作").append(Component.text("页"));
+        var opening = menus.openSession(reference, new FoliaMenu(title, 1, Map.of(0, still)));
+        drain();
+        var session = opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        bukkit.verify(() -> Bukkit.createInventory(any(InventoryHolder.class), eq(9),
+                eq(title.insertion(MenuHighlights.TITLE_INSERTION))));
+        var window = displayed.get();
+        var signals = new FoliaChangeListeners<Integer>();
+        var actions = new ArrayList<Integer>();
+        var current = new AtomicReference<>(still.withPlayerAction((click, viewer) -> actions.add(click.slot())));
+        var watching = menus.watchForViewer(reference, session.id(), null, signal -> signals.watch(1, signal),
+                viewer -> Map.of(0, current.get()));
+        drain();
+        watching.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        navigate(window, 0);
+        assertEquals(List.of(0), actions);
+        current.set(still);
+        signals.changed(1);
+        drain();
+        navigate(window, 0);
+        assertEquals(List.of(0), actions);
+        var writes = ArgumentCaptor.forClass(ItemStack.class);
+        verify(window, times(3)).setItem(eq(0), writes.capture());
+        var shown = writes.getAllValues();
+        assertFalse(shown.getFirst().getPersistentDataContainer().has(key));
+        assertEquals(MenuHighlights.ACTION, shown.get(1).getPersistentDataContainer().get(key, PersistentDataType.BYTE));
+        assertFalse(shown.getLast().getPersistentDataContainer().has(key));
+        assertFalse(source.getPersistentDataContainer().has(key));
+        assertFalse(still.createIcon().getPersistentDataContainer().has(key));
+        verify(player).openInventory(any(Inventory.class));
+    }
+
+    @Test
     void passiveNotificationsKeepAcceptedClicksAndRebindIdenticalIconsWithoutResending() throws Exception {
         var opening = menus.openSession(reference, new FoliaMenu(Component.text("观察"), 1, Map.of()));
         drain();
@@ -1199,6 +1293,8 @@ class FoliaMenuServiceTest {
                 })))).toCompletableFuture();
         drain();
         opening.get(1, TimeUnit.SECONDS);
+        bukkit.verify(() -> Bukkit.createInventory(any(InventoryHolder.class), eq(type),
+                eq(Component.text("选择").insertion(MenuHighlights.TITLE_INSERTION))));
         var click = click(displayed.get(), ClickType.LEFT, 4);
         menus.onClick(click);
         drain();
@@ -1461,6 +1557,177 @@ class FoliaMenuServiceTest {
         }
     }
 
+    /** 同一载体上只认原样品的身份。图标改数量、附加提示后均不再拿来解析配方键。 */
+    private static IFoliaItemRegistry recipeItems(List<NamespacedKey> published) {
+        var items = mock(IFoliaItemRegistry.class);
+        var marker = new NamespacedKey("test", "identity");
+        var categories = new HashMap<NamespacedKey, String>();
+        published.forEach(key -> categories.put(key, "materials"));
+        when(items.recipeCategories()).thenReturn(Map.copyOf(categories));
+        when(items.create(any(), eq(1))).thenAnswer(call -> {
+            NamespacedKey key = call.getArgument(0);
+            var item = ItemStack.of(Material.PAPER);
+            item.editMeta(meta -> meta.itemName(Component.text(key.getKey())));
+            item.editPersistentDataContainer(data -> data.set(marker, PersistentDataType.STRING, key.asString()));
+            return item;
+        });
+        when(items.keyOf(any())).thenAnswer(call -> {
+            ItemStack item = call.getArgument(0);
+            assertNull(item.getItemMeta().lore());
+            return Optional.ofNullable(item.getPersistentDataContainer().get(marker, PersistentDataType.STRING))
+                    .map(NamespacedKey::fromString);
+        });
+        return items;
+    }
+
+    @Test
+    void followsProductsAndAlternativesBackToTheExactUsageGroupWithoutLoopsOrPreview() throws Exception {
+        preserveMenuIcons();
+        var source = new NamespacedKey("test", "a");
+        var product = new NamespacedKey("test", "b");
+        var part = new NamespacedKey("test", "c");
+        var preview = new NamespacedKey("test", "preview");
+        var items = recipeItems(List.of(source, product, part));
+        when(items.modelCategories()).thenReturn(Map.of(preview, "preview"));
+        when(player.hasPermission(anyString())).thenReturn(true);
+        var paper = ItemStack.of(Material.PAPER);
+        var material = FoliaIngredientMatchers.custom(source);
+        var component = FoliaIngredientMatchers.custom(part);
+        var options = new ArrayList<>(Collections.nCopies(45, FoliaIngredientMatchers.exact(paper)));
+        options.add(component);
+        options.add(FoliaIngredientMatchers.custom(preview));
+        var inputs = new ArrayList<>(Collections.nCopies(9, new FoliaIngredient(material, 1, true)));
+        var candidates = FoliaIngredientMatchers.anyOf(options.toArray(IFoliaIngredientMatcher[]::new));
+        inputs.add(new FoliaIngredient(candidates, 128, false));
+        var outputs = new ArrayList<>(Collections.nCopies(9, paper));
+        outputs.add(items.create(product, 1));
+        outputs.add(items.create(preview, 1));
+        IFoliaRecipeProvider provider = ignored -> List.of(
+                FoliaStationRecipe.shaped(product, items.create(product, 1), Map.of('C', component), "C"),
+                FoliaStationRecipe.shapeless(part, items.create(part, 1), FoliaIngredientMatchers.custom(product)),
+                FoliaStationRecipe.shapeless(new NamespacedKey("test", "first"), paper, material),
+                new FoliaProcessingRecipe(new NamespacedKey("test", "second"), product, inputs, outputs));
+        var recipes = new FoliaRecipeService(catalog(provider), items);
+        var browser = new FoliaItemBrowser(items, mock(), menus, recipes);
+        try {
+            recipes.initialize(plugin);
+            browser.initialize(plugin);
+            clearInvocations(items);
+            var opening = browser.openRecipes(reference);
+            drain();
+            opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+            var window = displayed.get();
+            var visible = observeContents(window);
+            navigate(window, 0);
+            menus.onClick(click(window, ClickType.RIGHT, 0));
+            drain();
+            assertEquals(Component.text("a"), visible.get()[0].getItemMeta().itemName());
+            navigate(window, 53);
+            navigate(window, 44);
+            var group = Component.text("用途 · 2 / 2 · 第 2 / 2 组", NamedTextColor.GOLD);
+            assertEquals(group, visible.get()[49].getItemMeta().itemName());
+            var unlisted = Component.text("图鉴未收录的物品", NamedTextColor.GRAY);
+            assertEquals(unlisted, visible.get()[16].getItemMeta().itemName());
+            var original = visible.get();
+            navigate(window, 16);
+            assertSame(original, visible.get());
+            navigate(window, 15);
+            assertEquals(Component.text("b"), visible.get()[34].getItemMeta().itemName());
+            navigate(window, 19);
+            assertEquals(Component.text("c"), visible.get()[34].getItemMeta().itemName());
+            var nested = visible.get();
+            navigate(window, 29);
+            navigate(window, 34);
+            assertSame(nested, visible.get());
+            navigate(window, 50);
+            assertEquals(Component.text("b"), visible.get()[34].getItemMeta().itemName());
+            navigate(window, 50);
+            assertEquals(group, visible.get()[49].getItemMeta().itemName());
+
+            navigate(window, 9);
+            var choices = visible.get();
+            navigate(window, 0);
+            assertSame(choices, visible.get());
+            navigate(window, 53);
+            assertEquals(Component.text("c"), visible.get()[0].getItemMeta().itemName());
+            assertEquals(64, visible.get()[0].getAmount());
+            assertEquals(unlisted, visible.get()[1].getItemMeta().itemName());
+            navigate(window, 0);
+            assertEquals(Component.text("c"), visible.get()[34].getItemMeta().itemName());
+            navigate(window, 50);
+            assertEquals(Component.text("c"), visible.get()[0].getItemMeta().itemName());
+            assertNotNull(visible.get()[45]);
+            assertNull(visible.get()[53]);
+            navigate(window, 47);
+            assertEquals(group, visible.get()[49].getItemMeta().itemName());
+            navigate(window, 4);
+            assertEquals(Material.BARRIER, visible.get()[22].getType());
+            navigate(window, 47);
+            assertEquals(group, visible.get()[49].getItemMeta().itemName());
+            navigate(window, 47);
+            assertEquals(Component.text("a"), visible.get()[0].getItemMeta().itemName());
+            assertNull(visible.get()[3]);
+            verify(items, never()).create(eq(preview), anyInt());
+            verify(player, never()).getInventory();
+            verify(player, never()).hasPermission(FoliaItemBrowser.GIVE_PERMISSION);
+            verify(player, times(1)).openInventory(any(Inventory.class));
+        } finally {
+            browser.close();
+            recipes.close();
+        }
+    }
+
+    @Test
+    void stopsAtSixteenQueriesAndRestoresTheSecondItemPage() throws Exception {
+        preserveMenuIcons();
+        var keys = IntStream.range(100, 146).mapToObj(index -> new NamespacedKey("test", "item_" + index)).toList();
+        var items = recipeItems(keys);
+        var chain = new ArrayList<IFoliaRecipe>();
+        for (int i = 45; i > 29; i--) {
+            var current = keys.get(i);
+            var input = new FoliaIngredient(FoliaIngredientMatchers.custom(keys.get(i - 1)), 1, true);
+            chain.add(new FoliaProcessingRecipe(current, current, List.of(input), List.of(items.create(current, 1))));
+        }
+        IFoliaRecipeProvider provider = ignored -> chain;
+        var recipes = new FoliaRecipeService(catalog(provider), items);
+        var browser = new FoliaItemBrowser(items, mock(), menus, recipes);
+        when(player.hasPermission(FoliaItemBrowser.RECIPE_PERMISSION)).thenReturn(true);
+        try {
+            recipes.initialize(plugin);
+            browser.initialize(plugin);
+            var opening = browser.openRecipes(reference);
+            drain();
+            opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+            var window = displayed.get();
+            var visible = observeContents(window);
+            navigate(window, 1);
+            navigate(window, 53);
+            navigate(window, 0);
+            for (int i = 0; i < 15; i++) {
+                navigate(window, 19);
+            }
+            var last = visible.get();
+            assertEquals(Component.text("item_130"), last[4].getItemMeta().itemName());
+            navigate(window, 19);
+            assertSame(last, visible.get());
+            for (int i = 0; i < 16; i++) {
+                navigate(window, 47);
+            }
+            assertEquals(Component.text("item_145"), visible.get()[0].getItemMeta().itemName());
+            assertNotNull(visible.get()[45]);
+            assertNull(visible.get()[53]);
+            navigate(window, 0);
+            menus.onClick(click(window, ClickType.LEFT, 19));
+            when(player.hasPermission(FoliaItemBrowser.RECIPE_PERMISSION)).thenReturn(false);
+            drain();
+            verify(player).closeInventory();
+            verify(player, never()).getInventory();
+        } finally {
+            browser.close();
+            recipes.close();
+        }
+    }
+
     @Test
     void recipeArtworkChangesOnlyWhenCrossingTheTableAndKeepsTheOriginalList() throws Exception {
         var pack = mock(ResourcePack.class);
@@ -1474,15 +1741,17 @@ class FoliaMenuServiceTest {
         menus.onPackStatus(new PlayerResourcePackStatusEvent(player, id,
                 PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED));
         when(player.hasPermission(FoliaItemBrowser.RECIPE_PERMISSION)).thenReturn(true);
-        var items = mock(IFoliaItemRegistry.class);
         preserveMenuIcons();
+        var product = new NamespacedKey("test", "a");
+        var source = new NamespacedKey("test", "b");
+        var items = recipeItems(List.of(product, source));
         var powder = FoliaIngredientMatchers.exact(ItemStack.of(Material.GUNPOWDER));
         var bone = FoliaIngredientMatchers.exact(ItemStack.of(Material.BONE_MEAL));
-        var result = registerRecipeProduct(items);
+        var result = items.create(product, 1);
         IFoliaRecipeProvider provider = ignored -> List.of(
                 FoliaStationRecipe.shapeless(new NamespacedKey("test", "a"), result, powder, bone),
                 FoliaStationRecipe.shapeless(new NamespacedKey("test", "b"), result,
-                        FoliaIngredientMatchers.anyOf(powder, bone), bone));
+                        FoliaIngredientMatchers.anyOf(powder, bone), FoliaIngredientMatchers.custom(source)));
         var recipes = new FoliaRecipeService(catalog(provider), items);
         var browser = new FoliaItemBrowser(items, mock(), menus, recipes);
         try {
@@ -1512,10 +1781,20 @@ class FoliaMenuServiceTest {
             var restored = displayed.get();
             assertNotSame(choices, restored);
             verify(restored).setItem(eq(51), argThat(item -> item.getType() == Material.ARROW));
-            navigate(restored, 50);
-            assertNotSame(restored, displayed.get());
+            navigate(restored, 20);
+            var empty = displayed.get();
+            assertNotSame(restored, empty);
+            verify(empty).setItem(eq(22), argThat(item -> item.getType() == Material.BARRIER));
+            navigate(empty, 47);
+            var second = displayed.get();
+            assertNotSame(empty, second);
+            verify(second).setItem(eq(51), argThat(item -> item.getType() == Material.ARROW));
+            verify(second, never()).setItem(eq(9), any());
+            navigate(second, 50);
+            assertNotSame(second, displayed.get());
             verify(displayed.get()).setItem(eq(0), argThat(item -> item.getType() == Material.PAPER));
-            verify(displayed.get(), never()).setItem(eq(1), any());
+            verify(displayed.get()).setItem(eq(1), argThat(item -> item.getType() == Material.PAPER));
+            verify(displayed.get(), never()).setItem(eq(2), any());
             verify(player, never()).getInventory();
         } finally {
             browser.close();

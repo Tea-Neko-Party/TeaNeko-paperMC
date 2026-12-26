@@ -4,6 +4,7 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
+import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Module;
@@ -25,11 +26,11 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  * 从同一次生产快照绘制基础盆的数值与提示。只在玩家实体域创建图标，不保存图标或背包引用。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/26
  * @since MC-1.8.0
  * @version MC-1.8.0
  */
-record PlanterDisplay(PlanterCycle cycle, FoliaMessages labels, State state, boolean textured) {
+record PlanterDisplay(PlanterCycle cycle, IFoliaItemRegistry items, FoliaMessages labels, State state, boolean textured) {
     private static final String PREFIX = "planter.teaneko.";
 
     String label(String key) {
@@ -46,8 +47,8 @@ record PlanterDisplay(PlanterCycle cycle, FoliaMessages labels, State state, boo
 
     /** 物品名交给客户端翻译，特殊收获物沿用育种物品名。 */
     private Component productLine(String key, ItemStack product, Map<String, ?> args) {
-        var name = product.getType() == Material.PAPER ? text(item("cat_tail_ear"))
-                : Component.translatable(product.getType());
+        var name = items.keyOf(product).<Component>map(id -> text(item(id.getKey())))
+                .orElseGet(() -> Component.translatable(product.getType()));
         var values = new HashMap<String, Object>(args);
         values.put("product", "{product}");
         return text(format(key, values), WHITE).decoration(ITALIC, false)
