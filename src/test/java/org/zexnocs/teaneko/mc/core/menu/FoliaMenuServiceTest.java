@@ -4,6 +4,7 @@ import net.kyori.adventure.inventory.Book;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Server;
@@ -12,6 +13,7 @@ import org.bukkit.event.inventory.*;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerResourcePackStatusEvent;
+import org.bukkit.event.player.PlayerUnregisterChannelEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.InventoryView;
@@ -22,9 +24,11 @@ import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.plugin.messaging.PluginMessageListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -59,11 +63,15 @@ import org.zexnocs.teaneko.mc.feature.itembrowser.FoliaModelTutorial;
 import org.zexnocs.teaneko.mc.feature.mainmenu.FoliaMainMenuService;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMainMenuEntry;
 import org.zexnocs.teaneko.mc.feature.mainmenu.api.FoliaMenuLinks;
+import org.zexnocs.teaneko.view.ILargeMenuPacket;
+import org.zexnocs.teaneko.view.ILargeMenuPacket.*;
+import org.zexnocs.teaneko.view.LargeMenuCodec;
 import org.zexnocs.teaneko.view.MenuHighlights;
 
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -91,7 +99,7 @@ class FoliaMenuServiceTest {
     private final FoliaRenderService renderer = mock(FoliaRenderService.class);
     private FoliaMenuService menus;
     private final Player player = mock(Player.class);
-    private final FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "玩家");
+    private final FoliaOnlinePlayerRef reference = new FoliaOnlinePlayerRef(UUID.randomUUID(), "玩家", UUID.randomUUID());
     private final AtomicReference<Inventory> displayed = new AtomicReference<>(mock(Inventory.class));
     private final List<CompletableFuture<?>> scheduled = new ArrayList<>();
     private final JavaPlugin plugin = mock(JavaPlugin.class);
@@ -176,6 +184,7 @@ class FoliaMenuServiceTest {
         when(plugin.getServer()).thenReturn(server);
         when(plugin.getLogger()).thenReturn(Logger.getAnonymousLogger());
         when(server.getPluginManager()).thenReturn(manager);
+        when(server.getMessenger()).thenReturn(mock());
         menus.initialize(plugin);
         verify(manager).registerEvents(menus, plugin);
     }
@@ -1792,9 +1801,11 @@ class FoliaMenuServiceTest {
             verify(second, never()).setItem(eq(9), any());
             navigate(second, 50);
             assertNotSame(second, displayed.get());
-            verify(displayed.get()).setItem(eq(0), argThat(item -> item.getType() == Material.PAPER));
-            verify(displayed.get()).setItem(eq(1), argThat(item -> item.getType() == Material.PAPER));
-            verify(displayed.get(), never()).setItem(eq(2), any());
+            var list = ArgumentCaptor.forClass(ItemStack[].class);
+            verify(displayed.get()).setContents(list.capture());
+            assertEquals(Material.PAPER, list.getValue()[0].getType());
+            assertEquals(Material.PAPER, list.getValue()[1].getType());
+            assertNull(list.getValue()[2]);
             verify(player, never()).getInventory();
         } finally {
             browser.close();
@@ -2016,6 +2027,631 @@ class FoliaMenuServiceTest {
         assertInstanceOf(SecurityException.class, failure.getCause());
         assertSame(previous, displayed.get());
         verify(player, never()).closeInventory();
+    }
+
+    /**
+     * 从原始点击事件驱动投料，不用工坊类即可验证上下栏映射、会话隔离和提交边界。
+     *
+     * @author zExNocs
+     * @date 2026/12/27
+     * @since MC-1.9.0
+     * @version MC-1.9.0
+     */
+    @Nested
+    class Deposit {
+        private final PlayerInventory storage = mock();
+        private final List<FoliaDepositMenu.Selection> selected = new ArrayList<>();
+        private final List<FoliaDepositMenu.Selection> committed = new ArrayList<>();
+        private final AtomicInteger unsubscribed = new AtomicInteger();
+        private final CompletableFuture<Void> receipt = new CompletableFuture<>();
+        private FoliaMenuSession session;
+        private ItemStack item;
+        private Inventory window;
+        private Runnable changed;
+
+        @BeforeEach
+        void open() throws Exception {
+            preserveMenuIcons();
+            item = ItemStack.of(Material.PAPER);
+            item.setAmount(9);
+            var empty = ItemStack.of(Material.AIR).asQuantity(0);
+            when(player.getGameMode()).thenReturn(GameMode.SURVIVAL);
+            when(player.getItemOnCursor()).thenReturn(empty);
+            when(player.getInventory()).thenReturn(storage);
+            when(storage.getItem(anyInt())).thenAnswer(call -> item);
+            when(player.hasPermission("test.deposit")).thenReturn(true);
+            var opened = menus.openSession(reference, new FoliaMenu(Component.text("测试"), 3, Map.of()));
+            drain();
+            session = opened.toCompletableFuture().get(1, TimeUnit.SECONDS);
+            window = displayed.get();
+            var menu = new FoliaDepositMenu<FoliaDepositMenu.Selection>(Set.of(19), (viewer, source) -> {
+                selected.add(source);
+                return source;
+            }, (viewer, quote) -> {
+                var button = FoliaMenuButton.named(Material.BOOK, Component.text("上栏"));
+                return quote == null ? Map.of(19, button)
+                        : Map.of(19, button.withAction(action -> {
+                            assertEquals(19, action.slot());
+                            committed.add(quote);
+                            return receipt;
+                        }), 25, button.withPlayerAction((click, owner) -> {}));
+            });
+            menus.watchDepositForViewer(reference, session.id(), "test.deposit", signal -> {
+                changed = signal;
+                return unsubscribed::incrementAndGet;
+            }, menu);
+        }
+
+        @AfterEach
+        void finish() {
+            receipt.complete(null);
+        }
+
+        private InventoryClickEvent event(int raw, ClickType click) {
+            var event = click(window, click, raw);
+            var view = event.getView();
+            int slot = raw < 27 ? raw : raw < 54 ? raw - 18 : raw - 54;
+            when(view.getBottomInventory()).thenReturn(storage);
+            when(view.convertSlot(raw)).thenReturn(slot);
+            when(event.getClickedInventory()).thenReturn(raw < 27 ? window : storage);
+            when(event.getSlot()).thenReturn(slot);
+            when(event.getAction()).thenReturn(click == ClickType.LEFT
+                    ? InventoryAction.PICKUP_ALL : InventoryAction.PICKUP_HALF);
+            return event;
+        }
+
+        private void press(InventoryClickEvent event) {
+            menus.onClick(event);
+            verify(event).setCancelled(true);
+            drain();
+        }
+
+        @ParameterizedTest
+        @CsvSource({"27,9,LEFT,9", "53,35,RIGHT,1", "54,0,LEFT,9", "62,8,RIGHT,1"})
+        void realStorageIndexNeedsASeparateArmedTargetAndSurvivesCloseAfterSubmit(
+                int raw, int slot, ClickType click, int amount) throws Exception {
+            menus.onClick(event(raw, click));
+            drain();
+            assertTrue(selected.isEmpty(), "首屏以前不能选料");
+            press(event(19, ClickType.LEFT));
+            press(event(raw, click));
+            assertEquals(1, selected.size());
+            var source = selected.getFirst();
+            assertEquals(raw, source.rawSlot());
+            assertEquals(slot, source.slot());
+            assertEquals(9, source.count());
+            assertEquals(amount, source.amount());
+            source.stack().setAmount(3);
+            assertEquals(9, item.getAmount());
+            press(event(raw, ClickType.LEFT));
+            press(event(19, ClickType.RIGHT));
+            press(event(20, ClickType.LEFT));
+            assertTrue(committed.isEmpty());
+            menus.onClick(event(19, ClickType.LEFT));
+            press(event(19, ClickType.LEFT));
+            press(event(19, ClickType.LEFT));
+            assertEquals(List.of(source), committed);
+            session.close();
+            drain();
+            assertEquals(1, unsubscribed.get());
+            assertFalse(receipt.isDone(), "关窗只释放观察，不撤销已受理的外部事务");
+            receipt.complete(null);
+            changed.run();
+            drain();
+            verify(player, times(1)).openInventory(any(Inventory.class));
+            verify(storage, never()).setItem(anyInt(), any());
+            verify(player, never()).setItemOnCursor(any());
+        }
+
+        @Test
+        void rejectsOtherInventoryCursorModesAndNativeTransfers() {
+            drain();
+            for (var key : List.of(ClickType.SHIFT_LEFT, ClickType.DOUBLE_CLICK, ClickType.NUMBER_KEY,
+                    ClickType.MIDDLE, ClickType.DROP, ClickType.SWAP_OFFHAND)) {
+                press(event(27, key));
+            }
+            var denied = event(27, ClickType.LEFT);
+            when(denied.isCancelled()).thenReturn(true);
+            press(denied);
+            var opposite = event(27, ClickType.LEFT);
+            when(opposite.getClickedInventory()).thenReturn(mock(Inventory.class));
+            press(opposite);
+            var wrong = event(27, ClickType.LEFT);
+            when(wrong.getSlot()).thenReturn(0);
+            press(wrong);
+            var bundle = event(27, ClickType.RIGHT);
+            when(bundle.getAction()).thenReturn(InventoryAction.PICKUP_FROM_BUNDLE);
+            press(bundle);
+            press(event(63, ClickType.LEFT));
+            press(event(-999, ClickType.LEFT));
+            when(player.getGameMode()).thenReturn(GameMode.CREATIVE, GameMode.SPECTATOR, GameMode.SURVIVAL);
+            press(event(27, ClickType.LEFT));
+            press(event(27, ClickType.LEFT));
+            when(player.getItemOnCursor()).thenReturn(item);
+            press(event(27, ClickType.LEFT));
+            assertTrue(selected.isEmpty());
+            assertTrue(committed.isEmpty());
+            verify(storage, never()).getItem(anyInt());
+        }
+
+        @Test
+        void rechecksPhysicalComponentsQuantityCancellationAndPageAtDispatch() {
+            drain();
+            menus.onClick(event(27, ClickType.LEFT));
+            item.setAmount(8);
+            drain();
+            assertTrue(selected.isEmpty());
+            press(event(27, ClickType.RIGHT));
+            press(event(25, ClickType.LEFT));
+            press(event(19, ClickType.LEFT));
+            press(event(27, ClickType.LEFT));
+            menus.onClick(event(19, ClickType.LEFT));
+            item.editMeta(meta -> meta.itemName(Component.text("已更换")));
+            drain();
+            press(event(27, ClickType.LEFT));
+            menus.onClick(event(19, ClickType.LEFT));
+            session.update(Map.of());
+            drain();
+            press(event(27, ClickType.LEFT));
+            assertEquals(1, unsubscribed.get());
+            assertEquals(3, selected.size());
+            assertTrue(committed.isEmpty());
+        }
+
+        @Test
+        void revokingPermissionBetweenSelectionAndDispatchClosesWithoutDebiting() {
+            drain();
+            press(event(54, ClickType.LEFT));
+            menus.onClick(event(19, ClickType.LEFT));
+            when(player.hasPermission("test.deposit")).thenReturn(false);
+            drain();
+            assertEquals(1, unsubscribed.get());
+            verify(player).closeInventory();
+            assertTrue(committed.isEmpty());
+            assertEquals(9, item.getAmount());
+        }
+    }
+
+    /**
+     * 用已登记的实际通道和原版箱子同测两种入口，手动到期避免依赖调度时间。
+     *
+     * @author zExNocs
+     * @date 2026/12/27
+     * @since MC-1.9.0
+     * @version MC-1.9.0
+     */
+    @Nested
+    class LargeChest {
+        private final List<ILargeMenuPacket> responses = new ArrayList<>();
+        private final List<String> actions = new ArrayList<>();
+        private final AtomicInteger reads = new AtomicInteger();
+        private PluginMessageListener listener;
+        private FoliaMenuSession session;
+        private AtomicReference<ItemStack[]> contents;
+        private Runnable expire;
+        private CompletableFuture<Void> timer;
+        private UUID capability;
+
+        @BeforeEach
+        void listen() throws Exception {
+            preserveMenuIcons();
+            var registration = ArgumentCaptor.forClass(PluginMessageListener.class);
+            verify(plugin.getServer().getMessenger()).registerIncomingPluginChannel(
+                    eq(plugin), eq(ILargeMenuPacket.CHANNEL), registration.capture());
+            listener = registration.getValue();
+            doAnswer(call -> {
+                byte[] data = call.getArgument(2);
+                assertTrue(data.length <= ILargeMenuPacket.MAX_BYTES);
+                responses.add(LargeMenuCodec.decodeServer(data));
+                return null;
+            }).when(player).sendPluginMessage(eq(plugin), eq(ILargeMenuPacket.CHANNEL), any(byte[].class));
+            when(execution.runForPlayerLater(eq(reference), anyLong(), any())).thenAnswer(call -> {
+                Consumer<Player> callback = call.getArgument(2);
+                var pending = new CompletableFuture<Void>();
+                expire = () -> {
+                    callback.accept(player);
+                    pending.complete(null);
+                };
+                timer = pending;
+                return pending;
+            });
+            when(player.hasPermission("test.list")).thenReturn(true);
+            openWindow();
+        }
+
+        private void openWindow() throws Exception {
+            var opening = menus.openSession(reference, "test.list", ignored ->
+                    new FoliaMenu(Component.text("图鉴"), Map.of()));
+            drain();
+            session = opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+            var inventory = displayed.get();
+            contents = observeContents(inventory);
+            var visible = contents;
+            when(inventory.getItem(anyInt())).thenAnswer(call -> visible.get()[call.getArgument(0, Integer.class)]);
+        }
+
+        private void post(ILargeMenuPacket packet) {
+            listener.onPluginMessageReceived(ILargeMenuPacket.CHANNEL, player, LargeMenuCodec.encode(packet));
+        }
+
+        private void send(ILargeMenuPacket packet) {
+            post(packet);
+            drain();
+        }
+
+        private void handshake() {
+            var nonce = UUID.randomUUID();
+            send(new Hello(nonce));
+            var challenge = assertInstanceOf(Challenge.class, responses.getLast());
+            assertEquals(nonce, challenge.nonce());
+            capability = challenge.capability();
+            send(new Ready(capability));
+        }
+
+        /** 每个回调记录原条目、普通页码和原页内槽号，验证过滤后仍指向同一条目。 */
+        private FoliaLargeChestMenu<Integer> listing(int count, boolean search) {
+            var button = FoliaMenuButton.named(Material.PAPER, Component.text("物品"));
+            var back = FoliaMenuButton.named(Material.ARROW, Component.text("返回"))
+                    .withAction(click -> menus.update(click.player(), click.sessionId(), Map.of()));
+            var pages = new FoliaPagedMenu<>(menus, 6, Component.text("公开"),
+                    IntStream.rangeClosed(1, count).boxed().toList(),
+                    (entry, page) -> button.withPlayerAction((click, viewer) ->
+                            actions.add(entry + "/" + page + "/" + click.slot() + "/" + click.click())), back);
+            return search ? new FoliaLargeChestMenu<>(pages, index -> {
+                reads.incrementAndGet();
+                return "小麦 TEA" + index;
+            }) : new FoliaLargeChestMenu<>(pages);
+        }
+
+        private Offer offer(FoliaLargeChestMenu<Integer> menu) throws Exception {
+            var shown = menu.show(session, 1);
+            drain();
+            shown.toCompletableFuture().get(1, TimeUnit.SECONDS);
+            var offer = assertInstanceOf(Offer.class, responses.getLast());
+            assertEquals(session.id(), offer.session());
+            assertEquals(capability, offer.capability());
+            var book = contents.get()[offer.markerSlot()];
+            assertEquals(offer.marker(), book.getPersistentDataContainer().get(
+                    NamespacedKey.fromString(ILargeMenuPacket.MARKER_KEY), PersistentDataType.STRING));
+            assertEquals(1, Arrays.stream(contents.get()).filter(Objects::nonNull).count());
+            return offer;
+        }
+
+        private Frame attach(Offer offer) {
+            var binding = new Binding(offer.capability(), offer.session(), offer.revision(), 8);
+            send(new Attach(offer.capability(), offer.session(), offer.revision(), binding.window()));
+            var frame = assertInstanceOf(Frame.class, responses.getLast());
+            assertEquals(binding, frame.binding());
+            return frame;
+        }
+
+        @Test
+        void enhancedRecipesSearchOnlyPublishedItemsAndReturnFromCraftAndUsage() throws Exception {
+            handshake();
+            when(player.hasPermission(anyString())).thenReturn(true);
+            var crop = new NamespacedKey("test", "cat_tail_ear");
+            var flour = new NamespacedKey("test", "flour");
+            var preview = new NamespacedKey("test", "preview");
+            var items = recipeItems(List.of(crop, flour));
+            when(items.modelCategories()).thenReturn(Map.of(preview, "preview"));
+            when(items.recipeNames()).thenReturn(Map.of(crop, "猫尾穗", flour, "面粉"));
+            IFoliaRecipeProvider provider = ignored -> List.of(
+                    FoliaStationRecipe.shapeless(crop, items.create(crop, 1),
+                            FoliaIngredientMatchers.exact(ItemStack.of(Material.WHEAT))),
+                    FoliaStationRecipe.shapeless(flour, items.create(flour, 1), FoliaIngredientMatchers.custom(crop)));
+            var recipes = new FoliaRecipeService(catalog(provider), items);
+            var browser = new FoliaItemBrowser(items, mock(), menus, recipes);
+            try {
+                recipes.initialize(plugin);
+                browser.initialize(plugin);
+                var opening = browser.openRecipes(reference);
+                drain();
+                opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+                var window = displayed.get();
+                var visible = observeContents(window);
+                when(window.getItem(anyInt())).thenAnswer(call -> visible.get()[call.getArgument(0, Integer.class)]);
+                navigate(window, 0);
+                var all = attach(assertInstanceOf(Offer.class, responses.getLast()));
+                assertTrue(all.searchable());
+                assertEquals(2, all.total());
+                send(new Seen(all.binding()));
+                send(new Search(all.binding(), "test:preview"));
+                var empty = assertInstanceOf(Frame.class, responses.getLast());
+                assertEquals(0, empty.total());
+                assertTrue(empty.icons().isEmpty());
+                send(new Seen(empty.binding()));
+                send(new Search(empty.binding(), "尾穗"));
+                var found = assertInstanceOf(Frame.class, responses.getLast());
+                assertEquals(1, found.total());
+                assertTrue(found.icons().getFirst().lore().contains(crop.asString()));
+                send(new Seen(found.binding()));
+                send(new Click(found.binding(), 0, false));
+                assertInstanceOf(End.class, responses.getLast());
+                assertEquals(Material.WHEAT, visible.get()[29].getType());
+                assertEquals(Component.text(crop.getKey()), visible.get()[34].getItemMeta().itemName());
+                navigate(window, 50);
+                var restored = attach(assertInstanceOf(Offer.class, responses.getLast()));
+                assertEquals("尾穗", restored.query());
+                assertEquals(found.icons(), restored.icons());
+                send(new Seen(restored.binding()));
+                send(new Search(restored.binding(), "TEST:CAT_TAIL"));
+                var byKey = assertInstanceOf(Frame.class, responses.getLast());
+                assertEquals(found.icons(), byKey.icons());
+                send(new Seen(byKey.binding()));
+                send(new Click(byKey.binding(), 0, true));
+                assertInstanceOf(End.class, responses.getLast());
+                assertEquals(Component.text(flour.getKey()), visible.get()[34].getItemMeta().itemName());
+                navigate(window, 50);
+                var uses = attach(assertInstanceOf(Offer.class, responses.getLast()));
+                assertEquals(byKey.query(), uses.query());
+                send(new Seen(uses.binding()));
+                send(new Search(uses.binding(), ""));
+                var cleared = assertInstanceOf(Frame.class, responses.getLast());
+                assertEquals(all.icons(), cleared.icons());
+                send(new Seen(cleared.binding()));
+                send(new Click(cleared.binding(), -1, false));
+                assertInstanceOf(End.class, responses.getLast());
+                verify(items, never()).create(eq(preview), anyInt());
+                verify(player, never()).getInventory();
+            } finally {
+                browser.close();
+                recipes.close();
+            }
+        }
+
+        @Test
+        void clientNeedsConnectionChallengeMatchingWindowAndCompleteVisibleFrame() throws Exception {
+            var menu = listing(71, false);
+            send(new Hello(UUID.randomUUID()));
+            var challenge = assertInstanceOf(Challenge.class, responses.getLast());
+            send(new Ready(UUID.randomUUID()));
+            menu.show(session, 1);
+            drain();
+            assertEquals(Material.PAPER, contents.get()[0].getType());
+            assertEquals(54, contents.get().length);
+            capability = challenge.capability();
+            send(new Ready(capability));
+            assertEquals(1, responses.size(), "迟到的握手不能接管已经显示的普通分页");
+            var offer = offer(menu);
+            var waiting = contents.get()[offer.markerSlot()];
+            contents.get()[offer.markerSlot()] = null;
+            send(new Attach(capability, session.id(), offer.revision(), 8));
+            assertSame(offer, responses.getLast());
+            contents.get()[offer.markerSlot()] = waiting;
+            send(new Attach(UUID.randomUUID(), session.id(), offer.revision(), 8));
+            send(new Attach(capability, UUID.randomUUID(), offer.revision(), 8));
+            assertSame(offer, responses.getLast());
+            var frame = attach(offer);
+            assertFalse(frame.searchable());
+            assertEquals(71, frame.icons().size());
+            var first = frame.binding();
+            send(new Click(first, 53, false));
+            navigate(displayed.get(), 0);
+            assertTrue(actions.isEmpty(), "首帧不完整时不能由任一入口触发动作");
+            send(new Seen(first));
+            assertTrue(timer.isCancelled());
+            send(new Search(first, "小麦"));
+            send(new Search(first, ""));
+            send(new Click(new Binding(capability, first.session(), first.revision(), 9), 53, false));
+            send(new Click(first, 71, false));
+            assertSame(frame, responses.getLast());
+            assertTrue(actions.isEmpty());
+            post(new Click(first, 53, false));
+            post(new Click(first, 53, false));
+            drain();
+            assertEquals(List.of("54/2/8/LEFT"), actions);
+            var next = assertInstanceOf(Frame.class, responses.getLast()).binding();
+            assertTrue(next.revision() > first.revision());
+            send(new Seen(next));
+            send(new Click(first, 53, false));
+            send(new Click(next, 54, true));
+            assertEquals(List.of("54/2/8/LEFT", "55/2/9/RIGHT"), actions);
+            next = assertInstanceOf(Frame.class, responses.getLast()).binding();
+            send(new Seen(next));
+            send(new Browse(next, 12));
+            var bottom = assertInstanceOf(Frame.class, responses.getLast());
+            assertEquals(12, bottom.offset());
+            assertEquals(59, bottom.icons().size());
+            send(new Seen(bottom.binding()));
+            send(new Click(bottom.binding(), 58, false));
+            assertEquals("71/2/25/LEFT", actions.getLast());
+            verify(player, never()).getInventory();
+        }
+
+        @Test
+        void filteredScrollResumesOnlyAfterSeenAndCannotOperateAfterOrdinaryNavigation() throws Exception {
+            handshake();
+            var menu = listing(145, true);
+            var initial = attach(offer(menu));
+            assertTrue(initial.searchable());
+            assertEquals(84, initial.icons().size());
+            assertEquals(0, reads.get());
+            send(new Seen(initial.binding()));
+            send(new Search(initial.binding(), " 小麦 tea "));
+            var filtered = assertInstanceOf(Frame.class, responses.getLast());
+            send(new Seen(filtered.binding()));
+            send(new Browse(filtered.binding(), 60));
+            var scrolled = assertInstanceOf(Frame.class, responses.getLast());
+            assertEquals(60, scrolled.offset());
+            assertEquals(145, reads.get(), "滚动复用原过滤结果");
+            send(new Seen(scrolled.binding()));
+            send(new Click(scrolled.binding(), -1, false));
+            assertInstanceOf(End.class, responses.getLast());
+            assertTrue(Arrays.stream(contents.get()).allMatch(Objects::isNull));
+            openWindow();
+            var restored = attach(offer(menu));
+            assertEquals(scrolled.query(), restored.query());
+            assertEquals(scrolled.offset(), restored.offset());
+            send(new Seen(restored.binding()));
+            send(new Click(scrolled.binding(), 0, false));
+            assertTrue(actions.isEmpty());
+            send(new Search(restored.binding(), "tea145"));
+            var one = assertInstanceOf(Frame.class, responses.getLast());
+            assertEquals(0, one.offset());
+            assertEquals(1, one.total());
+            send(new Seen(one.binding()));
+            send(new Click(one.binding(), 0, true));
+            assertEquals(List.of("145/4/9/RIGHT"), actions);
+            var renewed = assertInstanceOf(Frame.class, responses.getLast()).binding();
+            send(new Seen(renewed));
+            send(new Search(renewed, "没有这个"));
+            var empty = assertInstanceOf(Frame.class, responses.getLast());
+            assertTrue(empty.icons().isEmpty());
+            send(new Seen(empty.binding()));
+            send(new Click(empty.binding(), 0, true));
+            assertEquals(1, actions.size());
+            send(new Release(empty.binding()));
+            assertInstanceOf(End.class, responses.getLast());
+            assertEquals(Material.PAPER, contents.get()[0].getType());
+            navigate(displayed.get(), 0);
+            assertEquals("1/1/0/LEFT", actions.getLast());
+        }
+
+        @Test
+        void lostOfferOrFragmentsRevokeTheOverlayAndLateTrafficCannotReopenIt() throws Exception {
+            handshake();
+            var menu = listing(4, true);
+            var pending = offer(menu);
+            var late = expire;
+            expire.run();
+            drain();
+            assertInstanceOf(End.class, responses.getLast());
+            assertEquals(Material.PAPER, contents.get()[0].getType());
+            send(new Attach(capability, pending.session(), pending.revision(), 9));
+            assertInstanceOf(End.class, responses.getLast());
+            var next = offer(menu);
+            var oldOfferDeadline = expire;
+            var frame = attach(next);
+            late.run();
+            oldOfferDeadline.run();
+            drain();
+            assertSame(frame, responses.getLast());
+            expire.run();
+            drain();
+            assertInstanceOf(End.class, responses.getLast());
+            send(new Seen(frame.binding()));
+            send(new Click(frame.binding(), 0, false));
+            assertTrue(actions.isEmpty());
+            var open = attach(offer(menu));
+            send(new Seen(open.binding()));
+            var removed = mock(PlayerUnregisterChannelEvent.class);
+            when(removed.getChannel()).thenReturn(ILargeMenuPacket.CHANNEL);
+            when(removed.getPlayer()).thenReturn(player);
+            menus.onMenuChannelRemoved(removed);
+            drain();
+            assertEquals(Material.PAPER, contents.get()[0].getType());
+            send(new Click(open.binding(), 0, false));
+            assertTrue(actions.isEmpty());
+            assertEquals(0, reads.get());
+        }
+
+        @Test
+        void longTooltipsSplitOnlyAtIconBoundariesAndUnsupportedTextFallsBack() throws Exception {
+            handshake();
+            var line = Component.text("麦".repeat(124));
+            var button = FoliaMenuButton.named(Material.PAPER, Component.text("物品"),
+                    Collections.nCopies(12, line)).withPlayerAction((click, viewer) -> actions.add("确认"));
+            var pages = new FoliaPagedMenu<>(menus, 6, Component.text("图鉴"),
+                    IntStream.range(0, 18).boxed().toList(), (entry, page) -> button, null);
+            var invitation = offer(new FoliaLargeChestMenu<>(pages));
+            int start = responses.size();
+            var last = attach(invitation);
+            int next = 0;
+            for (var part : responses.subList(start, responses.size())) {
+                var frame = assertInstanceOf(Frame.class, part);
+                assertEquals(last.binding(), frame.binding());
+                assertEquals(next, frame.start());
+                next += frame.icons().size();
+            }
+            assertTrue(responses.size() > start + 1);
+            assertEquals(18, next);
+            send(new Click(last.binding(), 0, false));
+            assertTrue(actions.isEmpty());
+            send(new Seen(last.binding()));
+            send(new Click(last.binding(), 0, false));
+            assertEquals(List.of("确认"), actions);
+
+            var oversized = new FoliaPagedMenu<>(menus, 6, Component.text("图鉴"), List.of(1),
+                    (entry, page) -> FoliaMenuButton.named(Material.PAPER, Component.text("词".repeat(129))), null);
+            var pending = offer(new FoliaLargeChestMenu<>(oversized));
+            send(new Attach(capability, pending.session(), pending.revision(), 8));
+            assertInstanceOf(End.class, responses.getLast());
+            assertEquals(Material.PAPER, contents.get()[0].getType(), "超出增强协议时仍能查看普通分页");
+        }
+
+        @Test
+        void closingDisconnectingAndRestartingRetireOldCallbacksAndCapabilities() throws Exception {
+            handshake();
+            var menu = listing(3, true);
+            var first = attach(offer(menu));
+            var oldTimer = expire;
+            session.close();
+            drain();
+            assertTrue(timer.isCancelled());
+            oldTimer.run();
+            send(new Seen(first.binding()));
+            send(new Search(first.binding(), "tea"));
+            assertEquals(0, reads.get());
+            verify(player, times(1)).openInventory(any(Inventory.class));
+
+            openWindow();
+            var next = attach(offer(menu));
+            send(new Seen(next.binding()));
+            post(new Click(next.binding(), 0, false));
+            var quit = mock(PlayerQuitEvent.class);
+            when(quit.getPlayer()).thenReturn(player);
+            menus.onQuit(quit);
+            drain();
+            assertTrue(session.closed().toCompletableFuture().isDone());
+            assertTrue(actions.isEmpty());
+            openWindow();
+            int before = responses.size();
+            send(new Ready(capability));
+            menu.show(session, 1);
+            drain();
+            assertEquals(before, responses.size());
+            assertEquals(Material.PAPER, contents.get()[0].getType());
+            var oldCapability = capability;
+            handshake();
+            assertNotEquals(oldCapability, capability);
+            var restored = attach(offer(menu));
+            send(new Seen(restored.binding()));
+            send(new Click(next.binding(), 0, false));
+            menus.close();
+            drain();
+            verify(plugin.getServer().getMessenger()).unregisterIncomingPluginChannel(
+                    plugin, ILargeMenuPacket.CHANNEL, listener);
+            menus.initialize(plugin);
+            int count = responses.size();
+            send(new Hello(UUID.randomUUID()));
+            send(new Click(restored.binding(), 0, false));
+            assertEquals(count, responses.size());
+            assertTrue(actions.isEmpty());
+        }
+
+        @Test
+        void queuedClickAndSearchAreRevokedBeforePermissionOrWindowChanges() throws Exception {
+            handshake();
+            var menu = listing(3, true);
+            var frame = attach(offer(menu));
+            send(new Seen(frame.binding()));
+            post(new Click(frame.binding(), 1, false));
+            entityTasks.remove().run();
+            session.update(Map.of());
+            drain();
+            assertTrue(actions.isEmpty());
+            assertInstanceOf(End.class, responses.getLast());
+            frame = attach(offer(menu));
+            send(new Seen(frame.binding()));
+            post(new Search(frame.binding(), "tea"));
+            when(player.hasPermission("test.list")).thenReturn(false);
+            drain();
+            verify(player).closeInventory();
+            assertEquals(0, reads.get());
+            assertTrue(session.closed().toCompletableFuture().isDone());
+            send(new Click(frame.binding(), 1, false));
+            verify(player, times(1)).openInventory(any(Inventory.class));
+        }
     }
 
     /** 使用带名称的图鉴物品作为配方查询目标，普通原料和产物仍保留各自的原版身份。 */

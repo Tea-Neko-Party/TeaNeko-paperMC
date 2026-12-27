@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.core.item;
 
+import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Registry;
@@ -29,9 +30,9 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * 从初始化、创建和身份解析入口验证物品声明隔离、持久标记和关闭契约。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 class FoliaItemServiceTest {
     private static final NamespacedKey ITEM = new NamespacedKey("test", "component");
@@ -168,6 +169,10 @@ class FoliaItemServiceTest {
     void indexesOnlyAnnotatedIdentitiesAndKeepsTheCategoryIndependentOfTheModel() {
         when(material.isItem()).thenReturn(true);
         var template = stacks.stack(material, 1, new HashMap<>());
+        template.editMeta(meta -> {
+            meta.itemName(Component.text("公开").append(Component.text("名称")));
+            meta.lore(List.of(Component.text("非检索字段")));
+        });
         var categorized = new CategorizedItem(template);
         var preview = new NamespacedKey("test", "preview");
         var service = new FoliaItemService(catalog(categorized, new ModeledItem(preview, template),
@@ -176,12 +181,16 @@ class FoliaItemServiceTest {
             service.initialize(plugin());
             assertEquals(Map.of(categorized.key(), "materials", preview, "其他"), service.modelCategories());
             assertEquals(Map.of(categorized.key(), "supplies"), service.recipeCategories());
+            template.editMeta(meta -> meta.itemName(Component.text("注册后变更")));
+            assertEquals(Map.of(categorized.key(), "公开名称"), service.recipeNames());
+            assertThrows(UnsupportedOperationException.class, () -> service.recipeNames().clear());
             assertThrows(UnsupportedOperationException.class, () -> service.recipeCategories().clear());
             assertEquals(3, service.keys().size());
         } finally {
             service.close();
         }
         assertThrows(IllegalStateException.class, service::recipeCategories);
+        assertThrows(IllegalStateException.class, service::recipeNames);
     }
 
     @Test

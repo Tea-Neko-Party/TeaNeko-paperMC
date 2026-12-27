@@ -45,9 +45,9 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 
 ## r3 的育种配置
 
-配套规则为 [`MC-1.8.0-crops-29`](../../docs/breeding-rules.md)，共 29 种作物。停服前核对已有 `plugins/TeaNekoMC/breeding/hybrid.json`，将定制项与新文件逐项比较。完成同点备份及恢复核验后，再把最终规则与插件、完整引导和资源包一起安装。外置文件只放在插件数据目录。十二种旧文件与本版物品登记不匹配。
+配套规则为 [`MC-1.9.0-diversity-35`](../../docs/breeding-rules.md)，共 35 种作物。停服前核对已有 `plugins/TeaNekoMC/breeding/hybrid.json`，将定制项与新文件逐项比较。完成同点备份及恢复核验后，再把最终规则与插件、完整引导和资源包一起安装。外置文件只放在插件数据目录。旧版 29 种规则与本版物品登记不匹配。
 
-启动后执行 `/hybrid status` 和 `/hybrid check`，核对数据版本、代次及[发布摘要](../../docs/changelog/MC-1.8.0.md#r3-修订版)。定制规则应与本次核验过的本地输入比对。原版玩家可选下载同版资源包，客户端 Mod 由独立仓库分发。
+启动后执行 `/hybrid status` 和 `/hybrid check`，核对数据版本、代次及[发布摘要](../../docs/changelog/MC-1.9.0.md#升级与核验)。定制规则应与本次核验过的本地输入比对。原版玩家可选下载同版资源包，客户端 Mod 由独立仓库分发。
 
 ## 同机分发资源包
 
@@ -68,12 +68,12 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 
 客户端由[独立公开仓库](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render)的 GitHub Releases 分发。每个发布页都有中文安装说明、JAR 和 SHA-256。[玩家安装表](../../client-mod/README.md#给玩家)列出配套 Fabric API。资源包按上节独立分发。客户端仓库只分发选装 Mod、校验文件和安装说明。
 
-下表对应 [MC-1.8.0-r3](../../docs/changelog/MC-1.8.0.md#同版修订-r3)。候选号和成品须在创建新标签、填入正式发布链接前核对。新包发布后，确认两个公开地址均可匿名下载并逐个核对 SHA-256，才更新表格与对应的 `render.clients` 推荐地址。升级时同时核对外置覆盖，已有配置不会被新 JAR 改写。
+下表对应 [MC-1.9.0](../../docs/changelog/MC-1.9.0.md)。本批插件内置的推荐链接仍指向上一版。请在外置配置中分别设置 `render.clients.777` 和 `render.clients.776` 的 `install-url` 与 `download-url`，分别使用下表的安装页和 JAR 直链。保留其余设置，重启后生效。
 
 | 客户端 | 协议号 | 安装指南 | 下载文件 |
 | --- | --- | --- | --- |
-| 26.3 | 777 | [1.2.1 稳定版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1/TeaNeko-Render-26.3-1.2.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1/TeaNeko-Render-26.3-1.2.1.jar.sha256) |
-| 26.2 | 776 | [1.2.1-beta.1 测试版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.1-beta.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1-beta.1/TeaNeko-Render-26.2-1.2.1-beta.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1-beta.1/TeaNeko-Render-26.2-1.2.1-beta.1.jar.sha256) |
+| 26.3 | 777 | [1.3.0 稳定版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.3.0) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.3.0/TeaNeko-Render-26.3-1.3.0.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.3.0/TeaNeko-Render-26.3-1.3.0.jar.sha256) |
+| 26.2 | 776 | [1.3.0-beta.1 测试版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.3.0-beta.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.3.0-beta.1/TeaNeko-Render-26.2-1.3.0-beta.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.3.0-beta.1/TeaNeko-Render-26.2-1.3.0-beta.1.jar.sha256) |
 
 虚拟展示和可选通道开启时，客户端首次加载世界后收到一次私聊推荐。已登记绘制通道的客户端或没有匹配版本的连接不收到提示。跨版本连接可通过 [ViaVersion API](https://github.com/ViaVersion/ViaVersion/wiki/Basic-API-usage) 读取原始协议，未装时读取 Folia 看到的协议。如果只有前置代理进行协议转换，后端可能只看到转换后的版本。
 

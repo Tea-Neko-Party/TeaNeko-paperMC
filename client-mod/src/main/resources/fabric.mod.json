@@ -12,7 +12,8 @@
   "mixins": [
     "teaneko-outline.mixins.json",
     "teaneko-reader.mixins.json",
-    "teaneko.menu.mixins.json"
+    "teaneko.menu.mixins.json",
+    "teaneko.large-menu.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=${loader}",

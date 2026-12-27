@@ -8,10 +8,12 @@ import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.core.menu.FoliaLargeChestMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuClick;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuSession;
 import org.zexnocs.teaneko.mc.core.menu.FoliaPagedMenu;
 import org.zexnocs.teaneko.mc.core.menu.api.FoliaMenuSkin;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeEntry;
@@ -28,7 +30,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletionStage;
-import java.util.function.Supplier;
 
 import static net.kyori.adventure.text.Component.text;
 import static net.kyori.adventure.text.format.NamedTextColor.*;
@@ -38,13 +39,13 @@ import static net.kyori.adventure.text.format.NamedTextColor.*;
  * 追查制作方式时只记录来源位置，按需重建详情和备选，不保留历史窗口、图标或玩家。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, FoliaRecipeService recipes,
                         FoliaMessages messages, boolean textured,
-                        Supplier<Map<Integer, FoliaMenuButton>> listing) {
+                        FoliaLargeChestMenu<NamespacedKey> listing, int sourcePage) {
     static final String PERMISSION = "teaneko.recipe.browse";
     static final FoliaMenuSkin CATALOG =
             new FoliaMenuSkin(new NamespacedKey("teaneko", "recipe_browser"), FoliaMenu.DEFAULT_ROWS);
@@ -126,7 +127,13 @@ record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, FoliaR
         var previous = page.previous;
         if (previous == null) {
             return FoliaMenuButton.named(Material.COMPASS, text(messages.text("browser.teaneko.back.items"), YELLOW))
-                    .withAction(click -> display(click, fromTable, false, listing.get()));
+                    .withAction(click -> {
+                        if (textured && fromTable) {
+                            return replace(click, CATALOG, Map.of())
+                                    .thenCompose(session -> listing.show(session, sourcePage));
+                        }
+                        return listing.show(click, sourcePage);
+                    });
         }
         String label = previous.choices != null ? "browser.teaneko.back.choices"
                 : previous.usage ? "browser.teaneko.back.uses" : "browser.teaneko.back.recipe";
@@ -140,11 +147,16 @@ record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, FoliaR
         if (!textured || fromTable == table) {
             return menus.update(click.player(), click.sessionId(), buttons);
         }
-        var skin = table ? TABLE : CATALOG;
+        return replace(click, table ? TABLE : CATALOG, buttons).thenApply(ignored -> null);
+    }
+
+    /** 更换底图后由新会话接管，列表需等窗口建立后才能重新协商增强显示。 */
+    private CompletionStage<FoliaMenuSession> replace(FoliaMenuClick click, FoliaMenuSkin skin,
+                                                       Map<Integer, FoliaMenuButton> buttons) {
         return menus.replaceForViewer(click, PERMISSION, viewer -> {
             var title = text(messages.text("browser.teaneko.catalog"));
             return new FoliaMenu(skin.title(title, FoliaMenu.DEFAULT_ROWS, menus.hasMenuResources(viewer)), buttons);
-        }).thenApply(ignored -> null);
+        });
     }
 
     /** @return 保留物品名称与模型的查询目标，便于在用途页辨认备选原料 */

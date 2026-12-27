@@ -15,6 +15,7 @@ import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.core.menu.FoliaLargeChestMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
@@ -31,9 +32,9 @@ import java.util.concurrent.CompletionStage;
  * 分类声明只在初始化时扫描，玩家实体域按需创建当前页图标。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @TeaNekoInitializer(priority = 450, dependsOn = {IFoliaItemRegistry.class, FoliaMenuService.class,
         FoliaRecipeService.class})
@@ -124,19 +125,19 @@ public final class FoliaItemBrowser implements ITeaNekoInitializer {
         })) {
             throw new IllegalStateException("无法创建分类图标：" + category.name());
         }
-        return new FoliaMenuButton(icon, click -> itemPages(category, origin, preview).show(click, 1));
-    }
-
-    /** 从配方详情返回时只重建来源页，避免在会话中串联保留历史布局。 */
-    private FoliaPagedMenu<NamespacedKey> itemPages(FoliaBrowserCategory category, int origin, boolean preview) {
-        var current = directory.requireReady();
-        var categories = preview ? current.models() : current.catalog();
-        var back = FoliaMenuButton.named(Material.COMPASS,
-                        Component.text(current.messages().text("browser.teaneko.back.categories"), NamedTextColor.YELLOW))
-                .withAction(click -> categories.show(click, origin));
-        return new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS, Component.text(category.name(), NamedTextColor.GOLD),
-                category.keys(), (key, page) -> preview
-                        ? previewButton(key) : recipeButton(key, category, origin, page), back);
+        return new FoliaMenuButton(icon, click -> {
+            var current = directory.requireReady();
+            var categories = preview ? current.models() : current.catalog();
+            var caption = current.messages().text("browser.teaneko.back.categories");
+            var back = FoliaMenuButton.named(Material.COMPASS, Component.text(caption, NamedTextColor.YELLOW))
+                    .withAction(previous -> categories.show(previous, origin));
+            if (preview) {
+                return new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS, name, category.keys(),
+                        (key, page) -> previewButton(key), back).show(click, 1);
+            }
+            var listing = new RecipeListing(menus, items, recipes, current.messages(), name, category.keys(), back);
+            return listing.menu.show(click, 1);
+        });
     }
 
     /** 仅在实体域的普通左键动作中创建一件原始物品，满包时不掉落或覆盖已有物品。 */
@@ -162,24 +163,51 @@ public final class FoliaItemBrowser implements ITeaNekoInitializer {
                 });
     }
 
-    /** 使用与实际工作站和机器共用的反向索引，按左右键选择产物或用途。 */
-    private FoliaMenuButton recipeButton(NamespacedKey key, FoliaBrowserCategory category, int origin, int page) {
-        var item = new IFoliaRecipeItem.Registered(key);
-        var outputs = recipes.producing(item);
-        var uses = recipes.using(item);
-        var messages = directory.requireReady().messages();
-        return FoliaMenuButton.described(item.icon(items),
-                Component.text(key.asString(), NamedTextColor.DARK_GRAY),
-                Component.text(messages.format("browser.teaneko.open.craft", Map.of("count", outputs.size())),
-                        NamedTextColor.GREEN),
-                Component.text(messages.format("browser.teaneko.open.uses", Map.of("count", uses.size())),
-                        NamedTextColor.AQUA))
-                .withPlayerStage((click, viewer) -> {
-                    boolean usage = click.click() == ClickType.RIGHT;
-                    var detail = new FoliaRecipePages(menus, items, recipes, messages,
-                            menus.hasMenuResources(viewer), () -> itemPages(category, origin, false).page(page));
-                    return detail.show(click, new FoliaRecipePages.Page(item, usage, null), false);
-                });
+    /**
+     * 每次进入公开分类单独持有查询位置，详情只引用本次列表，不缓存玩家、窗口或已渲染的历史页。
+     *
+     * @author zExNocs
+     * @date 2026/12/27
+     * @since MC-1.9.0
+     * @version MC-1.9.0
+     */
+    private static final class RecipeListing {
+        private final FoliaMenuService menus;
+        private final IFoliaItemRegistry items;
+        private final FoliaRecipeService recipes;
+        private final FoliaMessages messages;
+        private final FoliaLargeChestMenu<NamespacedKey> menu;
+
+        private RecipeListing(FoliaMenuService menus, IFoliaItemRegistry items, FoliaRecipeService recipes,
+                              FoliaMessages messages, Component title, List<NamespacedKey> keys, FoliaMenuButton back) {
+            this.menus = menus;
+            this.items = items;
+            this.recipes = recipes;
+            this.messages = messages;
+            var names = items.recipeNames();
+            var fallback = new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS, title, keys, this::button, back);
+            menu = new FoliaLargeChestMenu<>(fallback,
+                    key -> names.getOrDefault(key, key.asString()) + " " + key.asString());
+        }
+
+        /** 左右键始终只查询产物或用途，即使操作者另有管理员权限。 */
+        private FoliaMenuButton button(NamespacedKey key, int page) {
+            var item = new IFoliaRecipeItem.Registered(key);
+            var outputs = recipes.producing(item);
+            var uses = recipes.using(item);
+            return FoliaMenuButton.described(item.icon(items),
+                    Component.text(key.asString(), NamedTextColor.DARK_GRAY),
+                    Component.text(messages.format("browser.teaneko.open.craft", Map.of("count", outputs.size())),
+                            NamedTextColor.GREEN),
+                    Component.text(messages.format("browser.teaneko.open.uses", Map.of("count", uses.size())),
+                            NamedTextColor.AQUA))
+                    .withPlayerStage((click, viewer) -> {
+                        boolean usage = click.click() == ClickType.RIGHT;
+                        var detail = new FoliaRecipePages(menus, items, recipes, messages,
+                                menus.hasMenuResources(viewer), menu, page);
+                        return detail.show(click, new FoliaRecipePages.Page(item, usage, null), false);
+                    });
+        }
     }
 
     /** 撤回分类快照，窗口和已提交的实体任务由菜单服务统一关闭。 */

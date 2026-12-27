@@ -1,6 +1,6 @@
 # 菜单与前端模板
 
-菜单底层提供箱子和普通容器布局、铁砧输入、书本确认。箱子模板只保存界面外观：标题、行数、槽位和图标，不保存业务动作。默认六行九列，也可创建一至六行的模板。其他平台能力见 [扩展基础 API](extension-foundations.md)。
+普通箱子菜单使用一至六行，每行九格。要在同一个窗口从背包提交物品，使用[投料菜单](#投料菜单)。条目很多时，使用[巨型箱子菜单](#巨型箱子菜单)，由客户端能力决定展示方式。箱子模板只保存标题、行数、槽位和图标，业务动作由调用方提供。另有普通容器布局、铁砧输入和书本确认。参见[扩展基础 API](extension-foundations.md)。
 
 [菜单服务](../src/main/java/org/zexnocs/teaneko/mc/core/menu/README.md) 提供会话、交互和模板。独立的 [模板编辑器](../src/main/java/org/zexnocs/teaneko/mc/feature/menueditor/README.md) 维护权限、窗口和草稿。预览与注解菜单都从 `FoliaMenuTemplate.render()` 获得独立布局，代码定制只改动本次渲染结果。
 
@@ -74,7 +74,8 @@ public final class RecipeShortcut implements IFoliaGuide {
 
 1. 首页先显示「全部物品」，再按分类标识排序列出有物品的分类。图标提示包含分类名称和物品种数。
 2. 选择分类或「全部物品」。共用模型的不同物品分别列出，保留原名和描述，附加物品标识和操作提示。每个目录的「全部物品」只合并该目录收录的物品，空分类不显示。
-3. 两级目录每页最多 45 格。底栏左右箭头翻页，书本显示当前目录和页码，指南针返回进入前的分类页。没有条目时保留一页并显示「暂无内容」。
+3. 普通目录每页最多 45 项。底栏箭头翻页，书本显示目录和页码，指南针返回分类页。没有条目时保留一页并显示「暂无内容」。
+4. MC-1.9.0 本地候选在公开图鉴的物品列表使用[巨型箱子菜单](#巨型箱子菜单)。配套 Render 可滚动、搜索中文名或物品标识。分类首页、配方详情、备选和管理员预览保留各自的布局。
 
 玩家图鉴按机器、材料、栽培插件、产物、种子和农用物资分类。图鉴只查询[插件声明的配方](extension-foundations.md#配方声明与原料保护)。原版材料和产物只在相关配方详情与备选页中显示。详情页只供查看，制作时请打开对应的工作站或背包。
 
@@ -285,6 +286,41 @@ var back = FoliaMenuButton.named(Material.COMPASS, Component.text("返回分类"
 ```
 
 将 `back` 作为子目录的最后一个构造参数，进入时从分类按钮返回 `children.show(click, 1)`。两级使用相同行数。窗口标题保持不变，导航栏标签随目录切换。页码随按钮绑定，不在共享服务中记录玩家当前页。
+
+## 巨型箱子菜单
+
+[`FoliaLargeChestMenu<T>`](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaLargeChestMenu.java) 复用 `FoliaPagedMenu<T>` 的条目顺序、按钮和返回动作。普通六行箱子留一行做导航。配套 Render 确认窗口后，按屏幕可用空间显示 12 列、5～7 行，一屏可以看 60～84 项。滚动只改变可见内容。机器能存多少物品由自己的库存决定。
+
+| 客户端 | 浏览 | 搜索 |
+| --- | --- | --- |
+| 原版、只用资源包、旧 Mod、协商未完成 | 箭头翻页 | 不提供 |
+| 配套 Render，菜单未启用搜索 | 滚轮或滚动条 | 不显示输入框，服务端拒绝搜索请求 |
+| 配套 Render，菜单已启用搜索 | 滚动查看匹配项 | 由菜单声明可搜索的文字，清空后回到全部结果 |
+
+默认用 `new FoliaLargeChestMenu<>(pages)`，需要搜索时再传入可公开的文字。下面取自[公开物品列表](../src/main/java/org/zexnocs/teaneko/mc/feature/itembrowser/FoliaItemBrowser.java)的做法。`keys` 只包含玩家有权查看的物品，`items.recipeNames()` 提供注册时生成的名称快照。
+
+```java
+var pages = new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS, title, keys, this::button, back);
+var names = items.recipeNames();
+var menu = new FoliaLargeChestMenu<>(pages,
+        key -> names.getOrDefault(key, key.asString()) + " " + key.asString());
+```
+
+进入分类时调用 `menu.show(click, 1)`。从详情返回时沿用这次打开的 `menu` 和条目所在页码，普通窗口能回到那一页，增强视图能恢复搜索词和滚动位置。每次重新进入分类都用当时有权查看的条目新建菜单。
+
+菜单通道独立于世界模型渲染。客户端绘制服务端发来的公开图标，点击时提交本次窗口、显示版本、格号和按键。服务端核验连接、会话、修订、权限和可用动作。普通分页始终使用原始条目。
+
+## 投料菜单
+
+[`FoliaDepositMenu<T>`](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaDepositMenu.java) 把玩家下方的背包和上方声明的投料位置关联起来。玩家操作见[碾磨机和提取机](workshop-quickstart.md#碾磨机和提取机)。未接入的普通菜单仍拦截背包操作。
+
+1. 在玩家实体域选中本人储物格。左键按整叠选择，右键选择一件。业务按当前原料和空余容量计算可投入的数量，把预览显示在指定格。实物仍在原槽。
+2. 左键点击指定的投料格。确认前重新检查原槽、原件、数量和机内状态。[工坊交付](workshop-development.md#同窗投料)负责从原槽扣料和保存机内库存。上方的格号只用于确定目标。
+3. 点击取消或在确认前关窗，丢弃本次选择。已经提交的交付按原操作号结算，不能在关窗时额外返还物品。
+
+菜单上方的预览、已有货物和装饰都不能被直接拿走。允许取回的物品通过业务声明的取货动作交付。投料不需要客户端 Mod，也不要求玩家把实物先移到光标。Shift、拖动、双击、数字键和副手交换不能绕过指定位置。
+
+[加工面板](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/processing/ProcessingPanel.java)用 `new FoliaDepositMenu<Deposit>(Set.of(DEPOSIT), …)` 声明目标格、选料规则和页面绘制。通过 `menus.watchDepositForViewer` 把它绑定到当前窗口，订阅玩家背包和机器的变更。选料回调返回本次可投入的数量、来源和机内修订等快照。绘制回调收到空值时只画提示，收到有效快照后才给目标格绑定提交动作。所有投料目标都撤下提交动作时，本次预览失效。
 
 ## 注解模板与代码定制
 

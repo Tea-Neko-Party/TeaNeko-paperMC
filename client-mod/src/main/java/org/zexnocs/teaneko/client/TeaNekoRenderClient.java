@@ -29,6 +29,7 @@ import net.minecraft.server.packs.resources.PreparableReloadListener;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.zexnocs.teaneko.client.menu.LargeMenuClient;
 import org.zexnocs.teaneko.client.preview.BlockPreview;
 import org.zexnocs.teaneko.view.IViewPacket;
 import org.zexnocs.teaneko.view.ViewCatalog;
@@ -46,7 +47,7 @@ import java.util.function.BiConsumer;
  * 客户端资源、逐格选框和世界绘制入口。资源资格独立于绘制接管，未协商的服务器不建立世界订阅。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.4.0
  * @version MC-1.9.0
  */
@@ -94,6 +95,7 @@ public final class TeaNekoRenderClient implements ClientModInitializer, Preparab
         iris = FabricLoader.getInstance().isModLoaded("iris");
         EarlyPackClient.register(() -> fingerprint);
         preview.register();
+        LargeMenuClient.register();
         ResourceLoader.get(PackType.CLIENT_RESOURCES).registerReloadListener(CATALOG, this);
         PayloadTypeRegistry.clientboundPlay().register(ViewPayload.TYPE, ViewPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ViewPayload.TYPE, ViewPayload.CODEC);

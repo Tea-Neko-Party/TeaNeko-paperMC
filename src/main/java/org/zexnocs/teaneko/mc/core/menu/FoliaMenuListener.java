@@ -12,9 +12,9 @@ import java.util.logging.Logger;
  * 平台注册、窗口清理和结果通知始终在锁外执行，允许回调观察到已停止接收。
  *
  * @author zExNocs
- * @date 2026/12/20
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 public abstract class FoliaMenuListener implements ITeaNekoInitializer, Listener {
     private volatile Phase phase = Phase.STOPPED;
@@ -34,7 +34,7 @@ public abstract class FoliaMenuListener implements ITeaNekoInitializer, Listener
         }
         try {
             logger = plugin.getLogger();
-            prepareSessions();
+            prepareSessions(plugin);
             plugin.getServer().getPluginManager().registerEvents(this, plugin);
             synchronized (this) {
                 if (phase != Phase.STARTING) {
@@ -55,8 +55,12 @@ public abstract class FoliaMenuListener implements ITeaNekoInitializer, Listener
         }
     }
 
-    /** 初始化菜单独享的会话资源，失败时仍会执行清理。 */
-    protected void prepareSessions() {
+    /**
+     * 初始化菜单独享的会话资源，失败时仍会执行清理。
+     *
+     * @param plugin 负责登记监听和可选通信通道的插件
+     */
+    protected void prepareSessions(JavaPlugin plugin) {
     }
 
     /** @return 当前插件的日志入口 */

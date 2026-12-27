@@ -8,16 +8,19 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.inventory.ClickType;
+import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerResourcePackStatusEvent;
+import org.bukkit.event.player.PlayerUnregisterChannelEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Value;
 import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
@@ -31,6 +34,7 @@ import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 import org.zexnocs.teaneko.mc.core.render.FoliaRenderService;
+import org.zexnocs.teaneko.view.ILargeMenuPacket;
 import org.zexnocs.teaneko.view.MenuHighlights;
 
 import java.nio.file.Path;
@@ -50,9 +54,9 @@ import java.util.logging.Logger;
  * 同一窗口只保留当前页面的订阅，数据通知合并后在所属实体域更新展示和动作。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @TeaNekoInitializer(priority = 500, dependsOn = {FoliaExecutionService.class, IFoliaItemRegistry.class})
 public final class FoliaMenuService extends FoliaMenuListener {
@@ -69,6 +73,7 @@ public final class FoliaMenuService extends FoliaMenuListener {
     private final Set<FoliaOnlinePlayerRef> loaded = ConcurrentHashMap.newKeySet();
     private final ScopedValue<Session> drawing = ScopedValue.newInstance();
     private @Nullable UUID packId;
+    private volatile @Nullable FoliaLargeMenuChannel channel;
 
     /**
      * @param execution 玩家实体域调度服务
@@ -89,7 +94,8 @@ public final class FoliaMenuService extends FoliaMenuListener {
 
     /** 仅接受本服唯一配置且摘要与插件一致的包。重载时沿用已有连接，在其实体域核对加载结果。 */
     @Override
-    protected void prepareSessions() {
+    protected void prepareSessions(JavaPlugin plugin) {
+        channel = new FoliaLargeMenuChannel(plugin, players, execution, this::receiveLarge);
         var pack = Bukkit.getServerResourcePack();
         if (pack == null) {
             return;
@@ -449,6 +455,27 @@ public final class FoliaMenuService extends FoliaMenuListener {
     }
 
     /**
+     * 在已有只读箱子按页启用投料。首屏完成前拒绝两栏动作，换页后不沿用选料或订阅。
+     *
+     * @param player 本次连接
+     * @param sessionId 当前窗口会话
+     * @param permission 页面权限，空值沿用已有权限
+     * @param subscribe 同时订阅业务和原料变更并返回退订句柄
+     * @param menu 只读上栏和原槽选择声明
+     * @param <T> 由业务生成的预览报价
+     * @return 已完成首屏绘制的阶段
+     */
+    public <T> CompletionStage<Void> watchDepositForViewer(FoliaOnlinePlayerRef player, UUID sessionId,
+            @Nullable String permission, Function<Runnable, AutoCloseable> subscribe, FoliaDepositMenu<T> menu) {
+        var deposit = new DepositPage<>(Objects.requireNonNull(menu, "投料菜单不能为空。"));
+        return showPage(player, sessionId, permission, Objects.requireNonNull(subscribe, "投料订阅不能为空。"),
+                (session, page) -> render(session, page, viewer -> {
+                    page.deposit = deposit;
+                    return deposit.draw(viewer, viewer.getOpenInventory().getTopInventory().getSize());
+                }, false));
+    }
+
+    /**
      * 订阅需要异步读取快照的页面。通知到达时最多合并一次后续读取，换页时只撤销对查询的观察。
      *
      * @param player 玩家本次连接身份
@@ -468,12 +495,34 @@ public final class FoliaMenuService extends FoliaMenuListener {
                         page.work.track(render(session, page, viewer -> factory.apply(viewer, data), true))));
     }
 
+    /** 只在进入页面时选择一次渲染路径。迟到的握手不升级已经打开的普通页。 */
+    CompletionStage<Void> showLarge(FoliaOnlinePlayerRef player, UUID sessionId, LargeMenuGrid grid) {
+        var active = channel;
+        UUID capability = active == null ? null : active.capability(player);
+        if (capability == null) {
+            return updateForViewer(player, sessionId, null, ignored -> grid.fallback.get());
+        }
+        return showPage(player, sessionId, null, null, (session, page) ->
+                render(session, page, viewer -> {
+                    if (active != channel || !capability.equals(active.capability(player))
+                            || !player.equals(connection(viewer))
+                            || viewer.getOpenInventory().getTopInventory().getSize() != grid.pageSize + 9) {
+                        return grid.fallback.get();
+                    }
+                    var large = new LargeMenuWindow(grid, capability, sessionId, session.revision + 1);
+                    var waiting = large.placeholder(messages.text("menu.teaneko.loading"));
+                    page.large = large;
+                    return waiting;
+                }, false));
+    }
+
     /** 每次主动切页都建立独立代次，旧页的查询、订阅和已排队回调不再有权提交。 */
     private CompletionStage<Void> showPage(FoliaOnlinePlayerRef player, UUID sessionId, @Nullable String permission,
             @Nullable Function<Runnable, AutoCloseable> subscribe,
             BiFunction<Session, Page, CompletionStage<Void>> refresh) {
         Session session = sessions.get(player.uuid());
-        if (session == null || !session.id.equals(sessionId) || session.work.isClosed()) {
+        if (session == null || !session.id.equals(sessionId) || !session.player.equals(player)
+                || session.work.isClosed()) {
             return CompletableFuture.failedFuture(new CancellationException("待更新的菜单会话已失效。"));
         }
         var page = new Page(session.busy, permission, subscribe != null, logger(),
@@ -546,10 +595,121 @@ public final class FoliaMenuService extends FoliaMenuListener {
             session.pagePermission = next;
             session.buttons = snapshot;
             session.revision++;
+            var previous = session.enhanced;
+            session.enhanced = page.large;
+            var active = channel;
+            if (previous != null && previous != page.large && active != null) {
+                active.send(borrowed, previous.end());
+            }
+            if (page.large != null) {
+                publish(session, page, page.large, borrowed, null);
+            }
             page.loading = frame == Frame.LOADING;
             page.writing = false;
             page.first.complete(null);
         });
+    }
+
+    /** 消息由本次连接的实体任务送达，只有恒等的窗口、页面和可见修订才能继续。 */
+    private void receiveLarge(Player viewer, ILargeMenuPacket request) {
+        var session = sessions.get(viewer.getUniqueId());
+        if (session == null || !current(session, viewer)) {
+            return;
+        }
+        var page = session.page;
+        var active = channel;
+        if (active == null || page == null || !page.first.isDone() || page.work.isClosed()) {
+            return;
+        }
+        var window = page.large;
+        if (window == null || session.enhanced != window
+                || !window.offer.capability().equals(active.capability(session.player))
+                || !window.matches(request, viewer.getOpenInventory().getTopInventory())) {
+            return;
+        }
+        requirePermission(session.permission, viewer, true);
+        requirePermission(session.pagePermission, viewer, true);
+        if (request instanceof ILargeMenuPacket.Release) {
+            fallback(session, page, window);
+        } else if (request instanceof ILargeMenuPacket.Seen) {
+            window.confirm();
+        } else if (request instanceof ILargeMenuPacket.Click click) {
+            var button = window.grid.button(click.index());
+            if (button == null || !button.hasAction() || session.busy.get()) {
+                return;
+            }
+            int slot = window.grid.slot(click.index());
+            var action = new FoliaMenuClick(session.player, session.id, slot,
+                    click.right() ? ClickType.RIGHT : ClickType.LEFT);
+            window.executing = true;
+            dispatch(session, page, player -> {
+                if (page.large != window || !window.offer.capability().equals(active.capability(session.player))) {
+                    throw new CancellationException("增强菜单操作已经失效。");
+                }
+                return button.execute(action, player, session.work);
+            });
+        } else if (!session.busy.get()) {
+            publish(session, page, window, viewer, request);
+        }
+    }
+
+    /** 发出开窗标记或完整的一帧。所有图标走普通菜单的模型回退，仅提取允许显示的字段。 */
+    private void publish(Session session, Page page, LargeMenuWindow window, Player viewer,
+                         @Nullable ILargeMenuPacket request) {
+        var active = channel;
+        if (active == null || !window.offer.capability().equals(active.capability(session.player))) {
+            fallback(session, page, window);
+            return;
+        }
+        boolean offering = request == null && !window.executing;
+        try {
+            if (offering) {
+                active.send(viewer, window.offer);
+            } else {
+                if (!(request instanceof ILargeMenuPacket.Attach)) {
+                    session.revision++;
+                }
+                window.prepare(request, session.revision);
+                var frames = window.frames(button -> {
+                    var item = button.createIcon();
+                    applyModelFallback(item, viewer, session);
+                    return item;
+                });
+                if (!current(session, viewer) || session.page != page || page.work.isClosed()) {
+                    return;
+                }
+                for (var frame : frames) {
+                    active.send(viewer, frame);
+                }
+            }
+            long revision = session.revision;
+            window.waiting(page.work.track(execution.runForPlayerLater(session.player, 60, player -> {
+                if (current(session, player) && session.page == page && page.large == window
+                        && session.revision == revision && window.pending(offering)) {
+                    fallback(session, page, window);
+                }
+            })));
+        } catch (IllegalArgumentException | IllegalStateException failure) {
+            logger().log(Level.WARNING, "增强菜单无法完整显示，退回普通分页。", failure);
+            fallback(session, page, window);
+        }
+    }
+
+    /** 保留原有窗口、权限和普通页码，撤销增强资格后再回实体域绘制，关窗或换页不再重开。 */
+    private void fallback(Session session, Page page, LargeMenuWindow window) {
+        if (session.page != page || page.large != window || page.work.isClosed()) {
+            return;
+        }
+        page.large = null;
+        page.work.track(render(session, page, ignored -> window.grid.fallback.get(), false))
+                .whenComplete((ignored, error) -> {
+                    if (error != null && !page.work.isClosed()) {
+                        if (!(TaskFuture.unwrapException(error) instanceof CancellationException)) {
+                            logger().log(Level.WARNING, "恢复普通分页失败，正在关闭菜单。", TaskFuture.unwrapException(error));
+                        }
+                        page.closeOnFailure.accept(page);
+                    }
+                });
     }
 
     /** 只关闭对应标识的会话；已退休的句柄立即完成。 */
@@ -617,6 +777,11 @@ public final class FoliaMenuService extends FoliaMenuListener {
         ownedSessions.clear();
         loaded.clear();
         packId = null;
+        var active = channel;
+        channel = null;
+        if (active != null) {
+            active.close();
+        }
     }
 
     /**
@@ -646,24 +811,67 @@ public final class FoliaMenuService extends FoliaMenuListener {
         }
         int slot = event.getRawSlot();
         var page = session.page;
-        if (page != null && !page.first.isDone()) {
+        if (session.busy.get() || session.enhanced != null || page != null && !page.first.isDone()) {
             return;
         }
-        FoliaMenuButton button = session.buttons.get(slot);
-        if (button == null || !session.busy.compareAndSet(false, true)) {
+        var deposit = page == null ? null : page.deposit;
+        if (deposit != null) {
+            var view = event.getView();
+            var expected = click == ClickType.LEFT ? InventoryAction.PICKUP_ALL : InventoryAction.PICKUP_HALF;
+            if (event.getAction() != expected || !player.getItemOnCursor().isEmpty() || slot < 0) {
+                return;
+            }
+            int size = view.getTopInventory().getSize();
+            if (slot >= size) {
+                var inventory = player.getInventory();
+                if (slot >= size + 36 || view.getBottomInventory() != inventory
+                        || event.getClickedInventory() != inventory || view.convertSlot(slot) != event.getSlot()) {
+                    return;
+                }
+                var selection = deposit.capture(player, slot, event.getSlot(), click);
+                if (selection != null) {
+                    dispatch(session, page, borrowed -> {
+                        deposit.select(borrowed, selection);
+                        page.invalidate();
+                        return CompletableFuture.completedFuture(null);
+                    });
+                }
+                return;
+            }
+            if (event.getClickedInventory() != view.getTopInventory()) {
+                return;
+            }
+        }
+        var button = session.buttons.get(slot);
+        if (button == null || deposit != null && !button.hasAction()) {
             return;
         }
         var request = new FoliaMenuClick(session.player, session.id, slot, click);
+        dispatch(session, page, borrowed -> {
+            if (deposit != null) {
+                page.invalidate();
+                if (!deposit.consume(borrowed, slot, click)) {
+                    return CompletableFuture.completedFuture(null);
+                }
+            }
+            return button.execute(request, borrowed, session.work);
+        });
+    }
+
+    /** 所有入口共用同一个动作锁和权限边界，排队过程中换窗、换页和修订变化都会淘汰旧动作。 */
+    private void dispatch(Session session, @Nullable Page page, Function<Player, CompletionStage<Void>> action) {
+        if (!session.busy.compareAndSet(false, true)) {
+            return;
+        }
         long revision = session.revision;
         try {
-            // 库存事件内不能改变窗口，实体回调启动后仍须复核布局和会话身份。
             var launch = execution.supplyForPlayer(session.player, borrowed -> {
                 if (!current(session, borrowed) || session.page != page || session.revision != revision) {
                     throw new CancellationException("菜单按钮所属会话已失效。");
                 }
                 requirePermission(session.permission, borrowed, true);
                 requirePermission(session.pagePermission, borrowed, true);
-                return button.execute(request, borrowed, session.work);
+                return action.apply(borrowed);
             });
             ScopedStage.from(session.work.track(launch)).thenCompose(stage -> stage)
                     .whenComplete((ignored, failure) -> finishAction(session, failure));
@@ -672,7 +880,7 @@ public final class FoliaMenuService extends FoliaMenuListener {
         }
     }
 
-    /** @param event 菜单视图中的拖拽 */
+    /** 只读窗口连同背包一起拒绝整次拖动，不接管原版光标。 */
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onDrag(InventoryDragEvent event) {
         if (event.getView().getTopInventory().getHolder(false) instanceof MenuHolder holder
@@ -700,6 +908,10 @@ public final class FoliaMenuService extends FoliaMenuListener {
             return;
         }
         loaded.remove(leaving);
+        var active = channel;
+        if (active != null) {
+            active.disconnect(leaving);
+        }
         UUID playerId = leaving.uuid();
         for (Session session : List.copyOf(ownedSessions)) {
             if (session.player.uuid().equals(playerId)
@@ -713,6 +925,27 @@ public final class FoliaMenuService extends FoliaMenuListener {
     /**
      * 按会话标识关闭窗口，完成阶段可供全局停用流程组合。
      */
+    /** 当前连接撤回菜单通道时只释放该连接的增强视图，原版分页仍然可用。 */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onMenuChannelRemoved(PlayerUnregisterChannelEvent event) {
+        var active = channel;
+        if (active == null || !ILargeMenuPacket.CHANNEL.equals(event.getChannel())) {
+            return;
+        }
+        var player = connection(event.getPlayer());
+        if (player == null) {
+            return;
+        }
+        active.disconnect(player);
+        var session = sessions.get(player.uuid());
+        if (session != null && player.equals(session.player)) {
+            var page = session.page;
+            if (page != null && page.large != null) {
+                fallback(session, page, page.large);
+            }
+        }
+    }
+
     private CompletionStage<Void> closeSession(Session session) {
         return closeSession(session, null);
     }
@@ -768,7 +1001,8 @@ public final class FoliaMenuService extends FoliaMenuListener {
         if (session.work.isClosed()) {
             return;
         }
-        if (failure == null) {
+        var enhanced = session.enhanced;
+        if (failure == null && (enhanced == null || !enhanced.executing)) {
             session.releaseAction();
             return;
         }
@@ -778,7 +1012,13 @@ public final class FoliaMenuService extends FoliaMenuListener {
                     return;
                 }
                 session.releaseAction();
-                if (!(TaskFuture.unwrapException(failure) instanceof CancellationException)) {
+                var page = session.page;
+                if (enhanced != null && enhanced.executing && page != null && page.large == enhanced) {
+                    requirePermission(session.permission, borrowed, true);
+                    requirePermission(session.pagePermission, borrowed, true);
+                    publish(session, page, enhanced, borrowed, null);
+                }
+                if (failure != null && !(TaskFuture.unwrapException(failure) instanceof CancellationException)) {
                     logger().log(Level.WARNING, "执行菜单按钮失败。", TaskFuture.unwrapException(failure));
                     borrowed.sendMessage(messages.text("menu.teaneko.action_failed"));
                 }
@@ -837,9 +1077,9 @@ public final class FoliaMenuService extends FoliaMenuListener {
      * 单页最多保留一次在途读取和一个待刷新标记。业务订阅、查询与实体调度均在锁外执行。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/27
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.9.0
      */
     private static final class Page implements AutoCloseable {
         private final AtomicBoolean busy;
@@ -852,6 +1092,8 @@ public final class FoliaMenuService extends FoliaMenuListener {
         private final CompletableFuture<Void> first = new CompletableFuture<>();
         private final StageScope work = new StageScope();
         private @Nullable AutoCloseable registration;
+        private @Nullable DepositPage<?> deposit;
+        private @Nullable LargeMenuWindow large;
         private boolean running = true;
         private boolean dirty;
         private boolean replacedWatch;
@@ -1011,9 +1253,9 @@ public final class FoliaMenuService extends FoliaMenuListener {
      * 跨执行域可见的单次打开状态，所有玩家状态读取均在外部实体回调执行。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/27
      * @since MC-1.0.0
-     * @version MC-1.8.0
+     * @version MC-1.9.0
      */
     private static final class Session {
         private final UUID id = UUID.randomUUID();
@@ -1024,6 +1266,7 @@ public final class FoliaMenuService extends FoliaMenuListener {
         private volatile @Nullable FoliaOnlinePlayerRef packConnection;
         private volatile Map<Integer, FoliaMenuButton> buttons = Map.of();
         private volatile @Nullable Page page;
+        private volatile @Nullable LargeMenuWindow enhanced;
         private long revision;
         private final AtomicBoolean busy = new AtomicBoolean();
         private final AtomicBoolean closing = new AtomicBoolean();
@@ -1055,7 +1298,7 @@ public final class FoliaMenuService extends FoliaMenuListener {
                 } else {
                     previous = page;
                     if (next != null && previous != null) {
-                        next.replacedWatch = previous.watched;
+                        next.replacedWatch = previous.watched || enhanced != null;
                     }
                     page = next;
                 }

@@ -14,9 +14,9 @@ import java.util.Set;
  * 库存中的物品只能在所属实体或区域执行域内借用，注册表不持有传入的物品。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 public interface IFoliaItemRegistry extends IFoliaInitializerDependency {
     /**
@@ -76,6 +76,13 @@ public interface IFoliaItemRegistry extends IFoliaInitializerDependency {
      * @since MC-1.8.0
      */
     Map<NamespacedKey, String> recipeCategories();
+
+    /**
+     * @return 与公开图鉴分类一起发布的纯文本名称，只含公开物品；未自定义名称时使用物品键
+     * @throws IllegalStateException 服务尚未就绪或已经关闭
+     * @since MC-1.9.0
+     */
+    Map<NamespacedKey, String> recipeNames();
 
     /**
      * @param key 需要查询的物品标识

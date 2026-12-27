@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.core.item;
 
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
@@ -24,9 +25,9 @@ import java.util.*;
  * 查询和创建使用调用开始时取得的完整快照；关闭拒绝后续调用，已取得快照的操作可以完成。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.9.0
  */
 @TeaNekoInitializer(priority = 700, dependsOn = IFoliaItemDeclarations.class)
 public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRegistry {
@@ -59,6 +60,7 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
         Map<NamespacedKey, RegisteredItem> items = new HashMap<>();
         Map<NamespacedKey, String> modelCategories = new HashMap<>();
         Map<NamespacedKey, String> recipeCategories = new HashMap<>();
+        Map<NamespacedKey, String> recipeNames = new HashMap<>();
         for (IFoliaItemDefinition definition : declarations.itemDefinitions()) {
             NamespacedKey key = Objects.requireNonNull(definition.key(), "物品标识不能为空。");
             int version = definition.version();
@@ -89,6 +91,13 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
                 modelCategories.put(key, annotation.category());
                 if (!annotation.recipeCategory().isEmpty()) {
                     recipeCategories.put(key, annotation.recipeCategory());
+                    var meta = sample.getItemMeta();
+                    var name = meta.customName();
+                    if (name == null) {
+                        name = meta.itemName();
+                    }
+                    recipeNames.put(key, name == null ? key.asString()
+                            : PlainTextComponentSerializer.plainText().serialize(name));
                 }
             }
             var item = new RegisteredItem(version, sample.getType(), definition, model, menuFallback,
@@ -98,7 +107,7 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
             }
         }
         return new Registry(identityKey, versionKey, Map.copyOf(items), Map.copyOf(modelCategories),
-                Map.copyOf(recipeCategories));
+                Map.copyOf(recipeCategories), Map.copyOf(recipeNames));
     }
 
     /** {@inheritDoc} */
@@ -226,6 +235,12 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
 
     /** {@inheritDoc} */
     @Override
+    public Map<NamespacedKey, String> recipeNames() {
+        return registry.requireReady().recipeNames();
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public int definitionVersion(NamespacedKey key) {
         RegisteredItem item = registry.requireReady().items().get(key);
         if (item == null) {
@@ -254,15 +269,15 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
     }
 
     /**
-     * 身份字段、物品声明与两个目录的分类一起发布，避免浏览器重新扫描定义或调用工厂。
+     * 身份字段、物品声明与两个目录的分类、公开名称一起发布，避免浏览器重新扫描定义或调用工厂。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/27
      * @since MC-1.0.0
-     * @version MC-1.8.0
+     * @version MC-1.9.0
      */
     private record Registry(NamespacedKey identityKey, NamespacedKey versionKey,
                             Map<NamespacedKey, RegisteredItem> items, Map<NamespacedKey, String> modelCategories,
-                            Map<NamespacedKey, String> recipeCategories) {
+                            Map<NamespacedKey, String> recipeCategories, Map<NamespacedKey, String> recipeNames) {
     }
 }

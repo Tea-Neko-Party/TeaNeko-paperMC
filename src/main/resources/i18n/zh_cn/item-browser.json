@@ -16,7 +16,7 @@
   "browser.teaneko.guide.hint": "查看栽培盆、收集器和入仓教程。",
   "browser.teaneko.guide.open": "浏览配方",
   "browser.teaneko.guide.find.title": "查一张配方",
-  "browser.teaneko.guide.find.body": "输入 /recipes。\n「机器」里左键栽培盆\n查看做法。\n「产物」里右键猫尾穗\n查看用途。\n\n箭头翻页，指南针返回。\n图鉴只收录插件配方。\n制作要用自己的材料。",
+  "browser.teaneko.guide.find.body": "输入 /recipes。\n选分类或全部物品。\n「机器」里左键栽培盆\n查看做法。\n「产物」里右键猫尾穗\n查看用途。\n普通箱子用箭头翻页。\n大列表可滚动，\n搜中文名或物品标识。",
   "browser.teaneko.guide.read.title": "读懂配方页",
   "browser.teaneko.guide.read.body": "左边九格放材料，\n右边看成品和数量。\n有序合成照图留空。\n工作台旁有绿书时，\n每份占一格，位置不限。\n\n点材料可看备选。\n点「查看做法」查配方。\n点指南针逐层返回。",
   "browser.teaneko.guide.planter.title": "第一盆双尾麦",

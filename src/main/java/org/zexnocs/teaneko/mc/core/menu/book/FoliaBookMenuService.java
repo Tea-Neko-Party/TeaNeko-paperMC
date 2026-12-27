@@ -8,6 +8,7 @@ import net.kyori.adventure.text.event.ClickEvent;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
 import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
@@ -28,9 +29,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 服务仅保存身份与结果；原生点击回调也只捕获身份，不持有玩家或书本会话。
  *
  * @author zExNocs
- * @date 2026/12/21
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.9.0
  */
 @TeaNekoInitializer(priority = 500, dependsOn = FoliaExecutionService.class)
 public final class FoliaBookMenuService extends FoliaMenuListener {
@@ -45,7 +46,7 @@ public final class FoliaBookMenuService extends FoliaMenuListener {
 
     /** 创建只处理确认期限的受管理虚拟线程。 */
     @Override
-    protected void prepareSessions() {
+    protected void prepareSessions(JavaPlugin plugin) {
         expiry = new ScheduledThreadPoolExecutor(
                 1, Thread.ofVirtual().name("teaneko-book-expiry-", 0).factory());
         expiry.setRemoveOnCancelPolicy(true);

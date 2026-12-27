@@ -8,6 +8,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.ClickType;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.actuator.task.result.StageScope;
@@ -21,6 +22,7 @@ import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.core.menu.FoliaDepositMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuClick;
@@ -28,20 +30,20 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
-import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingStock.Feed;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Function;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static net.kyori.adventure.text.Component.text;
@@ -51,8 +53,8 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingRecor
 import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingStock.*;
 
 /**
- * 加工面板只投影实存，在玩家域选择背包中的原件。改变预览份数不写机器，开工和存取均按看到的修订提交。
- * 主面板和选料页先核验权限并打开空窗口，首次订阅刷新时再显示可点击的按钮。
+ * 加工面板在同一窗口分开显示实存和待投原料。选料只记下原槽和报价，确认后按原修订提交。
+ * 先核验权限并打开空窗口，机器和背包订阅都就绪后才显示可点击的按钮。
  *
  * @author zExNocs
  * @date 2026/12/27
@@ -62,7 +64,8 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingStock
 @TeaNekoInitializer(dependsOn = {FoliaMenuService.class, IFoliaItemRegistry.class})
 final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, Listener {
     private static final String START = "processing.start";
-    private final RegistrationSlot<Listener> listener = new RegistrationSlot<>("加工机选料页", HandlerList::unregisterAll);
+    private static final int DEPOSIT = 19;
+    private final RegistrationSlot<Listener> listener = new RegistrationSlot<>("加工机投料", HandlerList::unregisterAll);
     private final FoliaChangeListeners<UUID> changes = new FoliaChangeListeners<>();
     private final FoliaChangeListeners<UUID> selectors = new FoliaChangeListeners<>();
     private final IWorkshop workshop;
@@ -88,7 +91,7 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
         listener.register(() -> this, events -> plugin.getServer().getPluginManager().registerEvents(events, plugin));
     }
 
-    /** @param event 只刷新观察背包储物格的选料页 */
+    /** @param event 仅本人储物格变化时重新核对选料 */
     @EventHandler(priority = EventPriority.MONITOR)
     public void onSlotChange(PlayerInventorySlotChangeEvent event) {
         if (event.getSlot() >= 0 && event.getSlot() < 36) {
@@ -96,12 +99,11 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
         }
     }
 
-    /** 主界面按实物实例订阅，选料页还要响应同一位玩家的储物格变化。 */
+    /** 只通知当前实物的观察者，避免同主其他机器结算打断选料。 */
     @Override
     public void changed(MachineRef ref, Change change) {
         if (ref.type().equals(ProcessingRecipe.Machines.GRINDER) || ref.type().equals(ProcessingRecipe.Machines.EXTRACTOR)) {
             changes.changed(ref.instanceId());
-            selectors.changed(ref.ownerId());
         }
     }
 
@@ -115,31 +117,41 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
 
     /** 首次打开由实物入口授权，实际渲染时再次核对连接、归属与距离。 */
     void open(MachineRef ref, FoliaOnlinePlayerRef player) {
-        main(ref, player, null).whenComplete((ignored, error) -> {
+        var view = new MainView(ref, player);
+        var menu = new FoliaDepositMenu<Deposit>(Set.of(DEPOSIT),
+                (viewer, source) -> select(view, viewer, source),
+                (viewer, deposit) -> draw(view, viewer, deposit));
+        var title = text(labels.text("item.teaneko." + ref.type().getKey() + ".name"));
+        menus.openSession(player, "", viewer -> {
+            authorize(viewer, ref);
+            return new FoliaMenu(title, 3, Map.of());
+        }).thenCompose(session -> menus.watchDepositForViewer(player, session.id(), null, signal -> {
+            view.refresh = signal;
+            var machine = changes.watch(ref.instanceId(), () -> {
+                // 卸载后再加载可能沿用原修订。即使两次刷新合并，也不能沿用先前的投料确认。
+                view.notifications.incrementAndGet();
+                signal.run();
+            });
+            try {
+                var inventory = selectors.watch(player.uuid(), signal);
+                return () -> {
+                    try (machine; inventory) {
+                        view.timers.close();
+                    }
+                };
+            } catch (RuntimeException failure) {
+                try {
+                    machine.close();
+                } catch (Exception cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+                throw failure;
+            }
+        }, menu)).whenComplete((ignored, error) -> {
             if (error != null && !(TaskFuture.unwrapException(error) instanceof CancellationException)) {
                 logger.error("猫猫工坊", "打开加工机面板失败：" + ref, TaskFuture.unwrapException(error));
             }
         });
-    }
-
-    /** 选料返回必须持有旧窗口句柄，迟到的交付回执不能重开已经关闭的面板。 */
-    private CompletionStage<Void> main(MachineRef ref, FoliaOnlinePlayerRef player, @Nullable FoliaMenuClick from) {
-        var view = new MainView(ref, player);
-        var title = text(labels.text("item.teaneko." + ref.type().getKey() + ".name"));
-        Function<Player, FoliaMenu> factory = viewer -> {
-            authorize(viewer, ref);
-            return new FoliaMenu(title, 3, Map.of());
-        };
-        var opened = from == null ? menus.openSession(player, "", factory) : menus.replaceForViewer(from, "", factory);
-        return opened.thenCompose(session -> menus.watchForViewer(player, session.id(), null, signal -> {
-            view.refresh = signal;
-            var subscription = changes.watch(ref.instanceId(), signal);
-            return () -> {
-                try (subscription) {
-                    view.timers.close();
-                }
-            };
-        }, viewer -> draw(view, viewer)));
     }
 
     /** 失去权限时停止提供库存投影。 */
@@ -163,10 +175,11 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
         private final MachineRef ref;
         private final FoliaOnlinePlayerRef player;
         private final StageScope timers = new StageScope();
+        private final AtomicLong notifications = new AtomicLong();
         private @Nullable CompletableFuture<Void> timer;
         private @Nullable Runnable refresh;
         private int selected;
-        private long revision = -1;
+        private @Nullable Page page;
 
         private MainView(MachineRef ref, FoliaOnlinePlayerRef player) {
             this.ref = ref;
@@ -175,7 +188,7 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
     }
 
     /** 预览份数只对同一修订有效。结算截止后等提交通知，不轮询未提交写集。 */
-    private Map<Integer, FoliaMenuButton> draw(MainView view, Player viewer) {
+    private Map<Integer, FoliaMenuButton> draw(MainView view, Player viewer, @Nullable Deposit deposit) {
         var ref = view.ref;
         var player = view.player;
         authorize(viewer, ref);
@@ -183,27 +196,50 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
             view.timer.cancel(false);
             view.timer = null;
         }
+        long notifications = view.notifications.get();
         long current = workshop.revision(ref);
         var stock = workshop.read(ref, FIELD, ProcessingStock.class, EMPTY);
         long now = System.currentTimeMillis();
         if (current != workshop.revision(ref) || now >= stock.nextAt()) {
+            view.page = null;
             return Map.of(13, FoliaMenuButton.named(Material.CLOCK,
                     text(labels.text("workshop.teaneko.error.busy"), YELLOW)));
         }
         int limit = Math.min(stock.inputCount(), LIMIT);
-        if (current != view.revision) {
+        if (view.page == null || current != view.page.revision) {
             view.selected = limit;
-            view.revision = current;
         }
         var display = new ProcessingDisplay(labels, menus.hasMenuResources(viewer));
-        var page = new Page(ref, current, stock);
+        var page = new Page(ref, current, stock, notifications);
+        view.page = page;
         var buttons = new HashMap<Integer, FoliaMenuButton>();
-        var add = display.icon("deposit", Material.HOPPER, "input.add")
-                .withAction(click -> select(page, click));
-        buttons.put(19, add);
+        if (deposit != null && page.equals(deposit.page)) {
+            var sample = deposit.feed.sample();
+            var capacity = text(labels.format(PREFIX + "capacity", Map.of("count", deposit.count,
+                    "space", sample.maxStackSize() - stock.inputCount())), WHITE);
+            var confirm = text(labels.format(PREFIX + "confirm", Map.of("amount", deposit.amount)), GOLD);
+            buttons.put(DEPOSIT, FoliaMenuButton.described(sample.item(deposit.amount), confirm,
+                    display.hint("not_deposited"), capacity, display.recipe(deposit.feed.recipe(), 0))
+                    .withPlayerStage((click, owner) -> {
+                        authorize(owner, ref);
+                        var source = owner.getInventory().getItem(deposit.slot);
+                        if (!page.current(view.notifications.get(), workshop) || source == null
+                                || identify(ref, source) != deposit.feed.recipe()) {
+                            owner.sendMessage(text(labels.text(PREFIX + "changed"), RED));
+                            return completedFuture(null);
+                        }
+                        return submit(page, click, PUT, deposit, 0);
+                    }));
+            buttons.put(25, display.icon("stop", Material.RED_DYE, "back")
+                    .withPlayerAction((click, owner) -> authorize(owner, ref)));
+        } else if (stock.feed() != null && stock.inputCount() == stock.feed().sample().maxStackSize()) {
+            buttons.put(DEPOSIT, display.icon("slots_full", Material.BARRIER, "input.full"));
+        } else {
+            buttons.put(DEPOSIT, display.icon("deposit", Material.HOPPER, stock.feed() == null ? "select" : "input.add",
+                    display.hint("deposit"), display.hint("preview_here")));
+        }
         if (stock.feed() == null) {
-            buttons.put(10, display.icon("feed", Material.HOPPER, "input.empty")
-                    .withAction(click -> select(page, click)));
+            buttons.put(10, display.icon("feed", Material.HOPPER, "input.empty"));
             buttons.put(13, display.icon("idle", Material.CLOCK, "idle"));
         } else {
             var input = stock.feed().sample().item(stock.inputCount());
@@ -257,83 +293,88 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
     }
 
     /**
-     * 点击绑定的已提交快照，选料页不能沿用新修订自动确认旧选择。
+     * 点击绑定的已提交快照。机器修订变化后必须重新选择。
      *
      * @author zExNocs
      * @date 2026/12/27
      * @since MC-1.9.0
      * @version MC-1.9.0
      */
-    private record Page(MachineRef ref, long revision, ProcessingStock stock) {
-    }
-
-    /** 五行子页前三十六格与本人储物槽对应，背包和机内库存任一变化都会使页面刷新。 */
-    private CompletionStage<Void> select(Page page, FoliaMenuClick click) {
-        var opened = menus.replaceForViewer(click, "", viewer -> {
-            authorize(viewer, page.ref);
-            return new FoliaMenu(text(labels.text(PREFIX + "select")), 5, Map.of());
-        });
-        return opened.thenCompose(session -> menus.watchForViewer(click.player(), session.id(), null,
-                signal -> selectors.watch(click.player().uuid(), signal), viewer -> choices(page, viewer)));
-    }
-
-    /** 只投影原料。原格件数与完整组件交给工坊玩家端点在试算和实际扣减时复核。 */
-    private Map<Integer, FoliaMenuButton> choices(Page page, Player viewer) {
-        authorize(viewer, page.ref);
-        var buttons = new HashMap<Integer, FoliaMenuButton>();
-        buttons.put(44, FoliaMenuButton.named(Material.ARROW, text(labels.text(PREFIX + "back"), GOLD))
-                .withAction(click -> main(page.ref, click.player(), click)));
-        var display = new ProcessingDisplay(labels, menus.hasMenuResources(viewer));
-        if (workshop.revision(page.ref) != page.revision || System.currentTimeMillis() >= page.stock.nextAt()) {
-            buttons.put(40, display.icon("pending", Material.CLOCK, "changed"));
-            return buttons;
+    private record Page(MachineRef ref, long revision, ProcessingStock stock, long notifications) {
+        /** 选料和确认都必须基于仍有效的机内快照。 */
+        private boolean current(long currentNotifications, IWorkshop workshop) {
+            return notifications == currentNotifications && revision == workshop.revision(ref)
+                    && System.currentTimeMillis() < stock.nextAt();
         }
+    }
+
+    /**
+     * 保存选料时的实际背包槽、按键和原整叠量。可存量已经按当时机内余量封顶。
+     *
+     * @author zExNocs
+     * @date 2026/12/27
+     * @since MC-1.9.0
+     * @version MC-1.9.0
+     */
+    private record Deposit(Page page, Feed feed, int slot, ClickType click, int count, int amount) {
+    }
+
+    /** 只按已展示的机内存量报价，不扫描其他背包格，也不占用实物。 */
+    private @Nullable Deposit select(MainView view, Player viewer, FoliaDepositMenu.Selection source) {
+        authorize(viewer, view.ref);
+        var page = view.page;
+        if (page == null || !page.current(view.notifications.get(), workshop)) {
+            return null;
+        }
+        var stack = source.stack();
         var existing = page.stock.feed();
-        var storage = viewer.getInventory().getStorageContents();
-        for (int index = 0; index < storage.length; index++) {
-            var stack = storage[index];
-            if (stack == null || stack.isEmpty() || stack.getAmount() > stack.getMaxStackSize()
-                    || page.stock.inputCount() >= stack.getMaxStackSize()) {
-                continue;
-            }
-            ProcessingRecipe recipe;
-            try {
-                recipe = ProcessingRecipe.identify(page.ref.type(), stack, items);
-            } catch (IllegalArgumentException invalid) {
-                // 背包中损坏的登记物不参与选料，也不妨碍其余槽位。
-                continue;
-            }
-            if (recipe == null || existing != null && (recipe != existing.recipe()
-                    || !stack.isSimilar(existing.sample().item(1)))) {
-                continue;
-            }
-            var feed = existing == null ? Feed.of(recipe, stack, page.stock.product()) : existing;
-            int count = stack.getAmount();
-            buttons.put(index, FoliaMenuButton.described(stack, display.recipe(recipe, 0), display.hint("deposit"))
-                    .withAction(click -> submit(page, click, PUT, feed, count)));
+        var recipe = identify(view.ref, stack);
+        if (recipe == null || existing != null && (recipe != existing.recipe()
+                || stack.getMaxStackSize() != existing.sample().maxStackSize()
+                || !stack.isSimilar(existing.sample().item(1)))) {
+            viewer.sendMessage(text(labels.text(PREFIX + "none"), RED));
+            return null;
         }
-        buttons.put(40, display.icon("deposit", Material.HOPPER, buttons.size() == 1 ? "none" : "select",
-                display.hint("deposit")));
-        return buttons;
+        int space = stack.getMaxStackSize() - page.stock.inputCount();
+        if (space <= 0) {
+            viewer.sendMessage(text(labels.text(PREFIX + "input.full"), RED));
+            return null;
+        }
+        var feed = existing == null ? Feed.of(recipe, stack, page.stock.product()) : existing;
+        return new Deposit(page, feed, source.slot(), source.click(), source.count(), Math.min(source.amount(), space));
     }
 
-    /** 固定原始点击参数，只在同主队列内按实际试装数量改库存。开批不改外部槽位。 */
-    private CompletionStage<Void> submit(Page page, FoliaMenuClick click, String action, @Nullable Feed selected,
-                                         int count) {
+    /** 选料和确认都在实体域鉴定原料，损坏的登记身份不能参与加工。 */
+    private @Nullable ProcessingRecipe identify(MachineRef ref, ItemStack stack) {
+        try {
+            return ProcessingRecipe.identify(ref.type(), stack, items);
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    /** 投料沿用选料时的按键和原槽，确认只提供操作号。取料和取货仍按实际试装数量成交。 */
+    private CompletionStage<Void> submit(Page page, FoliaMenuClick click, String action, @Nullable Deposit deposit,
+                                         int batch) {
         var ref = page.ref;
         var player = click.player();
         var stock = page.stock;
-        var sample = switch (action) {
-            case PUT -> selected.sample();
+        var sample = deposit != null ? deposit.feed.sample() : switch (action) {
             case RETURN -> stock.feed().sample();
             case TAKE -> stock.product();
             case START -> null;
             default -> throw new IllegalArgumentException("未知的加工机操作。");
         };
-        var request = sample == null
-                ? WorkshopRequest.of(click.clickId(), START, Long.toString(page.revision), Integer.toString(count))
-                : transfer(click.clickId(), action, Long.toString(page.revision), click.click().name(),
-                        selected == null ? -1 : click.slot(), count, sample, selected);
+        var revision = Long.toString(page.revision);
+        WorkshopRequest request;
+        if (deposit != null) {
+            request = transfer(click.clickId(), PUT, revision, deposit.click.name(), deposit.slot,
+                    deposit.count, sample, deposit.feed);
+        } else if (sample != null) {
+            request = transfer(click.clickId(), action, revision, click.click().name(), -1, 0, sample, null);
+        } else {
+            request = WorkshopRequest.of(click.clickId(), START, revision, Integer.toString(batch));
+        }
         var noSpace = new AtomicBoolean();
         return workshop.submit(ref, player, request, edit -> {
             if (!edit.require(ref, page.revision, true)) {
@@ -345,21 +386,22 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
                 return completedFuture(0);
             }
             if (sample == null) {
-                edit.write(ref, FIELD, current.start(count, now));
+                edit.write(ref, FIELD, current.start(batch, now));
                 return completedFuture(1);
             }
-            int limit = selected != null ? sample.maxStackSize() - current.inputCount()
+            int limit = deposit != null ? deposit.amount
                     : RETURN.equals(action) ? current.available() : current.productCount();
-            int max = click.click() == ClickType.RIGHT ? Math.min(limit, 1) : limit;
-            var planned = selected == null ? edit.withdraw(sample, max)
-                    : edit.deposit(click.slot(), sample, count, max);
+            int max = deposit == null && click.click() == ClickType.RIGHT ? Math.min(limit, 1) : limit;
+            var planned = deposit == null ? edit.withdraw(sample, max)
+                    : edit.deposit(deposit.slot, sample, deposit.count, max);
             return planned.thenApply(amount -> {
                 long at = System.currentTimeMillis();
-                if (amount <= 0 || amount > max || at < current.at() || at >= current.nextAt()) {
-                    noSpace.set(amount == 0 && selected == null);
+                if (amount <= 0 || amount > max || deposit != null && amount != max
+                        || at < current.at() || at >= current.nextAt()) {
+                    noSpace.set(amount == 0 && deposit == null);
                     return 0;
                 }
-                var next = selected != null ? current.changeInput(selected, amount, at)
+                var next = deposit != null ? current.changeInput(deposit.feed, amount, at)
                         : RETURN.equals(action) ? current.changeInput(current.feed(), -amount, at)
                         : current.withdraw(amount, at);
                 edit.write(ref, FIELD, next);
@@ -371,12 +413,8 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
                 case UNCERTAIN -> "pending";
                 case REJECTED -> noSpace.get() ? "no_space" : "changed";
             };
-            CompletionStage<Void> feedback = reason == null ? completedFuture(null)
+            return reason == null ? CompletableFuture.<Void>completedFuture(null)
                     : execution.runForPlayer(player, owner -> owner.sendMessage(text(labels.text(PREFIX + reason), RED)));
-            if (selected != null && receipt.status() != Transfer.Status.UNCERTAIN) {
-                return feedback.thenCompose(ignored -> main(ref, player, click));
-            }
-            return feedback;
         }).exceptionallyCompose(error -> {
             if (TaskFuture.unwrapException(error) instanceof RejectedExecutionException) {
                 return execution.runForPlayer(player, owner -> owner.sendMessage(text(labels.text(PREFIX + "pending"), RED)));

@@ -8,17 +8,23 @@ Java 版的可选客户端 Mod。配套版本自带物品、字体、菜单和�
 
 | 客户端 | 安装指南 | 下载与校验 | 配套 Fabric API |
 | --- | --- | --- | --- |
-| 26.3 | [1.2.1 稳定版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1/TeaNeko-Render-26.3-1.2.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1/TeaNeko-Render-26.3-1.2.1.jar.sha256) | [0.170.0+26.3](https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.170.0+26.3/fabric-api-0.170.0+26.3.jar) |
-| 26.2 | [1.2.1-beta.1 测试版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.2.1-beta.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1-beta.1/TeaNeko-Render-26.2-1.2.1-beta.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.2.1-beta.1/TeaNeko-Render-26.2-1.2.1-beta.1.jar.sha256) | [0.161.2+26.2](https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.161.2+26.2/fabric-api-0.161.2+26.2.jar) |
+| 26.3 | [1.3.0 稳定版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.3.0) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.3.0/TeaNeko-Render-26.3-1.3.0.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.3.0/TeaNeko-Render-26.3-1.3.0.jar.sha256) | [0.170.0+26.3](https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.170.0+26.3/fabric-api-0.170.0+26.3.jar) |
+| 26.2 | [1.3.0-beta.1 测试版](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.3.0-beta.1) | [JAR](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.3.0-beta.1/TeaNeko-Render-26.2-1.3.0-beta.1.jar) · [SHA-256](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.3.0-beta.1/TeaNeko-Render-26.2-1.3.0-beta.1.jar.sha256) | [0.161.2+26.2](https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.161.2+26.2/fabric-api-0.161.2+26.2.jar) |
 
 1. 在启动器里为对应版本建立 Java 25 和 [Fabric Loader](https://fabricmc.net/use/installer/) 实例。两版均已用 Loader 0.20.1 验证。
 2. 把同一行的 Mod 与 Fabric API 放到该实例的 `mods/`，重启游戏。每个实例只保留一个匹配的 TeaNeko Render。不要把服务端插件或引导放进去。
 3. 进服时，同一批素材已经生效且协商成功，会自动省去本服可选资源包。若仍收到提示，请照常接受。强制包、其他包、旧版本、资源被替换或协商失败都可能触发正常推包。
 4. `/teanekorender` 显示当前状态。本地网格接管后可查看部件数和顶点缓冲。`/teanekorender off` 关闭本地网格，配套服仍保留模型选框。`/teanekorender on` 允许重新接管。希望默认关闭网格可给客户端 JVM 设置 `-Dteaneko.render.client=false`。
 
+### 在配方图鉴里搜索
+
+与 MC-1.9.0配套时，输入 `/recipes` 并选择「全部物品」或一个分类。大列表最多同时显示 84 项。用滚轮或拖动滚动条浏览，左键查做法，右键查用途。可以按中文名称或物品标识搜索，例如输入「猫尾穗」。清空后会重新列出当前分类的全部物品。
+
+是否提供搜索由菜单决定。没有安装适配版本或连接未完成菜单协商时，沿用普通分页箱，没有搜索框。机器[同窗投料](../docs/menu.md#投料菜单)不依赖 Mod。
+
 ### 预览暮铃手杖的放置位置
 
-本地候选版 26.3 的 `1.3.0` 和 26.2 的 `1.3.0-beta.1` 配合 MC-1.9.0 使用。上表保留已发布版本的下载入口。
+上表两版均配合 [MC-1.9.0](../docs/changelog/MC-1.9.0.md) 使用。
 
 主手拿暮铃手杖，副手拿可由玩家正常放置的原版方块，例如石头、台阶、楼梯或火把。对准真实方块的一面，半透明模型会显示预计的位置和方向。箱子、旗帜等没有普通模型的方块会显示浅蓝色轮廓，缺少形状时只标出所在格。门和床可以一次显示两格，每批最多预览 128 个位置，对应最多 64 次放置。只有你能看见，其他玩家的碰撞和瞄准不受影响。移开准星或换手即可取消预览。右键时服务器会重新检查，实际放置可能随周围方块、权限或剩余材料而变化。
 
