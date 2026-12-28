@@ -56,9 +56,9 @@ import static org.mockito.Mockito.*;
  * 控制补扫和观察者完成的时机，核对真实区块凭证、方块守卫与业务入口同时开放。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 class WorkshopLifecycleTest {
     private static final String OPEN = "工坊恢复就绪，区块补扫和观察者初始化完成，生产与物流已开放。";
@@ -262,7 +262,7 @@ class WorkshopLifecycleTest {
             lifecycle.initialize(plugin);
             ArgumentCaptor<Supplier<? extends CompletionStage<Void>>> drain = ArgumentCaptor.captor();
             var approved = ArgumentCaptor.forClass(Runnable.class);
-            verify(storage).registerDrain(drain.capture(), approved.capture());
+            verify(storage).registerDrain(eq(WorkshopLifecycle.class), drain.capture(), approved.capture());
             sites.scan(fixture.chunk);
             assertFalse(access.online(ref));
             assertTrue(access.pending(ref));

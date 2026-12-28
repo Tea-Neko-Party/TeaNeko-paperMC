@@ -18,36 +18,45 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
  * 固定各机允许恢复的物流字段。业务读档只从这些已知类型解码，不执行存档指定的类名。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 @Component
 final class LogisticsRecords implements IWorkshopRecords {
+    static final String PATTERNS = "craft_patterns";
+
     /** {@inheritDoc} */
     @Override
     public Set<NamespacedKey> machines() {
-        return Set.of(SILO, COLLECTOR, HUB);
+        return Set.of(SILO, COLLECTOR, HUB, TRANSPORTER);
     }
 
-    /** 旧空仓允许尚未定品。只为栽培盆扩展物流关系，不接管它的实存。 */
+    /** 旧仓和旧转运器缺少补料设置时保留原样。只为栽培盆扩展物流关系，不接管它的实存。 */
     @Override
     public Map<String, Field<?>> fields(NamespacedKey type) {
         if (NetworkRoutes.PLANTER.equals(type)) {
             return Map.of(NetworkRoutes.KEY, Field.setting(NetworkRoutes.Binding.class));
         }
         var removal = Field.setting(UUID.class);
+        if (TRANSPORTER.equals(type)) {
+            return Map.of("remove_confirmation", removal,
+                    NetworkRoutes.SupplySetting.KEY, Field.setting(NetworkRoutes.SupplySetting.class));
+        }
         if (COLLECTOR.equals(type)) {
             return Map.of("remove_confirmation", removal,
                     NetworkRoutes.KEY, Field.setting(NetworkRoutes.Collector.class),
+                    NetworkRoutes.CollectionPermits.KEY, Field.setting(NetworkRoutes.CollectionPermits.class),
                     NetworkRoutes.Handover.KEY, Field.setting(NetworkRoutes.Handover.class));
         }
         if (SILO.equals(type)) {
             return Map.of("remove_confirmation", removal,
                     NetworkRoutes.KEY, Field.setting(NetworkRoutes.Membership.class),
+                    NetworkRoutes.Reserve.KEY, Field.setting(NetworkRoutes.Reserve.class),
                     SiloStock.KEY, Field.inventory(SiloStock.class, null, stock -> stock.amount() == 0));
         }
         return HUB.equals(type) ? Map.of("remove_confirmation", removal,
+                PATTERNS, Field.setting(HubPatterns.class),
                 NetworkRoutes.KEY, Field.setting(NetworkRoutes.Hub.class)) : Map.of();
     }
 

@@ -22,6 +22,7 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.folia.storage.player.FoliaPlayerStorage;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse.Rejection;
 
 import java.lang.ref.WeakReference;
 import java.util.UUID;
@@ -36,7 +37,7 @@ import static net.minecraft.world.InteractionHand.OFF_HAND;
  * @author zExNocs
  * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 @NullMarked
 public final class FoliaPlacementSequence {
@@ -70,8 +71,9 @@ public final class FoliaPlacementSequence {
         var tool = FoliaPlacementUse.forTool(actor.getInventory().getItemInMainHand());
         var input = new FoliaPlacementUse.Interaction();
         var world = actor.getWorld().getUID();
-        var click = new Click(player, level, player.getInventory().getSelectedSlot(), stack, stack.getItem(),
-                stack.getCount(), stack.getComponentsPatch(), hit, tool, input);
+        var off = tool == null ? null : new Hand(player.getItemInHand(OFF_HAND));
+        var click = new Click(player, level, player.getInventory().getSelectedSlot(), new Hand(stack),
+                off, hit, tool, input);
         try {
             return input.scope().where(CLICK, click).call(() -> mode.useItemOn(player, level, stack, hand, hit));
         } finally {
@@ -107,25 +109,31 @@ public final class FoliaPlacementSequence {
         if (tool == null && !click.input().requested(event)) {
             return;
         }
-        boolean allowed = event.useInteractedBlock() != Event.Result.DENY && event.useItemInHand() != Event.Result.DENY
-                && player.level() == click.level() && player.getInventory().getSelectedSlot() == click.slot()
-                && player.getItemInHand(MAIN_HAND) == click.stack() && !FoliaPlayerStorage.held(player);
+        // 接管后两项都要写入 DENY，必须在此之前保留监听器的最终决定。
+        boolean denied = event.useInteractedBlock() == Event.Result.DENY || event.useItemInHand() == Event.Result.DENY;
+        boolean available = player.level() == click.level() && !FoliaPlayerStorage.held(player)
+                && (tool == null || player.getBukkitEntity().isConnected());
+        boolean unchanged = available && player.getInventory().getSelectedSlot() == click.slot()
+                && click.main().matches(player.getItemInHand(MAIN_HAND))
+                && (click.off() == null || click.off().matches(player.getItemInHand(OFF_HAND)));
         if (tool == null) {
             var block = event.getClickedBlock();
             var pos = hit.getBlockPos();
-            if (!allowed || block == null || block.getWorld() != player.getBukkitEntity().getWorld()
+            if (denied || !unchanged || block == null || block.getWorld() != player.getBukkitEntity().getWorld()
                     || block.getX() != pos.getX() || block.getY() != pos.getY() || block.getZ() != pos.getZ()
                     || CraftBlock.blockFaceToNotch(event.getBlockFace()) != hit.getDirection()
-                    || click.stack().getItem() != click.item() || click.stack().getCount() != click.count()
-                    || !click.stack().getComponentsPatch().equals(click.components())
                     || !click.input().commit(event)) {
                 return;
             }
         }
         event.setUseInteractedBlock(Event.Result.DENY);
         event.setUseItemInHand(Event.Result.DENY);
-        if (allowed && tool != null) {
-            tool.dispatch(event);
+        if (tool != null && available) {
+            if (!unchanged || denied) {
+                tool.reject(event.getPlayer(), unchanged ? Rejection.INTERACTION_DENIED : Rejection.CHANGED);
+            } else {
+                tool.dispatch(event);
+            }
         }
     }
 
@@ -173,11 +181,30 @@ public final class FoliaPlacementSequence {
      * @author zExNocs
      * @date 2026/12/27
      * @since MC-1.9.0
-     * @version MC-1.9.0
+     * @version MC-1.10.0
      */
-    private record Click(ServerPlayer player, Level level, int slot, ItemStack stack, Item item,
-                         int count, DataComponentPatch components, BlockHitResult hit, @Nullable FoliaPlacementUse tool,
+    private record Click(ServerPlayer player, Level level, int slot, Hand main, @Nullable Hand off,
+                         BlockHitResult hit, @Nullable FoliaPlacementUse tool,
                          FoliaPlacementUse.Interaction input) {
+    }
+
+    /**
+     * 原生事件分发前的手持栈。原栈引用识别等值替换，独立字段识别原地改动。
+     *
+     * @author zExNocs
+     * @date 2026/12/27
+     * @since MC-1.10.0
+     * @version MC-1.10.0
+     */
+    private record Hand(ItemStack stack, Item item, int count, DataComponentPatch components) {
+        Hand(ItemStack stack) {
+            this(stack, stack.getItem(), stack.getCount(), stack.getComponentsPatch());
+        }
+
+        boolean matches(ItemStack current) {
+            return current == stack && current.getItem() == item && current.getCount() == count
+                    && current.getComponentsPatch().equals(components);
+        }
     }
 
     /**

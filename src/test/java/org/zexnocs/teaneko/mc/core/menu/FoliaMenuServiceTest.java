@@ -50,6 +50,7 @@ import org.zexnocs.teaneko.mc.core.render.FoliaPackResources;
 import org.zexnocs.teaneko.mc.core.render.FoliaRenderService;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry.RecipeIcon;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredient;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredientMatchers;
@@ -90,7 +91,7 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * @author zExNocs
  * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 class FoliaMenuServiceTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
@@ -1467,6 +1468,7 @@ class FoliaMenuServiceTest {
         when(items.keys()).thenReturn(Set.of(subject, preview));
         when(items.modelCategories()).thenReturn(Map.of(subject, "tech", preview, "preview"));
         when(items.recipeCategories()).thenReturn(Map.of(subject, "materials"));
+        when(items.recipeIcons()).thenReturn(Map.of(subject, paperIcon(subject)));
         when(items.create(subject, 1)).thenReturn(icon);
         when(items.keyOf(icon)).thenReturn(Optional.of(subject));
         when(items.hasIdentity(icon)).thenReturn(true);
@@ -1566,13 +1568,23 @@ class FoliaMenuServiceTest {
         }
     }
 
+    private static RecipeIcon paperIcon(NamespacedKey key) {
+        return new RecipeIcon(1, Material.PAPER.getKey(), key.getKey(), null, null);
+    }
+
     /** 同一载体上只认原样品的身份。图标改数量、附加提示后均不再拿来解析配方键。 */
     private static IFoliaItemRegistry recipeItems(List<NamespacedKey> published) {
         var items = mock(IFoliaItemRegistry.class);
         var marker = new NamespacedKey("test", "identity");
         var categories = new HashMap<NamespacedKey, String>();
-        published.forEach(key -> categories.put(key, "materials"));
+        var icons = new HashMap<NamespacedKey, RecipeIcon>();
+        for (var key : published) {
+            categories.put(key, "materials");
+            icons.put(key, paperIcon(key));
+        }
         when(items.recipeCategories()).thenReturn(Map.copyOf(categories));
+        when(items.recipeIcons()).thenReturn(Map.copyOf(icons));
+        when(items.keys()).thenReturn(Set.copyOf(published));
         when(items.create(any(), eq(1))).thenAnswer(call -> {
             NamespacedKey key = call.getArgument(0);
             var item = ItemStack.of(Material.PAPER);
@@ -1587,6 +1599,56 @@ class FoliaMenuServiceTest {
                     .map(NamespacedKey::fromString);
         });
         return items;
+    }
+
+    @Test
+    void recipeCountsAndBothDetailPagesExcludePrivateIdsAndPrivateMachines() throws Exception {
+        preserveMenuIcons();
+        var machine = new NamespacedKey("example", "processing");
+        var hidden = new NamespacedKey("example", "hidden");
+        var items = recipeItems(List.of(machine));
+        when(items.keys()).thenReturn(Set.of(machine, hidden));
+        when(player.hasPermission(FoliaItemBrowser.RECIPE_PERMISSION)).thenReturn(true);
+        var catalyst = new FoliaIngredient(FoliaIngredientMatchers.custom(hidden), 5, false);
+        var secret = items.create(hidden, 1);
+        IFoliaRecipeProvider declarations = ignored -> List.of(
+                new FoliaProcessingRecipe(new NamespacedKey("example", "process"), machine,
+                        List.of(catalyst), List.of(secret)),
+                new FoliaProcessingRecipe(new NamespacedKey("example", "internal"), hidden,
+                        List.of(catalyst), List.of(items.create(machine, 1))),
+                FoliaStationRecipe.shapeless(hidden, secret, FoliaIngredientMatchers.custom(machine)));
+        var recipes = new FoliaRecipeService(catalog(declarations), items);
+        var browser = new FoliaItemBrowser(items, mock(), menus, recipes);
+        try {
+            recipes.initialize(plugin);
+            browser.initialize(plugin);
+            var opening = browser.openRecipes(reference);
+            drain();
+            opening.toCompletableFuture().get(1, TimeUnit.SECONDS);
+            var window = displayed.get();
+            var visible = observeContents(window);
+            navigate(window, 0);
+            var lore = visible.get()[0].getItemMeta().lore();
+            assertNotNull(lore);
+            assertTrue(lore.contains(Component.text("左键 · 合成方式（0）", NamedTextColor.GREEN)));
+            assertTrue(lore.contains(Component.text("右键 · 用途（1）", NamedTextColor.AQUA)));
+            navigate(window, 0);
+            assertEquals(Material.BARRIER, visible.get()[22].getType());
+            navigate(window, 47);
+            menus.onClick(click(window, ClickType.RIGHT, 0));
+            drain();
+            var uses = visible.get();
+            assertEquals(List.of(Component.text("机器加工 · example:processing", NamedTextColor.GOLD),
+                            Component.text("example:process", NamedTextColor.DARK_GRAY)),
+                    uses[22].getItemMeta().lore());
+            assertNull(uses[53]);
+            var unlisted = Component.text("图鉴未收录的物品", NamedTextColor.GRAY);
+            assertEquals(unlisted, uses[19].getItemMeta().itemName());
+            assertEquals(unlisted, uses[25].getItemMeta().itemName());
+        } finally {
+            browser.close();
+            recipes.close();
+        }
     }
 
     @Test
@@ -1899,13 +1961,16 @@ class FoliaMenuServiceTest {
         var key = new NamespacedKey("test", "model_only");
         var items = mock(IFoliaItemRegistry.class);
         when(items.recipeCategories()).thenReturn(Map.of(key, "材料"));
+        when(items.recipeIcons()).thenReturn(Map.of(key, paperIcon(key)));
         when(items.create(key, 1)).thenReturn(icon);
         when(icon.clone()).thenReturn(icon);
         when(icon.editMeta(any())).thenReturn(true);
         itemStacks.when(() -> ItemStack.of(any(Material.class))).thenReturn(icon);
         when(player.hasPermission(FoliaItemBrowser.RECIPE_PERMISSION)).thenReturn(true);
-        var browser = new FoliaItemBrowser(items, mock(), menus, mock());
+        var recipes = new FoliaRecipeService(List::of, items);
+        var browser = new FoliaItemBrowser(items, mock(), menus, recipes);
         try {
+            recipes.initialize(plugin);
             browser.initialize(plugin);
             var opening = browser.openRecipes(reference);
             drain();
@@ -1922,6 +1987,7 @@ class FoliaMenuServiceTest {
             verify(player, times(1)).openInventory(any(Inventory.class));
         } finally {
             browser.close();
+            recipes.close();
         }
     }
 
@@ -2660,6 +2726,8 @@ class FoliaMenuServiceTest {
         var prototype = ItemStack.of(Material.PAPER);
         prototype.editMeta(meta -> meta.itemName(Component.text("测试肥料")));
         when(items.recipeCategories()).thenReturn(Map.of(key, "supplies"));
+        when(items.recipeIcons()).thenReturn(Map.of(key, paperIcon(key)));
+        when(items.keys()).thenReturn(Set.of(key));
         when(items.create(key, 1)).thenAnswer(call -> prototype.asQuantity(1));
         when(items.keyOf(any())).thenAnswer(call -> prototype.isSimilar(call.getArgument(0))
                 ? Optional.of(key) : Optional.empty());

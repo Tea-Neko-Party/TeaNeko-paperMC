@@ -6,6 +6,7 @@ import org.bukkit.inventory.ItemStack;
 import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
+import org.zexnocs.teaneko.mc.feature.breeding.CropLabels.SeedLines;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Module;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.State;
@@ -16,6 +17,7 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static net.kyori.adventure.text.Component.text;
@@ -26,9 +28,9 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  * 从同一次生产快照绘制基础盆的数值与提示。只在玩家实体域创建图标，不保存图标或背包引用。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 record PlanterDisplay(PlanterCycle cycle, IFoliaItemRegistry items, FoliaMessages labels, State state, boolean textured) {
     private static final String PREFIX = "planter.teaneko.";
@@ -81,37 +83,42 @@ record PlanterDisplay(PlanterCycle cycle, IFoliaItemRegistry items, FoliaMessage
         return item(state.module() == Module.FERTILIZER ? "nitrophosphate" : "herbicide");
     }
 
-    /** 状态与出货各占一格，待药时才显示真实草级和差额。 */
-    FoliaMenuButton status() {
-        return switch (state.status()) {
-            case IDLE -> state.mother() != null && state.rounds() > 0
-                    ? icon("stopped", Material.RED_DYE, label("state.stopped"), label("start"))
-                    : icon("idle", Material.CLOCK, label("state.ready"),
-                            label(state.mother() == null ? "ready" : "start.confirm"));
-            case FULL -> icon("product_full", Material.CHEST, label("state.full"), label("product.full"));
-            case RUNNING -> icon("running", Material.LIME_DYE, label("state.growing"),
-                    state.stopAfterRound() ? label("stopping") : label("stop_after"));
-            case WAIT_FERTILIZER -> icon("supply_low", Material.BONE_MEAL, label("state.fertilizer"),
-                    format("supply.resume", Map.of("material", supply(), "amount", 1)));
-            case WAIT_HERBICIDE -> icon("untreated", Material.DEAD_BUSH, label("state.weed"),
-                    format("weed.cost", Map.of("weed", format("weed.level", Map.of("level", state.weedLevel())),
-                            "herbicide", supply(), "dose", state.weedLevel())),
-                    format("weed.wait", Map.of("herbicide", supply(), "missing", state.weedLevel() - state.supplyCount())),
-                    label("weed.resolve"));
-            case DEGRADED -> icon("withered", Material.WITHER_ROSE, label("state.damaged"), label("weed.lost"));
-            case COMPLETED -> icon("quota_done", Material.EMERALD, label("state.finished"),
-                    format("batch.restart", Map.of("target", state.target())));
-        };
+    /** 完成时显示零余轮，未开始的旧盆和调整目标后按当前整批预告。 */
+    String mode() {
+        if (!state.batch()) {
+            return label("batch.continuous");
+        }
+        return state.remaining() == 0 && state.status() != Status.COMPLETED
+                ? format("batch.set", Map.of("target", state.target()))
+                : format("batch.target", Map.of("target", state.target(), "remaining", state.remaining()));
     }
 
-    /** 种子原有说明含本粒特性与潜力，只追加盆内产物、时长和风险。 */
-    FoliaMenuButton mother() {
+    /** 投种与续养复核共用当前条件，不读取预抽的本轮产量或草级。 */
+    String opening() {
+        String cost;
+        if (state.product() != null && state.productCount() == state.product().maxStackSize()) {
+            cost = label("product.full");
+        } else if (state.module() == Module.FERTILIZER && state.supplyCount() > 0) {
+            cost = format("supply.open", Map.of("material", supply(), "amount", 1));
+        } else if (state.waitFertilizer()) {
+            cost = format("supply.short", Map.of("material", supply(), "missing", 1));
+        } else if (state.module() == Module.WEEDER) {
+            cost = format("plugin.weed", Map.of("low", 1, "high", 3));
+        } else {
+            cost = label(state.module() == Module.FERTILIZER ? "supply.free" : "plugin.no_input");
+        }
+        return format("mother.open", Map.of("plugin", state.module() == Module.NONE ? label("plugin.none") : module(),
+                "mode", mode(), "cost", cost));
+    }
+
+    /** 保留种袋原说明和特性。未退化的旧母种沿用原样品，缺失的属性按本粒品系补齐。 */
+    FoliaMenuButton mother(Component... details) {
         var strain = cycle.strain(state);
         var seed = cycle.seed(state).item(1);
-        var hints = new ArrayList<Component>();
-        var crop = labels.text("species.teaneko." + strain.species().getKey());
-        hints.add(text(format("mother.info", Map.of("crop", crop, "growth", strain.growth(), "yield", strain.yield(),
-                "resistance", strain.resistance())), GOLD));
+        var hints = new ArrayList<>(Arrays.asList(details));
+        var attributes = new SeedLines(labels, strain.potential(), strain.growth(), strain.yield(),
+                strain.resistance(), GOLD);
+        attributes.appendMissing(seed, hints, null);
         hints.add(productLine("mother.keep", state.mother().product().item(1), Map.of()));
         hints.add(text(format("duration.next", Map.of("time", time(Math.ceilDiv(cycle.duration(state), 1000)))), AQUA));
         hints.add(text(format("weed.chance", Map.of("chance", percent(strain.weedChance()))), YELLOW));
@@ -121,18 +128,28 @@ record PlanterDisplay(PlanterCycle cycle, IFoliaItemRegistry items, FoliaMessage
         return FoliaMenuButton.described(seed, hints.toArray(Component[]::new));
     }
 
-    /** 一组实存与下一轮预览共用同一个格子，预览不会提供取出动作。 */
-    FoliaMenuButton product() {
+    /** 未收成时只在空仓提示中预告品名，避免首份产品入仓后看起来毫无变化。 */
+    FoliaMenuButton product(boolean canTake) {
         if (state.product() == null) {
             if (state.mother() == null) {
                 return icon("stock", Material.CHEST, label("product.empty"));
             }
             var expected = state.mother().product().item(1);
-            return FoliaMenuButton.described(expected, productLine("product.preview", expected, Map.of()));
+            var empty = WorkshopIcons.icon("stock", Material.CHEST, textured);
+            if (!empty.editMeta(meta -> {
+                meta.itemName(text(label("product.empty"), GOLD));
+                meta.lore(List.of(productLine("product.preview", expected, Map.of())));
+            })) {
+                throw new IllegalStateException("无法写入栽培盆收成预览。");
+            }
+            return new FoliaMenuButton(empty);
         }
         var stored = state.product().item(state.productCount());
         var stock = productLine("product.stock", stored, Map.of("amount", state.productCount(),
                 "limit", state.product().maxStackSize()));
+        if (!canTake) {
+            return FoliaMenuButton.described(stored, stock);
+        }
         if (state.mother() == null) {
             return FoliaMenuButton.described(stored, stock, text(label("product.take"), GREEN),
                     productLine("product.different", stored, Map.of()));
@@ -140,18 +157,41 @@ record PlanterDisplay(PlanterCycle cycle, IFoliaItemRegistry items, FoliaMessage
         return FoliaMenuButton.described(stored, stock, text(label("product.take"), GREEN));
     }
 
-    /** 直接按毫秒分配十二格刻度，避免先取百分比造成跨刻度延迟。 */
+    /** 生长格只读，待药停在半程。收成停机、等待和空盆均不显示虚构的倒计时。 */
     void progress(Map<Integer, FoliaMenuButton> buttons, long now) {
-        int bars = 0;
         var round = state.round();
-        if (round != null) {
-            long elapsed = Math.clamp(Math.max(now, state.at()) - round.start(), 0L, round.duration());
-            bars = state.status() == Status.WAIT_HERBICIDE ? 6 : (int) (elapsed * 12 / round.duration());
-        }
-        String title = round == null ? label("duration.none")
-                : format("progress", Map.of("progress", state.percent(now), "time", time(state.secondsLeft(now))));
         var hints = new ArrayList<Component>();
+        String title = switch (state.status()) {
+            case IDLE -> label(state.mother() == null ? "state.ready" : "state.stopped");
+            case RUNNING -> format("progress", Map.of("progress", state.percent(now),
+                    "time", time(state.secondsLeft(now))));
+            case FULL -> label("state.full");
+            case WAIT_FERTILIZER -> label("state.fertilizer");
+            case WAIT_HERBICIDE -> label("state.weed");
+            case DEGRADED -> label("state.damaged");
+            case COMPLETED -> label("state.finished");
+        };
+        switch (state.status()) {
+            case IDLE -> hints.add(text(label(state.mother() == null ? "ready" : "mother.stopped"), WHITE));
+            case WAIT_FERTILIZER -> hints.add(text(format("supply.resume",
+                    Map.of("material", supply(), "amount", 1)), YELLOW));
+            case WAIT_HERBICIDE -> {
+                var weed = format("weed.level", Map.of("level", state.weedLevel()));
+                hints.add(text(format("weed.cost", Map.of("weed", weed, "herbicide", supply(),
+                        "dose", state.weedLevel())), RED));
+                hints.add(text(format("weed.wait", Map.of("herbicide", supply(),
+                        "missing", state.weedLevel() - state.supplyCount())), YELLOW));
+            }
+            case DEGRADED -> hints.add(text(label("weed.lost"), RED));
+            case COMPLETED -> hints.add(text(label("mother.replant"), YELLOW));
+            case RUNNING -> hints.add(text(label("state.growing"), GREEN));
+            case FULL -> hints.add(text(label("product.resume"), YELLOW));
+        }
+        if (state.stopAfterRound()) {
+            hints.add(text(label("stopping"), YELLOW));
+        }
         if (state.mother() != null) {
+            hints.add(text(mode(), GOLD));
             var product = state.mother().product();
             var next = time(Math.ceilDiv(cycle.duration(state), 1000));
             hints.add(text(format("duration", Map.of("current", round == null ? label("duration.none")
@@ -179,18 +219,34 @@ record PlanterDisplay(PlanterCycle cycle, IFoliaItemRegistry items, FoliaMessage
                 hints.add(text(format("weed.spared", Map.of("material", supply(), "amount", round.risk())), GREEN));
             }
         }
-        for (int column = 0; column < 3; column++) {
-            int level = Math.clamp(bars - column * 4, 0, 4);
-            var icon = WorkshopIcons.icon("gauge_" + level,
-                    level == 0 ? Material.GRAY_STAINED_GLASS_PANE : Material.LIME_STAINED_GLASS_PANE, textured);
-            if (!icon.editMeta(meta -> {
-                meta.itemName(text(title, AQUA));
-                meta.lore(hints);
-            })) {
-                throw new IllegalStateException("无法写入栽培盆进度。");
-            }
-            buttons.put(12 + column, new FoliaMenuButton(icon));
+        int level = switch (state.status()) {
+            case RUNNING -> Math.min(8, 1 + state.percent(now) * 8 / 100);
+            case WAIT_HERBICIDE -> 4;
+            case FULL, COMPLETED -> 8;
+            default -> 0;
+        };
+        String model = switch (state.status()) {
+            case DEGRADED -> "withered";
+            case IDLE -> state.mother() == null ? "planter_0" : "paused";
+            default -> "planter_" + level;
+        };
+        Material fallback = switch (state.status()) {
+            case IDLE -> state.mother() == null ? Material.FLOWER_POT : Material.RED_DYE;
+            case RUNNING -> Material.CLOCK;
+            case WAIT_FERTILIZER -> Material.BONE_MEAL;
+            case WAIT_HERBICIDE -> Material.DEAD_BUSH;
+            case DEGRADED -> Material.WITHER_ROSE;
+            case COMPLETED -> Material.EMERALD;
+            case FULL -> Material.CHEST;
+        };
+        var icon = WorkshopIcons.icon(model, fallback, textured);
+        if (!icon.editMeta(meta -> {
+            meta.itemName(text(title, AQUA));
+            meta.lore(hints);
+        })) {
+            throw new IllegalStateException("无法写入栽培盆进度。");
         }
+        buttons.put(22, new FoliaMenuButton(icon));
     }
 
     private String time(long seconds) {

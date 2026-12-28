@@ -41,9 +41,9 @@ import java.util.logging.Level;
  * 统一管理 Folia 全局、异步、区域和实体执行域，并跟踪插件拥有的任务。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 @TeaNekoInitializer(required = true, priority = 900, dependsOn = FoliaPlayerDirectory.class)
 public final class FoliaExecutionService implements ITeaNekoInitializer {
@@ -194,6 +194,84 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
         CompletableFuture<T> future = newTrackedFuture(current);
         schedulePlayer(current, playerRef, future, 1L, player -> future.complete(action.apply(player)));
         return ScopedStage.from(future);
+    }
+
+    /**
+     * 在实体所属区域登记已经入世的非玩家实体。所有者在实体退役时必须交还票据。
+     *
+     * @param entity 当前区域借用的实体
+     * @return 仅本次登记有效的调度凭据
+     * @throws IllegalArgumentException 实体不在场、不是当前域所有或属于玩家目录
+     */
+    public FoliaEntityRef registerEntity(Entity entity) {
+        var current = requireRunning();
+        if (entity instanceof Player || !current.plugin.getServer().isOwnedByCurrentRegion(entity)
+                || !entity.isValid()) {
+            throw new IllegalArgumentException("只能在所属执行域登记有效的非玩家实体。");
+        }
+        var ref = new FoliaEntityRef(entity.getUniqueId(), UUID.randomUUID());
+        current.entities.put(ref, entity);
+        if (!current.accepting.get()) {
+            current.entities.remove(ref);
+            throw new CancellationException("实体登记所属的执行域已关闭。");
+        }
+        return ref;
+    }
+
+    /**
+     * 释放票据。已调度但尚未进入业务回调的操作会在实体域再次检查登记。
+     *
+     * @param ref 已离场实体的原登记
+     */
+    public void releaseEntity(FoliaEntityRef ref) {
+        var current = runtime;
+        if (current != null) {
+            current.entities.remove(ref);
+        }
+    }
+
+    /**
+     * 跟随已登记实体切换区域。仅在原票据仍指向同一活体时借用，退休回调不读世界。
+     *
+     * @param ref 实体登记
+     * @param delayTicks 至少一个游戏刻
+     * @param action 本次实体操作，不得向外返回活对象
+     * @param <T> 不可变结果类型
+     * @return 操作完成阶段，退休或票据无效时取消
+     */
+    public <T> CompletionStage<T> supplyForEntity(FoliaEntityRef ref, long delayTicks, Function<Entity, T> action) {
+        if (delayTicks < 1) {
+            throw new IllegalArgumentException("实体调度延迟必须至少为一个游戏刻。");
+        }
+        var current = requireRunning();
+        var entity = current.entities.get(ref);
+        if (entity == null) {
+            return CompletableFuture.failedStage(new CancellationException("实体登记已经失效。"));
+        }
+        CompletableFuture<T> future = newTrackedFuture(current);
+        if (!future.isDone()) {
+            scheduleEntity(current, entity, future, delayTicks, () -> {
+                if (current.entities.get(ref) != entity || !entity.isValid()) {
+                    throw new CancellationException("实体已经离场。");
+                }
+                future.complete(action.apply(entity));
+            });
+        }
+        return ScopedStage.from(future);
+    }
+
+    /**
+     * 仅在调用方同时拥有实体时同步核验并借用，适用于同域交互的最后一次检查。
+     *
+     * @param ref 原登记
+     * @param check 不得持有或泄漏实体的检查
+     * @return 原实体仍在当前域且检查通过
+     */
+    public boolean checkOwnedEntity(FoliaEntityRef ref, Predicate<Entity> check) {
+        var current = requireRunning();
+        var entity = current.entities.get(ref);
+        return entity != null && current.plugin.getServer().isOwnedByCurrentRegion(entity)
+                && entity.isValid() && check.test(entity);
     }
 
     /**
@@ -378,14 +456,43 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
         if (handle == null || !ref.equals(handle.reference())) {
             return CompletableFuture.completedFuture(null);
         }
-        var player = handle.player();
+        return retireDisabled(server, handle.player(), hide);
+    }
+
+    /**
+     * 停用时在原实体域清退已登记的非持久实体，原生调度器退役视为已离场。
+     * 整服退出时不再提交任务，由世界销毁非持久实体。
+     *
+     * @param ref 本次登记
+     * @param remove 自给自足的清退动作，必须再次核对归属
+     * @return 清退或退休的完成阶段
+     */
+    public CompletionStage<Void> retireEntity(FoliaEntityRef ref, Consumer<Entity> remove) {
+        var current = requireRunning();
+        var entity = current.entities.get(ref);
+        var server = current.plugin.getServer();
+        if (entity == null || server.isStopping()) {
+            current.entities.remove(ref);
+            return CompletableFuture.completedFuture(null);
+        }
+        CompletionStage<Void> completion = current.plugin.isEnabled()
+                ? supplyForEntity(ref, 1, borrowed -> {
+                    remove.accept(borrowed);
+                    return null;
+                })
+                : retireDisabled(server, entity, remove);
+        return completion.whenComplete((ignored, failure) -> current.entities.remove(ref));
+    }
+
+    /** 插件调度已停，仅把本次借用交还原生实体调度器，不跨实体查找或进入新一轮服务。 */
+    private <E extends Entity> CompletionStage<Void> retireDisabled(Server server, E entity, Consumer<E> cleanup) {
         var result = new CompletableFuture<Void>();
         Consumer<Object> remove = ignored -> {
             try {
-                if (!server.isOwnedByCurrentRegion(player)) {
-                    throw new IllegalStateException("视图撤回未运行在玩家所属的 Folia 实体执行域。");
+                if (!server.isOwnedByCurrentRegion(entity)) {
+                    throw new IllegalStateException("清退未运行在所属的 Folia 实体执行域。");
                 }
-                hide.accept(player);
+                cleanup.accept(entity);
                 result.complete(null);
             } catch (Throwable failure) {
                 result.completeExceptionally(failure);
@@ -394,13 +501,13 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
         Consumer<Object> retired = ignored -> result.complete(null);
         try {
             // Folia 26.3 的原生实体调度器只在服务端实现中公开，常规运行路径只使用插件 API。
-            var field = player.getClass().getField("taskScheduler");
+            var field = entity.getClass().getField("taskScheduler");
             var schedule = field.getType().getMethod("schedule", Consumer.class, Consumer.class, long.class);
-            if (Boolean.FALSE.equals(schedule.invoke(field.get(player), remove, retired, 1L))) {
+            if (Boolean.FALSE.equals(schedule.invoke(field.get(entity), remove, retired, 1L))) {
                 result.complete(null);
             }
         } catch (ReflectiveOperationException | RuntimeException failure) {
-            result.completeExceptionally(new IllegalStateException("无法向 Folia 移交视图撤回操作。", failure));
+            result.completeExceptionally(new IllegalStateException("无法向 Folia 移交实体清退操作。", failure));
         }
         return result;
     }
@@ -720,6 +827,7 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
                 }
                 current.pendingStages.clear();
                 current.replies.clear();
+                current.entities.clear();
                 for (ScheduledTask task : current.scheduledTasks) {
                     cancel(current, task);
                 }
@@ -896,12 +1004,13 @@ public final class FoliaExecutionService implements ITeaNekoInitializer {
      * 一次初始化独占的任务与回复集合，旧回调不能进入再次初始化后的集合。
      *
      * @author zExNocs
-     * @date 2026/12/20
+     * @date 2026/12/27
      * @since MC-1.0.0
-     * @version MC-1.0.0
+     * @version MC-1.10.0
      */
     private static final class RuntimeState {
         private final JavaPlugin plugin;
+        private final ConcurrentMap<FoliaEntityRef, Entity> entities = new ConcurrentHashMap<>();
         private final AtomicBoolean accepting = new AtomicBoolean(true);
         private final Set<ScheduledTask> scheduledTasks = ConcurrentHashMap.newKeySet();
         private final Set<CompletableFuture<?>> pendingStages = ConcurrentHashMap.newKeySet();

@@ -6,7 +6,7 @@
 
 随包提供一个[独立物品定义](../src/main/java/org/zexnocs/teaneko/mc/feature/modeltest/MatchaKittenItem.java)，标识为 `teaneko:matcha_kitten`。物品和「模型测试」分类共用模型 `teaneko:icons/matcha_kitten` 和 [16×16 透明贴图](assets/teaneko/textures/item/icons/matcha_kitten.png)。载体是纸，无配方或饮用效果。
 
-1. 在服务端安装 `build/libs/TeaNeko-MC-1.9.0.jar`，客户端启用同一次构建的 `build/resourcepack/TeaNeko-MC-1.9.0.zip`。只在自己的客户端测试时，直接把 ZIP 放入游戏的 `resourcepacks` 目录并启用即可。
+1. 在服务端安装 `build/libs/TeaNeko-MC-1.11.0.jar`，客户端启用同一次构建的 `build/resourcepack/TeaNeko-MC-1.11.0.zip`。只在自己的客户端测试时，直接把 ZIP 放入游戏的 `resourcepacks` 目录并启用即可。
 2. 以 OP 身份执行 `/itembrowser`。选择「模型测试」或「全部物品」，把鼠标移到猫咪茶杯上，应能看到名称「猫猫抹茶」、描述「请勿搅拌，奶泡正在打呼噜。」和物品标识。
 3. 左键点击猫咪茶杯领取一件带插件身份的「猫猫抹茶」，手持查看贴图。需要 `teaneko.item.give`，默认授予 OP。用它替代普通纸合成书时应看不到结果，换回普通纸后应可正常合成。
 4. 在 `/recipes` 中找到同一物品，左右键分别查看合成方式和用途。样品尚未登记玩法配方，两个页面都会提示暂无记录，并可用指南针返回。
@@ -59,6 +59,23 @@
 [猫猫工坊](../docs/workshop-development.md)使用[交付清单](../docs/schema/neko-pilot-art.md)对应的 16×16 原图。机身和菜单图见 [machines](assets/teaneko/textures/item/machines)，除草剂见 [supplies](assets/teaneko/textures/item/supplies)。四款一级插件与除草剂由模板套印，成品预览图不打包。
 
 栽培盆复用田间形态的八个阶段。扩种构建派生 464 组盆内物品入口和模型，引用原贴图，按声明缩放和抬高。单品仓的空白牌随仓体展示，授权连接另收品样和四位数字。数字引用原版字形，深色仓牌使用浅色数字，菜单的数字阴影保持独立。检查方法见[工坊实施记录](../docs/plan/old/neko-pilot-implementation.md)。
+
+### 八机主窗
+
+MC-1.11.0 开发版沿用原版九列箱子，机器区最多六行。下表对应 [菜单底图](assets/teaneko/textures/gui/menu) 下同名 PNG，键用 `teaneko` 命名空间。格号和操作以[服务端投料与取货契约](../docs/workshop-development.md#同窗投料)为准。旧管理清单和出货详情仍可使用各自的六行底图。
+
+| 机器 | 底图名 | 行数与像素 | 动态内容 |
+| --- | --- | --- | --- |
+| 碾磨机、提取机 | `grinder_live`、`extractor_live` | 3 行，176×71 | 主料、当份进度、堵塞、产物和未锁余料 |
+| 回收机 | `recycler_live` | 3 行，176×71 | 选料预览、已存余点、实存芽珀 |
+| 单品仓 | `silo_live` | 4 行，176×89 | 品样、存入、实存、取出和留量 |
+| 栽培盆 | `planter_live` | 5 行，176×107 | 插件、母种、补给、进度和收成 |
+| 收集器、转运器 | `collector_live`、`transporter_live` | 5 行，176×107 | 来源、去向、工艺或线路与实送回执 |
+| 工坊中枢 | `hub_live` | 6 行，176×125 | 九仓、所选仓的存取与同品合计 |
+
+底纹、连线和装饰随底图绘制。空位剪影、按钮、阻塞和分段读数取自 [16×16 图标](assets/teaneko/textures/item/machines/panel/live)。空位用图标，选料或已有实物时按状态替换，勿把灰影烘进底图。复核、选仓和翻页共用机身时，也要检查背景不会压住变化后的图标和角标。
+
+[WorkshopIcons](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/api/WorkshopIcons.java) 用 `@FoliaMenuIcons` 声明一次。短名取资源路径末段，须在该类整份声明里唯一。加工、栽培和回收用各自的 `_0` 至 `_8` 图标，帧号只供显示。按当前连接调用 `WorkshopIcons.icon(name, fallback, textured)` 创建独立副本。配套资源可用时使用平面模型，否则显示指定原版材料。两种外观共用槽号、点击权限和库存核验。
 
 ## 共用种子袋
 
@@ -176,7 +193,7 @@ record ExampleItem(NamespacedKey key) implements IFoliaItemDefinition {
 
 ## 分类与图标
 
-在物品实现类上使用 `@FoliaItemModel(value = "teaneko:icons/example", category = "neko_tech", recipeCategory = "materials")`。同一物品在管理员预览中归入「猫猫科技」，在玩家图鉴中归入「材料」。省略 `category` 时预览归入「其他」。省略 `recipeCategory` 或使用空字符串时，玩家图鉴的分类和「全部物品」均不收录。分类标识按原文精确匹配，不能带首尾空白。物品注册方式和持久标识不变。
+在物品实现类上使用 `@FoliaItemModel(value = "teaneko:icons/example", recipeCategory = "materials")`，管理员预览和玩家图鉴都会在「材料」里显示这个物品。省略 `recipeCategory` 或使用空字符串时，物品只进入管理员预览，按 `category` 分类。例如，尚未开放配方的机器声明 `category = "machines"`，管理员可以在「机器」里找到它，玩家图鉴的分类和「全部物品」均不收录。两个分类都省略时，管理员可在「其他」里找到该物品。分类标识按原文精确匹配，不能带首尾空白。物品注册方式和持久标识不变。
 
 用 [`@FoliaItemCategory`](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaItemCategory.java) 在 `org.zexnocs` 扫描范围内的具体类上声明图标。可以标在内容模块、物品定义或独立类上。每个分类标识只登记一次。图标声明无需创建 Bean，嵌套声明类应为静态类。
 
@@ -199,6 +216,14 @@ final class MachineCategory {}
 
 游戏内查看方法见[物品浏览器](../docs/menu.md#物品浏览器)。
 
+## NPC 姿势构建
+
+在[根构建](../build.gradle.kts)的 `npcProjects` 登记一条不带扩展名的工程路径。同一目录提供同名 `.bbmodel`、`.png`、`.geo.json` 和 `.animation.json`。茶茶猫只取[小头版](../docs/schema/sketches/npc/chachamao-small/chachamao.png)，保留工程内的比例。构建按大纲读取骨架，逐项核对导出几何、面 UV、线性关键帧与内嵌图集。独立方形图集不改变普通物品的 16×16 要求。缺件、重复模型键、错配导出及无法用 Java 元素表示的变换会使构建失败。
+
+工程的 `model_identifier` 决定模型键。以 `teaneko:chachamao` 为例，静态姿势为 `teaneko:npc/chachamao/still`，动作按 `assets/teaneko/npc/catalog.json` 选取 Java 物品定义。待机每 250 毫秒采样，招手和行走每 100 毫秒采样。茶茶猫共用一张 64×64 图集，生成静态 1 个、待机 16 个、招手 24 个、行走 12 个姿势。招手播放一次，其余两段循环。新增同类角色沿用相同的三个动作名，业务类型与互动另由服务端声明。
+
+脚底为根，模型正面朝 −Z，物品显示上下文为 `NONE`。服务端只应用一次目录里的 `scale`。裁剪宽度取旋转后的水平直径，高度从脚底起算，单位均为格。点击和移动使用真实人形。原版 ZIP 和两版 Render 自带相同的目录、物品定义、模型及图集，全部参与 `teaneko-assets.index` 校验。插件 JAR 内置同一目录和索引。用 `verifyRelease` 核对所选成品和 ZIP 的目录字节。资源未匹配时，客户端保留正常收包流程。
+
 ## 构建与检查
 
 在项目根目录使用 Java 25 执行以下命令。
@@ -210,9 +235,9 @@ final class MachineCategory {}
 | Gradle 任务 | 结果 |
 |---|---|
 | `generateResourcePack` | 编译生产类，校验模型绑定、图标底图、阶段模板、16×16 PNG 和立体几何，生成 `pack.mcmeta`、物品入口、几何、组合选择器、最终 PNG、服务端模型表和共享外观目录。 |
-| `resourcePackZip` | 只从生成目录取成品，生成 `build/resourcepack/TeaNeko-MC-1.9.0.zip`。 |
-| `verifyHybridRules` | [核对育种登记](../docs/breeding-rules.md#构建和验收)，将原版播种材料写入 `build/resourcepack/TeaNeko-MC-1.9.0.zip.starters`。 |
-| `resourcePack` | 同时生成 ZIP 和播种材料清单，计算最终 ZIP 的 SHA-1，写入同目录的 `TeaNeko-MC-1.9.0.zip.sha1`。 |
+| `resourcePackZip` | 只从生成目录取成品，生成 `build/resourcepack/TeaNeko-MC-1.11.0.zip`。 |
+| `verifyHybridRules` | [核对育种登记](../docs/breeding-rules.md#构建和验收)，将原版播种材料写入 `build/resourcepack/TeaNeko-MC-1.11.0.zip.starters`。 |
+| `resourcePack` | 同时生成 ZIP 和播种材料清单，计算最终 ZIP 的 SHA-1，写入同目录的 `TeaNeko-MC-1.11.0.zip.sha1`。 |
 
 `.zip.starters` 随 ZIP 和 `.zip.sha1` 一起交给 [Render 构建](../client-mod/README.md#独立构建)。这份文件仅供构建和验包，不并入 ZIP、共享素材索引或插件，也不单独发布。
 
@@ -235,7 +260,7 @@ assets/teaneko/textures/item/icons/example.png
 
 本地验证可使用[猫猫抹茶](#猫猫抹茶)。测试其他贴图时，可在模型预览中领取已注册物品，或替换对照指令中的模型标识。物品身份与配方识别应使用注册表创建的物品验证。
 
-本批[本地构建](../client-mod/README.md#独立构建)对应 26.3 的 `1.3.0` 和 26.2 的 `1.3.0-beta.1`。公开下载仍见[已发布的选装版本](../client-mod/README.md#给玩家)。使用 26.2 客户端时，服务器还需支持跨版本连接。教程里的合成示例使用游戏内工作台、物品图和数量。缺少正式模型时，配套 Mod 使用同一物品的原图。复核硝磷基肥、杂交架和栽培盆时，分别对照材料、数量、摆放位置和成品。
+八机开发版的插件与资源包版本由 [version.properties](../version.properties) 指定为 MC-1.11.0。[Render 构建](../client-mod/README.md#独立构建)对应 26.3 的 `1.5.0` 和 26.2 的 `1.5.0-beta.1`，两端复用同一批 ZIP。上述为开发版本，八机新布局尚待联机验收。公开下载仍见[已发布的选装版本](../client-mod/README.md#给玩家)。使用 26.2 客户端时，服务器还需支持跨版本连接。教程里的合成示例使用游戏内工作台、物品图和数量。缺少正式模型时，配套 Mod 使用同一物品的原图。复核硝磷基肥、杂交架和栽培盆时，分别对照材料、数量、摆放位置和成品。
 
 验证田间面板时，先用原版客户端接受服务端下发的同版 ZIP。加载完成后重新潜行右键育种田。手动加载本地 ZIP 不会发送成功回执。拒收时检查原版替代图标，翻页选种和单株说明应保持可用。配套 Mod 的同版内置素材通过协商时可省去本服可选包，强制包仍按服务器要求下发。虚拟展示的其他启用条件见[运行模式](../docs/block-rendering.md#运行模式)。
 

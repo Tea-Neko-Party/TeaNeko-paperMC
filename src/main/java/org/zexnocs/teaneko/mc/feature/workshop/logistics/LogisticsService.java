@@ -24,6 +24,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Binding;
+import org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingInput;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -47,9 +48,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.PL
  * 每个实际目标至多有一轮自动任务在途和一次待复查；手动请求单独入同一目标队列。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 @TeaNekoInitializer(dependsOn = {ContainerTarget.class, FoliaBlockService.class, IFoliaItemRegistry.class})
 public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObserver, Listener {
@@ -58,6 +59,7 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
     private final IFoliaItemRegistry items;
     private final ContainerTarget containers;
     private final LogisticsSettings settings;
+    private final ProcessingInput input;
     private final FoliaBlockPersistence persistence;
     private final ILogger logger;
     private final RegistrationSlot<Run> lifecycle = new RegistrationSlot<>("工坊物流", run -> {
@@ -67,8 +69,9 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
 
     LogisticsService(IWorkshop workshop, FoliaExecutionService execution, IFoliaItemRegistry items,
                      ContainerTarget containers, LogisticsSettings settings, FoliaBlockPersistence persistence,
-                     ILogger logger) {
+                     ILogger logger, ProcessingInput input) {
         this.workshop = workshop;
+        this.input = input;
         this.execution = execution;
         this.items = items;
         this.containers = containers;
@@ -80,7 +83,7 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
     /** {@inheritDoc} */
     @Override
     public void initialize(JavaPlugin plugin) {
-        lifecycle.register(() -> new Run(lifecycle, workshop, execution, containers, items, persistence, logger),
+        lifecycle.register(() -> new Run(lifecycle, workshop, execution, containers, items, persistence, logger, input),
                 run -> plugin.getServer().getPluginManager().registerEvents(this, plugin));
     }
 
@@ -97,13 +100,13 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
         settings.removing(ref, edit);
     }
 
-    /** 启动补扫完成后只唤醒曾经报价的仓，自动开关仍按当前状态判定。 */
+    /** 启动补扫完成后复查首仓和已授权的转运器，自动开关仍按当前状态判定。 */
     @Override
     public void ready() {
         var run = lifecycle.current();
         if (run != null && workshop.ready()) {
             for (var owner : Set.copyOf(run.initial.keySet())) {
-                run.retryFirst(owner);
+                run.schedule(run.takeFirst(owner));
             }
         }
     }
@@ -115,42 +118,12 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
         if (run == null) {
             return;
         }
-        if (workshop.ready()) {
-            run.retryFirst(ref.ownerId());
-        }
-        run.signal(ref, false);
-        boolean online = workshop.online(ref) && ref.equals(workshop.find(ref.instanceId()));
-        if (ref.type().equals(COLLECTOR)) {
-            run.target(ref);
-        }
-        if (!online) {
-            run.problems.remove(ref.instanceId());
-            return;
-        }
-        if (workshop.pending(ref)) {
-            return;
-        }
-        var routes = new NetworkRoutes(workshop, ref);
-        if (!ref.equals(routes.find(ref.instanceId()))) {
-            return;
-        }
-        if (ref.type().equals(PLANTER)) {
-            if (routes.binding(ref).firstLoad()) {
-                run.firstLoad(ref);
-                return;
-            }
-            var collector = routes.find(routes.binding(ref).collector());
-            if (collector != null && workshop.offer(ref) != null) {
-                run.kick(routes, collector);
-            } else {
-                run.problems.remove(ref.instanceId());
-            }
-        } else if (ref.type().equals(COLLECTOR)) {
-            run.kick(routes, ref);
-        } else if (ref.type().equals(SILO)) {
-            run.mark(ref.instanceId(), () -> run.delivery.deliver(ref));
-        } else if (ref.type().equals(HUB)) {
-            run.network(routes, ref);
+        // 一次变化可能同时解除首件等待、触发本仓入库和命中多条分仓规则。
+        var targets = workshop.ready() ? run.takeFirst(ref.ownerId()) : new HashSet<MachineRef>();
+        try {
+            run.changed(ref, targets);
+        } finally {
+            run.schedule(targets);
         }
     }
 
@@ -158,6 +131,16 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
     CompletionStage<List<DeliveryRound.Line>> collect(MachineRef entry, FoliaOnlinePlayerRef player, UUID clickId,
                                                        MachineRef hub) {
         return lifecycle.requireReady().delivery.collect(entry, player, clickId, hub);
+    }
+
+    /** @return 当前启用轮次的加工收货入口，停用时旧页面一并失效 */
+    LocalCollection collection() {
+        return lifecycle.requireReady().collection;
+    }
+
+    /** @return 本轮转运器补料与仓留量设置入口 */
+    LocalSupply supply() {
+        return lifecycle.requireReady().supply;
     }
 
     /**
@@ -220,9 +203,15 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
         });
     }
 
-    @Nullable String problem(MachineRef planter) {
+    /** 旧目标或旧品样的回执不能解释新线路。 */
+    @Nullable String problem(NetworkRoutes.Quote quote) {
         var run = lifecycle.current();
-        return run == null ? "unsettled" : run.problems.get(planter.instanceId());
+        if (run == null) {
+            return "unsettled";
+        }
+        var line = run.problems.get(quote.planter().instanceId());
+        return line != null && quote.path().equals(line.path()) && line.matches(quote.offer())
+                ? line.reason() : null;
     }
 
     /**
@@ -240,9 +229,9 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
      * 队列、订阅与上次受阻原因均按本轮启用隔离。实例目录是唯一可恢复的关系依据。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/28
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.11.0
      */
     private static final class Run {
         private final RegistrationSlot<Run> lifecycle;
@@ -251,57 +240,152 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
         private final ContainerTarget containers;
         private final ILogger logger;
         private final Map<UUID, Set<Observation>> observers = new ConcurrentHashMap<>();
-        private final Map<UUID, String> problems = new ConcurrentHashMap<>();
+        private final Map<UUID, DeliveryRound.Line> problems = new ConcurrentHashMap<>();
         private final Map<UUID, Set<MachineRef>> initial = new ConcurrentHashMap<>();
         private final Map<MachineRef, ContainerSeal.Ref> endpoints = new HashMap<>();
         private final Map<ContainerSeal.Ref, Set<MachineRef>> recipients = new HashMap<>();
-        private final Map<UUID, Boolean> active = new HashMap<>();
+        private final Map<MachineRef, Boolean> activeSilos = new HashMap<>();
+        private final Map<MachineRef, Boolean> activeSupplies = new HashMap<>();
+        private final Map<ContainerSeal.Ref, Boolean> activeBoxes = new HashMap<>();
         private final DeliveryRound delivery;
+        private final LocalCollection collection;
+        private final LocalSupply supply;
 
         private Run(RegistrationSlot<Run> lifecycle, IWorkshop workshop, FoliaExecutionService execution,
                     ContainerTarget containers, IFoliaItemRegistry items, FoliaBlockPersistence persistence,
-                    ILogger logger) {
+                    ILogger logger, ProcessingInput input) {
             this.lifecycle = lifecycle;
             this.workshop = workshop;
             this.execution = execution;
             this.containers = containers;
             this.logger = logger;
             delivery = new DeliveryRound(workshop, execution, containers, items, persistence,
-                    this::feedback, this::observeFirst);
+                    this::feedback, this::observeFirst, ref -> signal(ref, false));
+            collection = new LocalCollection(workshop, execution, delivery);
+            supply = new LocalSupply(workshop, execution, input, ref -> signal(ref, false));
         }
 
-        /** 只记录本轮的受阻原因。已实交或已取空时撤销旧提示。 */
+        /** 只在该盆的原子更新内复核报价和线路修订。迟到的核验既不能写入旧原因，也不能清除新原因。 */
         private void feedback(DeliveryRound.Line line) {
-            if (lifecycle.current() == this) {
-                var id = line.planter().instanceId();
-                if (line.reason() == null || "empty".equals(line.reason())) {
-                    problems.remove(id);
-                } else {
-                    problems.put(id, line.reason());
+            var path = line.path();
+            if (lifecycle.current() != this || path == null || line.offer() == null) {
+                return;
+            }
+            var id = line.planter().instanceId();
+            var result = problems.compute(id, (key, previous) -> {
+                if (lifecycle.current() != this || !path.current(workshop)) {
+                    return previous;
                 }
+                if (line.reason() == null) {
+                    return previous != null && path.equals(previous.path()) && line.offer().equals(previous.offer())
+                            ? null : previous;
+                }
+                return !line.equals(previous) && line.matches(workshop.offer(line.planter())) ? line : previous;
+            });
+            if (result == line || line.reason() == null && result == null) {
                 signal(line.planter(), true);
             }
         }
 
-        /** 报价前登记。补扫、混品、到期空盆及同主加载集合变化均可使本次首件判断失效。 */
-        private void observeFirst(MachineRef silo) {
+        /** 补扫期间记录待恢复的转运器，首仓另等混品、到期空盆或同主加载集合变化。 */
+        private void observeFirst(MachineRef target) {
             if (lifecycle.current() == this) {
-                initial.compute(silo.ownerId(), (owner, previous) -> {
+                initial.compute(target.ownerId(), (owner, previous) -> {
                     var next = previous == null ? new HashSet<MachineRef>() : new HashSet<>(previous);
-                    next.add(silo);
+                    next.add(target);
                     return Set.copyOf(next);
                 });
             }
         }
 
-        /** 一次唤醒取走该主人的待定仓，仍未定品的仓会在下一次有效报价时重新登记。 */
-        private void retryFirst(UUID owner) {
-            var targets = initial.remove(owner);
-            if (targets != null) {
-                for (var silo : targets) {
-                    if (workshop.online(silo)) {
-                        mark(silo.instanceId(), () -> delivery.deliver(silo));
+        /** 先取走本轮等待，再合并同一次变化直接命中的目标。重算期间的新登记保留给下次变化。 */
+        private Set<MachineRef> takeFirst(UUID owner) {
+            var waiting = initial.remove(owner);
+            return waiting == null ? new HashSet<>() : new HashSet<>(waiting);
+        }
+
+        /** 只为实际参与现有物流的机器重建关系，其他机器的装卸仍能唤醒等待完整加载集的首仓。 */
+        private void changed(MachineRef ref, Set<MachineRef> targets) {
+            signal(ref, false);
+            if (ref.type().equals(COLLECTOR)) {
+                target(ref);
+            }
+            // 已退线的旧仓由首件等待集补唤醒。装卸、手取和加工到期也必须重看仍绑定的仓。
+            NetworkRoutes snapshot = null;
+            if (NetworkRoutes.processing(ref.type()) || ref.type().equals(COLLECTOR)
+                    || ref.type().equals(TRANSPORTER) || ref.type().equals(SILO)) {
+                snapshot = new NetworkRoutes(workshop, ref);
+                if (ref.type().equals(COLLECTOR)) {
+                    delivery.forgetRevoked(ref, snapshot);
+                } else if (ref.type().equals(TRANSPORTER)) {
+                    supply.forgetRevoked(ref);
+                }
+                for (var permit : snapshot.supplies(ref)) {
+                    if (permit.enabled()) {
+                        targets.add(permit.route().transporter());
                     }
+                }
+                for (var permit : snapshot.collections(ref)) {
+                    if (permit.enabled()) {
+                        targets.add(permit.route().silo());
+                    }
+                }
+                if (NetworkRoutes.processing(ref.type()) || ref.type().equals(TRANSPORTER)) {
+                    return;
+                }
+            }
+            if (!workshop.online(ref) || !ref.equals(workshop.find(ref.instanceId()))) {
+                problems.remove(ref.instanceId());
+                return;
+            }
+            if (workshop.pending(ref)) {
+                return;
+            }
+            if (ref.type().equals(SILO)) {
+                targets.add(ref);
+                return;
+            }
+            if (!ref.type().equals(PLANTER) && !ref.type().equals(COLLECTOR) && !ref.type().equals(HUB)) {
+                return;
+            }
+            var routes = snapshot == null ? new NetworkRoutes(workshop, ref) : snapshot;
+            if (!ref.equals(routes.find(ref.instanceId()))) {
+                return;
+            }
+            if (ref.type().equals(PLANTER)) {
+                var binding = routes.binding(ref);
+                if (binding.firstLoad()) {
+                    firstLoad(ref);
+                    return;
+                }
+                var collector = routes.find(binding.collector());
+                if (collector != null && COLLECTOR.equals(collector.type()) && workshop.offer(ref) != null) {
+                    kick(routes, collector, targets);
+                } else {
+                    problems.remove(ref.instanceId());
+                }
+            } else if (ref.type().equals(COLLECTOR)) {
+                kick(routes, ref, targets);
+            } else {
+                network(routes, ref, targets);
+            }
+        }
+
+        private void schedule(Set<MachineRef> targets) {
+            for (var target : targets) {
+                if (!workshop.online(target)) {
+                    continue;
+                }
+                if (target.type().equals(TRANSPORTER)) {
+                    if (!workshop.ready()) {
+                        observeFirst(target);
+                        if (!workshop.ready()) {
+                            continue;
+                        }
+                    }
+                    mark(activeSupplies, target, () -> supply.deliver(target));
+                } else {
+                    mark(activeSilos, target, () -> delivery.deliver(target));
                 }
             }
         }
@@ -358,7 +442,7 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
         }
 
         private void wake(ContainerSeal.Ref ref) {
-            mark(ref.instanceId(), () -> {
+            mark(activeBoxes, ref, () -> {
                 List<MachineRef> current;
                 synchronized (this) {
                     current = List.copyOf(recipients.getOrDefault(ref, Set.of()));
@@ -382,24 +466,24 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
         }
 
         /** 不因中枢离线而启用旧箭头，单机贴仓始终独立于网络开关。 */
-        private void kick(NetworkRoutes routes, MachineRef collector) {
+        private void kick(NetworkRoutes routes, MachineRef collector, Set<MachineRef> targets) {
             if (!workshop.online(collector) || workshop.pending(collector)) {
                 return;
             }
             var local = routes.collector(collector);
-            var hub = routes.find(local.hub());
+            var hub = routes.network(collector);
             var silo = routes.find(local.silo());
             if (hub != null) {
-                network(routes, hub);
-            } else if (silo != null) {
-                mark(silo.instanceId(), () -> delivery.deliver(silo));
+                network(routes, hub, targets);
+            } else if (silo != null && SILO.equals(silo.type())) {
+                targets.add(silo);
             } else if (local.container() != null) {
                 target(collector);
                 wake(local.container());
             }
         }
 
-        private void network(NetworkRoutes routes, MachineRef hub) {
+        private void network(NetworkRoutes routes, MachineRef hub, Set<MachineRef> targets) {
             if (!workshop.online(hub) || !routes.hub(hub).automatic()) {
                 return;
             }
@@ -411,40 +495,40 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
             for (var choice : choices) {
                 var silo = routes.selected(hub, choice);
                 if (silo != null) {
-                    mark(silo.instanceId(), () -> delivery.deliver(silo));
+                    targets.add(silo);
                 }
             }
         }
 
         /** 临界段内仅维护合并标记。异步任务不借用发出通知的主人队列。 */
-        private void mark(UUID id, Supplier<CompletionStage<Void>> action) {
+        private <T> void mark(Map<T, Boolean> active, T target, Supplier<CompletionStage<Void>> action) {
             synchronized (this) {
                 if (lifecycle.current() != this) {
                     return;
                 }
-                if (active.put(id, active.containsKey(id)) != null) {
+                if (active.put(target, active.containsKey(target)) != null) {
                     return;
                 }
             }
-            start(id, action);
+            start(active, target, action);
         }
 
-        private void start(UUID id, Supplier<CompletionStage<Void>> action) {
+        private <T> void start(Map<T, Boolean> active, T target, Supplier<CompletionStage<Void>> action) {
             execution.supplyAsync(() -> lifecycle.current() == this ? action.get() : completedFuture((Void) null))
                     .thenCompose(work -> work)
                     .whenComplete((ignored, failure) -> {
-                        report(id, failure);
+                        report(target, failure);
                         synchronized (this) {
-                            if (lifecycle.current() != this || !Boolean.TRUE.equals(active.remove(id))) {
+                            if (lifecycle.current() != this || !Boolean.TRUE.equals(active.remove(target))) {
                                 return;
                             }
-                            active.put(id, false);
+                            active.put(target, false);
                         }
-                        start(id, action);
+                        start(active, target, action);
                     });
         }
 
-        private void report(UUID id, @Nullable Throwable failure) {
+        private void report(Object id, @Nullable Throwable failure) {
             if (failure instanceof CompletionException && failure.getCause() != null) {
                 failure = failure.getCause();
             }
@@ -454,11 +538,15 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
         }
 
         private synchronized void close() {
+            supply.close();
+            collection.close();
             delivery.close();
             endpoints.keySet().forEach(containers::unwatch);
             endpoints.clear();
             recipients.clear();
-            active.clear();
+            activeSilos.clear();
+            activeSupplies.clear();
+            activeBoxes.clear();
             observers.clear();
             problems.clear();
             initial.clear();

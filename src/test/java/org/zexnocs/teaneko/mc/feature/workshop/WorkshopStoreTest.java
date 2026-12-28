@@ -94,9 +94,9 @@ import static org.mockito.Mockito.*;
  * 按持久行、已发布库存、清空缓存后的恢复结果三方核对一次交付。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class WorkshopStoreTest {
@@ -138,6 +138,7 @@ class WorkshopStoreTest {
     private final Map<String, FoliaStorageFact> facts = new ConcurrentHashMap<>();
     private final UUID worldId = UUID.randomUUID();
     private final World world = mock();
+    private final RegionScheduler region = mock();
     private final FoliaBlockService blocks = mock();
     private final FoliaExecutionService execution = new FoliaExecutionService(mock());
     private ConfigurableApplicationContext context;
@@ -150,7 +151,7 @@ class WorkshopStoreTest {
     private MachineRef source;
     private MachineRef target;
 
-    /** 测试库与本地开发库隔离，三个调度器均在收到任务后立即发出回调。 */
+    /** 测试库与本地开发库隔离，三个调度器默认在收到任务后立即发出回调。 */
     @BeforeAll
     void start(@TempDir Path directory) {
         context = new SpringApplicationBuilder(TeaNekoAppApplication.class)
@@ -171,7 +172,6 @@ class WorkshopStoreTest {
         Server server = mock();
         AsyncScheduler async = mock();
         GlobalRegionScheduler global = mock();
-        RegionScheduler region = mock();
         when(plugin.getServer()).thenReturn(server);
         when(server.getWorld(worldId)).thenReturn(world);
         when(server.getAsyncScheduler()).thenReturn(async);
@@ -323,10 +323,14 @@ class WorkshopStoreTest {
     /** 设置允许离线更新，任何未绑定实物代次的跨机存量变化都必须按原号明确拒绝。 */
     @Test
     void onlineProofIsMandatoryForStockButNotRelationsOrNamesakeSettings() throws Exception {
+        long epoch = access.loadEpoch(target);
+        assertTrue(epoch >= 0);
         assertTrue(presence.unload(target));
+        assertTrue(access.loadEpoch(target) < 0);
         for (boolean loaded : List.of(false, true)) {
             if (loaded) {
                 assertTrue(presence.load(target));
+                assertTrue(access.loadEpoch(target) >= 0 && access.loadEpoch(target) != epoch);
             }
             var request = WorkshopRequest.of(UUID.randomUUID(), "move");
             var result = await(access.submit(source, request, edit -> {
@@ -838,6 +842,71 @@ class WorkshopStoreTest {
         var production = new WorkshopProduction(store, List.of());
         var transactions = new WorkshopTransactions(store, presence, mock(), tasks, production, players, mock());
         return new WorkshopAccess(presence, store, transactions, production, mock(), tasks, mock());
+    }
+
+    /** 目标区域尚未核实实物时撤权，提交须按原连接复验全部节点，重启后恢复授权也不能让原号成交。 */
+    @Test
+    void allDeclaredPermissionsMustStillHoldAfterRemoteInspection() throws Exception {
+        Function<IWorkshopEdit, CompletionStage<Integer>> move = edit -> {
+            assertTrue(edit.require(target, 1, true));
+            edit.requirePermission("test.take");
+            edit.requirePermission("test.put");
+            edit.write(source, "stock", 9);
+            edit.write(target, "stock", 3);
+            return completedFuture(1);
+        };
+        var automatic = WorkshopRequest.of(UUID.randomUUID(), "move");
+        assertEquals(new Transfer(automatic.opId(), 0, Status.REJECTED), await(access.submit(source, automatic, move)));
+
+        var actor = new FoliaOnlinePlayerRef(owner, "搬运者", UUID.randomUUID());
+        var player = ownerAtSource();
+        var granted = ConcurrentHashMap.<String>newKeySet();
+        granted.addAll(Set.of("test.take", "test.put"));
+        when(player.hasPermission(anyString())).thenAnswer(call -> granted.contains(call.getArgument(0)));
+        var tasks = mock(FoliaExecutionService.class, delegatesTo(execution));
+        doAnswer(call -> {
+            Function<Player, ?> check = call.getArgument(1);
+            return completedFuture(check.apply(player));
+        }).when(tasks).supplyForPlayer(eq(actor), any());
+        var service = playerAccess(tasks, mock());
+        var remote = new CompletableFuture<Runnable>();
+        var position = target.position();
+        doAnswer(call -> {
+            Consumer<ScheduledTask> callback = call.getArgument(4);
+            ScheduledTask task = mock();
+            remote.complete(() -> callback.accept(task));
+            return task;
+        }).doAnswer(dispatch(4)).when(region).runDelayed(any(), eq(world), eq(position.chunkX()),
+                eq(position.chunkZ()), any(), eq(1L));
+
+        var request = WorkshopRequest.of(UUID.randomUUID(), "move");
+        var pending = service.submit(source, actor, request, move);
+        var inspect = await(remote);
+        try {
+            assertStock(10, 2);
+            assertNull(persisted("operation/" + request.opId(), "outcome"));
+        } finally {
+            granted.remove("test.take");
+            inspect.run();
+        }
+        var denied = await(pending);
+        assertEquals(new Transfer(request.opId(), 0, Status.REJECTED), denied);
+        granted.add("test.take");
+        granted.remove("test.put");
+        var next = WorkshopRequest.of(UUID.randomUUID(), "move");
+        assertEquals(Status.REJECTED, await(service.submit(source, actor, next, move)).status());
+        assertStock(10, 2);
+
+        await(service.drain());
+        stop();
+        open();
+        granted.add("test.put");
+        var restarted = playerAccess(tasks, mock());
+        assertEquals(denied, await(restarted.submit(source, actor, request, ignored -> fail("撤权拒绝后重复试算。"))));
+        assertStock(10, 2);
+        var valid = WorkshopRequest.of(UUID.randomUUID(), "move");
+        assertEquals(Status.COMMITTED, await(restarted.submit(source, actor, valid, move)).status());
+        assertStock(9, 3);
     }
 
     /** 首笔已取写者票，尚未通过实体域验权。关闸时不能因查无记录而替首笔给出拒绝回执。 */

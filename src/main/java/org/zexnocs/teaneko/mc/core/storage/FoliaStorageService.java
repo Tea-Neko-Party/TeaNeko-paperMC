@@ -24,15 +24,15 @@ import java.util.function.Supplier;
  * 从真实服务器类加载器发现存储能力。关闭只断开业务回调，原生保存与在途限制保留到原版停服末段。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 @TeaNekoInitializer(dependsOn = FoliaExecutionService.class)
 public final class FoliaStorageService implements ITeaNekoInitializer, IFoliaStorageView {
     private final FoliaExecutionService execution;
     private volatile @Nullable IFoliaStorageBridge bridge;
-    private boolean registered;
+    private @Nullable FoliaStorageDrains drains;
 
     /** @param execution 将正常停服续行切回本轮 Global */
     public FoliaStorageService(FoliaExecutionService execution) {
@@ -80,15 +80,18 @@ public final class FoliaStorageService implements ITeaNekoInitializer, IFoliaSto
     }
 
     /**
+     * 各模块只登记自身的实际写者，整轮插件共用同一个原生停服入口。
+     *
+     * @param owner 负责这些写者的初始化器类型，同一轮只登记一次
      * @param drain 在停服请求内同步关闭准入的业务排空入口
      * @param approved 排空成功并取得唯一续行权时的业务通知
+     * @throws IllegalStateException 引导不可用、登记重复或停服已经开始
      */
-    public synchronized void registerDrain(Supplier<? extends CompletionStage<Void>> drain, Runnable approved) {
-        if (registered) {
-            throw new IllegalStateException("原生停服排空入口已经注册。");
-        }
-        bridge().register(drain, approved, execution::runGlobal);
-        registered = true;
+    public synchronized void registerDrain(Class<? extends ITeaNekoInitializer> owner,
+                                           Supplier<? extends CompletionStage<Void>> drain, Runnable approved) {
+        var current = drains != null ? drains : new FoliaStorageDrains(bridge(), execution::runGlobal);
+        current.register(owner, drain, approved);
+        drains = current;
     }
 
     @Override
@@ -135,8 +138,8 @@ public final class FoliaStorageService implements ITeaNekoInitializer, IFoliaSto
     public synchronized void close() {
         var current = bridge;
         bridge = null;
-        if (registered && current != null) {
-            registered = false;
+        if (drains != null && current != null) {
+            drains = null;
             current.disconnect();
         }
     }

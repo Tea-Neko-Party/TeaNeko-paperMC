@@ -9,6 +9,7 @@ import org.mockito.ArgumentCaptor;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsSettings.Request;
@@ -31,12 +32,12 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.WorkshopFixture.await;
 
 /**
- * 经关系预览和正式确认入口覆盖多网、离线占位、指定过期、拆除接替及旧页面失效。
+ * 经关系预览和正式确认入口覆盖多网、分类名额与离线占位、加工机收货与补料冲突、拆除接替及旧页面失效。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 class NetworkRoutesTest {
     private WorkshopFixture f;
@@ -89,26 +90,287 @@ class NetworkRoutesTest {
     }
 
     @Test
-    void eightPlusEightAndOfflineMembersDoNotReleaseTheirPlaces() throws Exception {
-        for (int i = 1; i <= LIMIT; i++) {
+    void pausedCollectionStillBlocksRedirectAndKindChangeUntilSourceIsDismantled() throws Exception {
+        var collector = f.place(COLLECTOR, 1, 0);
+        var silo = f.place(SILO, 2, 0);
+        var other = f.place(SILO, 1, 1);
+        var source = at(new NamespacedKey("teaneko", "extractor"), 13, 4, -12);
+        assertEquals(1, confirm(new Request(LOCAL, collector, silo)).amount());
+        var redirect = new Request(LOCAL, collector, other);
+        var old = f.settings.preview(routes(), redirect);
+        var permit = new Permit(UUID.randomUUID(), new Route(source, collector, silo, f.wheat), false);
+        var mapper = JsonMapper.builder().build();
+        var type = new LogisticsRecords().fields(COLLECTOR).get(CollectionPermits.KEY).type();
+        var saved = routes().permits(collector).with(permit);
+        f.data.get(collector).put(CollectionPermits.KEY, mapper.readValue(mapper.writeValueAsBytes(saved), type));
+        f.data.get(silo).put(SiloStock.KEY, new SiloStock(f.wheat, 0, null));
+        f.offline.add(source);
+        var current = routes();
+        assertEquals(List.of(permit), current.collections(silo));
+        assertTrue(current.unique(permit));
+        assertTrue(current.connected(permit.route()));
+        assertTrue(current.sources(collector).isEmpty());
+        assertEquals("collection_bound", f.settings.preview(current, new Request(ATTACH, collector, hub)).problem());
+        assertEquals(0, await(f.settings.confirm(collector, f.actor, UUID.randomUUID(), old)).amount());
+        assertEquals(silo.instanceId(), routes().collector(collector).silo());
+        assertEquals(1, confirm(new Request(ATTACH, silo, hub)).amount());
+
+        f.offline.add(collector);
+        f.offline.remove(source);
+        var access = new SiloAccess.Access(silo, silo, routes().membership(silo));
+        var slot = new SiloAccess.Slot(0, f.ear, 1, 0, 0);
+        f.carried = 1;
+        var item = f.stack(1, 1);
+        when(f.inventory.getItem(0)).thenReturn(item);
+        long revision = f.revision(silo);
+        var blocked = await(f.access.deposit(access, f.actor, UUID.randomUUID(), slot, true, true, revision));
+        assertEquals(0, blocked.amount());
+        assertEquals(1, f.carried);
+        await(f.submit(source, WorkshopRequest.of(UUID.randomUUID(), "remove"), edit -> {
+            f.settings.removing(source, edit);
+            return completedFuture(1);
+        }));
+        f.data.remove(source);
+        var replacement = at(source.type(), 13, 4, -12);
+        assertFalse(routes().occupied(collector));
+        assertTrue(routes().collections(replacement).isEmpty());
+        var changed = await(f.access.deposit(access, f.actor, UUID.randomUUID(), slot, true, true, revision));
+        assertEquals(1, changed.amount());
+        assertEquals(f.ear, f.settings.stock(silo).sample());
+    }
+
+    @Test
+    void legacyNetworkCannotCollectThroughAnOutletButItsOwnerCanRevokeAnUnreadableSample() throws Exception {
+        var source = f.place(new NamespacedKey("teaneko", "grinder"), 1, 3);
+        var collector = f.place(COLLECTOR, 1, 0);
+        var silo = f.place(SILO, 2, 0);
+        assertEquals(1, confirm(new Request(ATTACH, silo, hub)).amount());
+        assertEquals(1, confirm(new Request(LOCAL, collector, silo)).amount());
+        var route = new Route(source, collector, silo, new StackSample(1, "!", 64));
+        var permit = new Permit(UUID.randomUUID(), route, true);
+        f.data.get(collector).put(CollectionPermits.KEY, CollectionPermits.EMPTY.with(permit));
+        assertTrue(await(f.round.collect(source, f.actor, UUID.randomUUID(), hub)).isEmpty());
+        assertTrue(routes().members(hub, source.type()).isEmpty());
+
+        f.offline.add(collector);
+        var local = new LocalCollection(f, f.execution, f.round);
+        try {
+            var pause = local.preview(silo, route, LocalCollection.Action.PAUSE);
+            assertEquals(1, await(local.confirm(pause, f.actor)).amount());
+            assertFalse(routes().collections(source).getFirst().enabled());
+            var revoke = local.preview(source, route, LocalCollection.Action.REVOKE);
+            assertEquals(1, await(local.confirm(revoke, f.actor)).amount());
+            assertFalse(routes().occupied(silo));
+        } finally {
+            local.close();
+        }
+    }
+
+    @Test
+    void competingCollectorsCannotClaimTheSameOutletAndSiloRemovalClearsBoth() throws Exception {
+        var silo = f.place(SILO, 2, 0);
+        var first = f.place(COLLECTOR, 1, 0);
+        var second = f.place(COLLECTOR, 3, 0);
+        var source = f.place(new NamespacedKey("teaneko", "extractor"), 1, 3);
+        for (var collector : List.of(first, second)) {
+            f.route(collector, new Collector(null, silo.instanceId(), null, false));
+            var permit = new Permit(UUID.randomUUID(), new Route(source, collector, silo, f.wheat), true);
+            f.data.get(collector).put(CollectionPermits.KEY, CollectionPermits.EMPTY.with(permit));
+        }
+        f.offline.add(second);
+        var current = routes();
+        assertEquals(2, current.collections(source).size());
+        assertTrue(current.collections(source).stream().noneMatch(current::unique));
+        assertTrue(f.settings.preview(current, new Request(DISMANTLE, silo, null)).affected().containsKey(source));
+        await(f.submit(silo, WorkshopRequest.of(UUID.randomUUID(), "remove"), edit -> {
+            f.settings.removing(silo, edit);
+            return completedFuture(1);
+        }));
+        assertFalse(routes().occupied(source));
+        assertTrue(routes().collections(silo).isEmpty());
+    }
+
+    @Test
+    void inletAndOutletAreIndependentButTwoClaimantsOnOneOutletStopBoth() throws Exception {
+        var grinder = new NamespacedKey("teaneko", "grinder");
+        var silo = f.place(SILO, 1, 1);
+        var first = f.place(TRANSPORTER, 2, 1);
+        var middle = f.place(grinder, 3, 1);
+        var second = f.place(TRANSPORTER, 4, 1);
+        var target = f.place(grinder, 5, 1);
+        var cobble = StackSample.of(f.stack(14, 1));
+        var gravel = StackSample.of(f.stack(11, 1));
+        var feed = new SupplyPermit(UUID.randomUUID(), new SupplyRoute(silo, first, middle, cobble,
+                new NamespacedKey("teaneko", "grinder/cobblestone"), 8, 0), false);
+        var direct = new SupplyPermit(UUID.randomUUID(), new SupplyRoute(middle, second, target, gravel,
+                new NamespacedKey("teaneko", "grinder/gravel"), 6, 2), true);
+        f.data.get(silo).put(SiloStock.KEY, new SiloStock(cobble, 8, null));
+        assertTrue(routes().free(feed.route()));
+        var mapper = JsonMapper.builder().build();
+        var field = new LogisticsRecords().fields(TRANSPORTER).get(SupplySetting.KEY);
+        f.data.get(first).put(SupplySetting.KEY, mapper.readValue(
+                mapper.writeValueAsBytes(SupplySetting.of(feed)), field.type()));
+        f.offline.add(first);
+        var one = routes();
+        assertEquals(List.of(feed), one.supplies(middle));
+        assertFalse(one.occupied(middle));
+        assertTrue(one.free(direct.route()));
+        f.data.get(second).put(SupplySetting.KEY, SupplySetting.of(direct));
+        var both = routes();
+        assertTrue(both.unique(feed));
+        assertTrue(both.unique(direct));
+        assertTrue(both.occupied(middle));
+        assertFalse(f.settings.removable(second));
+        assertEquals(1, confirm(new Request(DISMANTLE, second, null)).amount());
+        assertTrue(f.settings.removable(second));
+
+        var collector = f.place(COLLECTOR, 3, 2);
+        var destination = f.place(SILO, 3, 3);
+        f.route(collector, new Collector(null, destination.instanceId(), null, false));
+        var collect = new Permit(UUID.randomUUID(), new Route(middle, collector, destination, gravel), true);
+        f.data.get(collector).put(CollectionPermits.KEY, CollectionPermits.EMPTY.with(collect));
+        var conflict = routes();
+        assertFalse(conflict.unique(direct));
+        assertFalse(conflict.unique(collect));
+        assertTrue(conflict.unique(feed));
+        await(f.submit(middle, WorkshopRequest.of(UUID.randomUUID(), "remove"), edit -> {
+            f.settings.removing(middle, edit);
+            return completedFuture(1);
+        }));
+        f.data.remove(middle);
+        var replacement = f.place(grinder, 3, 1);
+        var after = routes();
+        assertFalse(after.occupied(first));
+        assertFalse(after.occupied(second));
+        assertFalse(after.occupied(collector));
+        assertFalse(after.connected(feed.route()));
+        assertTrue(after.supplies(replacement).isEmpty());
+    }
+
+    @Test
+    void onlyTheOppositeFaceCanFeedAndAStaleClaimStillOccupiesTheInlet() {
+        var grinder = new NamespacedKey("teaneko", "grinder");
+        var silo = f.place(SILO, 0, 1);
+        var one = f.place(TRANSPORTER, 1, 1);
+        var target = f.place(grinder, 2, 1);
+        var side = f.place(grinder, 1, 2);
+        at(grinder, 1, 1, 1);
+        var other = f.place(TRANSPORTER, 3, 1);
+        var source = f.place(SILO, 4, 1);
+        var gravel = StackSample.of(f.stack(11, 1));
+        var recipe = new NamespacedKey("teaneko", "grinder/gravel");
+        var current = routes();
+        assertEquals(Set.of(target, side), Set.copyOf(current.adjacentProcessors(one)));
+        assertEquals(silo, current.behind(one, target));
+        assertNull(current.behind(one, side));
+        assertFalse(current.connected(new SupplyRoute(silo, one, side, gravel, recipe, 6, 0)));
+        var route = new SupplyRoute(silo, one, target, gravel, recipe, 6, 0);
+        var stale = new SupplyPermit(UUID.randomUUID(), new SupplyRoute(source, other, target, gravel,
+                recipe, 6, 0), false);
+        f.data.get(other).put(SupplySetting.KEY, SupplySetting.of(stale));
+        f.data.remove(source);
+        f.place(SILO, 4, 1);
+        assertFalse(routes().free(route));
+        var duplicate = new SupplyPermit(UUID.randomUUID(), route, true);
+        f.data.get(one).put(SupplySetting.KEY, SupplySetting.of(duplicate));
+        assertFalse(routes().unique(duplicate));
+    }
+
+    @Test
+    void sharedSiloCanFeedTwoMachinesButRetypingRequiresBothRevocationsAndZeroReserve() throws Exception {
+        var grinder = new NamespacedKey("teaneko", "grinder");
+        var silo = f.place(SILO, 0, 1);
+        var gravel = StackSample.of(f.stack(11, 1));
+        f.data.get(silo).put(SiloStock.KEY, new SiloStock(gravel, 0, null));
+        for (int direction : List.of(-1, 1)) {
+            var transporter = f.place(TRANSPORTER, direction, 1);
+            var target = f.place(grinder, 2 * direction, 1);
+            var route = new SupplyRoute(silo, transporter, target, gravel,
+                    new NamespacedKey("teaneko", "grinder/gravel"), 6, 0);
+            assertTrue(routes().free(route));
+            f.data.get(transporter).put(SupplySetting.KEY,
+                    SupplySetting.of(new SupplyPermit(UUID.randomUUID(), route, false)));
+            f.offline.add(transporter);
+        }
+        var current = routes();
+        assertEquals(2, current.supplies(silo).size());
+        assertTrue(current.supplies(silo).stream().allMatch(current::unique));
+        var dismantle = f.settings.preview(current, new Request(DISMANTLE, silo, null));
+        assertEquals(5, dismantle.affected().size());
+        var access = new SiloAccess.Access(silo, silo, Membership.NONE);
+        var slot = new SiloAccess.Slot(0, f.ear, 1, 0, 0);
+        f.carried = 1;
+        var item = f.stack(1, 1);
+        when(f.inventory.getItem(0)).thenReturn(item);
+        long revision = f.revision(silo);
+        var bound = await(f.access.deposit(access, f.actor, UUID.randomUUID(), slot, true, true, revision));
+        assertEquals(0, bound.amount());
+        for (var permit : current.supplies(silo)) {
+            f.data.get(permit.route().transporter()).put(SupplySetting.KEY, SupplySetting.EMPTY);
+        }
+        f.data.get(silo).put(Reserve.KEY, new Reserve(1, 2));
+        var reserved = await(f.access.deposit(access, f.actor, UUID.randomUUID(), slot, true, true, revision));
+        assertEquals(0, reserved.amount());
+        assertEquals(1, f.carried);
+        f.data.get(silo).put(Reserve.KEY, Reserve.EMPTY);
+        var changed = await(f.access.deposit(access, f.actor, UUID.randomUUID(), slot, true, true, revision));
+        assertEquals(1, changed.amount());
+        assertEquals(f.ear, f.settings.stock(silo).sample());
+    }
+
+    /** 按各机器声明的字段类型回读物流记录，重新构造同主关系视图。 */
+    private NetworkRoutes reloadNetwork() {
+        f.settings.clear();
+        var mapper = JsonMapper.builder().build();
+        var records = new LogisticsRecords();
+        f.data.forEach((machine, fields) -> fields.replaceAll((key, value) ->
+                mapper.readValue(mapper.writeValueAsBytes(value), records.fields(machine.type()).get(key).type())));
+        return routes();
+    }
+
+    @Test
+    void reloadedNetworkAdmitsOnlyOneNinthSiloAndKeepsEightCollectorPlaces() throws Exception {
+        for (int i = 1; i <= 8; i++) {
             var collector = f.place(COLLECTOR, i, 1);
             var silo = f.place(SILO, i, -1);
             assertEquals(1, confirm(new Request(ATTACH, collector, hub)).amount());
             assertEquals(1, confirm(new Request(ATTACH, silo, hub)).amount());
         }
-        var member = routes().members(hub, SILO).getFirst();
-        var old = routes().membership(member);
-        confirm(new Request(ATTACH, member, hub));
-        assertEquals(old, routes().membership(member));
-        assertEquals(8, routes().members(hub, COLLECTOR).size());
-        assertEquals(8, routes().members(hub, SILO).size());
-        f.offline.add(member);
         var ninth = f.place(SILO, 9, -1);
-        assertEquals("slots_full", f.settings.preview(routes(), new Request(ATTACH, ninth, hub)).problem());
-        var leaving = f.settings.preview(routes(), new Request(LEAVE, member, hub));
+        var tenth = f.place(SILO, 10, -1);
+        var extra = new Request(ATTACH, f.place(COLLECTOR, 9, 1), hub);
+        var restored = reloadNetwork();
+        assertEquals(8, restored.members(hub, SILO).size());
+        assertEquals(8, restored.members(hub, COLLECTOR).size());
+        assertEquals(Transfer.Status.REJECTED, confirm(extra).status());
+
+        // 两仓同时看到最后一个名额。让第九仓在第十仓复核前先提交。
+        var winner = f.settings.preview(restored, new Request(ATTACH, ninth, hub));
+        var contender = f.settings.preview(restored, new Request(ATTACH, tenth, hub));
+        assertNull(contender.problem());
+        f.beforeSubmit = () -> assertDoesNotThrow(() -> {
+            assertEquals(1, await(f.settings.confirm(ninth, f.actor, UUID.randomUUID(), winner)).amount());
+        });
+        assertEquals(Transfer.Status.REJECTED,
+                await(f.settings.confirm(tenth, f.actor, UUID.randomUUID(), contender)).status());
+        var ticket = routes().membership(ninth);
+        var full = reloadNetwork();
+        assertEquals(9, full.members(hub, SILO).size());
+        assertEquals(ninth, full.members(hub, SILO).getLast());
+        assertEquals(Membership.NONE, full.membership(tenth));
+        assertEquals(1, confirm(winner.request()).amount());
+        assertEquals(ticket, routes().membership(ninth));
+
+        f.offline.add(ninth);
+        f.offline.add(full.members(hub, COLLECTOR).getFirst());
+        assertEquals("slots_full", f.settings.preview(routes(), contender.request()).problem());
+        assertEquals("slots_full", f.settings.preview(routes(), extra).problem());
+        var leaving = f.settings.preview(routes(), new Request(LEAVE, ninth, hub));
         assertEquals(1, await(f.settings.confirm(hub, f.actor, UUID.randomUUID(), leaving)).amount());
-        assertEquals(1, confirm(new Request(ATTACH, ninth, hub)).amount());
-        assertEquals(8, routes().members(hub, SILO).size());
+        assertEquals(1, confirm(contender.request()).amount());
+        assertEquals(Membership.NONE, routes().membership(ninth));
+        assertEquals(9, routes().members(hub, SILO).size());
+        assertEquals(8, routes().members(hub, COLLECTOR).size());
     }
 
     @Test

@@ -1,11 +1,18 @@
 package org.zexnocs.teaneko.mc.feature.itembrowser;
 
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemCategory;
 import org.zexnocs.teaneko.mc.core.item.api.FoliaItemModel;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
+import org.zexnocs.teaneko.mc.core.menu.FoliaLargeChestMenu;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
+import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
+import org.zexnocs.teaneko.mc.core.menu.FoliaPagedMenu;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -13,6 +20,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.BiFunction;
 import java.util.function.UnaryOperator;
 
 /**
@@ -25,11 +33,34 @@ import java.util.function.UnaryOperator;
  * @author zExNocs
  * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 record FoliaBrowserCategory(String name, Material icon, @Nullable NamespacedKey model, List<NamespacedKey> keys) {
     FoliaBrowserCategory {
         keys = List.copyOf(keys);
+    }
+
+    /** @return 分类图标和物品列表共用的标题 */
+    Component title() {
+        return Component.text(name, NamedTextColor.GOLD);
+    }
+
+    /**
+     * 普通分页与增强检索共用本分类已筛选的物品及入口指定的动作。
+     *
+     * @param menus 当前窗口所属的菜单服务
+     * @param names 注册时发布的公开名称快照
+     * @param renderer 当前入口的物品按钮工厂
+     * @param back 返回来源分类页的按钮
+     * @return 按物品标识和公开名称检索的列表，未公开模型仅按标识检索
+     */
+    FoliaLargeChestMenu<NamespacedKey> listing(FoliaMenuService menus, Map<NamespacedKey, String> names,
+            BiFunction<NamespacedKey, Integer, FoliaMenuButton> renderer, FoliaMenuButton back) {
+        var pages = new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS, title(), keys, renderer, back);
+        return new FoliaLargeChestMenu<>(pages, key -> {
+            var label = names.get(key);
+            return label == null ? key.asString() : label + " " + key.asString();
+        });
     }
 
     /**

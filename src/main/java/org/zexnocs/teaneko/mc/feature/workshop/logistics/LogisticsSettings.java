@@ -34,9 +34,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
  * 物流关系的预览、确认和回收。每次只提交已预览的变更，跨网不能直接覆盖原接入。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 @Service
 final class LogisticsSettings {
@@ -159,10 +159,30 @@ final class LogisticsSettings {
             affected.add(target);
         }
         affected.addAll(request.chosen());
-        if (affected.stream().anyMatch(ref -> !ref.equals(routes.find(ref.instanceId())))) {
+        var action = request.action();
+        boolean dismantlingTransporter = TRANSPORTER.equals(machine.type()) && action == Action.DISMANTLE
+                && target == null && request.chosen().isEmpty();
+        if (affected.stream().anyMatch(ref -> processing(ref.type()) || !ref.equals(routes.find(ref.instanceId()))
+                || TRANSPORTER.equals(ref.type()) && !dismantlingTransporter)) {
             return new Preview(request, Map.of(), "denied");
         }
-        var action = request.action();
+        boolean redirect = machine.type().equals(COLLECTOR) && (action == Action.ATTACH || action == Action.LEAVE
+                || action == Action.LOCAL && (target == null
+                || !target.instanceId().equals(routes.collector(machine).silo())));
+        if (redirect || action == Action.DISMANTLE) {
+            for (var permit : routes.collections(machine)) {
+                affected.add(permit.route().source());
+                affected.add(permit.route().collector());
+                affected.add(permit.route().silo());
+            }
+        }
+        if (action == Action.DISMANTLE) {
+            for (var permit : routes.supplies(machine)) {
+                affected.add(permit.route().source());
+                affected.add(permit.route().transporter());
+                affected.add(permit.route().target());
+            }
+        }
         var successors = new HashMap<MachineRef, MachineRef>();
         if (machine.type().equals(COLLECTOR)) {
             var current = routes.collector(machine);
@@ -201,6 +221,8 @@ final class LogisticsSettings {
             }
             if (machine.type().equals(SILO) && action == Action.DISMANTLE) {
                 affected.addAll(routes.adjacent(machine));
+                affected.addAll(routes.controllers(machine));
+                affected.addAll(routes.transporters(machine));
             }
             for (var ref : List.copyOf(affected)) {
                 if (ref.type().equals(COLLECTOR)) {
@@ -227,7 +249,7 @@ final class LogisticsSettings {
             versions.put(ref, new Stamp(workshop.revision(ref), workshop.online(ref), workshop.pending(ref),
                     successors.get(ref)));
         }
-        String problem = validate(routes, request);
+        String problem = redirect && routes.occupied(machine) ? "collection_bound" : validate(routes, request);
         if (problem == null && versions.values().stream().anyMatch(Stamp::pending)) {
             problem = "unsettled";
         }
@@ -263,7 +285,7 @@ final class LogisticsSettings {
                 if (current != null && !target.equals(current)) {
                     return "other";
                 }
-                if (current == null && routes.members(target, machine.type()).size() >= LIMIT) {
+                if (current == null && routes.members(target, machine.type()).size() >= memberLimit(machine.type())) {
                     return "slots_full";
                 }
             }
@@ -445,7 +467,7 @@ final class LogisticsSettings {
         }
     }
 
-    /** 未接线的空机可直接回收。既有关系需在面板核对过影响，状态变化立即使许可失效。 */
+    /** 仅无关联的空机可直拆。中枢登记即使已失效也须先确认注销，修订变化使旧许可失效。 */
     boolean removable(MachineRef machine) {
         var routes = new NetworkRoutes(workshop, machine);
         if (machine.type().equals(SILO) && stock(machine).amount() != 0) {
@@ -455,8 +477,11 @@ final class LogisticsSettings {
         if (current.problem() != null) {
             return false;
         }
-        if (current.affected().size() == 1 && (!machine.type().equals(COLLECTOR)
-                || routes.collector(machine).container() == null)) {
+        if (current.affected().size() == 1
+                && (!machine.type().equals(COLLECTOR) || routes.collector(machine).container() == null)
+                && (!machine.type().equals(TRANSPORTER) || !routes.occupied(machine))
+                && (!machine.type().equals(HUB) || workshop.read(machine, LogisticsRecords.PATTERNS,
+                        HubPatterns.class, HubPatterns.EMPTY).entries().isEmpty())) {
             return true;
         }
         synchronized (removals) {
@@ -467,7 +492,14 @@ final class LogisticsSettings {
     /** 在原机删除事务内更改关系。未加载成员同样只能继续执行确认过的当前去向。 */
     void removing(MachineRef machine, IWorkshopEdit edit) {
         var routes = new NetworkRoutes(workshop, machine);
-        if (machine.type().equals(HUB)) {
+        if (machine.type().equals(SILO) || processing(machine.type())) {
+            for (var collector : routes.controllers(machine)) {
+                edit.write(collector, CollectionPermits.KEY, routes.permits(collector).without(machine.instanceId()));
+            }
+            for (var transporter : routes.transporters(machine)) {
+                edit.write(transporter, SupplySetting.KEY, SupplySetting.EMPTY);
+            }
+        } else if (machine.type().equals(HUB)) {
             for (var collector : routes.members(machine, COLLECTOR)) {
                 edit.write(collector, KEY, Collector.DETACHED);
             }

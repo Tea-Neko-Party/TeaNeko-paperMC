@@ -31,16 +31,17 @@ import java.util.function.IntFunction;
 import java.util.function.Predicate;
 
 /**
- * 一轮外观订阅的农业选取和模型描边。只在原版已选中方块后复核前景。
+ * 一轮外观订阅的农业选取和模型描边。每台机器的机身和状态部件共用一个外框，盆内植株按真实可见面独立选取。
  * 只为当前准星保留选中层，不跨订阅保存世界或实体。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.1
+ * @version MC-1.11.0
  */
 public final class SelectionOutline {
-    private static final String PLANTER_PLANTS = "teaneko:machines/planter/plants/";
+    private static final String MACHINES = "teaneko:machines/";
+    private static final String PLANTER_PLANTS = MACHINES + "planter/plants/";
     private static final Set<Identifier> STARTERS = readStarters();
 
     private final ViewState state;
@@ -52,6 +53,9 @@ public final class SelectionOutline {
     private int lastBox = -1;
     private int lastHeight;
     private VoxelShape box = Shapes.empty();
+    private @Nullable VoxelShape lastBody;
+    private @Nullable VoxelShape lastPart;
+    private VoxelShape machineBox = Shapes.empty();
 
     SelectionOutline(ViewState state, IntFunction<VoxelShape> models) {
         this.state = state;
@@ -247,7 +251,7 @@ public final class SelectionOutline {
             return original;
         }
         var form = state.model(cell.base()).key().form();
-        VoxelShape selected = base;
+        VoxelShape selected;
         if (FieldSight.FIELD.equals(form) || FieldSight.isRack(form)) {
             FieldSight.Layer layer;
             if (correctedHit != null && target == correctedHit.getLocation() && correction != null) {
@@ -265,13 +269,17 @@ public final class SelectionOutline {
                 return original;
             }
             selected = box(layer.model(), layer.height());
-        } else if (cell.detail() >= 0) {
-            // 不可见的整格载体会先于内缩的盆口命中。仍用真实机身遮挡盆内植株。
-            var end = farEdge(eye, target, pos);
-            var detail = models.apply(cell.detail());
-            if (distance(detail, eye, end, pos) < distance(base, eye, end, pos)) {
-                selected = state.model(cell.detail()).key().form().startsWith(PLANTER_PLANTS)
-                        ? box(cell.detail(), 0) : detail;
+        } else {
+            boolean machine = form.startsWith(MACHINES);
+            var detail = cell.detail() < 0 ? Shapes.empty() : models.apply(cell.detail());
+            boolean plant = cell.detail() >= 0 && state.model(cell.detail()).key().form().startsWith(PLANTER_PLANTS);
+            selected = machine ? machineBox(base, plant ? Shapes.empty() : detail) : base;
+            if (!detail.isEmpty() && (!machine || plant)) {
+                // 不可见的整格载体会先于内缩的盆口命中。仍用真实机身遮挡盆内植株。
+                var end = farEdge(eye, target, pos);
+                if (distance(detail, eye, end, pos) < distance(base, eye, end, pos)) {
+                    selected = plant ? box(cell.detail(), 0) : detail;
+                }
             }
         }
         if (selected.isEmpty() || selected == original.shape()) {
@@ -285,6 +293,27 @@ public final class SelectionOutline {
     private static double distance(VoxelShape shape, Vec3 start, Vec3 end, BlockPos pos) {
         var hit = shape.clip(start, end, pos);
         return hit == null ? Double.POSITIVE_INFINITY : start.distanceToSqr(hit.getLocation());
+    }
+
+    /**
+     * 机身与当前展示的部件共享一个外框。烘焙后的可见面已含朝向、偏移和抬升，直接取最小外接长方体。
+     * 同一轮订阅中模型形状不可变，只缓存最近一次组合。
+     *
+     * @param body 机身的可见几何
+     * @param part 当前状态部件的可见几何，无部件时为空形状
+     * @return 仅用于描边的局部外框
+     */
+    private VoxelShape machineBox(VoxelShape body, VoxelShape part) {
+        if (lastBody != body || lastPart != part) {
+            var bounds = body.bounds();
+            if (!part.isEmpty()) {
+                bounds = bounds.minmax(part.bounds());
+            }
+            machineBox = Shapes.box(bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ);
+            lastBody = body;
+            lastPart = part;
+        }
+        return machineBox;
     }
 
     /**

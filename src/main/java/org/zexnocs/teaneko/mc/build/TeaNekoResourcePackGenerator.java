@@ -11,18 +11,19 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * 生成客户端资源包的描述、模型与最终贴图。所有源素材都只读，Gradle 只打包生成目录。
+ * 生成客户端资源包的描述、模型、NPC 姿势目录与最终贴图。所有源素材都只读，Gradle 只打包生成目录。
  *
  * @author zExNocs
  * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 public final class TeaNekoResourcePackGenerator {
     private static final JsonMapper JSON = JsonMapper.builder()
@@ -33,8 +34,8 @@ public final class TeaNekoResourcePackGenerator {
     }
 
     /**
-     * @param args 依次为源 assets 目录、生成目录、资源包格式版本及一个或多个生产类目录
-     * @throws IllegalArgumentException 资源包参数、贴图路径或物品声明无效
+     * @param args 依次为源 assets 目录、生成目录、格式版本、可重复的 --npc=工程路径 和生产类目录
+     * @throws IllegalArgumentException 资源包参数、贴图路径、物品声明或 NPC 源件无效
      * @throws IOException 无法读取资源或写入生成目录
      * @throws ClassNotFoundException 无法加载生产类
      */
@@ -52,7 +53,15 @@ public final class TeaNekoResourcePackGenerator {
         var stages = new LinkedHashMap<NamespacedKey, Path>();
         var menuIcons = new MenuIconResources();
         var prints = new LinkedHashMap<NamespacedKey, ItemIconTemplate>();
-        for (int index = 3; index < args.length; index++) {
+        var projects = new ArrayList<Path>();
+        int firstClass = 3;
+        while (firstClass < args.length && args[firstClass].startsWith("--npc=")) {
+            projects.add(Path.of(args[firstClass++].substring("--npc=".length())));
+        }
+        if (firstClass == args.length) {
+            throw new IllegalArgumentException("生成资源包缺少生产类目录。");
+        }
+        for (int index = firstClass; index < args.length; index++) {
             var classes = TeaNekoClassScanner.scan(Path.of(args[index]), true);
             models.validateBindings(classes, stages, prints, grids, menuIcons);
         }
@@ -67,14 +76,16 @@ public final class TeaNekoResourcePackGenerator {
         var files = new TreeMap<String, byte[]>();
         models.addTextures(files, prints, stages);
         skins.generate(documents, files);
+        NpcModelResources.generate(projects, documents, files);
         for (var entry : documents.entrySet()) {
             files.put(entry.getKey(), (JSON.writeValueAsString(entry.getValue()) + "\n").getBytes(StandardCharsets.UTF_8));
         }
         files.put(ViewAssets.FILE, ViewAssets.index(files));
         writePack(Path.of(args[1]), files);
         System.out.println("已校验并生成资源包，包含 " + models.textures().size()
-                + " 个物品模型，其中 " + models.geometry().size() + " 个单独定义手持姿势或几何，"
-                + stages.size() + " 个复用几何模板，" + prints.size() + " 个套印图标。");
+                + " 个普通物品模型，其中 " + models.geometry().size() + " 个单独定义手持姿势或几何，"
+                + stages.size() + " 个复用几何模板，" + prints.size() + " 个套印图标。另转换 "
+                + projects.size() + " 个 NPC 模型工程。");
     }
 
     /**

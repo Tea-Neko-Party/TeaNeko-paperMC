@@ -16,6 +16,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.transfer.PlayerSlots;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -28,9 +29,9 @@ import static java.util.concurrent.CompletableFuture.completedFuture;
  * 结果未明时保留操作号、端点和来源，避免重复交货。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 @Service
 final class WorkshopTransactions {
@@ -96,18 +97,30 @@ final class WorkshopTransactions {
         if (!edit.current()) {
             return completedFuture(false);
         }
-        var blocks = presence.inspect(edit.epochs());
+        var permissions = edit.permissions();
         if (actor == null) {
-            return blocks;
+            return permissions.isEmpty() ? presence.inspect(edit.epochs()) : completedFuture(false);
         }
-        var player = execution.supplyForPlayer(actor, active -> presence.authorized(active, entry))
+        var blocks = presence.inspect(edit.epochs());
+        if (!permissions.isEmpty()) {
+            // 跨区实物复核可能异步等待。以其完成后的原连接实体复验作为业务权限裁决点。
+            return blocks.thenCompose(valid -> valid
+                    ? validatePlayer(actor, entry, permissions) : completedFuture(false));
+        }
+        return blocks.thenCombine(validatePlayer(actor, entry, permissions), (valid, allowed) -> valid && allowed);
+    }
+
+    /** 在原玩家实体域一次核实现场与全部附加权限。退服或权限已撤销按正常拒绝处理。 */
+    private CompletionStage<Boolean> validatePlayer(FoliaOnlinePlayerRef actor, MachineRef entry,
+                                                    Set<String> permissions) {
+        return execution.supplyForPlayer(actor, active -> presence.authorized(active, entry)
+                        && (permissions.isEmpty() || permissions.stream().allMatch(active::hasPermission)))
                 .exceptionally(error -> {
                     if (error instanceof CancellationException || error.getCause() instanceof CancellationException) {
                         return false;
                     }
                     throw new IllegalStateException("工坊操作的玩家权限校验失败。", error);
                 });
-        return blocks.thenCombine(player, (valid, allowed) -> valid && allowed);
     }
 
     /** 在异步域封存写集。即使原始确认失效，同一操作号也不能在下一轮突然生效。 */

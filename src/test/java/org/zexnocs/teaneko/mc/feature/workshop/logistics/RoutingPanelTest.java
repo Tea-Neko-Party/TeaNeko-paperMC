@@ -17,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.stubbing.Answer;
@@ -31,8 +32,10 @@ import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.breeding.PlanterCropFixture;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
+import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterProduct;
+import org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingInput;
 
 import java.nio.file.Path;
 import java.util.EnumMap;
@@ -52,19 +55,23 @@ import static java.util.concurrent.CompletableFuture.completedFuture;
 import static net.kyori.adventure.text.format.NamedTextColor.*;
 import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
 import static org.bukkit.event.inventory.ClickType.LEFT;
+import static org.bukkit.event.inventory.ClickType.RIGHT;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.zexnocs.teaneko.mc.feature.itembrowser.FoliaItemBrowser.RECIPE_PERMISSION;
+import static org.zexnocs.teaneko.mc.feature.workshop.api.Transfer.Status.COMMITTED;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsDisplay.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
+import static org.zexnocs.teaneko.mc.feature.workshop.logistics.WorkshopFixture.await;
 
 /**
- * 从仓前和中枢的真实菜单进入预览，核对两条分仓路线的影响范围、提交结果与本地化产品组件。
+ * 从各端真实菜单进入预览，核对加工收货与补料、分仓影响、拆除许可、提交结果与本地化产品组件。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 final class RoutingPanelTest {
     private static final NamespacedKey ID = new NamespacedKey("teaneko", "test_product");
@@ -81,6 +88,9 @@ final class RoutingPanelTest {
     private MachineRef hub;
     private MachineRef fallback;
     private MachineRef specific;
+    private LocalCollection collection;
+    private ProcessingInput input;
+    private LocalSupply supply;
 
     /** 使用菜单夹具保存完整图标，工坊夹具仍负责实机登记、修订与原子提交。 */
     @BeforeEach
@@ -120,6 +130,7 @@ final class RoutingPanelTest {
         var menus = mock(FoliaMenuService.class);
         var session = mock(FoliaMenuSession.class);
         when(session.id()).thenReturn(actions.session());
+        when(menus.openSession(eq(workshop.actor), eq(""), any())).thenReturn(completedFuture(session));
         when(menus.replaceForViewer(any(), eq(""), any())).thenReturn(completedFuture(session));
         when(menus.watchForViewer(eq(workshop.actor), eq(actions.session()), isNull(), any(), any()))
                 .thenAnswer(call -> {
@@ -128,7 +139,12 @@ final class RoutingPanelTest {
                     return completedFuture(null);
                 });
         services = new Services(workshop, workshop.settings, mock(LogisticsService.class), labels,
-                workshop.items, workshop.access, workshop.containers, workshop.execution, menus);
+                workshop.items, workshop.access, workshop.containers, workshop.execution, menus, mock(HubCraft.class));
+        collection = new LocalCollection(workshop, workshop.execution, workshop.round);
+        when(services.service.collection()).thenReturn(collection);
+        input = new ProcessingInput(workshop, workshop.items);
+        supply = new LocalSupply(workshop, workshop.execution, input, ignored -> {});
+        when(services.service.supply()).thenReturn(supply);
 
         // 两盆按坐标排在受影响列表前两格。穗和蒲公英使用默认仓，只有小麦另行指定。
         earPlanter = workshop.place(PLANTER, 0, 0);
@@ -165,6 +181,12 @@ final class RoutingPanelTest {
 
     @AfterEach
     void close() {
+        if (supply != null) {
+            supply.close();
+        }
+        if (collection != null) {
+            collection.close();
+        }
         if (icons != null) {
             icons.close();
         }
@@ -175,8 +197,8 @@ final class RoutingPanelTest {
 
     private LogisticsPage open(MachineRef entry) {
         var window = new LogisticsPage.Window(services, entry, workshop.actor, null, false);
-        var page = new LogisticsPage(window, next -> new MachinePanel(next).main(), workshop.player);
-        new MachinePanel(page).main();
+        var page = new LogisticsPage(window, LogisticsPanel::main, workshop.player);
+        LogisticsPanel.main(page);
         buttons = page.buttons;
         return page;
     }
@@ -202,13 +224,16 @@ final class RoutingPanelTest {
 
         new LogisticsPanel(services, mock()).open(hub, workshop.actor, null);
         var home = opening.get().title();
-        assertEquals(Key.key("teaneko", "menu/workshop_hub"), home.children().getFirst().font());
-        actions.click(buttons, 12, LEFT);
-        assertEquals(Key.key("teaneko", "menu/workshop_list"), opening.get().title().children().getFirst().font());
-        assertTrue(buttons.containsKey(9));
-        actions.click(buttons, 45, LEFT);
+        assertEquals(Key.key("teaneko", "menu/hub_live"), home.children().getFirst().font());
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 8, LEFT);
         assertEquals(home, opening.get().title());
-        assertTrue(buttons.containsKey(12));
+        assertTrue(buttons.containsKey(9));
+        assertFalse(buttons.containsKey(45));
+        actions.click(buttons, 49, LEFT);
+        actions.click(buttons, 49, LEFT);
+        assertTrue(buttons.containsKey(42));
+        verify(menus, never()).replaceForViewer(any(), any(), any());
     }
 
     /** 比较完整组件，保留翻译键、物品名与缺仓警示色。 */
@@ -219,19 +244,594 @@ final class RoutingPanelTest {
                 () -> "槽位 " + slot + " 未显示 " + expected + "，实际为 " + lines);
     }
 
+    /** 独立于原中枢的单机线路，只预置贴面朝向和真实成品，不预授持续许可。 */
+    private Route gravelRoute(int amount) {
+        var grinder = workshop.place(new NamespacedKey("teaneko", "grinder"), 28, 0);
+        var collector = workshop.place(COLLECTOR, 30, 0);
+        var silo = workshop.place(SILO, 31, 0);
+        workshop.route(collector, new Collector(null, silo.instanceId(), null, false));
+        var sample = StackSample.of(ItemStack.of(Material.GRAVEL));
+        workshop.product(grinder, sample, amount);
+        return new Route(grinder, collector, silo, sample);
+    }
+
+    private void previewTrial(Route route) throws Exception {
+        open(route.collector());
+        actions.click(buttons, 9, LEFT);
+        actions.click(buttons, 37, LEFT);
+    }
+
+    /** 试送清空也要保留原品样；原号再按不多搬，另行启用只保存许可。 */
+    @ParameterizedTest
+    @CsvSource({"1,false", "8,true"})
+    void tryingOneProductAndEnablingCollectionRequireSeparateConfirmations(int count, boolean textured)
+            throws Exception {
+        when(services.menus.hasMenuResources(workshop.player)).thenReturn(textured);
+        var route = gravelRoute(count);
+        previewTrial(route);
+        actions.click(buttons, 39, LEFT);
+        assertEquals(count, workshop.count(route.source()));
+        previewTrial(route);
+        var trial = buttons;
+        actions.click(trial, 41, RIGHT);
+        assertEquals(SiloStock.EMPTY, workshop.settings.stock(route.silo()));
+        actions.click(trial, 41, LEFT);
+        workshop.beforeSubmit = () -> fail("重击同一预览不应另起一笔试送。");
+        actions.click(trial, 41, LEFT);
+        workshop.beforeSubmit = () -> {};
+        assertEquals(count - 1, workshop.count(route.source()));
+        var received = workshop.settings.stock(route.silo());
+        assertEquals(1, received.amount());
+        assertEquals(route.sample(), received.sample());
+        assertFalse(new NetworkRoutes(workshop, route.source()).occupied(route.source()));
+        actions.click(buttons, 43, LEFT);
+        actions.click(buttons, 41, LEFT);
+        var active = new NetworkRoutes(workshop, route.source()).collections(route.source()).getFirst();
+        assertTrue(active.enabled());
+        assertEquals(route, active.route());
+        assertEquals(received, workshop.settings.stock(route.silo()));
+        await(workshop.round.deliver(route.silo()));
+        buttons = redraw.apply(workshop.player);
+        assertEquals(count, workshop.settings.stock(route.silo()).amount());
+        assertEquals(0, workshop.count(route.source()));
+        var expected = count == 1 ? Component.text(services.labels.messages.text(OUTPUT + "no_record"))
+                : services.labels.render(OUTPUT + "sent", Map.of("amount", count - 1));
+        expectLine(9, expected);
+    }
+
+    /** 远端卸载又恢复但库存相同，重绘须撤下原试送，不能以新加载代次自动重报。 */
+    @Test
+    void reloadedOutletDoesNotRenewAnOpenTrial() throws Exception {
+        var route = gravelRoute(3);
+        previewTrial(route);
+        var original = buttons;
+        workshop.epochs.merge(route.source(), 1L, Long::sum);
+        assertFalse(redraw.apply(workshop.player).containsKey(41));
+        actions.click(original, 41, LEFT);
+        assertEquals(3, workshop.count(route.source()));
+        assertEquals(SiloStock.EMPTY, workshop.settings.stock(route.silo()));
+    }
+
+    /** 离线仓只减少在线数。候选、成员和满额拒绝页均按所选设备的类型计数。 */
+    @Test
+    void hubAndApplicantsSeeIndependentLimitsIncludingOfflineMembers() throws Exception {
+        for (int x = 6; x <= 12; x++) {
+            connect(workshop.place(SILO, x, 0));
+            workshop.route(workshop.place(COLLECTOR, x, 1), new Collector(hub.instanceId(), null, null, false));
+        }
+        workshop.offline.add(fallback);
+        var page = open(hub);
+        var silos = page.tr(H + "members.silos", "amount", 9, "limit", 9, "online", 8);
+        var collectors = page.tr(H + "members.collectors", "amount", 8, "limit", 8, "online", 8);
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 8, LEFT);
+        expectLine(4, silos);
+        assertTrue(buttons.containsKey(17));
+        for (var type : List.of(SILO, COLLECTOR)) {
+            open(workshop.place(type, 13, type.equals(SILO) ? 0 : 1));
+            actions.click(buttons, type.equals(SILO) ? 34 : 44, LEFT);
+            actions.click(buttons, type.equals(SILO) ? 40 : 14, LEFT);
+            expectLine(9, silos);
+            expectLine(9, collectors);
+            actions.click(buttons, 9, LEFT);
+            if (type.equals(COLLECTOR)) {
+                actions.click(buttons, 40, LEFT);
+            }
+            int limit = type.equals(SILO) ? 9 : 8;
+            var full = page.tr(NET + "slots_full", "machine", page.tr("item.teaneko." + type.value() + ".name"),
+                    "amount", limit, "limit", limit);
+            assertEquals(full.color(RED).decoration(ITALIC, false), actions.icon(buttons, 4).getItemMeta().itemName());
+            assertFalse(buttons.containsKey(50));
+        }
+    }
+
+    /** 同一行末格可分别选为默认仓和专仓，确认绑定的是第九仓原有的入网票。 */
+    @Test
+    void lastSlotRoutesBothDefaultAndSpecificProductsToTheNinthSilo() throws Exception {
+        for (int x = 6; x < 12; x++) {
+            connect(workshop.place(SILO, x, 0));
+        }
+        var ninth = connect(workshop.place(SILO, 12, 0));
+        open(hub);
+        for (int choice : List.of(13, 19)) {
+            actions.click(buttons, 42, LEFT);
+            actions.click(buttons, 24, LEFT);
+            actions.click(buttons, choice, LEFT);
+            actions.click(buttons, 17, LEFT);
+            actions.click(buttons, 43, LEFT);
+            actions.click(buttons, 50, LEFT);
+        }
+        var rules = new NetworkRoutes(workshop, hub).hub(hub);
+        assertEquals(ninth, rules.fallback());
+        assertEquals(ninth, rules.products().get(PlanterProduct.values()[0]));
+    }
+
+    /** 旧许可的堆叠上限失效时，正常候选、拆除影响和按原号减权仍可用。 */
+    @Test
+    void staleProductCanBePausedAndRevokedWithoutHidingOtherChoices() throws Exception {
+        var route = gravelRoute(8);
+        var invalid = new StackSample(1, route.sample().encoded(), 32);
+        var old = new Route(route.source(), route.collector(), route.silo(), invalid);
+        var permit = new Permit(UUID.randomUUID(), old, true);
+        workshop.data.get(route.collector()).put(CollectionPermits.KEY, CollectionPermits.EMPTY.with(permit));
+        var other = workshop.place(route.source().type(), 29, 1);
+        workshop.product(other, route.sample(), 2);
+        var page = open(route.collector());
+        actions.click(buttons, 44, LEFT);
+        actions.click(buttons, 4, LEFT);
+        expectLine(50, page.tr(OUTPUT + "dismantle", "count", 1).color(YELLOW));
+        actions.click(buttons, 48, LEFT);
+        actions.click(buttons, 4, LEFT);
+        assertEquals(Material.BARRIER, actions.icon(buttons, 9).getType());
+        assertEquals(Material.GRAVEL, actions.icon(buttons, 10).getType());
+        actions.click(buttons, 9, LEFT);
+        actions.click(buttons, 43, LEFT);
+        actions.click(buttons, 41, LEFT);
+        assertEquals(List.of(new Permit(permit.id(), old, false)),
+                new NetworkRoutes(workshop, route.source()).collections(route.source()));
+        actions.click(buttons, 9, LEFT);
+        assertFalse(buttons.containsKey(43), "失效品样不能恢复收货");
+        actions.click(buttons, 44, LEFT);
+        actions.click(buttons, 37, LEFT);
+        actions.click(buttons, 41, LEFT);
+        assertFalse(new NetworkRoutes(workshop, route.source()).occupied(route.source()));
+        assertEquals(8, workshop.count(route.source()));
+        assertEquals(SiloStock.EMPTY, workshop.settings.stock(route.silo()));
+    }
+
+    /** 只替换结案回执。原连接应收到这次试送的操作号，不得另起一笔。 */
+    @Test
+    void anUncertainTrialReportsOnlyItsOriginalOperation() throws Exception {
+        var route = gravelRoute(8);
+        var uncertain = spy(collection);
+        when(services.service.collection()).thenReturn(uncertain);
+        doAnswer(call -> {
+            LocalCollection.Preview preview = call.getArgument(0);
+            return completedFuture(new Transfer(preview.opId(), 0, Transfer.Status.UNCERTAIN));
+        }).when(uncertain).confirm(any(), eq(workshop.actor));
+        previewTrial(route);
+        actions.click(buttons, 41, LEFT);
+        var preview = ArgumentCaptor.forClass(LocalCollection.Preview.class);
+        verify(uncertain).confirm(preview.capture(), eq(workshop.actor));
+        verify(workshop.player).sendMessage(services.labels.render(OUTPUT + "uncertain",
+                Map.of("operation", preview.getValue().opId())).color(RED));
+    }
+
+    /** 仓前暂停再恢复会换许可。加工机原详情和已画出的解除按钮均不得替换成新许可。 */
+    @Test
+    void restoringAtTheSiloInvalidatesOldRevocationFromTheMachine() throws Exception {
+        var route = gravelRoute(8);
+        var enable = collection.preview(route.collector(), route, LocalCollection.Action.ENABLE);
+        assertEquals(COMMITTED, await(collection.confirm(enable, workshop.actor)).status());
+        var panel = new LogisticsPanel(services, mock());
+        var source = route.source();
+        var button = panel.button(source, workshop.actor, false, mock(Runnable.class));
+        actions.click(Map.of(22, button), 22, LEFT);
+        actions.click(buttons, 9, LEFT);
+        var detail = buttons;
+        actions.click(buttons, 24, LEFT);
+        var revoke = buttons;
+        var refresh = redraw;
+        assertTrue(revoke.containsKey(50));
+
+        for (boolean enabled : List.of(false, true)) {
+            open(route.silo());
+            actions.click(buttons, 28, LEFT);
+            actions.click(buttons, 9, LEFT);
+            actions.click(buttons, 20, LEFT);
+            actions.click(buttons, 50, LEFT);
+            var current = new NetworkRoutes(workshop, source).collections(source).getFirst();
+            assertEquals(enabled, current.enabled());
+        }
+        var resumed = new NetworkRoutes(workshop, source).collections(source);
+        assertNotEquals(enable.opId(), resumed.getFirst().id());
+        buttons = refresh.apply(workshop.player);
+        assertFalse(buttons.containsKey(50));
+        actions.click(detail, 24, LEFT);
+        assertFalse(buttons.containsKey(50));
+        actions.click(revoke, 50, LEFT);
+        assertEquals(resumed, new NetworkRoutes(workshop, source).collections(source));
+
+        var fresh = panel.button(source, workshop.actor, false, mock(Runnable.class));
+        actions.click(Map.of(22, fresh), 22, LEFT);
+        actions.click(buttons, 9, LEFT);
+        actions.click(buttons, 24, LEFT);
+        actions.click(buttons, 50, LEFT);
+        assertFalse(new NetworkRoutes(workshop, source).occupied(source));
+        assertEquals(8, workshop.count(source));
+    }
+
+    /** 两台磨机同高直排。试送只加工一件砂砾，持续许可须另认原方向、工艺和留量。 */
+    @Test
+    void directSupplyNeedsAnExplicitRecipeAndSeparateTrialAndEnableClicks() throws Exception {
+        var grinder = new NamespacedKey("teaneko", "grinder");
+        var source = workshop.place(grinder, 29, 0);
+        var transporter = workshop.place(TRANSPORTER, 30, 0);
+        var target = workshop.place(grinder, 31, 0);
+        workshop.place(grinder, 30, -1);
+        var gravel = StackSample.of(ItemStack.of(Material.GRAVEL));
+        workshop.product(source, gravel, 8);
+        open(transporter);
+        assertEquals(List.of(11, 13, 15, 44), buttons.keySet().stream().sorted().toList());
+        assertEquals(Material.GRAVEL, actions.icon(buttons, 11).getType());
+        assertEquals(Material.SAND, actions.icon(buttons, 13).getType());
+        actions.click(buttons, 44, LEFT);
+        actions.click(buttons, 4, LEFT);
+        assertEquals(Material.BARRIER, actions.icon(buttons, 1).getType(), "北向缺少来源。");
+        actions.click(buttons, 5, LEFT);
+        assertFalse(buttons.containsKey(37));
+        actions.click(buttons, 13, LEFT);
+        actions.click(buttons, 44, LEFT);
+        actions.click(buttons, 22, LEFT);
+        actions.click(buttons, 21, LEFT);
+        actions.click(buttons, 21, LEFT);
+        actions.click(buttons, 22, LEFT);
+        actions.click(buttons, 20, LEFT);
+        actions.click(buttons, 21, LEFT);
+        actions.click(buttons, 21, LEFT);
+        actions.click(buttons, 44, LEFT);
+        actions.click(buttons, 37, LEFT);
+        actions.click(buttons, 39, LEFT);
+        assertEquals(8, workshop.count(source));
+        actions.click(buttons, 37, LEFT);
+        var trial = buttons;
+        expectLine(41, Component.text(services.labels.messages.text(SUPPLY + "try_cost")));
+        expectLine(41, services.labels.render(SUPPLY + "after", Map.of("source", 7, "target", 1)));
+        actions.click(trial, 41, RIGHT);
+        assertEquals(8, workshop.count(source));
+        actions.click(trial, 41, LEFT);
+        actions.click(trial, 41, LEFT);
+        assertEquals(7, workshop.count(source));
+        assertEquals(1, input.inspect(target, gravel).stored());
+        assertTrue(new NetworkRoutes(workshop, source).supplies(source).isEmpty());
+        assertFalse(buttons.containsKey(37));
+        actions.click(buttons, 43, LEFT);
+        for (var warning : List.of("enable_only", "enable_hint", "manual", "limit_hint")) {
+            expectLine(41, Component.text(services.labels.messages.text(SUPPLY + warning)));
+        }
+        actions.click(buttons, 41, LEFT);
+        var permit = new NetworkRoutes(workshop, transporter).supplies(transporter).getFirst();
+        assertEquals(new SupplyRoute(source, transporter, target, gravel,
+                new NamespacedKey("teaneko", "grinder/gravel"), 6, 2), permit.route());
+        assertTrue(permit.enabled());
+        assertEquals(1, input.inspect(target, gravel).stored(), "授权本身不能记作实送。");
+        await(supply.deliver(transporter));
+        assertEquals(7, workshop.count(source));
+        assertEquals("busy", input.inspect(target, gravel).problem(), "试送入机即加工，忙时不得补料。");
+    }
+
+    /** 旧备料许可只能重新授权。取消不迁权，换号后首送按留量扣仓并自动加工。 */
+    @Test
+    void legacySupplyRequiresOwnerConfirmationBeforeAutomaticProcessing() throws Exception {
+        var silo = workshop.place(SILO, 29, 0);
+        var transporter = workshop.place(TRANSPORTER, 30, 0);
+        var target = workshop.place(new NamespacedKey("teaneko", "grinder"), 31, 0);
+        var gravel = StackSample.of(ItemStack.of(Material.GRAVEL));
+        workshop.data.get(silo).put(SiloStock.KEY, new SiloStock(gravel, 8, null));
+        workshop.data.get(silo).put(Reserve.KEY, new Reserve(1, 2));
+        var permit = new SupplyPermit(UUID.randomUUID(), supply.choices(transporter).getFirst(), true);
+        var legacy = new SupplySetting(1, SupplySetting.of(permit).line());
+        workshop.data.get(transporter).put(SupplySetting.KEY, legacy);
+        new LogisticsPanel(services, mock()).open(transporter, workshop.actor, null);
+        var labels = services.labels.messages;
+        expectLine(43, Component.text(labels.text(SUPPLY + "legacy")).color(YELLOW));
+        assertFalse(buttons.containsKey(37));
+        actions.click(buttons, 43, LEFT);
+        expectLine(13, Component.text(labels.text(SUPPLY + "legacy_hint")));
+        expectLine(41, Component.text(labels.text(SUPPLY + "manual")));
+        expectLine(41, Component.text(labels.text(SUPPLY + "enable_only")));
+        expectLine(41, Component.text(labels.text(SUPPLY + "enable_hint")));
+        expectLine(41, services.labels.render(SUPPLY + "stock", Map.of("source", 8, "target", 0)));
+        expectLine(41, Component.text(labels.text(SUPPLY + "limit_hint")));
+        actions.click(buttons, 39, LEFT);
+        await(supply.deliver(transporter));
+        assertEquals(legacy, workshop.data.get(transporter).get(SupplySetting.KEY));
+        assertEquals(8, workshop.settings.stock(silo).amount());
+        actions.click(buttons, 43, LEFT);
+        actions.click(buttons, 41, LEFT);
+        var current = new NetworkRoutes(workshop, transporter).supplies(transporter).getFirst();
+        assertNotEquals(permit.id(), current.id());
+        assertTrue(current.enabled());
+        await(supply.deliver(transporter));
+        assertEquals(2, workshop.settings.stock(silo).amount());
+        var inputQuote = input.inspect(target, gravel);
+        assertEquals(6, inputQuote.stored());
+        assertEquals("busy", inputQuote.problem());
+        buttons = redraw.apply(workshop.player);
+        expectLine(15, services.labels.render(OUTPUT + "sent", Map.of("amount", 6)));
+    }
+
+    /** 拒包时从仓前重认旧线、从加工机恢复暂停线都须看见持续消耗后果，取消应回原线路。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void plainEndpointReviewWarnsBeforeRestoringSupply(boolean fromSilo) throws Exception {
+        var silo = workshop.place(SILO, 29, 0);
+        var transporter = workshop.place(TRANSPORTER, 30, 0);
+        var target = workshop.place(new NamespacedKey("teaneko", "grinder"), 31, 0);
+        var gravel = StackSample.of(ItemStack.of(Material.GRAVEL));
+        workshop.data.get(silo).put(SiloStock.KEY, new SiloStock(gravel, 8, null));
+        var permit = new SupplyPermit(UUID.randomUUID(), supply.choices(transporter).getFirst(), fromSilo);
+        var setting = SupplySetting.of(permit);
+        var saved = fromSilo ? new SupplySetting(1, setting.line()) : setting;
+        workshop.data.get(transporter).put(SupplySetting.KEY, saved);
+        var session = mock(FoliaMenuSession.class);
+        when(session.id()).thenReturn(actions.session());
+        var title = new AtomicReference<Component>();
+        when(services.menus.hasMenuResources(workshop.player)).thenReturn(false);
+        when(services.menus.replaceForViewer(any(), eq(""), any())).thenAnswer(call -> {
+            Function<Player, FoliaMenu> layout = call.getArgument(2);
+            var opened = layout.apply(workshop.player);
+            assertEquals(6, opened.rows());
+            title.set(opened.title());
+            return completedFuture(session);
+        });
+        if (fromSilo) {
+            open(silo);
+            actions.click(buttons, 28, LEFT);
+        } else {
+            new LogisticsPanel(services, mock()).open(target, workshop.actor, mock(Runnable.class));
+        }
+        actions.click(buttons, 40, LEFT);
+        actions.click(buttons, 9, LEFT);
+        actions.click(buttons, 20, LEFT);
+        var labels = services.labels.messages;
+        assertEquals(Component.text(labels.text(SUPPLY + "confirm.enable")), title.get());
+        if (fromSilo) {
+            expectLine(4, Component.text(labels.text(SUPPLY + "legacy_hint")));
+        }
+        expectLine(50, Component.text(labels.text(SUPPLY + "manual")));
+        expectLine(50, Component.text(labels.text(SUPPLY + "enable_only")));
+        expectLine(50, Component.text(labels.text(SUPPLY + "enable_hint")));
+        expectLine(50, Component.text(labels.text(SUPPLY + "limit_hint")));
+        actions.click(buttons, 48, LEFT);
+        var normal = fromSilo ? "item.teaneko.silo.name" : SUPPLY + "logistics";
+        assertEquals(Component.text(labels.text(normal)), title.get());
+        assertEquals(saved, workshop.data.get(transporter).get(SupplySetting.KEY));
+        actions.click(buttons, 20, LEFT);
+        actions.click(buttons, 50, LEFT);
+        assertEquals(Component.text(labels.text(normal)), title.get());
+        var resumed = new NetworkRoutes(workshop, target).supplies(target).getFirst();
+        assertTrue(resumed.enabled());
+        assertNotEquals(permit.id(), resumed.id());
+    }
+
+    /** 仓在南、提取机在北。恢复后旧按钮不得解除新许可，解除当前线路也保留仓共用留量。 */
+    @Test
+    void restoringSupplyFromTheControllerInvalidatesAnOldMachineRevocation() throws Exception {
+        var silo = workshop.place(SILO, 30, 1);
+        var transporter = workshop.place(TRANSPORTER, 30, 0);
+        var extractor = workshop.place(new NamespacedKey("teaneko", "extractor"), 30, -1);
+        var ear = StackSample.of(PlanterProduct.EAR.create(workshop.items));
+        workshop.data.get(silo).put(SiloStock.KEY, new SiloStock(ear, 8, null));
+        open(silo);
+        actions.click(buttons, 22, LEFT);
+        actions.click(buttons, 32, LEFT);
+        actions.click(buttons, 32, LEFT);
+        actions.click(buttons, 39, LEFT);
+        actions.click(buttons, 50, LEFT);
+        assertEquals(2, new NetworkRoutes(workshop, silo).reserve(silo));
+
+        open(transporter);
+        actions.click(buttons, 13, LEFT);
+        assertEquals(Material.WHEAT, actions.icon(buttons, 13).getType());
+        actions.click(buttons, 43, LEFT);
+        actions.click(buttons, 41, LEFT);
+        var first = new NetworkRoutes(workshop, silo).supplies(silo).getFirst();
+        assertEquals(new NamespacedKey("teaneko", "extractor/cat_tail_ear"), first.route().recipe());
+
+        var panel = new LogisticsPanel(services, mock());
+        var machine = panel.button(extractor, workshop.actor, false, mock(Runnable.class));
+        actions.click(Map.of(22, machine), 22, LEFT);
+        actions.click(buttons, 40, LEFT);
+        actions.click(buttons, 9, LEFT);
+        actions.click(buttons, 24, LEFT);
+        var old = buttons;
+        var refresh = redraw;
+        assertTrue(old.containsKey(50));
+
+        open(silo);
+        actions.click(buttons, 28, LEFT);
+        actions.click(buttons, 40, LEFT);
+        actions.click(buttons, 9, LEFT);
+        actions.click(buttons, 20, LEFT);
+        actions.click(buttons, 50, LEFT);
+        assertFalse(new NetworkRoutes(workshop, silo).supplies(silo).getFirst().enabled());
+        open(transporter);
+        actions.click(buttons, 43, LEFT);
+        actions.click(buttons, 41, LEFT);
+        var resumed = new NetworkRoutes(workshop, extractor).supplies(extractor).getFirst();
+        assertNotEquals(first.id(), resumed.id());
+        assertTrue(resumed.enabled());
+        assertFalse(refresh.apply(workshop.player).containsKey(50));
+        actions.click(old, 50, LEFT);
+        assertEquals(List.of(resumed), new NetworkRoutes(workshop, silo).supplies(silo));
+        open(transporter);
+        actions.click(buttons, 44, LEFT);
+        actions.click(buttons, 37, LEFT);
+        actions.click(buttons, 41, LEFT);
+        var detached = new NetworkRoutes(workshop, silo);
+        assertTrue(detached.supplies(silo).isEmpty());
+        assertEquals(2, detached.reserve(silo));
+        assertEquals(8, workshop.settings.stock(silo).amount());
+    }
+
+    /** 减权保留原许可。读数完整时显示仓的真实留量，远端卸载后不能把缺省零值作为库存。 */
+    @ParameterizedTest
+    @ValueSource(ints = {43, 37})
+    void reducingSupplyShowsTheSharedReserveUntilTheRemoteSiloUnloads(int slot) throws Exception {
+        var silo = workshop.place(SILO, 29, 0);
+        var transporter = workshop.place(TRANSPORTER, 30, 0);
+        var target = workshop.place(new NamespacedKey("teaneko", "grinder"), 31, 0);
+        var gravel = StackSample.of(ItemStack.of(Material.GRAVEL));
+        workshop.data.get(silo).put(SiloStock.KEY, new SiloStock(gravel, 8, null));
+        workshop.data.get(silo).put(Reserve.KEY, new Reserve(1, 2));
+        var route = supply.choices(transporter).getFirst();
+        var permit = new SupplyPermit(UUID.randomUUID(), route, true);
+        workshop.data.get(transporter).put(SupplySetting.KEY, SupplySetting.of(permit));
+        var page = open(transporter);
+        actions.click(buttons, 44, LEFT);
+        actions.click(buttons, slot, LEFT);
+        var recipe = page.tr(SUPPLY + "recipe", "input", page.name(gravel),
+                "output", ItemStack.of(Material.SAND).effectiveName().hoverEvent(null));
+        for (int display : List.of(13, 41)) {
+            expectLine(display, page.tr(SUPPLY + "shared", "amount", 2));
+            expectLine(display, page.tr(SUPPLY + "stock", "source", 8, "target", 0));
+            expectLine(display, recipe);
+        }
+        workshop.offline.add(silo);
+        buttons = redraw.apply(workshop.player);
+        expectLine(41, page.tr(SUPPLY + "source", "machine", page.device(silo)));
+        expectLine(41, page.tr(SUPPLY + "target", "machine", page.device(target)));
+        var lines = actions.icon(buttons, 41).getItemMeta().lore();
+        assertNotNull(lines);
+        for (var hidden : List.of(page.tr(SUPPLY + "shared", "amount", 0),
+                page.tr(SUPPLY + "stock", "source", 0, "target", 0), recipe)) {
+            assertFalse(lines.contains(hidden.colorIfAbsent(WHITE).decoration(ITALIC, false)));
+        }
+        actions.click(buttons, 41, LEFT);
+        var current = new NetworkRoutes(workshop, transporter);
+        assertEquals(slot == 43 ? List.of(new SupplyPermit(permit.id(), route, false)) : List.of(),
+                current.supplies(transporter));
+        assertEquals(2, current.reserve(silo));
+        assertEquals(8, workshop.settings.stock(silo).amount());
+    }
+
+    /** 旧样品的堆叠上限已失效，仍可从转运器按原许可减权，不能恢复或代换原料。 */
+    @Test
+    void anInvalidSupplySampleCanOnlyBePausedOrRevoked() throws Exception {
+        var source = workshop.place(SILO, 29, 0);
+        var transporter = workshop.place(TRANSPORTER, 30, 0);
+        var target = workshop.place(new NamespacedKey("teaneko", "grinder"), 31, 0);
+        var gravel = StackSample.of(ItemStack.of(Material.GRAVEL));
+        workshop.data.get(source).put(SiloStock.KEY, new SiloStock(gravel, 8, null));
+        var route = new SupplyRoute(source, transporter, target, new StackSample(1, gravel.encoded(), 32),
+                new NamespacedKey("teaneko", "grinder/gravel"), 6, 0);
+        var permit = new SupplyPermit(UUID.randomUUID(), route, true);
+        workshop.data.get(transporter).put(SupplySetting.KEY, SupplySetting.of(permit));
+        open(transporter);
+        assertEquals(Material.BARRIER, actions.icon(buttons, 13).getType());
+        actions.click(buttons, 43, LEFT);
+        actions.click(buttons, 41, LEFT);
+        assertEquals(List.of(new SupplyPermit(permit.id(), route, false)),
+                new NetworkRoutes(workshop, source).supplies(source));
+        actions.click(buttons, 44, LEFT);
+        assertFalse(buttons.containsKey(43));
+        actions.click(buttons, 37, LEFT);
+        actions.click(buttons, 41, LEFT);
+        assertFalse(new NetworkRoutes(workshop, transporter).occupied(transporter));
+    }
+
+    /** 没有成员的中枢也可能留着失效样板。拆机只提示注销，不依赖图鉴权限或样品解码。 */
+    @Test
+    void removalWarnsOnlyAboutActualPatternLossWithoutDisclosingTheRecipe() throws Exception {
+        var empty = workshop.place(HUB, 10, 0);
+        var warning = open(empty).tr(H + "pattern.dismantle").color(YELLOW);
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 4, LEFT);
+        for (int slot : List.of(4, 50)) {
+            assertFalse(actions.icon(buttons, slot).getItemMeta().lore().contains(warning.decoration(ITALIC, false)));
+        }
+        assertTrue(workshop.settings.removable(empty));
+
+        var standalone = workshop.place(HUB, 12, 0);
+        var lost = new StackSample(1, "?", 64);
+        var retired = new HubPatterns.Pattern("private:retired", 1, List.of(lost), lost, 1);
+        workshop.data.get(standalone).put(LogisticsRecords.PATTERNS,
+                new HubPatterns(Map.of(UUID.randomUUID(), retired)));
+        when(workshop.player.hasPermission(RECIPE_PERMISSION)).thenReturn(true);
+        var page = open(standalone);
+        when(workshop.player.hasPermission(RECIPE_PERMISSION)).thenReturn(false);
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 4, LEFT);
+        expectLine(4, warning);
+        assertEquals(List.of(page.tr(H + "remove").color(WHITE).decoration(ITALIC, false),
+                warning.decoration(ITALIC, false)), actions.icon(buttons, 50).getItemMeta().lore());
+        assertFalse(workshop.settings.removable(standalone));
+        actions.click(buttons, 50, LEFT);
+        assertTrue(workshop.settings.removable(standalone));
+    }
+
+    /** 先改登记表再点旧按钮，以及获准后再改表，都必须重新核对拆除影响。 */
+    @Test
+    void aBookChangeInvalidatesPendingAndApprovedRemovalEvenWhenPatternsRemain() throws Exception {
+        var standalone = workshop.place(HUB, 10, 0);
+        var recipes = mock(HubRecipes.class);
+        var craft = new HubCraft(workshop, workshop.access, recipes, workshop.execution);
+        when(workshop.player.hasPermission(RECIPE_PERMISSION)).thenReturn(true);
+        var powder = StackSample.of(ItemStack.of(Material.GUNPOWDER));
+        var meal = StackSample.of(ItemStack.of(Material.BONE_MEAL));
+        var fertilizer = new HubPatterns.Pattern("teaneko:nitrophosphate", 1, List.of(powder, meal),
+                StackSample.of(ItemStack.of(Material.SUGAR)), 3);
+        var rack = new HubPatterns.Pattern("teaneko:crop_rack", 1, List.of(
+                StackSample.of(ItemStack.of(Material.OAK_FENCE_GATE)), fertilizer.output()),
+                StackSample.of(ItemStack.of(Material.SCAFFOLDING)), 1);
+        when(recipes.permits(any(), anyList())).thenReturn(true);
+        long epoch = workshop.loadEpoch(standalone);
+        assertEquals(COMMITTED, await(craft.register(standalone, workshop.actor, UUID.randomUUID(),
+                workshop.revision(standalone), epoch, fertilizer)).status());
+        // 已获拆除许可，再打开一次预览。新登记必须同时作废原许可和未确认的页面。
+        approveRemoval(standalone);
+        open(standalone);
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 4, LEFT);
+        var stale = buttons;
+        var second = UUID.randomUUID();
+        assertEquals(COMMITTED, await(craft.register(standalone, workshop.actor, second,
+                workshop.revision(standalone), epoch, rack)).status());
+        assertFalse(workshop.settings.removable(standalone));
+        assertFalse(redraw.apply(workshop.player).containsKey(50));
+        actions.click(stale, 50, LEFT);
+        assertFalse(workshop.settings.removable(standalone));
+
+        approveRemoval(standalone);
+        assertEquals(COMMITTED, await(craft.revoke(standalone, workshop.actor, UUID.randomUUID(),
+                workshop.revision(standalone), epoch, second)).status());
+        assertFalse(workshop.settings.removable(standalone));
+        approveRemoval(standalone);
+    }
+
+    private void approveRemoval(MachineRef standalone) throws Exception {
+        open(standalone);
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 4, LEFT);
+        actions.click(buttons, 50, LEFT);
+        assertTrue(workshop.settings.removable(standalone));
+    }
+
     @ParameterizedTest
     @CsvSource({"true,40", "false,40", "true,4", "false,4"})
     void onlyProductsUsingTheDepartingSiloLoseTheirDestination(boolean removeDefault, int slot) throws Exception {
         var target = removeDefault ? fallback : specific;
         var page = open(target);
+        actions.click(buttons, 34, LEFT);
         actions.click(buttons, slot, LEFT);
-        assertTrue(buttons.containsKey(39));
+        assertTrue(buttons.containsKey(43));
         var missing = page.reason("no_silo").color(RED);
         int lost = removeDefault ? PlanterProduct.values().length - 1 : 1;
         expectLine(4, page.tr(H + "routes.affected", "count", lost));
         expectLine(4, page.tr(H + "routes.check_loss").color(AQUA));
         actions.click(buttons, 40, LEFT);
-        assertFalse(buttons.containsKey(39));
+        assertFalse(buttons.containsKey(43));
         int shown = 0;
         for (var product : PlanterProduct.values()) {
             if (removeDefault == (product == PlanterProduct.WHEAT)) {
@@ -251,13 +851,14 @@ final class RoutingPanelTest {
         assertEquals(lost, shown);
         assertFalse(buttons.containsKey(50));
         actions.click(buttons, 45, LEFT);
-        assertTrue(buttons.containsKey(39));
+        assertTrue(buttons.containsKey(43));
         expectLine(9, page.tr(L + "preview.current", "destination", page.device(fallback)));
         expectLine(10, page.tr(L + "preview.current", "destination", page.device(specific)));
         expectLine(removeDefault ? 9 : 10, page.tr(L + "preview.next", "destination", missing));
         expectLine(removeDefault ? 10 : 9, page.tr(L + "preview.unchanged", "destination",
                 page.device(removeDefault ? specific : fallback)));
-        actions.click(buttons, 39, LEFT);
+        actions.click(buttons, 43, LEFT);
+        actions.click(buttons, 50, LEFT);
         var routes = new NetworkRoutes(workshop, hub);
         if (slot == 40) {
             assertNull(routes.network(target));
@@ -278,12 +879,13 @@ final class RoutingPanelTest {
     @EnumSource(PlanterProduct.class)
     void productPreviewAndReceiptRetainTheSameLocalizedComponent(PlanterProduct product) throws Exception {
         var page = open(hub);
-        actions.click(buttons, 16, LEFT);
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 24, LEFT);
         assertTrue(buttons.keySet().containsAll(PRODUCT_SLOTS));
         for (int i = 0; i < product.ordinal() / PRODUCT_SLOTS.size(); i++) {
             actions.click(buttons, 50, LEFT);
         }
-        assertTrue(buttons.keySet().containsAll(List.of(4, 13, 45, 49, 53)));
+        assertTrue(buttons.keySet().containsAll(List.of(4, 13, 46, 49)));
         var item = product.create(workshop.items);
         var label = item.effectiveName();
         int slot = PRODUCT_SLOTS.get(product.ordinal() % PRODUCT_SLOTS.size());
@@ -292,8 +894,9 @@ final class RoutingPanelTest {
         actions.click(buttons, slot, LEFT);
         var target = product == PlanterProduct.WHEAT ? fallback : specific;
         actions.click(buttons, target.equals(fallback) ? 9 : 10, LEFT);
+        actions.click(buttons, 43, LEFT);
         expectLine(4, label);
-        actions.click(buttons, 39, LEFT);
+        actions.click(buttons, 50, LEFT);
         verify(workshop.player).sendMessage(page.tr(H + "routes.set_product", "product", label,
                 "destination", page.device(target)).color(GREEN));
         var routes = new NetworkRoutes(workshop, hub);
@@ -321,9 +924,10 @@ final class RoutingPanelTest {
         var fallbackSelection = routes.hub(hub).fallback();
         workshop.route(hub, new Hub(false, fallbackSelection, Map.of()));
         var page = open(hub);
-        expectLine(16, page.tr(H + "routes.assigned", "count", 0));
-        var initial = actions.icon(buttons, 16).getItemMeta().lore().size();
-        actions.click(buttons, 16, LEFT);
+        actions.click(buttons, 42, LEFT);
+        expectLine(24, page.tr(H + "routes.assigned", "count", 0));
+        var initial = actions.icon(buttons, 24).getItemMeta().lore().size();
+        actions.click(buttons, 24, LEFT);
         expectLine(19, page.tr(H + "routes.via_default", "destination", page.device(fallback)));
         var assignments = new EnumMap<PlanterProduct, Selection>(PlanterProduct.class);
         for (var product : PlanterProduct.values()) {
@@ -334,18 +938,19 @@ final class RoutingPanelTest {
         expectLine(4, page.tr(H + "routes.assigned", "count", assignments.size()));
         expectLine(19, page.tr(H + "routes.direct", "destination", page.device(specific)));
         assertEquals(initial, actions.icon(buttons, 4).getItemMeta().lore().size());
-        actions.click(buttons, 45, LEFT);
-        assertEquals(initial, actions.icon(buttons, 16).getItemMeta().lore().size());
-        expectLine(16, page.tr(H + "routes.entry", "product", page.tr(H + "routes.default"),
+        actions.click(buttons, 49, LEFT);
+        assertEquals(initial, actions.icon(buttons, 24).getItemMeta().lore().size());
+        expectLine(24, page.tr(H + "routes.entry", "product", page.tr(H + "routes.default"),
                 "destination", page.device(fallback)));
-        actions.click(buttons, 12, LEFT);
+        actions.click(buttons, 8, LEFT);
         actions.click(buttons, 9, LEFT);
         expectLine(4, page.tr(H + "routes.default_lost").color(YELLOW));
         expectLine(4, page.tr(H + "routes.affected", "count", 0));
         assertFalse(buttons.containsKey(40));
-        assertTrue(buttons.containsKey(39));
-        actions.click(buttons, 41, LEFT);
-        actions.click(buttons, 12, LEFT);
+        assertTrue(buttons.containsKey(50));
+        actions.click(buttons, 48, LEFT);
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 8, LEFT);
         actions.click(buttons, 10, LEFT);
         expectLine(4, page.tr(H + "routes.affected", "count", assignments.size()));
         assertTrue(actions.icon(buttons, 4).getItemMeta().lore().size() < assignments.size());
@@ -359,42 +964,44 @@ final class RoutingPanelTest {
         workshop.route(hub, current.assign(last, current.products().get(PlanterProduct.WHEAT)));
         connect(specific);
         var page = open(hub);
-        actions.click(buttons, 16, LEFT);
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 24, LEFT);
         int pages = Math.ceilDiv(PlanterProduct.values().length, PRODUCT_SLOTS.size());
         for (int i = 1; i < pages; i++) {
             actions.click(buttons, 50, LEFT);
         }
         assertFalse(buttons.containsKey(50));
         assertTrue(buttons.containsKey(48));
-        assertTrue(buttons.containsKey(53));
+        assertFalse(buttons.containsKey(45));
         assertEquals(page.tr(L + "page", "page", pages, "pages", pages),
-                actions.icon(buttons, 49).getItemMeta().itemName());
+                actions.icon(buttons, 46).getItemMeta().itemName());
         actions.click(buttons, 48, LEFT);
         assertEquals(page.tr(L + "page", "page", pages - 1, "pages", pages),
-                actions.icon(buttons, 49).getItemMeta().itemName());
+                actions.icon(buttons, 46).getItemMeta().itemName());
         actions.click(buttons, 50, LEFT);
         int slot = PRODUCT_SLOTS.get(last.ordinal() % PRODUCT_SLOTS.size());
         var missing = page.tr(H + "routes.direct", "destination", page.tr(H + "routes.missing").color(RED));
         expectLine(slot, missing);
         actions.click(buttons, 13, LEFT);
-        expectLine(4, page.device(fallback));
-        actions.click(buttons, 45, LEFT);
+        expectLine(20, page.device(fallback));
+        actions.click(buttons, 49, LEFT);
         expectLine(slot, missing);
         actions.click(buttons, 48, LEFT);
         actions.click(buttons, 50, LEFT);
         actions.click(buttons, slot, LEFT);
-        expectLine(4, missing);
-        expectLine(40, page.tr(H + "routes.after_clear", "destination", page.device(fallback)));
-        actions.click(buttons, 45, LEFT);
+        expectLine(24, missing);
+        expectLine(37, page.tr(H + "routes.after_clear", "destination", page.device(fallback)));
+        actions.click(buttons, 49, LEFT);
         expectLine(slot, missing);
         actions.click(buttons, slot, LEFT);
-        actions.click(buttons, 40, LEFT);
+        actions.click(buttons, 37, LEFT);
         expectLine(4, page.tr(L + "preview.next", "destination", page.device(fallback)));
-        actions.click(buttons, 39, LEFT);
+        actions.click(buttons, 50, LEFT);
         var updated = new NetworkRoutes(workshop, hub);
         assertFalse(updated.hub(hub).products().containsKey(last));
         assertEquals(fallback, updated.selected(hub, updated.hub(hub).route(last)));
-        actions.click(buttons, 16, LEFT);
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 24, LEFT);
         for (int i = 1; i < pages; i++) {
             actions.click(buttons, 50, LEFT);
         }
@@ -404,19 +1011,21 @@ final class RoutingPanelTest {
     @Test
     void replacingTheWarehouseAtTheSamePositionInvalidatesTheSelection() throws Exception {
         var page = open(hub);
-        actions.click(buttons, 16, LEFT);
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 24, LEFT);
         actions.click(buttons, 50, LEFT);
         actions.click(buttons, 25, LEFT);
         actions.click(buttons, 10, LEFT);
+        actions.click(buttons, 43, LEFT);
         var original = buttons;
-        assertTrue(original.containsKey(39));
+        assertTrue(original.containsKey(50));
         workshop.data.remove(specific);
         var replacement = workshop.place(SILO, specific.position().x(), specific.position().z());
         connect(replacement);
         buttons = redraw.apply(workshop.player);
-        assertFalse(buttons.containsKey(39));
+        assertFalse(buttons.containsKey(50));
         expectLine(4, page.tr(L + "error.changed"));
-        actions.click(original, 39, LEFT);
+        actions.click(original, 50, LEFT);
         var routes = new NetworkRoutes(workshop, hub);
         assertEquals(fallback, routes.selected(hub, routes.hub(hub).route(PlanterProduct.GEL_BEAD)));
         verify(workshop.player).sendMessage(page.tr(L + "error.changed").color(RED));
@@ -433,12 +1042,13 @@ final class RoutingPanelTest {
             }
         }
         var page = open(fallback);
+        actions.click(buttons, 34, LEFT);
         actions.click(buttons, 40, LEFT);
         assertEquals(page.tr(L + "page", "page", 1, "pages", 2),
-                actions.icon(buttons, 49).getItemMeta().itemName());
+                actions.icon(buttons, 46).getItemMeta().itemName());
         actions.click(buttons, 50, LEFT);
         var second = page.tr(L + "page", "page", 2, "pages", 2);
-        assertEquals(second, actions.icon(buttons, 49).getItemMeta().itemName());
+        assertEquals(second, actions.icon(buttons, 46).getItemMeta().itemName());
         actions.click(buttons, 40, LEFT);
         int pages = Math.ceilDiv(PlanterProduct.values().length - 1, PRODUCT_SLOTS.size());
         for (int i = 1; i <= pages; i++) {
@@ -446,20 +1056,22 @@ final class RoutingPanelTest {
                 actions.click(buttons, 50, LEFT);
             }
             assertEquals(page.tr(L + "page", "page", i, "pages", pages),
-                    actions.icon(buttons, 49).getItemMeta().itemName());
-            assertFalse(buttons.containsKey(39));
+                    actions.icon(buttons, 46).getItemMeta().itemName());
+            assertFalse(buttons.containsKey(43));
         }
         actions.click(buttons, 45, LEFT);
-        assertEquals(second, actions.icon(buttons, 49).getItemMeta().itemName());
+        assertEquals(second, actions.icon(buttons, 46).getItemMeta().itemName());
         assertTrue(buttons.containsKey(48));
         assertFalse(buttons.containsKey(50));
-        actions.click(buttons, 39, LEFT);
+        actions.click(buttons, 43, LEFT);
+        actions.click(buttons, 50, LEFT);
         assertNull(new NetworkRoutes(workshop, hub).network(fallback));
     }
 
     @Test
     void reviewingLossesCannotRenewAStaleRemovalConfirmation() throws Exception {
         var page = open(fallback);
+        actions.click(buttons, 34, LEFT);
         actions.click(buttons, 4, LEFT);
         var confirmation = buttons;
         actions.click(buttons, 40, LEFT);
@@ -468,29 +1080,57 @@ final class RoutingPanelTest {
         workshop.product(earPlanter, StackSample.of(PlanterProduct.EAR.create(workshop.items)), 5);
         buttons = redraw.apply(workshop.player);
         expectLine(4, page.tr(L + "error.changed"));
-        assertFalse(buttons.containsKey(39));
+        assertFalse(buttons.containsKey(43));
         actions.click(details, 45, LEFT);
-        assertFalse(buttons.containsKey(39));
-        actions.click(confirmation, 39, LEFT);
-        verify(workshop.player).sendMessage(page.tr(L + "error.changed").color(RED));
+        assertFalse(buttons.containsKey(43));
+        actions.click(confirmation, 43, LEFT);
+        expectLine(4, page.tr(L + "error.changed"));
+        assertFalse(buttons.containsKey(50));
         assertFalse(workshop.settings.removable(fallback));
+    }
+
+    @Test
+    void anEmptyPlanterWaitsForItsProductWhenOnlyAProductSpecificRouteExists() throws Exception {
+        var network = new NetworkRoutes(workshop, hub).hub(hub);
+        workshop.route(hub, new Hub(true, null, network.products()));
+        workshop.products.remove(wheatPlanter);
+        var page = open(wheatPlanter);
+        expectLine(4, page.tr(ALL + "no_stock"));
+        expectLine(9, page.tr(H + "routes.no_offer"));
+        open(hub);
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 2, LEFT);
+        expectLine(10, page.device(hub));
+        var result = WorkshopFixture.await(workshop.round.collect(hub, workshop.actor, UUID.randomUUID(), hub));
+        assertEquals("unassigned", result.getFirst().reason());
+        assertNull(result.getLast().reason());
+        workshop.product(wheatPlanter, StackSample.of(PlanterProduct.WHEAT.create(workshop.items)), 3);
+        result = WorkshopFixture.await(workshop.round.collect(hub, workshop.actor, UUID.randomUUID(), hub));
+        assertEquals(3, result.getLast().sent());
+        assertEquals(3, workshop.settings.stock(specific).amount());
+        assertEquals(SiloStock.EMPTY, workshop.settings.stock(fallback));
     }
 
     @Test
     void pendingAndCollectorHeadersStayShortWhileEachPlanterKeepsItsQuantityAndKindTotals() throws Exception {
         var collector = new NetworkRoutes(workshop, hub).members(hub, COLLECTOR).getFirst();
         var page = open(hub);
-        var size = actions.icon(buttons, 28).getItemMeta().lore().size();
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 40, LEFT);
+        var size = actions.icon(buttons, 40).getItemMeta().lore().size();
         var products = PlanterProduct.values();
         for (int i = 0; i < products.length; i++) {
             var planter = workshop.place(PLANTER, 6, i);
             workshop.route(planter, new Binding(collector));
             workshop.product(planter, StackSample.of(products[i].create(workshop.items)), 1);
         }
-        open(hub);
-        expectLine(28, page.tr(ALL + "total_pending", "amount", 5 + products.length));
-        assertEquals(size, actions.icon(buttons, 28).getItemMeta().lore().size());
-        actions.click(buttons, 28, LEFT);
+        buttons = redraw.apply(workshop.player);
+        expectLine(40, page.tr(ALL + "total_pending", "amount", 5 + products.length));
+        assertEquals(size, actions.icon(buttons, 40).getItemMeta().lore().size());
+        actions.click(buttons, 40, LEFT);
+        assertEquals(3, workshop.count(wheatPlanter), "点只读合计不能触发汇收");
+        actions.click(buttons, 49, LEFT);
+        actions.click(buttons, 2, LEFT);
         assertEquals(size, actions.icon(buttons, 4).getItemMeta().lore().size());
         expectLine(9, page.tr(ALL + "same_kind", "planters", 2, "amount", 3));
         expectLine(10, page.tr(ALL + "same_kind", "planters", 2, "amount", 4));
@@ -508,11 +1148,28 @@ final class RoutingPanelTest {
         expectLine(4, page.tr(ALL + "total_pending", "amount", 3 + products.length));
         expectLine(4, page.tr(ALL + "waiting", "count", 1).color(RED));
         open(collector);
-        expectLine(12, page.tr(C + "sources.bound", "count", products.length + 2));
-        assertEquals(2, actions.icon(buttons, 12).getItemMeta().lore().size());
-        actions.click(buttons, 12, LEFT);
+        expectLine(2, page.tr(C + "sources.bound", "count", products.length + 2));
+        assertEquals(2, actions.icon(buttons, 2).getItemMeta().lore().size());
+        actions.click(buttons, 2, LEFT);
         expectLine(10, page.tr(C + "sources.product", "product", PlanterProduct.WHEAT.create(workshop.items)
                 .effectiveName(), "amount", 3));
+        actions.click(buttons, 10, LEFT);
+        expectLine(20, page.location(wheatPlanter, page.world));
+        expectLine(24, page.location(specific, page.world));
+        expectLine(31, page.tr(C + "sources.product", "product", PlanterProduct.WHEAT.create(workshop.items)
+                .effectiveName(), "amount", 3));
+        for (int turn = 0; turn < lastIndex / 8; turn++) {
+            actions.click(buttons, 42, LEFT);
+        }
+        assertFalse(buttons.containsKey(20), "翻页不沿用前页的盆");
+        assertFalse(buttons.containsKey(42));
+        actions.click(buttons, 9 + lastIndex % 8, LEFT);
+        expectLine(20, page.tr(C + "sources.product", "product",
+                products[products.length - 1].create(workshop.items).effectiveName(), "amount", 1));
+        expectLine(24, page.location(fallback, page.world));
+        expectLine(31, page.tr(L + "help.out_of_range"));
+        actions.click(buttons, 38, LEFT);
+        assertTrue(buttons.containsKey(42));
     }
 
     @Test
@@ -525,17 +1182,40 @@ final class RoutingPanelTest {
         item.editMeta(meta -> meta.displayName(Component.text("特殊标记")));
         workshop.data.get(extra).put(SiloStock.KEY, new SiloStock(StackSample.of(item), 7, null));
         var page = open(hub);
-        expectLine(14, page.tr(H + "routes.total", "amount", 16));
-        assertEquals(2, actions.icon(buttons, 14).getItemMeta().lore().size());
-        actions.click(buttons, 14, LEFT);
-        expectLine(9, page.tr(H + "stock.same_kind", "amount", 9));
-        expectLine(10, page.tr(H + "stock.same_kind", "amount", 9));
-        expectLine(11, page.tr(H + "stock.same_kind", "amount", 7));
+        assertFalse(buttons.containsKey(29));
+        assertFalse(buttons.containsKey(31));
+        var cursor = stacks.stack(Material.AIR, 0, new HashMap<>());
+        when(workshop.player.getItemOnCursor()).thenReturn(cursor);
+        var selected = new AtomicReference<FoliaMenuActionFixture.Deposit>();
+        when(services.menus.watchDepositForViewer(eq(workshop.actor), eq(actions.session()), isNull(), any(), any()))
+                .thenAnswer(call -> {
+                    selected.set(actions.deposit(call.getArgument(4)));
+                    buttons = selected.get().draw();
+                    return completedFuture(null);
+                });
+        actions.click(buttons, 11, LEFT);
+        expectLine(31, page.tr(H + "stock.group_amount", "amount", 7));
+        selected.get().click(10, LEFT);
+        expectLine(31, page.tr(H + "stock.group_amount", "amount", 9));
+        selected.get().click(31, LEFT);
+        assertEquals(0, workshop.carried);
+        assertEquals(4, workshop.settings.stock(fallback).amount());
+        assertEquals(5, workshop.settings.stock(specific).amount());
+        selected.get().click(38, LEFT);
+        actions.click(buttons, 40, LEFT);
+        assertTrue(buttons.containsKey(9));
+        assertTrue(buttons.containsKey(10));
+        assertFalse(buttons.containsKey(11), "自定义名称不同的仓不应命中同品筛选");
+        actions.click(buttons, 49, LEFT);
         workshop.offline.add(extra);
         workshop.held.add(fallback);
-        buttons = redraw.apply(workshop.player);
-        expectLine(4, page.tr(H + "routes.total", "amount", 5));
-        expectLine(10, page.tr(H + "stock.same_kind", "amount", 5));
+        buttons = selected.get().draw();
+        expectLine(31, page.tr(H + "stock.group_amount", "amount", 5));
+        selected.get().click(33, LEFT);
+        assertEquals(5, workshop.carried);
+        assertEquals(0, workshop.settings.stock(specific).amount());
+        assertEquals(4, workshop.settings.stock(fallback).amount());
+        assertEquals(7, workshop.settings.stock(extra).amount());
     }
 
     @Test
@@ -549,7 +1229,7 @@ final class RoutingPanelTest {
         WorkshopFixture.await(workshop.round.deliver(fallback));
         assertEquals(SiloStock.EMPTY, workshop.settings.stock(fallback));
         var access = new SiloAccess.Access(hub, fallback, routes.membership(fallback));
-        var slot = new SiloAccess.Slot(0, bead, 1);
+        var slot = new SiloAccess.Slot(0, bead, 1, 0, 0);
         var held = bead.item(1);
         when(workshop.inventory.getItem(0)).thenReturn(held);
         workshop.carried = 1;
@@ -564,6 +1244,43 @@ final class RoutingPanelTest {
         assertEquals(4096, workshop.settings.stock(fallback).amount());
         assertEquals(63, workshop.count(earPlanter));
         assertEquals(3, workshop.count(wheatPlanter));
+
+        // 满仓时同品只需腾位，异品必须改仓。两种界面和真实汇收均须给出相同原因。
+        var page = open(hub);
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 2, LEFT);
+        expectLine(9, page.reason("sink_full").color(YELLOW));
+        expectLine(10, page.reason("mismatch").color(YELLOW));
+        open(wheatPlanter);
+        expectLine(4, page.tr(P + "blocked", "reason", page.reason("mismatch")).color(RED));
+        var report = WorkshopFixture.await(workshop.round.collect(hub, workshop.actor, UUID.randomUUID(), hub));
+        assertEquals(List.of("sink_full", "mismatch"), report.stream().map(DeliveryRound.Line::reason).toList());
+        assertEquals(66, report.stream().mapToInt(DeliveryRound.Line::remaining).sum());
+        assertEquals(0, report.stream().mapToInt(DeliveryRound.Line::sent).sum());
+    }
+
+    /** 从控制页启用后仍停在汇收页。两层返回和首页停收必须分别回到正确位置。 */
+    @Test
+    void automaticCollectionReturnsThroughSettingsButHomeStopStaysHome() throws Exception {
+        var current = new NetworkRoutes(workshop, hub).hub(hub);
+        workshop.route(hub, new Hub(false, current.fallback(), current.products()));
+        open(hub);
+        actions.click(buttons, 42, LEFT);
+        actions.click(buttons, 40, LEFT);
+        actions.click(buttons, 44, LEFT);
+        actions.click(buttons, 50, LEFT);
+        assertTrue(new NetworkRoutes(workshop, hub).hub(hub).automatic());
+        assertTrue(buttons.containsKey(44));
+        actions.click(buttons, 49, LEFT);
+        assertTrue(buttons.containsKey(24));
+        actions.click(buttons, 49, LEFT);
+        assertTrue(buttons.containsKey(38));
+        actions.click(buttons, 4, LEFT);
+        actions.click(buttons, 50, LEFT);
+        assertFalse(new NetworkRoutes(workshop, hub).hub(hub).automatic());
+        assertTrue(buttons.containsKey(38));
+        assertFalse(buttons.containsKey(4));
+        assertFalse(buttons.containsKey(49));
     }
 
     @Test
@@ -571,9 +1288,13 @@ final class RoutingPanelTest {
         when(services.service.collect(eq(hub), eq(workshop.actor), any(UUID.class), eq(hub)))
                 .thenReturn(completedFuture(List.of()));
         open(hub);
-        actions.click(buttons, 30, LEFT);
-        actions.click(buttons, 45, LEFT);
-        actions.click(buttons, 30, LEFT);
+        for (int batch = 0; batch < 2; batch++) {
+            actions.click(buttons, 42, LEFT);
+            actions.click(buttons, 40, LEFT);
+            actions.click(buttons, 36, LEFT);
+            actions.click(buttons, 50, LEFT);
+            actions.click(buttons, 49, LEFT);
+        }
         var ids = ArgumentCaptor.forClass(UUID.class);
         verify(services.service, times(2)).collect(eq(hub), eq(workshop.actor), ids.capture(), eq(hub));
         assertNotEquals(ids.getAllValues().getFirst(), ids.getAllValues().getLast());
@@ -612,18 +1333,18 @@ final class RoutingPanelTest {
                 });
         open(collector);
         try {
-            actions.click(buttons, 10, LEFT);
+            actions.click(buttons, 36, LEFT);
             actions.click(buttons, 23, LEFT);
             assertTrue(buttons.containsKey(40));
             actions.click(buttons, 40, LEFT);
             verify(first).close();
-            assertTrue(buttons.containsKey(39));
+            assertTrue(buttons.containsKey(50));
             var stale = buttons;
             var changed = new ContainerTarget.Result<ContainerSeal.Ref>(null, "replaced");
             when(workshop.containers.confirm(collector, box)).thenReturn(completedFuture(changed));
             refresh.get().run();
-            assertFalse(buttons.containsKey(39));
-            actions.click(stale, 39, LEFT);
+            assertFalse(buttons.containsKey(50));
+            actions.click(stale, 50, LEFT);
             assertEquals(Collector.EMPTY, new NetworkRoutes(workshop, collector).collector(collector));
         } finally {
             if (subscription.get() != null) {
@@ -635,19 +1356,28 @@ final class RoutingPanelTest {
 
     @Test
     void cancellationAndChangedPlanterLeaveTheOriginalRouteIntact() throws Exception {
+        when(services.menus.watchDepositForViewer(eq(workshop.actor), eq(actions.session()), isNull(), any(), any()))
+                .thenAnswer(call -> {
+                    var menu = actions.deposit(call.getArgument(4));
+                    buttons = menu.draw();
+                    return completedFuture(null);
+                });
         var page = open(specific);
         var before = workshop.revision(specific);
+        actions.click(buttons, 34, LEFT);
         actions.click(buttons, 40, LEFT);
-        actions.click(buttons, 41, LEFT);
-        assertTrue(buttons.containsKey(40));
+        actions.click(buttons, 48, LEFT);
+        assertTrue(buttons.containsKey(34));
         assertEquals(before, workshop.revision(specific));
+        actions.click(buttons, 34, LEFT);
         actions.click(buttons, 40, LEFT);
+        actions.click(buttons, 43, LEFT);
         var previous = buttons;
         workshop.product(earPlanter, StackSample.of(PlanterProduct.EAR.create(workshop.items)), 4);
         buttons = redraw.apply(workshop.player);
-        assertFalse(buttons.containsKey(39));
+        assertFalse(buttons.containsKey(50));
         expectLine(4, page.tr(L + "error.changed"));
-        actions.click(previous, 39, LEFT);
+        actions.click(previous, 50, LEFT);
         verify(workshop.player).sendMessage(page.tr(L + "error.changed").color(RED));
         assertEquals(before, workshop.revision(specific));
         assertEquals(hub, new NetworkRoutes(workshop, hub).network(specific));

@@ -3,6 +3,6 @@
   "minVersion": "0.8.7",
   "compatibilityLevel": "JAVA_25",
   "package": "org.zexnocs.teaneko.client.menu.mixin",
-  "client": ["ContainerHighlightMixin"],
+  "client": ["ContainerHighlightMixin", "IContainerHover"],
   "injectors": {"defaultRequire": 1}
 }

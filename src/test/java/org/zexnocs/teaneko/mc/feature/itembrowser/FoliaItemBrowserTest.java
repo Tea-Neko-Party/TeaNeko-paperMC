@@ -57,9 +57,9 @@ import static org.mockito.Mockito.*;
  * 验证浏览指令的权限与反馈，以及分类声明通过真实浏览器入口生成首屏时的按需渲染。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.0.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 class FoliaItemBrowserTest {
     private final IFoliaItemRegistry items = mock(IFoliaItemRegistry.class);
@@ -126,7 +126,7 @@ class FoliaItemBrowserTest {
     }
 
     @Test
-    void playerCatalogResolvesFeatureCategoriesAndCountsOnlyPublishedItems() throws Exception {
+    void catalogsSharePublicCategoriesAndKeepPrivateModelsInPreviewOnly() throws Exception {
         FoliaMenuTypeFixture.initialize();
         try (var context = new GenericApplicationContext(); var factory = mockStatic(ItemStack.class)) {
             AutoConfigurationPackages.register(context, "org.zexnocs.teaneko.mc.feature");
@@ -136,23 +136,27 @@ class FoliaItemBrowserTest {
             for (var category : scanner.getClassesWithAnnotation(FoliaItemCategory.class).values()) {
                 doReturn(itemType).when(Registry.ITEM).get(category.icon().getKey());
             }
-            // 图鉴首页只需要注册标识与分类。使用独立标识，避免共用模型的物品被合并。
+            // 两份分类快照通过同一物品标识关联，避免共用模型的物品被合并。
+            Map<NamespacedKey, String> previews = new HashMap<>();
             Map<NamespacedKey, String> published = new HashMap<>();
             var models = scanner.getClassesWithAnnotation(FoliaItemModel.class).values();
             for (var model : models) {
+                var key = new NamespacedKey("test", "item_" + previews.size());
+                previews.put(key, model.category());
                 if (!model.recipeCategory().isEmpty()) {
-                    published.put(new NamespacedKey("test", "item_" + published.size()), model.recipeCategory());
+                    published.put(key, model.recipeCategory());
                 }
             }
             var byCategory = models.stream().collect(Collectors.groupingBy(FoliaItemModel::recipeCategory,
                     Collectors.mapping(FoliaItemModel::value, Collectors.toSet())));
-            var previewMachines = models.stream().filter(model -> model.category().equals("neko_tech"))
+            var previewMachines = models.stream()
+                    .filter(model -> model.category().equals("machines") || model.recipeCategory().equals("machines"))
                     .filter(model -> List.of(model.variants()).contains(model.value() + "/block"))
                     .map(FoliaItemModel::value).sorted().toList();
             var publicMachines = Set.of("planter", "collector", "silo", "workshop_hub", "grinder",
-                    "extractor", "recycler");
+                    "extractor", "recycler", "transporter");
             var machines = new HashSet<>(publicMachines);
-            machines.addAll(List.of("seed_cabinet", "transporter", "storage_interface", "relay_post",
+            machines.addAll(List.of("seed_cabinet", "storage_interface", "relay_post",
                     "power_furnace", "smelter", "energy_box", "stone_generator", "press", "order_desk",
                     "assembler", "seedling_sorter", "powered_planter", "auto_planter"));
             assertEquals(machines.stream().map(id -> "teaneko:machines/" + id).sorted().toList(), previewMachines);
@@ -183,38 +187,52 @@ class FoliaItemBrowserTest {
             }
             assertEquals(products, byCategory.get("products"));
             assertEquals(seeds, byCategory.get("seeds"));
-            when(items.recipeCategories()).thenReturn(published);
+            when(items.modelCategories()).thenReturn(Map.copyOf(previews));
+            when(items.recipeCategories()).thenReturn(Map.copyOf(published));
             var stacks = new FoliaItemStackFixture();
             factory.when(() -> ItemStack.of(any(Material.class)))
                     .thenAnswer(call -> stacks.stack(call.getArgument(0), 1, new HashMap<>()));
             factory.when(() -> ItemStack.deserializeBytes(any(byte[].class)))
                     .thenAnswer(call -> stacks.restore(call.getArgument(0)));
             var window = new FoliaMenuActionFixture(mock(Player.class), player, UUID.randomUUID());
+            int productCount = 5 + newProducts.size();
+            int seedCount = declarations.size();
+            when(menus.open(eq(player), eq(FoliaItemBrowser.PERMISSION), any())).thenAnswer(call -> {
+                Supplier<? extends IFoliaInventoryMenu> layout = call.getArgument(2);
+                assertCategories(window, layout.get(),
+                        List.of("全部物品", "机器", "材料", "模型测试", "栽培插件", "产物", "种子", "农用物资", "工具"),
+                        List.of(previews.size(), machines.size(), materials.size(), 1, 4, productCount, seedCount, 3, 1));
+                return CompletableFuture.completedFuture(null);
+            });
             when(menus.openForViewer(eq(player), eq(FoliaItemBrowser.RECIPE_PERMISSION), any())).thenAnswer(call -> {
                 Function<Player, ? extends IFoliaInventoryMenu> layout = call.getArgument(2);
-                var buttons = layout.apply(window.player()).buttons();
-                var names = List.of("全部物品", "机器", "材料", "栽培插件", "产物", "种子", "农用物资", "工具");
-                int productCount = 5 + newProducts.size();
-                int seedCount = declarations.size();
-                var counts = List.of(8 + materials.size() + publicMachines.size() + productCount + seedCount,
-                        publicMachines.size(), materials.size(), 4, productCount, seedCount, 3, 1);
-                assertEquals(names.size() + 1, buttons.size());
-                for (int slot = 0; slot < names.size(); slot++) {
-                    var meta = window.icon(buttons, slot).getItemMeta();
-                    assertEquals(Component.text(names.get(slot), NamedTextColor.GOLD), meta.itemName());
-                    assertEquals(List.of(Component.text("共 " + counts.get(slot) + " 种物品", NamedTextColor.GRAY)),
-                            meta.lore());
-                }
+                assertCategories(window, layout.apply(window.player()),
+                        List.of("全部物品", "机器", "材料", "栽培插件", "产物", "种子", "农用物资", "工具"),
+                        List.of(published.size(), publicMachines.size(), materials.size(), 4,
+                                productCount, seedCount, 3, 1));
                 return CompletableFuture.completedFuture(null);
             });
             var browser = new FoliaItemBrowser(items, scanner, menus, mock());
             try {
                 browser.initialize(plugin);
+                browser.open(player).toCompletableFuture().get(1, TimeUnit.SECONDS);
                 browser.openRecipes(player).toCompletableFuture().get(1, TimeUnit.SECONDS);
                 verify(items, never()).create(any(), anyInt());
             } finally {
                 browser.close();
             }
+        }
+    }
+
+    /** 核对首页的真实图标、顺序和可见物品数量，末行另有页码。 */
+    private static void assertCategories(FoliaMenuActionFixture window, IFoliaInventoryMenu layout,
+                                         List<String> names, List<Integer> counts) {
+        var buttons = layout.buttons();
+        assertEquals(names.size() + 1, buttons.size());
+        for (int slot = 0; slot < names.size(); slot++) {
+            var meta = window.icon(buttons, slot).getItemMeta();
+            assertEquals(Component.text(names.get(slot), NamedTextColor.GOLD), meta.itemName());
+            assertEquals(List.of(Component.text("共 " + counts.get(slot) + " 种物品", NamedTextColor.GRAY)), meta.lore());
         }
     }
 

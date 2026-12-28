@@ -22,24 +22,27 @@ import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.core.menu.FoliaDepositMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuClick;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.menu.api.FoliaMenuSkin;
+import org.zexnocs.teaneko.mc.feature.breeding.CropLabels.SeedLines;
 import org.zexnocs.teaneko.mc.feature.workshop.api.*;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Function;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static net.kyori.adventure.text.Component.text;
@@ -51,24 +54,19 @@ import static org.zexnocs.teaneko.mc.feature.workshop.recycler.RecyclerStock.CAP
 import static org.zexnocs.teaneko.mc.feature.workshop.recycler.RecyclerStock.THRESHOLD;
 
 /**
- * 回收机主面板、原槽选择和两种独立确认。选择与核对原件均在实体域，只有不可变凭据进入同主队列。
- * 各页先打开空窗口，首次订阅刷新时再显示可点击的按钮。
+ * 回收机在同一窗口原槽选料、预估并确认，放弃余量另行确认。只有不可变凭据进入同主队列。
+ * 弃余复核也留在原窗，首次订阅就绪后才开放操作。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 @TeaNekoInitializer(dependsOn = {FoliaMenuService.class, RecyclerInputs.class})
 final class RecyclerPanel implements IWorkshopObserver, ITeaNekoInitializer, Listener {
     private static final String PREFIX = "recycler.teaneko.";
-    private static final FoliaMenuSkin MAIN_SKIN = new FoliaMenuSkin(MACHINE, 3);
-    private static final FoliaMenuSkin SELECT_SKIN =
-            new FoliaMenuSkin(new NamespacedKey("teaneko", "recycler_select"), 5);
-    private static final FoliaMenuSkin CONFIRM_SKIN =
-            new FoliaMenuSkin(new NamespacedKey("teaneko", "recycler_confirm"), 3);
-    private static final FoliaMenuSkin DISCARD_SKIN =
-            new FoliaMenuSkin(new NamespacedKey("teaneko", "recycler_discard"), 3);
+    private static final FoliaMenuSkin MAIN_SKIN = new FoliaMenuSkin(new NamespacedKey("teaneko", "recycler_live"), 3);
+    private static final int DEPOSIT = 10;
 
     private final RegistrationSlot<Listener> listener = new RegistrationSlot<>("回收机选料", HandlerList::unregisterAll);
     private final FoliaChangeListeners<UUID> machines = new FoliaChangeListeners<>();
@@ -98,7 +96,7 @@ final class RecyclerPanel implements IWorkshopObserver, ITeaNekoInitializer, Lis
         listener.register(() -> this, events -> plugin.getServer().getPluginManager().registerEvents(events, plugin));
     }
 
-    /** 只通知正在选择或确认原料的玩家，忽略装备和副手。 */
+    /** 只通知正在查看回收机主窗的玩家，忽略装备和副手。 */
     @EventHandler(priority = EventPriority.MONITOR)
     public void onSlotChange(PlayerInventorySlotChangeEvent event) {
         if (event.getSlot() >= 0 && event.getSlot() < 36) {
@@ -111,7 +109,6 @@ final class RecyclerPanel implements IWorkshopObserver, ITeaNekoInitializer, Lis
     public void changed(MachineRef ref, Change change) {
         if (MACHINE.equals(ref.type())) {
             machines.changed(ref.instanceId());
-            selectors.changed(ref.ownerId());
         }
     }
 
@@ -124,14 +121,33 @@ final class RecyclerPanel implements IWorkshopObserver, ITeaNekoInitializer, Lis
     }
 
     /**
-     * 机器和修订固定在选料之前。外部变动只能使旧确认失效，不能替换玩家看到的结果。
+     * 主窗只在实体域替换快照和待弃余凭据。机器通知可跨域合并，卸载重载即使沿用同一修订也撤回旧预估。
      *
      * @author zExNocs
-     * @date 2026/12/27
-     * @since MC-1.9.0
-     * @version MC-1.9.0
+     * @date 2026/12/28
+     * @since MC-1.10.0
+     * @version MC-1.11.0
      */
-    private record Page(MachineRef ref, long revision, RecyclerStock stock) {
+    private static final class MainView {
+        private final AtomicLong notifications = new AtomicLong();
+        private @Nullable Page page;
+        private @Nullable Page discard;
+    }
+
+    /**
+     * 选料和弃余只对当前加载代次、当前修订有效，不能等异步通知到达后才撤销确认。
+     *
+     * @author zExNocs
+     * @date 2026/12/28
+     * @since MC-1.9.0
+     * @version MC-1.11.0
+     */
+    private record Page(MachineRef ref, long revision, long loadEpoch, RecyclerStock stock, long notifications) {
+        /** 选料到确认之间既不能换机，也不能把旧选料套在新的库存上。 */
+        private boolean current(long latest, IWorkshop workshop) {
+            return notifications == latest && revision == workshop.revision(ref)
+                    && loadEpoch >= 0 && loadEpoch == workshop.loadEpoch(ref);
+        }
     }
 
     /**
@@ -140,37 +156,10 @@ final class RecyclerPanel implements IWorkshopObserver, ITeaNekoInitializer, Lis
      * @author zExNocs
      * @date 2026/12/27
      * @since MC-1.9.0
-     * @version MC-1.9.0
+     * @version MC-1.10.0
      */
-    private record Selection(int slot, int count, int amount, StackSample input,
+    private record Selection(Page page, int slot, int count, int amount, StackSample input,
                              RecyclerInputs.Ingredient ingredient, StackSample amber) {
-    }
-
-    /** 从已授权的机身进入，首次绘制仍需检查玩家是否在现场。 */
-    void open(MachineRef ref, FoliaOnlinePlayerRef player) {
-        main(ref, player, null).whenComplete((ignored, error) -> {
-            if (error != null && !(TaskFuture.unwrapException(error) instanceof CancellationException)) {
-                logger.error("猫猫工坊", "打开回收机失败：" + ref, TaskFuture.unwrapException(error));
-            }
-        });
-    }
-
-    /** 开窗和每次刷新都在实体域核验权限，旧页迟到的回调只能替换自己的会话。 */
-    private CompletionStage<Void> show(MachineRef ref, FoliaOnlinePlayerRef player, @Nullable FoliaMenuClick from,
-                                       String title, FoliaMenuSkin skin, boolean inventory,
-                                       Function<Player, Map<Integer, FoliaMenuButton>> draw) {
-        Function<Player, FoliaMenu> factory = viewer -> {
-            authorize(viewer, ref);
-            var caption = skin.title(text(messages.text(title)), skin.rows(), menus.hasMenuResources(viewer));
-            return new FoliaMenu(caption, skin.rows(), Map.of());
-        };
-        var opened = from == null ? menus.openSession(player, "", factory) : menus.replaceForViewer(from, "", factory);
-        return opened.thenCompose(session -> menus.watchForViewer(player, session.id(), null,
-                signal -> inventory ? selectors.watch(player.uuid(), signal) : machines.watch(ref.instanceId(), signal),
-                viewer -> {
-                    authorize(viewer, ref);
-                    return draw.apply(viewer);
-                }));
     }
 
     /** 机器失效或玩家失去权限时，立即关闭窗口并终止本次绘制。 */
@@ -190,150 +179,228 @@ final class RecyclerPanel implements IWorkshopObserver, ITeaNekoInitializer, Lis
         return text(messages.format(PREFIX + "progress", Map.of("progress", value, "threshold", THRESHOLD)), GOLD);
     }
 
-    /** 机身只投影已提交的进度和原存样品。满仓不接受任何原料，清余只对空出口开放。 */
-    private CompletionStage<Void> main(MachineRef ref, FoliaOnlinePlayerRef player, @Nullable FoliaMenuClick from) {
-        return show(ref, player, from, "item.teaneko.recycler.name", MAIN_SKIN, false, viewer -> {
-            long revision = workshop.revision(ref);
-            var stock = workshop.read(ref, FIELD, RecyclerStock.class, RecyclerStock.empty());
-            if (revision != workshop.revision(ref)) {
-                return Map.of(13, named(Material.CLOCK, text(messages.text("workshop.teaneko.error.busy"), YELLOW)));
+    /** 开窗时先授权再订阅本机和玩家背包，弃余复核不更换窗口或重复注册。 */
+    void open(MachineRef ref, FoliaOnlinePlayerRef player) {
+        var view = new MainView();
+        var menu = new FoliaDepositMenu<Selection>(Set.of(DEPOSIT),
+                (viewer, source) -> select(ref, view, viewer, source),
+                (viewer, selected) -> draw(ref, view, viewer, selected));
+        menus.openSession(player, "", viewer -> {
+            authorize(viewer, ref);
+            var caption = MAIN_SKIN.title(text(messages.text("item.teaneko.recycler.name")),
+                    MAIN_SKIN.rows(), menus.hasMenuResources(viewer));
+            return new FoliaMenu(caption, MAIN_SKIN.rows(), Map.of());
+        }).thenCompose(session ->
+                menus.watchDepositForViewer(player, session.id(), null, signal -> {
+                    var machine = machines.watch(ref.instanceId(), () -> {
+                        view.notifications.incrementAndGet();
+                        signal.run();
+                    });
+                    try {
+                        var inventory = selectors.watch(player.uuid(), signal);
+                        return () -> {
+                            try {
+                                inventory.close();
+                            } finally {
+                                machine.close();
+                            }
+                        };
+                    } catch (RuntimeException failure) {
+                        try {
+                            machine.close();
+                        } catch (Exception cleanup) {
+                            failure.addSuppressed(cleanup);
+                        }
+                        throw failure;
+                    }
+                }, menu)).whenComplete((ignored, error) -> {
+            if (error != null && !(TaskFuture.unwrapException(error) instanceof CancellationException)) {
+                logger.error("猫猫工坊", "打开回收机失败：" + ref, TaskFuture.unwrapException(error));
             }
-            var page = new Page(ref, revision, stock);
-            var buttons = new HashMap<Integer, FoliaMenuButton>();
-            buttons.put(10, stock.productCount() == CAPACITY ? named(Material.BARRIER, hint("full"))
-                    : named(Material.HOPPER, hint("input"), List.of(hint("seed"), hint("product"), hint("batch")))
-                    .withAction(click -> select(page, click)));
-            buttons.put(13, named(Material.EXPERIENCE_BOTTLE, progress(stock.progress()), List.of(
-                    text(messages.format(PREFIX + "remaining", Map.of("remaining", THRESHOLD - stock.progress()))),
-                    hint("rules"), hint("carry"))));
-            var capacity = text(messages.format(PREFIX + "capacity",
-                    Map.of("amount", stock.productCount(), "capacity", CAPACITY)));
-            if (stock.product() != null) {
-                var stack = stock.product().item(stock.productCount());
-                buttons.put(16, described(stack, capacity, hint("output.take"))
-                        .withAction(click -> submit(page, click, TAKE, null)));
-            } else {
-                buttons.put(16, named(Material.CHEST, hint("output.empty"), List.of(capacity)));
-                if (stock.progress() > 0) {
-                    buttons.put(22, named(Material.CAULDRON, hint("discard"))
-                            .withAction(click -> discard(page, click)));
-                }
-            }
-            return buttons;
         });
     }
 
-    /** 取消始终返回主面板。修订变化时，原确认页无法清除新的余量。 */
-    private CompletionStage<Void> discard(Page page, FoliaMenuClick click) {
-        return show(page.ref, click.player(), click, PREFIX + "discard", DISCARD_SKIN, false, viewer -> Map.of(
-                10, named(Material.ARROW, hint("cancel")).withAction(back -> main(page.ref, back.player(), back)),
-                13, named(Material.CAULDRON, text(messages.format(PREFIX + "discard_warning",
-                        Map.of("progress", page.stock.progress())), RED)),
-                16, workshop.revision(page.ref) == page.revision
-                        ? named(Material.RED_DYE, hint("discard_confirm"))
-                        .withAction(confirm -> submit(page, confirm, DISCARD, null))
-                        : named(Material.BARRIER, hint("changed"))));
+    /** 只识别选中的原槽副本。右键只会减少本次请求量，整叠身份仍须保留。 */
+    private @Nullable Selection select(MachineRef ref, MainView view, Player viewer,
+                                       FoliaDepositMenu.Selection source) {
+        authorize(viewer, ref);
+        if (view.discard != null) {
+            return null;
+        }
+        var page = view.page;
+        if (page == null || !page.current(view.notifications.get(), workshop)) {
+            viewer.sendMessage(hint("changed").color(RED));
+            return null;
+        }
+        if (page.stock.productCount() == CAPACITY) {
+            viewer.sendMessage(hint("full").color(RED));
+            return null;
+        }
+        var stack = source.stack();
+        var ingredient = inputs.identify(stack);
+        if (ingredient == null) {
+            viewer.sendMessage(hint("none").color(RED));
+            return null;
+        }
+        long total = page.stock.total(ingredient.value(), source.amount());
+        long produced = total / THRESHOLD;
+        long overflow = page.stock.productCount() + produced - CAPACITY;
+        if (overflow > 0) {
+            viewer.sendMessage(text(messages.format(PREFIX + "free_space", Map.of("amount", overflow)), RED));
+        } else {
+            var warning = text(messages.format(PREFIX + "before", Map.of("amount", source.amount(),
+                    "yield", produced, "progress", total % THRESHOLD)), YELLOW);
+            if (ingredient.value().tier() < 0 && source.amount() == source.count()) {
+                warning = warning.appendNewline().append(hint("seed_empty").color(RED));
+            }
+            viewer.sendMessage(warning);
+        }
+        var existing = page.stock.product();
+        var amber = existing == null ? StackSample.of(items.create(AMBER, 1)) : existing;
+        return new Selection(page, source.slot(), source.count(), source.amount(), StackSample.of(stack),
+                ingredient, amber);
     }
 
-    /** 背包镜像只绑定单件样品，不把原槽活对象带入回调。 */
-    private CompletionStage<Void> select(Page page, FoliaMenuClick from) {
-        return show(page.ref, from.player(), from, PREFIX + "select", SELECT_SKIN, true, viewer -> {
-            var buttons = new HashMap<Integer, FoliaMenuButton>();
-            buttons.put(44, named(Material.ARROW, hint("back"))
-                    .withAction(click -> main(page.ref, click.player(), click)));
-            if (workshop.revision(page.ref) != page.revision) {
-                buttons.put(40, named(Material.BARRIER, hint("changed")));
-                return buttons;
+    /** 预估不覆盖实存出口。仅在没有选料和成品时保留独立弃余入口。 */
+    private Map<Integer, FoliaMenuButton> draw(MachineRef ref, MainView view, Player viewer,
+                                               @Nullable Selection selected) {
+        authorize(viewer, ref);
+        long notifications = view.notifications.get();
+        long loadEpoch = workshop.loadEpoch(ref);
+        long revision = workshop.revision(ref);
+        var stock = workshop.read(ref, FIELD, RecyclerStock.class, RecyclerStock.empty());
+        var page = new Page(ref, revision, loadEpoch, stock, notifications);
+        if (!page.current(view.notifications.get(), workshop)) {
+            view.page = null;
+            return Map.of(13, named(Material.CLOCK, text(messages.text("workshop.teaneko.error.busy"), YELLOW)));
+        }
+        view.page = page;
+        var buttons = new HashMap<Integer, FoliaMenuButton>();
+        boolean textured = menus.hasMenuResources(viewer);
+        int frame = (int) Math.ceilDiv(stock.progress() * 8, THRESHOLD);
+        var details = new ArrayList<Component>();
+        if (view.discard != null) {
+            var original = view.discard;
+            var warning = text(messages.format(PREFIX + "discard_warning", Map.of("progress", original.stock.progress())), RED);
+            buttons.put(21, icon("button_cancel", Material.ARROW, textured, hint("cancel"))
+                    .withPlayerAction((click, owner) -> {
+                        authorize(owner, ref);
+                        if (click.click() == ClickType.LEFT) {
+                            view.discard = null;
+                        }
+                    }));
+            buttons.put(23, !page.equals(original) ? named(Material.BARRIER, hint("changed"))
+                    : icon("button_discard", Material.RED_DYE, textured, hint("discard_confirm"), warning)
+                            .withPlayerStage((click, owner) -> {
+                                authorize(owner, ref);
+                                if (click.click() != ClickType.LEFT || !original.equals(view.discard)
+                                        || !original.current(view.notifications.get(), workshop)) {
+                                    return completedFuture(null);
+                                }
+                                view.discard = null;
+                                return submit(original, click, DISCARD, null);
+                            }));
+            details.add(warning);
+        } else if (selected != null && page.equals(selected.page)) {
+            preview(view, selected, buttons, details, textured);
+        } else {
+            buttons.put(DEPOSIT, stock.productCount() == CAPACITY ? named(Material.BARRIER, hint("full"))
+                    : icon("ghost_recycler", Material.HOPPER, textured, hint("input"),
+                            hint("choose"), hint("batch"), hint("seed"), hint("product"), hint("origin")));
+            details.add(text(messages.format(PREFIX + "remaining", Map.of("remaining", THRESHOLD - stock.progress()))));
+            details.add(hint("rules"));
+            details.add(hint("carry"));
+            if (stock.productCount() == 0 && stock.progress() > 0 && ref.ownerId().equals(viewer.getUniqueId())) {
+                var warning = text(messages.format(PREFIX + "discard_warning", Map.of("progress", stock.progress())), RED);
+                buttons.put(22, icon("button_discard", Material.CAULDRON, textured, hint("discard"), warning)
+                        .withPlayerAction((click, owner) -> {
+                            authorize(owner, ref);
+                            if (click.click() == ClickType.LEFT && page.current(view.notifications.get(), workshop)) {
+                                view.discard = page;
+                                owner.sendMessage(warning);
+                            }
+                        }));
             }
-            var existing = page.stock.product();
-            var amber = existing == null ? StackSample.of(items.create(AMBER, 1)) : existing;
-            var storage = viewer.getInventory().getStorageContents();
-            for (int slot = 0; slot < storage.length; slot++) {
-                var item = storage[slot];
-                var ingredient = inputs.identify(item);
-                if (ingredient == null) {
-                    continue;
-                }
-                int count = item.getAmount();
-                var sample = StackSample.of(item);
-                var hints = details(page.stock, ingredient);
-                hints.add(hint("choose"));
-                buttons.put(slot, described(item, hints.toArray(Component[]::new)).withAction(click -> {
-                    var selected = new Selection(click.slot(), count, click.click() == ClickType.RIGHT ? 1 : count,
-                            sample, ingredient, amber);
-                    return show(page.ref, click.player(), click, PREFIX + "preview", CONFIRM_SKIN, true,
-                            owner -> preview(page, selected, owner));
-                }));
-            }
-            buttons.put(40, named(Material.HOPPER, hint(buttons.size() == 1 ? "none" : "select"),
-                    List.of(hint("choose"), hint("origin"))));
-            return buttons;
-        });
+        }
+        buttons.put(13, icon("recycler_" + frame, Material.EXPERIENCE_BOTTLE, textured,
+                progress(stock.progress()), details.toArray(Component[]::new)));
+        var capacity = text(messages.format(PREFIX + "capacity",
+                Map.of("amount", stock.productCount(), "capacity", CAPACITY)));
+        if (stock.product() != null) {
+            var outlet = described(stock.product().item(stock.productCount()), capacity, hint("output.take"));
+            buttons.put(16, view.discard != null ? outlet : outlet.withAction(click -> submit(page, click, TAKE, null)));
+        } else {
+            buttons.put(16, named(Material.CHEST, hint("output.empty"), List.of(capacity)));
+        }
+        return buttons;
     }
 
-    /** 在原物说明之后列出实际计分依据。距离下一枚的件数按本机尚未投料时的余量计算。 */
-    private List<Component> details(RecyclerStock stock, RecyclerInputs.Ingredient ingredient) {
-        var value = ingredient.value();
+    /** 图形与实物分开创建。无包时仍提供相同读数和操作说明。 */
+    private FoliaMenuButton icon(String model, Material fallback, boolean textured, Component name, Component... hints) {
+        var item = WorkshopIcons.icon(model, fallback, textured);
+        if (!item.editMeta(meta -> {
+            meta.itemName(name);
+            meta.lore(List.of(hints));
+        })) {
+            throw new IllegalStateException("无法创建回收机菜单图标：" + model);
+        }
+        return new FoliaMenuButton(item);
+    }
+
+    /** 在原图标后追加本批进度、种袋耗尽提示和原槽扣量。超容时仍展示整笔结果，撤下确认。 */
+    private void preview(MainView view, Selection selected, Map<Integer, FoliaMenuButton> buttons,
+                         List<Component> details, boolean textured) {
+        var page = selected.page;
+        var value = selected.ingredient.value();
+        long total = page.stock.total(value, selected.amount);
+        long produced = total / THRESHOLD;
+        long overflow = page.stock.productCount() + produced - CAPACITY;
+        int after = selected.count - selected.amount;
+        var stack = selected.input.item(selected.amount);
         var hints = new ArrayList<Component>();
+        if (overflow > 0) {
+            hints.add(text(messages.format(PREFIX + "free_space", Map.of("amount", overflow)), RED));
+            hints.add(text(messages.format(PREFIX + "selected", Map.of("amount", selected.amount))));
+        } else {
+            hints.add(text(messages.format(PREFIX + "deposit.confirm", Map.of("amount", selected.amount)), GOLD));
+            if (after == 0 && value.tier() < 0) {
+                var warning = hint("seed_empty").color(RED);
+                hints.add(warning);
+                buttons.put(4, icon("seed_low", Material.BARRIER, textured, warning, hint("consume")));
+            }
+            hints.add(hint("consume").color(YELLOW));
+        }
+        hints.add(text(messages.format(PREFIX + "slot", Map.of("before", selected.count,
+                "amount", selected.amount, "after", after))));
         if (value.tier() < 0) {
-            hints.add(text(messages.format(PREFIX + "strain", Map.of("growth", value.growth(),
-                    "yield", value.yield(), "resistance", value.resistance()))));
-            hints.add(text(messages.format(PREFIX + "potential", Map.of("potential", ingredient.potential()))));
+            int level = selected.ingredient.potential();
+            var seed = new SeedLines(messages, level, value.growth(), value.yield(), value.resistance(), WHITE);
+            var stats = Map.of("growth", value.growth(), "yield", value.yield(), "resistance", value.resistance());
+            var compact = new SeedLines(text(messages.format(PREFIX + "potential", Map.of("potential", level))),
+                    text(messages.format(PREFIX + "strain", stats)));
+            seed.appendMissing(stack, hints, compact);
         } else {
             hints.add(text(messages.format(PREFIX + "tier", Map.of("tier", value.tier()))));
         }
         hints.add(text(messages.format(PREFIX + "unit", Map.of("points", value.points())), GOLD));
-        long need = Math.ceilDiv(THRESHOLD - stock.progress(), value.points());
+        long need = Math.ceilDiv(THRESHOLD - page.stock.progress(), value.points());
         hints.add(text(messages.format(PREFIX + "need", Map.of("amount", need))));
-        return hints;
-    }
-
-    /** 选料和最终点击共用原物校验。工坊还会在试算及改槽前核验同一整叠。 */
-    private boolean current(Page page, Selection selected, Player player) {
-        var item = player.getInventory().getItem(selected.slot);
-        return workshop.revision(page.ref) == page.revision && item != null && item.getAmount() == selected.count
-                && selected.ingredient.equals(inputs.identify(item)) && item.isSimilar(selected.input.item(1));
-    }
-
-    /** 展示整笔扣料、出件和结转后的准确余数，超容时只允许重选。 */
-    private Map<Integer, FoliaMenuButton> preview(Page page, Selection selected, Player owner) {
-        var buttons = new HashMap<Integer, FoliaMenuButton>();
-        buttons.put(22, named(Material.ARROW, hint("reselect")).withAction(click -> select(page, click)));
-        if (!current(page, selected, owner)) {
-            buttons.put(13, named(Material.BARRIER, hint("changed")));
-            return buttons;
-        }
-        var value = selected.ingredient.value();
-        var hints = details(page.stock, selected.ingredient);
-        hints.add(text(messages.format(PREFIX + "selected", Map.of("amount", selected.amount))));
-        int after = selected.count - selected.amount;
-        hints.add(text(messages.format(PREFIX + "slot", Map.of("before", selected.count,
-                "amount", selected.amount, "after", after))));
-        if (after == 0 && value.tier() < 0) {
-            hints.add(hint("seed_empty").color(YELLOW));
-        }
-        buttons.put(10, described(selected.input.item(selected.amount), hints.toArray(Component[]::new)));
-        long total = page.stock.total(value, selected.amount);
-        long produced = total / THRESHOLD;
-        buttons.put(13, named(Material.EXPERIENCE_BOTTLE, progress(total % THRESHOLD), List.of(
-                text(messages.format(PREFIX + "gain", Map.of("points", total - page.stock.progress()))),
-                text(messages.format(PREFIX + "yield", Map.of("amount", produced))),
-                hint("origin"))));
-        long overflow = page.stock.productCount() + produced - CAPACITY;
-        if (overflow > 0) {
-            buttons.put(16, named(Material.BARRIER, hint("full"), List.of(
-                    text(messages.format(PREFIX + "free_space", Map.of("amount", overflow)), YELLOW))));
-            return buttons;
-        }
-        buttons.put(16, named(Material.LIME_DYE, hint("confirm"), List.of(hint("consume")))
-                .withPlayerStage((click, viewer) -> {
-                    if (!workshop.authorized(viewer, page.ref) || !current(page, selected, viewer)) {
-                        viewer.sendMessage(text(messages.text(PREFIX + "changed"), RED));
-                        return completedFuture(null);
-                    }
-                    return submit(page, click, PUT, selected);
-                }));
-        return buttons;
+        var input = described(stack, hints.toArray(Component[]::new));
+        buttons.put(DEPOSIT, overflow > 0 ? input : input.withPlayerStage((click, viewer) -> {
+            authorize(viewer, page.ref);
+            var item = viewer.getInventory().getItem(selected.slot);
+            if (!page.current(view.notifications.get(), workshop) || !selected.ingredient.equals(inputs.identify(item))) {
+                viewer.sendMessage(hint("changed").color(RED));
+                return completedFuture(null);
+            }
+            return submit(page, click, PUT, selected);
+        }));
+        details.add(text(messages.format(PREFIX + "gain", Map.of("points", total - page.stock.progress()))));
+        details.add(text(messages.format(PREFIX + "yield", Map.of("amount", produced))));
+        details.add(text(messages.format(PREFIX + "preview.balance", Map.of("progress", total % THRESHOLD))));
+        details.add(overflow > 0 ? hint("full").color(RED) : hint("preview"));
+        buttons.put(22, icon("button_cancel", Material.ARROW, textured, hint("reselect"))
+                .withPlayerAction((click, viewer) -> authorize(viewer, page.ref)));
     }
 
     /** 投料必须原槽足额成交，领取按可装量扣实存。弃余独立提交，不能附带物品交付。 */
@@ -351,7 +418,7 @@ final class RecyclerPanel implements IWorkshopObserver, ITeaNekoInitializer, Lis
         };
         var noSpace = new AtomicBoolean();
         return workshop.submit(page.ref, player, request, edit -> {
-            if (!edit.require(page.ref, page.revision, true)) {
+            if (!edit.require(page.ref, page.revision, true) || workshop.loadEpoch(page.ref) != page.loadEpoch) {
                 return completedFuture(0);
             }
             var current = edit.read(page.ref, FIELD, RecyclerStock.class, RecyclerStock.empty());
@@ -394,13 +461,9 @@ final class RecyclerPanel implements IWorkshopObserver, ITeaNekoInitializer, Lis
                 case UNCERTAIN -> "pending";
                 case REJECTED -> noSpace.get() ? "no_space" : "changed";
             };
-            CompletionStage<Void> feedback = reason == null ? completedFuture(null)
+            return reason == null ? CompletableFuture.<Void>completedFuture(null)
                     : execution.runForPlayer(player,
                             viewer -> viewer.sendMessage(text(messages.text(PREFIX + reason), RED)));
-            if (!TAKE.equals(action) && receipt.status() != Transfer.Status.UNCERTAIN) {
-                return feedback.thenCompose(ignored -> main(page.ref, player, click));
-            }
-            return feedback;
         }).exceptionallyCompose(error -> {
             if (TaskFuture.unwrapException(error) instanceof RejectedExecutionException) {
                 return execution.runForPlayer(player,

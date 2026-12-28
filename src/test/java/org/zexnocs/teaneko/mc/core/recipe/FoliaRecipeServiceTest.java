@@ -11,7 +11,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.mc.core.content.api.IFoliaContentModule;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
+import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry.RecipeIcon;
 import org.zexnocs.teaneko.mc.core.recipe.api.*;
+import org.zexnocs.teaneko.view.RecipeCatalog;
+import org.zexnocs.teaneko.view.RecipeCatalogCodec;
 
 import java.util.*;
 import java.util.concurrent.Executors;
@@ -26,9 +29,9 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * 通过配方提供器、计划与提交入口验证候选分配、催化剂保留和完整库存事务。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.1.0
+ * @version MC-1.11.0
  */
 class FoliaRecipeServiceTest {
     private static final NamespacedKey SCOPE = new NamespacedKey("example", "processing");
@@ -159,6 +162,88 @@ class FoliaRecipeServiceTest {
         assertThrows(UnsupportedOperationException.class, () -> service.entries().clear());
         service.close();
         assertThrows(IllegalStateException.class, () -> service.using(registered));
+    }
+
+    @Test
+    void addedDeclarationIsPublishedOnceAndFailedRebuildKeepsTheLastRevision() {
+        var paper = NamespacedKey.minecraft("paper");
+        when(firstMaterial.getKey()).thenReturn(paper);
+        var seed = new NamespacedKey("example", "seed");
+        var harvest = new NamespacedKey("example", "harvest");
+        when(items.recipeIcons()).thenReturn(Map.of(
+                seed, new RecipeIcon(2, paper, "种子", new NamespacedKey("example", "bag"), null),
+                harvest, new RecipeIcon(1, paper, "果实", null, NamespacedKey.minecraft("apple"))));
+        when(items.keys()).thenReturn(Set.of(seed, harvest));
+        var provided = new ArrayList<IFoliaRecipe>();
+        IFoliaRecipeProvider provider = ignored -> provided;
+        var service = new FoliaRecipeService(catalog(provider), items);
+        services.add(service);
+        var plugin = mock(JavaPlugin.class);
+        service.initialize(plugin);
+        var initial = service.catalog();
+        assertTrue(initial.rules().isEmpty());
+        var choice = FoliaIngredientMatchers.anyOf(FoliaIngredientMatchers.custom(seed),
+                FoliaIngredientMatchers.material(firstMaterial));
+        var id = new NamespacedKey("example", "new_recipe");
+        provided.add(FoliaStationRecipe.shaped(id, stack(firstMaterial, 3, "harvest"),
+                Map.of('A', choice), " A", "A ").workbenchOnly());
+        service.initialize(plugin);
+
+        var current = service.catalog();
+        assertNotEquals(RecipeCatalogCodec.prepare(initial).revision(), RecipeCatalogCodec.prepare(current).revision());
+        assertEquals(List.of(id.asString()), current.rules().stream().map(RecipeCatalog.Rule::id).toList());
+        var rule = current.rules().getFirst();
+        assertTrue(rule.requiresWorkbench());
+        assertEquals(List.of(" A", "A "), rule.shape());
+        assertEquals(2, rule.inputs().size());
+        for (var input : rule.inputs()) {
+            var choices = input.alternatives().stream().map(current.items()::get).toList();
+            assertEquals(List.of(new RecipeCatalog.IItem.Registered("example:seed", 2, "minecraft:paper", "种子",
+                    "example:bag", ""), new RecipeCatalog.IItem.Vanilla("minecraft:paper")), choices);
+        }
+        var output = rule.outputs().getFirst();
+        assertEquals(3, output.amount());
+        assertEquals(new RecipeCatalog.IItem.Registered("example:harvest", 1, "minecraft:paper", "果实",
+                "", "minecraft:apple"), current.items().get(output.item()));
+        provided.add(provided.getFirst());
+        assertThrows(IllegalArgumentException.class, () -> service.initialize(plugin));
+        assertSame(current, service.catalog());
+    }
+
+    @Test
+    void concealsPrivateRecipesAndKeepsHiddenSlotsAnonymousEvenOnPublicMachines() {
+        var hidden = new NamespacedKey("example", "hidden");
+        var machine = new RecipeIcon(1, NamespacedKey.minecraft("glass"), "公开机器", null, null);
+        when(items.keys()).thenReturn(Set.of(SCOPE, hidden));
+        when(items.recipeIcons()).thenReturn(Map.of(SCOPE, machine));
+        var privateInput = new FoliaIngredient(FoliaIngredientMatchers.custom(hidden), 5, false);
+        var result = stack(resultMaterial, 2, "hidden");
+        var visible = recipe("process", List.of(privateInput), result, result);
+        var internal = new FoliaProcessingRecipe(new NamespacedKey("example", "internal"), hidden,
+                List.of(privateInput), List.of(stack(firstMaterial, 1, SCOPE.getKey())));
+        var preview = FoliaStationRecipe.shapeless(hidden, result, FoliaIngredientMatchers.custom(SCOPE));
+        IFoliaRecipeProvider provider = ignored -> List.of(visible, internal, preview);
+        var service = new FoliaRecipeService(catalog(provider), items);
+        services.add(service);
+        service.initialize(mock(JavaPlugin.class));
+
+        var data = service.catalog();
+        assertEquals(List.of("example:processing"), data.items().stream().map(RecipeCatalog.IItem::key).toList());
+        assertEquals(List.of("example:process"), data.rules().stream().map(RecipeCatalog.Rule::id).toList());
+        var rule = data.rules().getFirst();
+        assertEquals(SCOPE.asString(), rule.scope());
+        assertEquals(List.of(new RecipeCatalog.Input(5, false, List.of(RecipeCatalog.UNKNOWN))), rule.inputs());
+        assertEquals(Collections.nCopies(2, new RecipeCatalog.Output(RecipeCatalog.UNKNOWN, 2)), rule.outputs());
+        var subject = new IFoliaRecipeItem.Registered(SCOPE);
+        var listing = service.browse(subject);
+        assertTrue(listing.producing().isEmpty());
+        assertEquals(List.of(visible), listing.using().stream().map(FoliaRecipeEntry::recipe).toList());
+        var privateItem = service.browse(new IFoliaRecipeItem.Registered(hidden));
+        assertTrue(privateItem.producing().isEmpty());
+        assertTrue(privateItem.using().isEmpty());
+        assertEquals(List.of(internal), service.producing(subject).stream().map(FoliaRecipeEntry::recipe).toList());
+        assertEquals(Set.of(visible, preview),
+                Set.copyOf(service.using(subject).stream().map(FoliaRecipeEntry::recipe).toList()));
     }
 
     @Test

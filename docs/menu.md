@@ -64,6 +64,8 @@ public final class RecipeShortcut implements IFoliaGuide {
 
 ## 物品浏览器
 
+从 MC-1.11.0 开发版起，安装匹配的 TeaNeko Render 与 JEI 后也能[在背包中查看做法与用途](jei.md)。两种入口共用公开配方声明和 `teaneko.recipe.browse`。在图鉴中右键公开的加工机，也能查到它可处理的原料和产物。
+
 | 入口或动作 | 权限 | 默认授权 | 操作 |
 |---|---|---|---|
 | `/recipes` | `teaneko.recipe.browse` | 所有玩家 | 左键查看该物品的合成方式，右键查看用途。管理员在图鉴内也只能查看 |
@@ -75,9 +77,9 @@ public final class RecipeShortcut implements IFoliaGuide {
 1. 首页先显示「全部物品」，再按分类标识排序列出有物品的分类。图标提示包含分类名称和物品种数。
 2. 选择分类或「全部物品」。共用模型的不同物品分别列出，保留原名和描述，附加物品标识和操作提示。每个目录的「全部物品」只合并该目录收录的物品，空分类不显示。
 3. 普通目录每页最多 45 项。底栏箭头翻页，书本显示目录和页码，指南针返回分类页。没有条目时保留一页并显示「暂无内容」。
-4. MC-1.9.0 本地候选在公开图鉴的物品列表使用[巨型箱子菜单](#巨型箱子菜单)。配套 Render 可滚动、搜索中文名或物品标识。分类首页、配方详情、备选和管理员预览保留各自的布局。
+4. 玩家图鉴和管理员预览的物品列表都支持[巨型箱子菜单](#巨型箱子菜单)。配套 Render 可滚动查看、搜索物品标识。公开物品也可按中文名搜索。分类首页、配方详情和备选页保留各自的布局。
 
-玩家图鉴按机器、材料、栽培插件、产物、种子和农用物资分类。图鉴只查询[插件声明的配方](extension-foundations.md#配方声明与原料保护)。原版材料和产物只在相关配方详情与备选页中显示。详情页只供查看，制作时请打开对应的工作站或背包。
+玩家图鉴按机器、材料、栽培插件、产物、种子、农用物资和工具分类。图鉴只查询[插件声明的配方](extension-foundations.md#配方声明与原料保护)。原版材料和产物只在相关配方详情与备选页中显示。详情页只供查看，制作时请打开对应的工作站或背包。
 
 - **工作台合成**的顶部中央是工作台，左侧 3×3 九宫格显示原料，右侧显示单次产物和数量。有序合成按图案保留空格。查看用途时，左上角显示正在查询的物品。资源包加载成功时用独立的木框，未加载时用白色玻璃框。
 - **无序合成**在工作台右边多一本绿色知识之书。每份材料各占一格，位置不限。悬停看制作条件。占一至四格且未限定工作台时，也可用背包的 2×2 合成栏。工坊配方均需工作台，包括只用三格的单品仓和收集器。
@@ -89,13 +91,13 @@ public final class RecipeShortcut implements IFoliaGuide {
 
 分类、物品、备选、非工作台配方和空结果使用 `recipe_browser`。工作台有序与无序配方使用 `recipe_detail`，不再叠加玻璃。已加载资源包时，仅在跨这两类版面时使用 `replaceForViewer` 核对原窗口、连接和权限后换窗。相同版面内的翻页继续更新原窗。没有加载资源包时，图鉴各页在同一窗口操作。模型预览仍是单独的管理功能。
 
-管理员在 `/itembrowser` 中仍可按「猫猫科技」「模型测试」等分类预览模型。启用配套资源包后，在「模型测试」或管理员的「全部物品」可查看[猫猫抹茶](../resourcepack/README.md#猫猫抹茶)。测试样品不进入玩家图鉴。移除所有模型物品后，预览目录仍可打开「全部物品」。
+管理员输入 `/itembrowser` 打开分类页。公开物品沿用图鉴分类，例如在「机器」里找栽培盆，在「种子」里找双尾麦种子。尚未开放制作的机器也可在管理员的「机器」中预览。启用配套资源包后，在「模型测试」或管理员的「全部物品」可查看[猫猫抹茶](../resourcepack/README.md#猫猫抹茶)。预览专用机器和测试样品不进入玩家图鉴。移除所有模型物品后，预览目录仍可打开「全部物品」。
 
 在「农用物资」中左键硝磷基肥可查看无序配方。火药和骨粉各放一份，得到三份硝磷基肥。右键基肥可以查用途，左键杂交架能看到任意原版栅栏门加一份基肥的无序配方。在「种子」中查看双尾麦种子，在「产物」中右键猫尾穗查看栽培盆、单品仓等[工坊配方](workshop-quickstart.md)。两者都标有[田间来源](crop-breeding.md#第一次收获)。种子可在田里复种，或留作母种。自然杂交没有工作台产物条目，潜行右键空架看下一次检测和出苗后的物种占比。管理员可在 `/itembrowser` 左键领取杂交架和初始品系。双尾麦样品为 1 阶、潜力 0 级、基础 180 秒、4 / 4 / 3、无特性的直尾。
 
 ### 物品如何进入玩家图鉴
 
-在已注册物品的 [`@FoliaItemModel`](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaItemModel.java) 中用 `recipeCategory` 指定图鉴分类，例如 `recipeCategory = "seeds"`。留空时，图鉴分类和「全部物品」都不收录该物品。原有 `category` 只控制管理员模型预览。无模型物品、只有 PNG 或尚未注册的工厂不会进入这两个目录。
+在已注册物品的 [`@FoliaItemModel`](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaItemModel.java) 中用 `recipeCategory` 指定两个目录共用的分类，例如 `recipeCategory = "seeds"`。留空时，仅管理员预览按 `category` 收录该物品，玩家图鉴的分类和「全部物品」均不收录。无模型物品、只有 PNG 或尚未注册的工厂不会进入这两个目录。
 
 两个目录共用 [`@FoliaItemCategory`](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaItemCategory.java) 的分类名称和图标声明。同一分类标识只声明一次，名称引用语言文件。声明方法和图标示例见[分类与图标](../resourcepack/README.md#分类与图标)。
 
@@ -191,7 +193,7 @@ return menus.open(playerRef, menu);
 
 安装配套 Fabric Mod 后，箱式、漏斗、发射器和投掷器只读菜单的上栏仅在可操作处显示悬停高亮。空白、装饰和静态提示仍按原样绘制，有说明的图标仍可悬停阅读。玩家背包、普通箱子和未安装 Mod 的客户端保留原版高亮。点击权限和物品移动保护仍由服务端处理。
 
-用 [`FoliaMenuButton`](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaMenuButton.java) 声明操作区。仅传图标时为静态展示。构造时传入动作，或调用 `withAction`、`withPlayerAction`、`withPlayerStage`、`withOwnedAction` 后才可操作。`withIcon` 保留原声明。停用按钮时返回静态图标，避免绑定空操作。例如[栽培盆](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/planter/PlanterPanel.java)的空插件位在停机时可点选插件，运行时只显示提示。可投放的空位用按钮表示，未声明图标的空格不接收投放。
+用 [`FoliaMenuButton`](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaMenuButton.java) 声明操作区。仅传图标时为静态展示。构造时传入动作，或调用 `withAction`、`withPlayerAction`、`withPlayerStage`、`withOwnedAction` 后才可操作。`withIcon` 保留原声明。停用按钮时返回静态图标，避免绑定空操作。例如[栽培盆](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/planter/PlanterPanel.java)的空插件位先显示提示，停机且从背包选中合适插件后才绑定投料动作。已有物品、预览数量和只读进度都不能凭外观取得点击权。
 
 服务端通过原版开窗和槽位更新同步[高亮标记](../src/renderProtocol/java/org/zexnocs/teaneko/view/MenuHighlights.java)。标题根样式的 `insertion` 标识窗口和协议版本，动作标记只写入图标展示副本的持久数据容器（PDC）。[客户端](../client-mod/src/main/java/org/zexnocs/teaneko/client/menu/MenuSlotHighlights.java)只读取当前窗口和悬停槽，不匹配可见标题，也不按容器编号缓存。窗口标记缺失或版本不匹配时沿用原版。高亮独立于菜单背景和世界渲染设置。
 
@@ -213,7 +215,7 @@ return menus.openForViewer(player, permission, viewer -> {
 
 资源包不可用或行数不同，标题仍使用原文。已依赖资源包的窗口在本次连接失去配套资源时关闭。不同版面通过主动导航换窗，示例见[工作台详情与备选页](../src/main/java/org/zexnocs/teaneko/mc/feature/itembrowser/FoliaRecipePages.java)。
 
-[回收机](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/recycler/RecyclerPanel.java)在同一台机器上按页面选图。主窗、选料、确认和放弃余点分别使用 `recycler`、`recycler_select`、`recycler_confirm`、`recycler_discard`，行数为 3、5、3、3。文件名里的独立词 `preview` 留给校样，打包用名见[四页原图说明](schema/sketches/machines/previews/recycler/ui/README.md#素材边界)。
+MC-1.11.0 开发版的[八机主窗](../resourcepack/README.md#工坊外观)按机身选底图。碾磨机、提取机与回收机为三行，单品仓四行，栽培盆、收集器、转运器五行，中枢六行。背包另计。以[回收机](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/recycler/RecyclerPanel.java)为例，原四页素材属于早期版面。现用 `recycler_live` 在同一三行窗选料、确认回收和复核弃余。菜单切换到不同标题或行数时，用 `replaceForViewer` 绑定原窗口再替换。持续授权等后果需要显示在标题时也按此处理。
 
 自定义物品可在 [`@FoliaItemModel`](../src/main/java/org/zexnocs/teaneko/mc/core/item/api/FoliaItemModel.java) 上声明 `menuFallback = Material.HOPPER` 等原版物品。未加载配套资源时，初次打开、翻页和自动刷新都只在独立的展示副本上替换 `teaneko` 模型。按物品身份选择，某个种子和分类封面即使共用一张图也能分开显示。未声明、没有物品身份或其标记损坏时显示原版载体。业务操作仍按原规则严格校验身份。
 
@@ -312,15 +314,15 @@ var menu = new FoliaLargeChestMenu<>(pages,
 
 ## 投料菜单
 
-[`FoliaDepositMenu<T>`](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaDepositMenu.java) 把玩家下方的背包和上方声明的投料位置关联起来。玩家操作见[碾磨机和提取机](workshop-quickstart.md#碾磨机和提取机)。未接入的普通菜单仍拦截背包操作。
+[`FoliaDepositMenu<T>`](../src/main/java/org/zexnocs/teaneko/mc/core/menu/FoliaDepositMenu.java) 把玩家下方的背包和上方声明的投料位置关联起来。栽培盆、单品仓、中枢代存、回收机、碾磨机和提取机都用同一套选料操作，详见[工坊上手指南](workshop-quickstart.md)。未接入的普通菜单仍拦截背包操作。
 
-1. 在玩家实体域选中本人储物格。左键按整叠选择，右键选择一件。业务按当前原料和空余容量计算可投入的数量，把预览显示在指定格。实物仍在原槽。
-2. 左键点击指定的投料格。确认前重新检查原槽、原件、数量和机内状态。[工坊交付](workshop-development.md#同窗投料)负责从原槽扣料和保存机内库存。上方的格号只用于确定目标。
-3. 点击取消或在确认前关窗，丢弃本次选择。已经提交的交付按原操作号结算，不能在关窗时额外返还物品。
+1. 生存或冒险模式、光标为空时，点击本人下方 36 个储物格之一。左键以原叠数量为上限，右键一件。业务按品样和余位报价，实物仍在原格。已有选择时不能再从下栏改选，先用上栏撤选键。
+2. 在已点亮的目标格按左键提交。按原连接、页面、机器权限和修订核对原槽、整叠件数及完整组件。[工坊交付](workshop-development.md#同窗投料)按本次报价从原槽扣料，不能因为后来腾出空间就多扣。新投主料可直接加工，回收格直接结算。单品仓改品仍须在仓前另行复核。
+3. 撤选或提交前关窗只清预览。已受理的交付按原操作号核账，不能在关窗、换页或掉线时另行返还。库存的展示副本没有提取权，取货另走业务声明的按钮。Shift、拖动、双击、数字键与副手交换不能代替上述动作。
 
-菜单上方的预览、已有货物和装饰都不能被直接拿走。允许取回的物品通过业务声明的取货动作交付。投料不需要客户端 Mod，也不要求玩家把实物先移到光标。Shift、拖动、双击、数字键和副手交换不能绕过指定位置。
+[加工面板](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/processing/ProcessingPanel.java)用 `new FoliaDepositMenu<Deposit>(Set.of(DEPOSIT), …)` 声明目标 10、选料规则及绘制。先开空的三行窗口，依当前会话号调用 `watchDepositForViewer`，订阅本人背包、机器和线路变化。首刷再发布可用按钮。追加时 10 保留机内实存，4 只读本次可投数，25 撤选。投前核对本次数量，不能把 4 或 13 的工艺显示绑定为提交入口。
 
-[加工面板](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/processing/ProcessingPanel.java)用 `new FoliaDepositMenu<Deposit>(Set.of(DEPOSIT), …)` 声明目标格、选料规则和页面绘制。通过 `menus.watchDepositForViewer` 把它绑定到当前窗口，订阅玩家背包和机器的变更。选料回调返回本次可投入的数量、来源和机内修订等快照。绘制回调收到空值时只画提示，收到有效快照后才给目标格绑定提交动作。所有投料目标都撤下提交动作时，本次预览失效。
+[投料页](../src/main/java/org/zexnocs/teaneko/mc/core/menu/DepositPage.java)在选料、重绘及提交前核对原件。无选择时目标不得有动作。撤下全部目标动作即清空选择，点击其他有效上栏动作也会消费当前选择。换到不接料的确认或筛选页时用 `watchForViewer` 替换订阅。中枢选实仓后才为原仓绑定 29，换仓不沿用上一仓的报价。按页核对[槽号及复核键](workshop-development.md#同窗投料)，不要把底图上的空位注册成按钮。
 
 ## 注解模板与代码定制
 
@@ -389,6 +391,6 @@ return books.open(playerRef, book).thenCompose(submitted ->
 
 自动化验证覆盖受控实体调度下的复制、权限、分页、分类返回、保存冲突和窗口关闭。Folia 26.3 隔离服已用原版客户端与可选客户端 Mod 逐页核对玩家菜单、配方和背包，并用双人连接核对同窗变化。与其他插件的事件配合以及实际跨 Region 执行另行核对。
 
-高亮专项使用独立测试 Mod 加载菜单代码，在 Fabric 26.3 直连和 26.2 经 ViaVersion、ViaBackwards 连接时核对收集器配方页。两版的静态格均无悬停高亮，说明可读，返回按钮、背包和普通箱子仍有高亮。同窗换页后原按钮变为空格时高亮消失，普通箱子复用原配方窗口编号后仍正常。该项未覆盖机器投放实操。
+高亮专项使用独立测试 Mod 加载菜单代码，在 Fabric 26.3 直连和 26.2 经 ViaVersion、ViaBackwards 连接时核对收集器配方页。两版的静态格均无悬停高亮，说明可读，返回按钮、背包和普通箱子仍有高亮。同窗换页后原按钮变为空格时高亮消失，普通箱子复用原配方窗口编号后仍正常。该项未覆盖机器投放实操。 MC-1.11.0 八机新界面仍需另验首帧、选料失效、双人操作、授权提示和关窗后的交付结果。
 
 实施记录见[菜单底层](plan/old/menu-foundations.md)、[翻页与物品浏览](plan/old/item-browser.md)和[数字图标联机对照](plan/old/menu-number-overlay.md)。

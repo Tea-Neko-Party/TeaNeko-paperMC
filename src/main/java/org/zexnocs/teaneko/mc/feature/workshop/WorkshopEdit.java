@@ -11,9 +11,11 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.transfer.PlayerSlots;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -23,9 +25,9 @@ import java.util.concurrent.CompletionStage;
  * 玩家或容器的实际改槽程序最多登记一次，报价阶段不触碰库存。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 final class WorkshopEdit implements IWorkshopEdit {
     private final WorkshopJournal.Identity identity;
@@ -41,6 +43,7 @@ final class WorkshopEdit implements IWorkshopEdit {
     // writes 在第一次修改时复制整行，只有实际写入生产字段的实例才参与扣取冲突检查。
     private final Map<UUID, ProductionChange> productionChanges = new HashMap<>();
     private final Map<MachineRef, Long> epochs = new HashMap<>();
+    private Set<String> permissions = Set.of();
     private boolean valid = true;
     private boolean sealed;
     private boolean playerTransfer;
@@ -129,6 +132,21 @@ final class WorkshopEdit implements IWorkshopEdit {
             }
         }
         return valid;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public void requirePermission(String node) {
+        if (sealed) {
+            throw new IllegalStateException("工坊操作回调已经结束。");
+        }
+        if (node.isBlank()) {
+            throw new IllegalArgumentException("工坊操作的权限节点不能为空。");
+        }
+        if (permissions.isEmpty()) {
+            permissions = new HashSet<>();
+        }
+        permissions.add(node);
     }
 
     @Override
@@ -271,6 +289,10 @@ final class WorkshopEdit implements IWorkshopEdit {
 
     Map<MachineRef, Long> epochs() {
         return Map.copyOf(epochs);
+    }
+
+    Set<String> permissions() {
+        return Set.copyOf(permissions);
     }
 
     boolean current() {

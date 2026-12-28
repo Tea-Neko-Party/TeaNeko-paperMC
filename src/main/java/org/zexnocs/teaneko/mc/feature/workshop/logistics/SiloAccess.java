@@ -23,9 +23,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
  * 仓前与中枢共用的玩家存取入口。所属实体域只借用实际储物槽，后台只传样品与数量。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 @Service
 final class SiloAccess {
@@ -41,11 +41,17 @@ final class SiloAccess {
      * 固定玩家选择的实仓及本次入网凭证。中枢页面不能把断开重连的仓视作同一次接入。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/28
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.11.0
      */
     record Access(MachineRef entry, MachineRef silo, Membership membership) {
+        /** 同址同修订的重载仍须撤销已经给出的扣料报价。 */
+        boolean current(IWorkshop workshop, Slot slot) {
+            return slot.entryEpoch() >= 0 && slot.siloEpoch() >= 0 && slot.entryEpoch() == workshop.loadEpoch(entry)
+                    && slot.siloEpoch() == workshop.loadEpoch(silo);
+        }
+
         /** 原仓凭证与所选样品跟随首次确认，当前库存和试装数量不参与重提。 */
         private WorkshopRequest request(UUID opId, String action, @Nullable StackSample sample, boolean one,
                                         @Nullable Slot source, long changeRevision) {
@@ -59,18 +65,23 @@ final class SiloAccess {
     }
 
     /**
-     * 背包按钮指向本次看到的具体槽位，协议中的菜单图标不是物品来源。
+     * 固定选料时的原槽和两端加载代次。代次只约束本次在内存中的交易，不参与持久化请求身份。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/28
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.11.0
      */
-    record Slot(int index, StackSample sample, int count) {
+    record Slot(int index, StackSample sample, int count, long entryEpoch, long siloEpoch) {
     }
 
     /**
-     * 仓品可能已变化，按当前品样和余位重报价。改品必须在原仓、原修订前实际交入一件。
+     * 按选料时的实仓修订核实余位。预估后即使有其他人取货，也不能扩大本次扣料数。
+     * 普通存入只在执行时复核修订，保持原请求身份。改品仍须记录原仓修订并实交一件。
+     *
+     * @param one 按背包右键请求一件，改品时固定为真
+     * @param revision 玩家预览所依据的仓修订
+     * @return 原操作号的实际交付回执
      */
     CompletionStage<Transfer> deposit(Access access, FoliaOnlinePlayerRef actor, UUID opId, Slot slot, boolean one,
                                       boolean changeKind, long revision) {
@@ -79,9 +90,15 @@ final class SiloAccess {
         var request = access.request(opId, changeKind ? "silo.change_kind" : "silo.deposit",
                 slot.sample(), one, slot, changeKind ? revision : 0);
         return workshop.submit(entry, actor, request, edit -> {
-            if (!allowed(access) || changeKind && !entry.equals(silo)
-                    || !edit.require(silo, changeKind ? revision : workshop.revision(silo), true)) {
+            if (!allowed(access) || changeKind && !entry.equals(silo) || !edit.require(silo, revision, true)
+                    || !access.current(workshop, slot)) {
                 return completedFuture(0);
+            }
+            if (changeKind) {
+                var routes = new NetworkRoutes(workshop, silo);
+                if (routes.occupied(silo) || routes.supplyBound(silo)) {
+                    return completedFuture(0);
+                }
             }
             var stock = edit.read(silo, SiloStock.KEY, SiloStock.class, SiloStock.EMPTY);
             // 同品存入沿用原仓编码。实体域先核对选中物，再以原仓样品试装，异步核账无需反序列化实物。

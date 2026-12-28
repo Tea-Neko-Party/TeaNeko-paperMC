@@ -13,9 +13,9 @@ import java.util.Objects;
  * 由服务端工作站执行的固定产物配方。每个非空原料槽消耗一件，机器的跨槽数量与催化剂另行声明。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 public final class FoliaStationRecipe implements IFoliaRecipe {
     /**
@@ -38,6 +38,7 @@ public final class FoliaStationRecipe implements IFoliaRecipe {
     private final float experience;
     private final int ticks;
     private final boolean requiresWorkbench;
+    private final int patternVersion;
 
     private FoliaStationRecipe(NamespacedKey id, Station station, List<IFoliaIngredientMatcher> conditions,
                                List<String> shape, ItemStack result, float experience, int ticks) {
@@ -52,9 +53,10 @@ public final class FoliaStationRecipe implements IFoliaRecipe {
         this.experience = experience;
         this.ticks = ticks;
         this.requiresWorkbench = false;
+        this.patternVersion = 0;
     }
 
-    private FoliaStationRecipe(FoliaStationRecipe source) {
+    private FoliaStationRecipe(FoliaStationRecipe source, boolean requiresWorkbench, int patternVersion) {
         this.id = source.id;
         this.station = source.station;
         this.inputs = source.inputs;
@@ -62,25 +64,56 @@ public final class FoliaStationRecipe implements IFoliaRecipe {
         this.result = source.result;
         this.experience = source.experience;
         this.ticks = source.ticks;
-        this.requiresWorkbench = true;
+        this.requiresWorkbench = requiresWorkbench;
+        this.patternVersion = patternVersion;
     }
 
     /**
      * 限定手动工作台执行，保留原声明的原料、布局和图鉴身份。
      *
      * @return 不允许背包或自动合成器执行的独立声明
-     * @throws IllegalStateException 当前声明并非合成配方
+     * @throws IllegalStateException 当前声明并非合成配方或已允许样板制作
      */
     public FoliaStationRecipe workbenchOnly() {
         if (station != Station.SHAPED && station != Station.SHAPELESS) {
             throw new IllegalStateException("只有有序或无序合成能限定为手动工作台。");
         }
-        return requiresWorkbench ? this : new FoliaStationRecipe(this);
+        if (patternVersion != 0) {
+            throw new IllegalStateException("已允许样板制作的配方不能限定为手动工作台：" + id);
+        }
+        return requiresWorkbench ? this : new FoliaStationRecipe(this, true, 0);
     }
 
     /** @return 是否仅限玩家使用九格工作台 */
     public boolean requiresWorkbench() {
         return requiresWorkbench;
+    }
+
+    /**
+     * 允许按样板制作。声明方须确认产物固定、原料完全消耗且无容器返还或额外副作用。
+     *
+     * @param version 做法兼容版本，改变制作语义时递增
+     * @return 带样板许可的不可变声明
+     * @throws IllegalArgumentException 版本不是正数
+     * @throws IllegalStateException 配方已限定为手动工作台
+     * @since MC-1.11.0
+     */
+    public FoliaStationRecipe allowPattern(int version) {
+        if (version < 1) {
+            throw new IllegalArgumentException("样板做法版本必须为正数：" + id);
+        }
+        if (requiresWorkbench) {
+            throw new IllegalStateException("仅限手动工作台的配方不能允许样板制作：" + id);
+        }
+        return patternVersion == version ? this : new FoliaStationRecipe(this, false, version);
+    }
+
+    /**
+     * @return 已允许的样板做法版本，零表示未授权
+     * @since MC-1.11.0
+     */
+    public int patternVersion() {
+        return patternVersion;
     }
 
     /**

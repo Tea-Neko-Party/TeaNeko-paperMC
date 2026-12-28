@@ -18,9 +18,8 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.placement.bridge.IFoliaBlockPlacement;
 import org.zexnocs.teaneko.mc.core.placement.bridge.IFoliaBlockPlacement.Prediction;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.view.PlaneSelection;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -29,19 +28,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import static org.bukkit.block.BlockFace.*;
-
 /**
  * 一次手杖选面的有序落点与结算快照。只在当前玩家实体域的同步调用栈中借用世界和方块，
  * 预览与右键各自重新选面，不跨回调保存计划。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 final class WandPlan {
-    private static final List<BlockFace> DIRECTIONS = List.of(UP, NORTH, EAST, SOUTH, WEST, DOWN);
     private final UUID owner;
     private final World world;
     private final GameMode mode;
@@ -51,8 +47,9 @@ final class WandPlan {
     private final boolean sign;
     private final BlockFace face;
     private final Vector hit;
-    private final List<Cell> cells = new ArrayList<>();
+    private List<Cell> cells = List.of();
     private boolean shortOfMaterial;
+    private boolean handChanged;
 
     private WandPlan(Player player, BlockFace face, Vector hit) {
         owner = player.getUniqueId();
@@ -89,53 +86,37 @@ final class WandPlan {
             return plan;
         }
         var type = anchor.getType();
-        var queue = new ArrayDeque<FoliaBlockPosition>();
-        var seen = new HashSet<FoliaBlockPosition>();
-        queue.add(origin);
-        seen.add(origin);
-        while (!queue.isEmpty()) {
-            var pos = queue.remove();
+        int available = plan.mode == GameMode.CREATIVE ? limit : plan.material.getAmount();
+        var selected = PlaneSelection.collect(PlaneSelection.Face.valueOf(face.name()), limit, available, offset -> {
+            var pos = new FoliaBlockPosition(origin.worldId(), origin.x() + offset.dx(), origin.y() + offset.dy(),
+                    origin.z() + offset.dz());
             Block support = anchor;
             if (!pos.equals(origin)) {
                 if (!plan.accessible(pos, null)) {
-                    continue;
+                    return null;
                 }
                 support = plan.world.getBlockAt(pos.x(), pos.y(), pos.z());
                 if (support.getType() != type) {
-                    continue;
+                    return null;
                 }
             }
             var expected = placement.preview(player, support, face, plan.hit);
             if (expected == null) {
-                continue;
+                return null;
             }
             var target = expected.replacesSupport() ? pos : relative(pos, face);
             var extension = expected.extension();
             var extra = extension == null ? null : relative(target, extension);
             if (!plan.accessible(target, pos) || extra != null && !plan.accessible(extra, target)) {
-                continue;
-            }
-            if (plan.mode == GameMode.SURVIVAL && plan.cells.size() == plan.material.getAmount()) {
-                plan.shortOfMaterial = true;
-                break;
+                return null;
             }
             // 冻结预算内的每个底格。先前的床若被拒绝，床头位置仍可作为下一张床的落点。
             var block = expected.replacesSupport() ? support : support.getRelative(face);
             var second = extra == null || extension == null ? null : new Landing(extra, block.getRelative(extension));
-            plan.cells.add(new Cell(pos, support, type, new Landing(target, block), second, expected));
-            if (plan.cells.size() >= limit) {
-                break;
-            }
-            for (var direction : DIRECTIONS) {
-                if (direction == face || direction == face.getOppositeFace()) {
-                    continue;
-                }
-                var next = relative(pos, direction);
-                if (seen.add(next)) {
-                    queue.add(next);
-                }
-            }
-        }
+            return new Cell(pos, support, type, new Landing(target, block), second, expected);
+        });
+        plan.cells = selected.cells();
+        plan.shortOfMaterial = selected.shortOfMaterial();
         return plan;
     }
 
@@ -175,6 +156,7 @@ final class WandPlan {
         var initialMenu = player.getOpenInventory().getTopInventory();
         var occupied = new HashSet<FoliaBlockPosition>();
         int placed = 0;
+        boolean attempted = false;
         for (var cell : cells) {
             // CraftInventory 按实际容器比较，视图包装器换代不应打断同一菜单下的放置。
             if (!samePlayer(player) || !initialMenu.equals(player.getOpenInventory().getTopInventory())) {
@@ -184,8 +166,11 @@ final class WandPlan {
             var offhand = inventory.getItemInOffHand();
             int spent = mode == GameMode.CREATIVE ? 0 : placed;
             if (inventory.getHeldItemSlot() != slot || !matchesWand(inventory.getItem(slot), spent > 0)
-                    || offhand.getAmount() != material.getAmount() - spent || !material.isSimilar(offhand)
-                    || !placement.supports(player)) {
+                    || offhand.getAmount() != material.getAmount() - spent || !material.isSimilar(offhand)) {
+                handChanged = !attempted;
+                break;
+            }
+            if (!placement.supports(player)) {
                 break;
             }
             // 底块与新相邻的围栏、楼梯等可能自然改向，保留同材质支撑，由原生放置重新计算形态。
@@ -198,6 +183,7 @@ final class WandPlan {
                     || extra != null && !extra.unchanged()) {
                 continue;
             }
+            attempted = true;
             if (!placement.place(player, cell.support(), face, hit, cell.expected())) {
                 continue;
             }
@@ -216,6 +202,14 @@ final class WandPlan {
             }
         }
         return placed;
+    }
+
+    /** @return 零成功时的提示键。实际尝试过的拒绝不推断原因，未知外观仍算候选。 */
+    String failureKey() {
+        if (cells.isEmpty()) {
+            return "wand.teaneko.no_target";
+        }
+        return handChanged ? "wand.teaneko.changed" : "wand.teaneko.blocked";
     }
 
     /**

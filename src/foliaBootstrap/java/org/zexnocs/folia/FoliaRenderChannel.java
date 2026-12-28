@@ -14,7 +14,9 @@ import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ServerboundResourcePackPacket;
 import net.minecraft.network.protocol.common.custom.DiscardedPayload;
 import net.minecraft.network.protocol.configuration.ServerboundSelectKnownPacks;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
@@ -38,11 +40,12 @@ import java.util.UUID;
  * 监听者可在玩家域绑定和解绑，网络线程不读取 Bukkit、世界存档或插件上下文。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 public final class FoliaRenderChannel extends ChannelDuplexHandler {
+    FoliaMannequins mannequins;
     private static final Identifier PACK_CHANNEL = Identifier.parse(EarlyPack.CHANNEL);
     private final LongOpenHashSet visible = new LongOpenHashSet();
     private final Map<UUID, Pack> packs = new HashMap<>();
@@ -75,6 +78,12 @@ public final class FoliaRenderChannel extends ChannelDuplexHandler {
     private record Binding(String dimension, UUID pack, String digest, IFoliaViewObserver observer) {
     }
 
+    /** 人形跟踪早于玩家加入和插件订阅，覆盖连接的整个游戏阶段。 */
+    @Override
+    public void handlerAdded(ChannelHandlerContext context) {
+        mannequins = new FoliaMannequins(context);
+    }
+
     /** 同步交付初始快照与注册之间到达的通知。旧解绑动作不能撤销新的订阅。 */
     synchronized Runnable bind(String world, UUID pack, String digest, IFoliaViewObserver observer) {
         if (closed || binding != null) {
@@ -88,12 +97,14 @@ public final class FoliaRenderChannel extends ChannelDuplexHandler {
                 visible.forEach((long key) -> observer.chunk(ChunkPos.getX(key), ChunkPos.getZ(key), true));
             }
         } catch (RuntimeException failure) {
+            mannequins.bind(null);
             binding = null;
             throw failure;
         }
         return () -> {
             synchronized (this) {
                 if (binding == next) {
+                    mannequins.bind(null);
                     binding = null;
                 }
             }
@@ -112,9 +123,11 @@ public final class FoliaRenderChannel extends ChannelDuplexHandler {
             sent = () -> chunk(key, false);
         } else if (message instanceof ClientboundLoginPacket packet) {
             String level = packet.commonPlayerSpawnInfo().dimension().identifier().toString();
+            mannequins.reset(true, packet.commonPlayerSpawnInfo().gameType());
             sent = () -> reset(level);
         } else if (message instanceof ClientboundRespawnPacket packet) {
             String level = packet.commonPlayerSpawnInfo().dimension().identifier().toString();
+            mannequins.reset(!level.equals(dimension), packet.commonPlayerSpawnInfo().gameType());
             sent = () -> reset(level);
         } else if (message instanceof ClientboundResourcePackPushPacket packet) {
             var id = packet.id();
@@ -130,7 +143,9 @@ public final class FoliaRenderChannel extends ChannelDuplexHandler {
             } else if (message instanceof ClientboundSectionBlocksUpdatePacket packet) {
                 message = maskSection(packet);
             }
-            context.write(message, promise);
+            var delivery = message instanceof ClientboundAddEntityPacket || message instanceof ClientboundBundlePacket
+                    ? promise.unvoid() : promise;
+            context.write(mannequins.outbound(message, delivery), delivery);
             return;
         }
         context.write(message, promise.unvoid()).addListener(future -> {
@@ -324,7 +339,9 @@ public final class FoliaRenderChannel extends ChannelDuplexHandler {
     }
 
     private void reportPack(Binding target) {
-        target.observer().ready(resourcesAvailable(target.pack(), target.digest()));
+        boolean ready = resourcesAvailable(target.pack(), target.digest());
+        target.observer().ready(ready);
+        mannequins.bind(ready && dimension.equals(target.dimension()) ? target.observer() : null);
     }
 
     /** 断开时先撤销连接状态，再通知监听方取消任务。 */
@@ -333,6 +350,7 @@ public final class FoliaRenderChannel extends ChannelDuplexHandler {
         Binding previous;
         synchronized (this) {
             closed = true;
+            mannequins.close();
             visible.clear();
             packs.clear();
             candidate = null;

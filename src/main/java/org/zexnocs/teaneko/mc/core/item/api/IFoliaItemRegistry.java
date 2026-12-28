@@ -16,7 +16,7 @@ import java.util.Set;
  * @author zExNocs
  * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 public interface IFoliaItemRegistry extends IFoliaInitializerDependency {
     /**
@@ -83,6 +83,29 @@ public interface IFoliaItemRegistry extends IFoliaInitializerDependency {
      * @since MC-1.9.0
      */
     Map<NamespacedKey, String> recipeNames();
+
+    /**
+     * @return 同一公开目录的展示信息。只在声明编译时读取，不创建物品，不提供库存组件。
+     * @since MC-1.11.0
+     */
+    Map<NamespacedKey, RecipeIcon> recipeIcons();
+
+    /**
+     * 从注册定义取得的公开图标。名称和模型只用于展示，不作为实物身份判断条件。
+     *
+     * @param version 登记定义的格式版本
+     * @param material 实际载体
+     * @param name 纯文本名称
+     * @param model 登记的物品主模型
+     * @param fallback 未加载资源时可采用的原版模型
+     * @author zExNocs
+     * @date 2026/12/27
+     * @since MC-1.11.0
+     * @version MC-1.11.0
+     */
+    record RecipeIcon(int version, NamespacedKey material, String name, @Nullable NamespacedKey model,
+                      @Nullable NamespacedKey fallback) {
+    }
 
     /**
      * @param key 需要查询的物品标识

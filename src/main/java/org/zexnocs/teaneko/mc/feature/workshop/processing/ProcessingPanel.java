@@ -1,7 +1,9 @@
 package org.zexnocs.teaneko.mc.feature.workshop.processing;
 
 import io.papermc.paper.event.player.PlayerInventorySlotChangeEvent;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -27,14 +29,17 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuClick;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
+import org.zexnocs.teaneko.mc.core.menu.api.FoliaMenuSkin;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IShipment;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingStock.Feed;
 
+import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -54,30 +59,31 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingStock
 
 /**
  * 加工面板在同一窗口分开显示实存和待投原料。选料只记下原槽和报价，确认后按原修订提交。
- * 先核验权限并打开空窗口，机器和背包订阅都就绪后才显示可点击的按钮。
+ * 先核验权限并打开空窗口，机器、背包和物流订阅都就绪后才显示操作。收集与补料共用本机物流入口。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 @TeaNekoInitializer(dependsOn = {FoliaMenuService.class, IFoliaItemRegistry.class})
 final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, Listener {
-    private static final String START = "processing.start";
-    private static final int DEPOSIT = 19;
+    private static final int DEPOSIT = 10;
     private final RegistrationSlot<Listener> listener = new RegistrationSlot<>("加工机投料", HandlerList::unregisterAll);
     private final FoliaChangeListeners<UUID> changes = new FoliaChangeListeners<>();
     private final FoliaChangeListeners<UUID> selectors = new FoliaChangeListeners<>();
     private final IWorkshop workshop;
+    private final IShipment shipment;
     private final IFoliaItemRegistry items;
     private final FoliaMenuService menus;
     private final FoliaExecutionService execution;
     private final FoliaMessages labels;
     private final ILogger logger;
 
-    ProcessingPanel(IWorkshop workshop, IFoliaItemRegistry items, FoliaMenuService menus,
+    ProcessingPanel(IWorkshop workshop, IShipment shipment, IFoliaItemRegistry items, FoliaMenuService menus,
                     FoliaExecutionService execution, ProcessingContent content, ILogger logger) {
         this.workshop = workshop;
+        this.shipment = shipment;
         this.items = items;
         this.menus = menus;
         this.execution = execution;
@@ -122,26 +128,24 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
                 (viewer, source) -> select(view, viewer, source),
                 (viewer, deposit) -> draw(view, viewer, deposit));
         var title = text(labels.text("item.teaneko." + ref.type().getKey() + ".name"));
+        var skin = new FoliaMenuSkin(new NamespacedKey("teaneko", ref.type().getKey() + "_live"), 3);
         menus.openSession(player, "", viewer -> {
             authorize(viewer, ref);
-            return new FoliaMenu(title, 3, Map.of());
+            return new FoliaMenu(skin.title(title, skin.rows(), menus.hasMenuResources(viewer)), skin.rows(), Map.of());
         }).thenCompose(session -> menus.watchDepositForViewer(player, session.id(), null, signal -> {
             view.refresh = signal;
-            var machine = changes.watch(ref.instanceId(), () -> {
-                // 卸载后再加载可能沿用原修订。即使两次刷新合并，也不能沿用先前的投料确认。
-                view.notifications.incrementAndGet();
-                signal.run();
-            });
             try {
-                var inventory = selectors.watch(player.uuid(), signal);
-                return () -> {
-                    try (machine; inventory) {
-                        view.timers.close();
-                    }
-                };
+                view.machine = changes.watch(ref.instanceId(), () -> {
+                    // 卸载后再加载可能沿用原修订。即使两次刷新合并，也不能沿用先前的投料确认。
+                    view.notifications.incrementAndGet();
+                    signal.run();
+                });
+                view.inventory = selectors.watch(player.uuid(), signal);
+                view.shipping = shipment.watch(ref, signal);
+                return view;
             } catch (RuntimeException failure) {
                 try {
-                    machine.close();
+                    view.close();
                 } catch (Exception cleanup) {
                     failure.addSuppressed(cleanup);
                 }
@@ -164,147 +168,201 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
     }
 
     /**
-     * 一次主窗口的选量和秒边界预约。只在玩家域绘制，离开此页由菜单服务取消预约并退订。
+     * 一次主窗口的选料和刷新预约。只在玩家域绘制，离开此页由菜单服务取消预约并退订。
      *
      * @author zExNocs
-     * @date 2026/12/27
+     * @date 2026/12/28
      * @since MC-1.9.0
-     * @version MC-1.9.0
+     * @version MC-1.11.0
      */
-    private static final class MainView {
+    private static final class MainView implements AutoCloseable {
         private final MachineRef ref;
         private final FoliaOnlinePlayerRef player;
         private final StageScope timers = new StageScope();
         private final AtomicLong notifications = new AtomicLong();
+        private @Nullable AutoCloseable machine;
+        private @Nullable AutoCloseable inventory;
+        private @Nullable AutoCloseable shipping;
         private @Nullable CompletableFuture<Void> timer;
         private @Nullable Runnable refresh;
-        private int selected;
         private @Nullable Page page;
 
         private MainView(MachineRef ref, FoliaOnlinePlayerRef player) {
             this.ref = ref;
             this.player = player;
         }
+
+        /** 订阅中途失败或离开主窗口时，逐项释放已经取得的句柄和预约。 */
+        @Override
+        public void close() throws Exception {
+            try (var machines = machine; var slots = inventory; var routes = shipping) {
+                timers.close();
+            }
+        }
     }
 
-    /** 预览份数只对同一修订有效。结算截止后等提交通知，不轮询未提交写集。 */
+    /** 投料报价只对同一修订有效。结算截止后等提交通知，不轮询未提交写集。 */
     private Map<Integer, FoliaMenuButton> draw(MainView view, Player viewer, @Nullable Deposit deposit) {
         var ref = view.ref;
-        var player = view.player;
         authorize(viewer, ref);
         if (view.timer != null) {
             view.timer.cancel(false);
             view.timer = null;
         }
         long notifications = view.notifications.get();
+        long loadEpoch = workshop.loadEpoch(ref);
         long current = workshop.revision(ref);
         var stock = workshop.read(ref, FIELD, ProcessingStock.class, EMPTY);
         long now = System.currentTimeMillis();
-        if (current != workshop.revision(ref) || now >= stock.nextAt()) {
+        boolean stable = current == workshop.revision(ref) && notifications == view.notifications.get()
+                && loadEpoch >= 0 && loadEpoch == workshop.loadEpoch(ref);
+        if (!stable || !stock.editableAt(now)) {
             view.page = null;
+            // 回拨后空闲或满仓的机器没有结算通知，单独预约到库存生效时再读一次。
+            if (stable && now < stock.at()) {
+                refreshAfter(view, stock.at() - now);
+            }
             return Map.of(13, FoliaMenuButton.named(Material.CLOCK,
                     text(labels.text("workshop.teaneko.error.busy"), YELLOW)));
         }
-        int limit = Math.min(stock.inputCount(), LIMIT);
-        if (view.page == null || current != view.page.revision) {
-            view.selected = limit;
-        }
         var display = new ProcessingDisplay(labels, menus.hasMenuResources(viewer));
-        var page = new Page(ref, current, stock, notifications);
+        var page = new Page(ref, current, loadEpoch, stock, notifications);
         view.page = page;
         var buttons = new HashMap<Integer, FoliaMenuButton>();
-        if (deposit != null && page.equals(deposit.page)) {
-            var sample = deposit.feed.sample();
-            var capacity = text(labels.format(PREFIX + "capacity", Map.of("count", deposit.count,
-                    "space", sample.maxStackSize() - stock.inputCount())), WHITE);
-            var confirm = text(labels.format(PREFIX + "confirm", Map.of("amount", deposit.amount)), GOLD);
-            buttons.put(DEPOSIT, FoliaMenuButton.described(sample.item(deposit.amount), confirm,
-                    display.hint("not_deposited"), capacity, display.recipe(deposit.feed.recipe(), 0))
-                    .withPlayerStage((click, owner) -> {
-                        authorize(owner, ref);
-                        var source = owner.getInventory().getItem(deposit.slot);
-                        if (!page.current(view.notifications.get(), workshop) || source == null
-                                || identify(ref, source) != deposit.feed.recipe()) {
-                            owner.sendMessage(text(labels.text(PREFIX + "changed"), RED));
-                            return completedFuture(null);
-                        }
-                        return submit(page, click, PUT, deposit, 0);
-                    }));
-            buttons.put(25, display.icon("stop", Material.RED_DYE, "back")
-                    .withPlayerAction((click, owner) -> authorize(owner, ref)));
-        } else if (stock.feed() != null && stock.inputCount() == stock.feed().sample().maxStackSize()) {
-            buttons.put(DEPOSIT, display.icon("slots_full", Material.BARRIER, "input.full"));
-        } else {
-            buttons.put(DEPOSIT, display.icon("deposit", Material.HOPPER, stock.feed() == null ? "select" : "input.add",
-                    display.hint("deposit"), display.hint("preview_here")));
-        }
-        if (stock.feed() == null) {
-            buttons.put(10, display.icon("feed", Material.HOPPER, "input.empty"));
-            buttons.put(13, display.icon("idle", Material.CLOCK, "idle"));
-        } else {
-            var input = stock.feed().sample().item(stock.inputCount());
-            var available = text(labels.format(PREFIX + "input.take", Map.of("amount", stock.available())), WHITE);
-            buttons.put(10, stock.available() == 0 ? FoliaMenuButton.described(input, available)
-                    : FoliaMenuButton.described(input, available, display.hint("withdraw"))
-                            .withAction(click -> submit(page, click, RETURN, null, 0)));
-            if (stock.remaining() > 0) {
-                buttons.put(13, display.progress(stock, now));
-                if (stock.nextAt() != Long.MAX_VALUE && view.refresh != null) {
-                    long next = (stock.nextAt() - now - 1) % 1000 + 1;
-                    view.timer = view.timers.track(execution.runForPlayerLater(player, Math.ceilDiv(next, 50L),
-                            ignored -> view.refresh.run()));
-                    view.timer.whenComplete((ignored, failure) -> {
-                        if (failure != null && !(TaskFuture.unwrapException(failure) instanceof CancellationException)) {
-                            logger.error("猫猫工坊", "预约加工机进度刷新失败。", TaskFuture.unwrapException(failure));
-                        }
-                    });
-                }
-            } else {
-                int batch = view.selected;
-                var preview = display.recipe(stock.feed().recipe(), batch);
-                var duration = text(labels.format(PREFIX + "duration", Map.of("seconds", batch * SECONDS)), WHITE);
-                var start = text(labels.format(PREFIX + "start", Map.of("batch", batch)), GOLD);
-                buttons.put(13, FoliaMenuButton.named(Material.LIME_DYE, start, List.of(preview, duration))
-                        .withAction(click -> submit(page, click, START, null, batch)));
-                if (batch > 1) {
-                    buttons.put(12, display.icon("minus", Material.RED_DYE, "less")
-                            .withPlayerAction((click, owner) -> choose(view, owner, batch - 1)));
-                }
-                if (batch < limit) {
-                    buttons.put(14, display.icon("plus", Material.LIME_DYE, "more")
-                            .withPlayerAction((click, owner) -> choose(view, owner, batch + 1)));
-                }
+        var feed = stock.feed();
+        String machine = ref.type().getKey();
+        boolean selected = deposit != null && page.equals(deposit.page);
+        if (selected) {
+            buttons.put(DEPOSIT, preview(view, display, deposit));
+            if (stock.inputCount() > 0) {
+                // 同品追加时保留原料槽实存，另列本次实扣。动作栏被小屏箱窗遮挡时仍能直接核数。
+                var receipt = WorkshopIcons.icon("read_receipt", Material.PAPER, display.textured());
+                receipt.setAmount(deposit.amount);
+                receipt.editMeta(meta -> meta.itemName(text(labels.format(PREFIX + "confirm",
+                        Map.of("amount", deposit.amount)), GOLD)));
+                buttons.put(4, FoliaMenuButton.described(receipt, display.hint("not_deposited")));
             }
+            buttons.put(25, display.icon("button_cancel", Material.RED_DYE, "back")
+                    .withPlayerAction((click, owner) -> authorize(owner, ref)));
+        } else {
+            var player = view.player;
+            buttons.put(22, shipment.button(ref, player, display.textured(), () -> open(ref, player)));
+            if (feed == null) {
+                buttons.put(DEPOSIT, display.icon("ghost_" + machine, Material.HOPPER, "input.empty",
+                        display.hint("deposit"), display.hint("preview_here")));
+            } else {
+                String advice = stock.legacyInput() ? "legacy.blocked" : stock.blocked() ? "blocked"
+                        : stock.inputSpace(feed) == 0 ? "input.full" : "input.add";
+                buttons.put(DEPOSIT, FoliaMenuButton.described(feed.sample().item(stock.inputCount()),
+                        stored(stock), display.hint(advice)));
+            }
+        }
+        if (stock.available() > 0) {
+            var refund = WorkshopIcons.icon("button_return", Material.HOPPER, display.textured());
+            refund.setAmount(stock.available());
+            refund.editMeta(meta -> meta.itemName(display.hint("input.return")));
+            buttons.put(19, FoliaMenuButton.described(refund,
+                    text(labels.format(PREFIX + "input.take", Map.of("amount", stock.available())), GOLD),
+                    stored(stock), display.hint("withdraw"))
+                    .withAction(click -> submit(page, click, RETURN, null)));
+        }
+        if (stock.remaining() > 0 || stock.blocked()) {
+            buttons.put(13, display.progress(stock, now));
+            if (stock.blocked()) {
+                buttons.put(15, display.icon("read_blocked", Material.BARRIER, "blocked", clearance(stock, feed)));
+            } else {
+                refreshAfter(view, (stock.nextAt() - now - 1) % 1000 + 1);
+            }
+        } else if (stock.legacyInput()) {
+            buttons.put(13, display.icon("paused", Material.CLOCK, "legacy.idle", display.recipe(feed.recipe(), 0)));
+        } else {
+            var time = text(labels.format(PREFIX + "time", Map.of("seconds", SECONDS)), WHITE);
+            buttons.put(13, display.icon(machine + "_0", Material.CLOCK, "idle",
+                    selected ? display.recipe(deposit.feed.recipe(), 0) : display.hint("select"), time));
         }
         buttons.put(16, stock.product() == null ? display.icon("stock", Material.CHEST, "output.empty")
                 : FoliaMenuButton.described(stock.product().item(stock.productCount()),
                         display.hint("output.take"), display.hint("withdraw"))
-                        .withAction(click -> submit(page, click, TAKE, null, 0)));
+                        .withAction(click -> submit(page, click, TAKE, null)));
         return buttons;
     }
 
-    /** 只发出本页重画信号，不重新打开窗口。 */
-    private void choose(MainView view, Player viewer, int batch) {
-        authorize(viewer, view.ref);
-        view.selected = batch;
-        if (view.refresh != null) {
-            view.refresh.run();
+    /** 进度秒边界与回拨后的库存生效点共用本窗口的一次性预约。 */
+    private void refreshAfter(MainView view, long delayMillis) {
+        var refresh = view.refresh;
+        if (refresh == null) {
+            return;
         }
+        view.timer = view.timers.track(execution.runForPlayerLater(view.player, Math.ceilDiv(delayMillis, 50L),
+                ignored -> refresh.run()));
+        view.timer.whenComplete((ignored, failure) -> {
+            if (failure != null && !(TaskFuture.unwrapException(failure) instanceof CancellationException)) {
+                logger.error("猫猫工坊", "预约加工机面板刷新失败。", TaskFuture.unwrapException(failure));
+            }
+        });
+    }
+
+    /** 机内实存包含锁料，退料键的数量只计此刻能取走的部分。 */
+    private Component stored(ProcessingStock stock) {
+        return text(labels.format(PREFIX + "input.stock",
+                Map.of("stored", stock.inputCount(), "locked", stock.remaining())), WHITE);
+    }
+
+    /** 提示须取走的真实件数。出口品样不同时必须先取空。 */
+    private Component clearance(ProcessingStock stock, Feed feed) {
+        if (!feed.result().equals(stock.product())) {
+            var product = stock.product().item(1).getType();
+            return text(labels.format(PREFIX + "output.mismatch", Map.of("product", "{product}")), RED)
+                    .replaceText(rule -> rule.matchLiteral("{product}").replacement(Component.translatable(product)));
+        }
+        return text(labels.format(PREFIX + "output.short", Map.of("missing", stock.clearance(feed))), RED);
+    }
+
+    /** 追加时保留机内实存角标，投前按全部排队量估算第一次堵塞位置。 */
+    private FoliaMenuButton preview(MainView view, ProcessingDisplay display, Deposit deposit) {
+        var page = deposit.page;
+        var stock = page.stock;
+        var feed = deposit.feed;
+        var hints = new ArrayList<Component>();
+        hints.add(text(labels.format(PREFIX + "confirm", Map.of("amount", deposit.amount)), GOLD));
+        hints.add(text(labels.format(PREFIX + "input.after", Map.of("after", deposit.count - deposit.amount)), WHITE));
+        hints.add(display.hint("not_deposited"));
+        hints.add(display.recipe(feed.recipe(), deposit.amount));
+        if (stock.inputCount() > 0) {
+            hints.add(stored(stock));
+        }
+        int canFinish = (feed.result().maxStackSize() - stock.productCount()) / feed.recipe().amount;
+        int waiting = stock.inputCount() + deposit.amount - canFinish;
+        if (waiting > 0) {
+            hints.add(text(labels.format(PREFIX + "output.wait", Map.of("ready", canFinish, "waiting", waiting)), YELLOW));
+        }
+        hints.add(display.hint("input.locked"));
+        var icon = feed.sample().item(stock.inputCount() > 0 ? stock.inputCount() : deposit.amount);
+        return FoliaMenuButton.described(icon, hints.toArray(Component[]::new)).withPlayerStage((click, owner) -> {
+            authorize(owner, page.ref);
+            var source = owner.getInventory().getItem(deposit.slot);
+            if (!page.current(view.notifications.get(), workshop) || source == null
+                    || source.getAmount() != deposit.count || !feed.matches(identify(page.ref, source), source)) {
+                owner.sendMessage(text(labels.text(PREFIX + "changed"), RED));
+                return completedFuture(null);
+            }
+            return submit(page, click, PUT_AUTO, deposit);
+        });
     }
 
     /**
-     * 点击绑定的已提交快照。机器修订变化后必须重新选择。
+     * 点击绑定的已提交快照。加载通知可能晚于玩家确认，重载后即使修订相同也必须重新选择。
      *
      * @author zExNocs
-     * @date 2026/12/27
+     * @date 2026/12/28
      * @since MC-1.9.0
-     * @version MC-1.9.0
+     * @version MC-1.11.0
      */
-    private record Page(MachineRef ref, long revision, ProcessingStock stock, long notifications) {
+    private record Page(MachineRef ref, long revision, long loadEpoch, ProcessingStock stock, long notifications) {
         /** 选料和确认都必须基于仍有效的机内快照。 */
         private boolean current(long currentNotifications, IWorkshop workshop) {
             return notifications == currentNotifications && revision == workshop.revision(ref)
-                    && System.currentTimeMillis() < stock.nextAt();
+                    && loadEpoch == workshop.loadEpoch(ref) && stock.editableAt(System.currentTimeMillis());
         }
     }
 
@@ -327,21 +385,26 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
             return null;
         }
         var stack = source.stack();
+        if (page.stock.legacyInput()) {
+            viewer.sendMessage(text(labels.text(PREFIX + "legacy.blocked"), RED));
+            return null;
+        }
         var existing = page.stock.feed();
         var recipe = identify(view.ref, stack);
-        if (recipe == null || existing != null && (recipe != existing.recipe()
-                || stack.getMaxStackSize() != existing.sample().maxStackSize()
-                || !stack.isSimilar(existing.sample().item(1)))) {
+        if (recipe == null || existing != null && !existing.matches(recipe, stack)) {
             viewer.sendMessage(text(labels.text(PREFIX + "none"), RED));
             return null;
         }
-        int space = stack.getMaxStackSize() - page.stock.inputCount();
-        if (space <= 0) {
-            viewer.sendMessage(text(labels.text(PREFIX + "input.full"), RED));
+        var feed = existing == null ? Feed.of(recipe, stack, page.stock.product()) : existing;
+        int amount = page.stock.depositAmount(feed, source.count(), source.click() == ClickType.RIGHT);
+        if (amount == 0) {
+            viewer.sendMessage(page.stock.clearance(feed) > 0 ? clearance(page.stock, feed)
+                    : text(labels.text(PREFIX + "input.full"), RED));
             return null;
         }
-        var feed = existing == null ? Feed.of(recipe, stack, page.stock.product()) : existing;
-        return new Deposit(page, feed, source.slot(), source.click(), source.count(), Math.min(source.amount(), space));
+        viewer.sendActionBar(text(labels.format(PREFIX + "confirm", Map.of("amount", amount)), GOLD)
+                .appendSpace().append(text(labels.text(PREFIX + "not_deposited"), WHITE)));
+        return new Deposit(page, feed, source.slot(), source.click(), source.count(), amount);
     }
 
     /** 选料和确认都在实体域鉴定原料，损坏的登记身份不能参与加工。 */
@@ -354,54 +417,48 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
     }
 
     /** 投料沿用选料时的按键和原槽，确认只提供操作号。取料和取货仍按实际试装数量成交。 */
-    private CompletionStage<Void> submit(Page page, FoliaMenuClick click, String action, @Nullable Deposit deposit,
-                                         int batch) {
+    private CompletionStage<Void> submit(Page page, FoliaMenuClick click, String action, @Nullable Deposit deposit) {
         var ref = page.ref;
         var player = click.player();
         var stock = page.stock;
         var sample = deposit != null ? deposit.feed.sample() : switch (action) {
             case RETURN -> stock.feed().sample();
             case TAKE -> stock.product();
-            case START -> null;
             default -> throw new IllegalArgumentException("未知的加工机操作。");
         };
         var revision = Long.toString(page.revision);
-        WorkshopRequest request;
-        if (deposit != null) {
-            request = transfer(click.clickId(), PUT, revision, deposit.click.name(), deposit.slot,
-                    deposit.count, sample, deposit.feed);
-        } else if (sample != null) {
-            request = transfer(click.clickId(), action, revision, click.click().name(), -1, 0, sample, null);
-        } else {
-            request = WorkshopRequest.of(click.clickId(), START, revision, Integer.toString(batch));
-        }
+        var request = deposit != null
+                ? transfer(click.clickId(), PUT_AUTO, revision, deposit.click.name(), deposit.slot,
+                        deposit.count, sample, deposit.feed)
+                : transfer(click.clickId(), action, revision, click.click().name(), -1, 0, sample, null);
         var noSpace = new AtomicBoolean();
         return workshop.submit(ref, player, request, edit -> {
-            if (!edit.require(ref, page.revision, true)) {
+            if (!edit.require(ref, page.revision, true) || workshop.loadEpoch(ref) != page.loadEpoch) {
                 return completedFuture(0);
             }
             var current = edit.read(ref, FIELD, ProcessingStock.class, EMPTY);
             long now = System.currentTimeMillis();
-            if (!stock.equals(current) || now < current.at() || now >= current.nextAt()) {
+            if (!stock.equals(current) || !current.editableAt(now)) {
                 return completedFuture(0);
             }
-            if (sample == null) {
-                edit.write(ref, FIELD, current.start(batch, now));
-                return completedFuture(1);
+            int max;
+            if (deposit != null) {
+                max = current.depositAmount(deposit.feed, deposit.count, deposit.click == ClickType.RIGHT);
+                if (max != deposit.amount) {
+                    return completedFuture(0);
+                }
+            } else {
+                max = withdrawalLimit(current, action, click.click() == ClickType.RIGHT);
             }
-            int limit = deposit != null ? deposit.amount
-                    : RETURN.equals(action) ? current.available() : current.productCount();
-            int max = deposit == null && click.click() == ClickType.RIGHT ? Math.min(limit, 1) : limit;
             var planned = deposit == null ? edit.withdraw(sample, max)
                     : edit.deposit(deposit.slot, sample, deposit.count, max);
             return planned.thenApply(amount -> {
                 long at = System.currentTimeMillis();
-                if (amount <= 0 || amount > max || deposit != null && amount != max
-                        || at < current.at() || at >= current.nextAt()) {
+                if (amount <= 0 || amount > max || deposit != null && amount != max || !current.editableAt(at)) {
                     noSpace.set(amount == 0 && deposit == null);
                     return 0;
                 }
-                var next = deposit != null ? current.changeInput(deposit.feed, amount, at)
+                var next = deposit != null ? current.accept(deposit.feed, amount, at)
                         : RETURN.equals(action) ? current.changeInput(current.feed(), -amount, at)
                         : current.withdraw(amount, at);
                 edit.write(ref, FIELD, next);

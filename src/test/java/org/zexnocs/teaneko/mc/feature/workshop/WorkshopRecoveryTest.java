@@ -23,8 +23,11 @@ import org.zexnocs.teaneko.core.actuator.task.TaskStageScanner;
 import org.zexnocs.teaneko.core.database.easydata.core.EasyDataRepositoryScanner;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
 import org.zexnocs.teaneko.core.database.easydata.general.GeneralEasyData;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.handler.FoliaSpringSettings;
 import org.zexnocs.teaneko.mc.core.storage.FoliaStorageRecovery;
+import org.zexnocs.teaneko.mc.core.storage.FoliaStorageService;
 import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageFact;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Delivery;
@@ -52,17 +55,18 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static java.util.concurrent.CompletableFuture.completedFuture;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopEncoding.JSON;
 
 /**
- * 真实 H2、正式单品仓和回收机格式与停写命令组合验证。原生层只提供可控事实，不能代替游戏存档或物理断电验收。
+ * 用真实 H2 验证工坊内账、外部交付的存档恢复与停写命令。原生层只提供可控事实，不能代替游戏存档或物理断电验收。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Timeout(90)
@@ -190,6 +194,285 @@ class WorkshopRecoveryTest {
 
     private WorkshopInspection inspect() {
         return WorkshopInspection.check(journal.snapshot(), storage, codec);
+    }
+
+    /** 每次创建新的在线目录，由调用方恢复并在排空后关闭。 */
+    private WorkshopStore onlineDirectory() {
+        var online = mock(FoliaStorageService.class);
+        when(online.available()).thenReturn(true);
+        when(online.archive()).thenReturn(archive);
+        when(online.units()).thenReturn(Set.of());
+        var formats = List.copyOf(context.getBeansOfType(IWorkshopRecords.class).values());
+        var binding = new WorkshopBinding(FoliaSpringSettings.load(root.resolve("plugins/TeaNekoMC"), "prod"));
+        return new WorkshopStore(context.getBean(IEasyDataService.class), formats, online, binding);
+    }
+
+    /** 每次从已绑定的 H2 库重新加载在线目录，不复用上一次的机器快照。 */
+    private Map<UUID, MachineRecord> reloadInternalStocks() throws Exception {
+        try (var store = onlineDirectory()) {
+            await(store.restore());
+            await(store.writers().drain());
+            return store.snapshot(owner);
+        }
+    }
+
+    /** 试送只改出口和实仓。提交前中断须全旧，提交后未发布须全新，另行启用的许可随收集器恢复。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void collectionRestoresBothStocksAndReplaysOnlyTheOriginalTrial(boolean interruptBeforeCommit) throws Exception {
+        var world = silo.position().worldId();
+        var grinder = new MachineRef(new FoliaBlockPosition(world, 46, 64, 8),
+                new NamespacedKey("teaneko", "grinder"), UUID.randomUUID(), owner);
+        var collector = new MachineRef(new FoliaBlockPosition(world, 47, 64, 8),
+                new NamespacedKey("teaneko", "collector"), UUID.randomUUID(), owner);
+        var target = new MachineRef(new FoliaBlockPosition(world, 47, 64, 9), silo.type(), UUID.randomUUID(), owner);
+        var sourceId = grinder.instanceId();
+        var controller = collector.instanceId();
+        var destination = target.instanceId();
+        var fields = context.getBeansOfType(IWorkshopRecords.class).values().stream()
+                .filter(format -> format.machines().contains(collector.type())).findFirst().orElseThrow()
+                .fields(collector.type());
+        var arrow = JSON.convertValue(Map.of("silo", destination, "detached", false), fields.get("logistics").type());
+        var old = codec.encode(collector, 1, Map.of("logistics", arrow));
+        var gravel = new StackSample(1, "Z3JhdmVs", 64);
+        var processing = Objects.requireNonNull(codec.inventoryType(grinder.type(), "processing"));
+        var outlet = new HashMap<String, Object>(Map.of("version", 1, "at", 64000, "inputCount", 0,
+                "product", gravel, "productCount", 8, "batch", 0, "remaining", 0, "nextAt", Long.MAX_VALUE));
+        var full = codec.encode(grinder, 1, Map.of("processing", JSON.convertValue(outlet, processing)));
+        var before = Map.of(sourceId, full, controller, old, destination, codec.initial(target));
+
+        outlet.put("at", 65000);
+        outlet.put("productCount", 7);
+        var remaining = codec.encode(grinder, 2, Map.of("processing", JSON.convertValue(outlet, processing)));
+        var cursor = Map.of("position", grinder.position(), "instanceId", sourceId);
+        var received = JSON.convertValue(Map.of("sample", gravel, "amount", 1, "last", cursor), stock);
+        var filled = codec.encode(target, 2, Map.of(STOCK, received));
+        var trial = WorkshopRequest.of(UUID.randomUUID(), "logistics.collection", "TRY_ONE", sourceId.toString(),
+                controller.toString(), destination.toString(), "null", "1", gravel.encoded(), "64",
+                "1", "1", "1", "8", "0", "1");
+        var identity = new WorkshopJournal.Identity(owner, owner, controller, false, trial);
+        var batch = new WorkshopStore.Batch(identity, before, Map.of(sourceId, remaining, destination, filled), null);
+        var enable = WorkshopRequest.of(UUID.randomUUID(), "logistics.collection", "ENABLE", sourceId.toString(),
+                controller.toString(), destination.toString(), "null", "1", gravel.encoded(), "64",
+                "2", "1", "2", "7", "1", "0");
+        var route = Map.of("silo", destination, "sample", gravel, "id", enable.opId(), "enabled", true);
+        var permits = JSON.convertValue(Map.of("version", 1, "entries", Map.of(sourceId, route)),
+                fields.get("collection_permits").type());
+        var enabled = codec.encode(collector, 2, Map.of("logistics", arrow, "collection_permits", permits));
+        verifyTrialRecovery(batch, interruptBeforeCommit, enable, enabled);
+    }
+
+    /** 旧转运器无方向许可。补料试送只减仓加主料，仓留量和后续启用的工艺各自随原实物恢复。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void supplyRestoresReserveInputAndPermissionAcrossTrialInterruption(boolean interruptBeforeCommit) throws Exception {
+        var world = silo.position().worldId();
+        var source = new MachineRef(new FoliaBlockPosition(world, 45, 64, 8), silo.type(), UUID.randomUUID(), owner);
+        var transporter = new MachineRef(new FoliaBlockPosition(world, 46, 64, 8),
+                new NamespacedKey("teaneko", "transporter"), UUID.randomUUID(), owner);
+        var target = new MachineRef(new FoliaBlockPosition(world, 47, 64, 8),
+                new NamespacedKey("teaneko", "grinder"), UUID.randomUUID(), owner);
+        var sourceId = source.instanceId();
+        var controller = transporter.instanceId();
+        var destination = target.instanceId();
+        var logistics = context.getBeansOfType(IWorkshopRecords.class).values().stream()
+                .filter(format -> format.machines().contains(transporter.type())).findFirst().orElseThrow();
+        var gravel = new StackSample(1, "Z3JhdmVs", 64);
+        var sand = new StackSample(1, "c2FuZA==", 64);
+        var reserve = JSON.convertValue(Map.of("version", 1, "amount", 2),
+                logistics.fields(source.type()).get("silo_reserve").type());
+        var full = codec.encode(source, 1, Map.of("silo_reserve", reserve,
+                STOCK, JSON.convertValue(Map.of("sample", gravel, "amount", 8), stock)));
+        var shell = codec.encode(transporter, 1, Map.of());
+        var before = Map.of(sourceId, full, controller, shell, destination, codec.initial(target));
+        var remaining = codec.encode(source, 2, Map.of("silo_reserve", reserve,
+                STOCK, JSON.convertValue(Map.of("sample", gravel, "amount", 7), stock)));
+        var feed = Map.of("recipe", "GRAVEL", "sample", gravel, "result", sand);
+        var processing = Objects.requireNonNull(codec.inventoryType(target.type(), "processing"));
+        var input = JSON.convertValue(Map.of("version", 1, "at", 1000, "feed", feed, "inputCount", 1,
+                "productCount", 0, "batch", 0, "remaining", 0, "nextAt", Long.MAX_VALUE), processing);
+        var filled = codec.encode(target, 2, Map.of("processing", input));
+        String recipe = "teaneko:grinder/gravel";
+        var trial = WorkshopRequest.of(UUID.randomUUID(), "logistics.supply", "TRY_ONE", sourceId.toString(),
+                controller.toString(), destination.toString(), "null", "1", gravel.encoded(), "64",
+                recipe, "6", "0", "2", "1", "1", "1", "8", "0", "1");
+        var identity = new WorkshopJournal.Identity(owner, owner, controller, false, trial);
+        var batch = new WorkshopStore.Batch(identity, before, Map.of(sourceId, remaining, destination, filled), null);
+        var enable = WorkshopRequest.of(UUID.randomUUID(), "logistics.supply", "ENABLE", sourceId.toString(),
+                controller.toString(), destination.toString(), "null", "1", gravel.encoded(), "64",
+                recipe, "6", "0", "2", "2", "1", "2", "7", "1", "0");
+        var line = Map.of("source", sourceId, "target", destination, "sample", gravel, "recipe", recipe,
+                "fillTo", 6, "reserve", 0, "id", enable.opId(), "enabled", true);
+        var setting = JSON.convertValue(Map.of("version", 1, "line", line),
+                logistics.fields(transporter.type()).get("supply_setting").type());
+        var enabled = codec.encode(transporter, 2, Map.of("supply_setting", setting));
+        verifyTrialRecovery(batch, interruptBeforeCommit, enable, enabled);
+    }
+
+    /** 收货与补料共用同一事务边界。先冷读旧控制设备，再核试送回执，最后单独写入持续许可。 */
+    private void verifyTrialRecovery(WorkshopStore.Batch batch, boolean interruptBeforeCommit,
+                                     WorkshopRequest enable, MachineRecord enabled) throws Exception {
+        for (var row : batch.before().values()) {
+            var placement = new WorkshopStore.Batch(owner, UUID.randomUUID(), Map.of(),
+                    Map.of(row.ref().instanceId(), row), null);
+            await(journal.internal(archive, placement.changes(),
+                    new Transfer(placement.operation(), 1, Transfer.Status.COMMITTED)));
+        }
+        var original = reloadInternalStocks();
+        batch.before().forEach((id, row) -> assertEquals(row, original.get(id)));
+        var identity = batch.identity();
+        var controller = identity.entry();
+        var entry = original.get(controller).ref();
+        var trial = identity.request();
+        var receipt = new Transfer(trial.opId(), 1, Transfer.Status.COMMITTED);
+        if (interruptBeforeCommit) {
+            var tx = context.getBean(ConfigurableTransactionManager.class);
+            var interrupted = new AtomicBoolean();
+            var listener = new TransactionExecutionListener() {
+                @Override
+                public void beforeCommit(TransactionExecution transaction) {
+                    if (!transaction.isReadOnly() && interrupted.compareAndSet(false, true)) {
+                        throw new IllegalStateException("模拟工坊试送在提交前中断。");
+                    }
+                }
+            };
+            tx.addListener(listener);
+            try {
+                assertThrows(ExecutionException.class,
+                        () -> await(journal.internal(archive, batch.changes(), receipt)));
+            } finally {
+                tx.getTransactionExecutionListeners().remove(listener);
+            }
+            assertTrue(interrupted.get());
+            assertNull(journal.previous(identity, archive));
+            assertEquals(original, reloadInternalStocks());
+            return;
+        }
+
+        // 直接提交内账后丢弃旧目录，不调用发布。新目录只能从数据库取得两端实存与原号回执。
+        await(journal.internal(archive, batch.changes(), receipt));
+        var expected = new HashMap<>(original);
+        expected.putAll(batch.after());
+        try (var store = onlineDirectory()) {
+            await(store.restore());
+            assertEquals(expected, store.snapshot(owner));
+            var actor = new FoliaOnlinePlayerRef(owner, "机主", UUID.randomUUID());
+            var presence = mock(WorkshopPresence.class);
+            when(presence.active()).thenReturn(true);
+            var execution = mock(FoliaExecutionService.class);
+            doReturn(completedFuture(true)).when(execution).supplyForPlayer(eq(actor), any());
+            var access = new WorkshopAccess(presence, store, mock(), mock(), mock(), execution, mock());
+            assertEquals(receipt, await(access.submit(entry, actor, trial, edit -> fail("重启后重复试送。"))));
+            var arguments = new ArrayList<>(trial.arguments());
+            arguments.set(3, instance.toString());
+            var changed = new WorkshopRequest(trial.opId(), trial.action(), arguments);
+            var conflict = access.submit(entry, actor, changed, edit -> fail("同号改向仍进入试算。"));
+            var failure = assertThrows(ExecutionException.class, () -> await(conflict));
+            assertInstanceOf(WorkshopJournal.Conflict.class, failure.getCause());
+            await(access.drain());
+        }
+
+        var current = new HashMap<>(batch.before());
+        current.putAll(batch.after());
+        var grant = new WorkshopStore.Batch(new WorkshopJournal.Identity(owner, owner, controller, false, enable),
+                current, Map.of(controller, enabled), null);
+        await(journal.internal(archive, grant.changes(), new Transfer(enable.opId(), 1, Transfer.Status.COMMITTED)));
+        expected.put(controller, enabled);
+        assertEquals(expected, reloadInternalStocks());
+        assertEquals(receipt, journal.previous(identity, archive));
+    }
+
+    /** 样板登记和撤销只改中枢。三仓内账直接落库，跳过内存发布后从原号和实存核对结果。 */
+    @Test
+    void hubCraftRestoresAllThreeStocksAndReceiptBeforePublication() throws Exception {
+        var world = silo.position().worldId();
+        var hub = new MachineRef(new FoliaBlockPosition(world, 15, 64, 8),
+                new NamespacedKey("teaneko", "workshop_hub"), UUID.randomUUID(), owner);
+        var id = hub.instanceId();
+        var logistics = context.getBeansOfType(IWorkshopRecords.class).values().stream()
+                .filter(format -> format.machines().contains(hub.type())).findFirst().orElseThrow();
+        var fields = logistics.fields(hub.type());
+        var patterns = fields.get("craft_patterns").type();
+        var membership = logistics.fields(silo.type()).get("logistics").type();
+        var powder = new StackSample(1, "Z3VucG93ZGVy", 64);
+        var meal = new StackSample(1, "Ym9uZV9tZWFs", 64);
+        var fertilizer = new StackSample(1, "bml0cm9waG9zcGhhdGU=", 64);
+        var samples = List.of(powder, meal, fertilizer);
+        var pattern = UUID.randomUUID();
+        var recipeId = "teaneko:nitrophosphate";
+        var intent = new ArrayList<>(List.of("1", recipeId, "1", "2", "1", powder.encoded(), "64",
+                "1", meal.encoded(), "64", "1", fertilizer.encoded(), "64", "3"));
+        var register = new WorkshopRequest(pattern, "hub.register", intent);
+        intent.set(0, "2");
+        intent.add(pattern.toString());
+        intent.add("2");
+        var routes = JSON.convertValue(Map.of("automatic", true, "products", Map.of()), fields.get("logistics").type());
+        var old = codec.encode(hub, 1, Map.of("logistics", routes));
+        var before = new HashMap<UUID, MachineRecord>();
+        var after = new HashMap<UUID, MachineRecord>();
+        before.put(id, old);
+        for (int i = 0; i < samples.size(); i++) {
+            var ref = new MachineRef(new FoliaBlockPosition(world, 16 + i, 64, 8), silo.type(),
+                    UUID.randomUUID(), owner);
+            var ticket = UUID.randomUUID();
+            var member = JSON.convertValue(Map.of("hub", id, "ticket", ticket), membership);
+            boolean target = i == 2;
+            var initial = target ? Map.of("amount", 0) : Map.of("sample", samples.get(i), "amount", 1);
+            var result = Map.of("sample", samples.get(i), "amount", target ? 3 : 0);
+            intent.addAll(List.of(id.toString(), ref.instanceId().toString(), id.toString(), ticket.toString(), "1"));
+            intent.addAll(target ? List.of("3", "0", "", "", "")
+                    : List.of("1", "1", "1", samples.get(i).encoded(), "64"));
+            before.put(ref.instanceId(), codec.encode(ref, 1,
+                    Map.of("logistics", member, STOCK, JSON.convertValue(initial, stock))));
+            after.put(ref.instanceId(), codec.encode(ref, 2,
+                    Map.of("logistics", member, STOCK, JSON.convertValue(result, stock))));
+        }
+        for (var row : before.values()) {
+            var placement = new WorkshopStore.Batch(owner, UUID.randomUUID(), Map.of(),
+                    Map.of(row.ref().instanceId(), row), null);
+            await(journal.internal(archive, placement.changes(),
+                    new Transfer(placement.operation(), 1, Transfer.Status.COMMITTED)));
+        }
+        assertEquals(old, reloadInternalStocks().get(id));
+
+        var recipe = Map.of("recipeId", recipeId, "version", 1, "inputs", List.of(powder, meal),
+                "output", fertilizer, "amount", 3);
+        var book = JSON.convertValue(Map.of("entries", Map.of(pattern, recipe)), patterns);
+        var registered = codec.encode(hub, 2, Map.of("logistics", routes, "craft_patterns", book));
+        var registration = new WorkshopStore.Batch(new WorkshopJournal.Identity(owner, owner, id, false, register),
+                Map.of(id, old), Map.of(id, registered), null);
+        await(journal.internal(archive, registration.changes(), new Transfer(pattern, 1, Transfer.Status.COMMITTED)));
+        var loaded = reloadInternalStocks();
+        assertEquals(registered, loaded.get(id));
+
+        // 三仓尚未变化，但中枢前像过期。条件写失败时不能有任何扣料、定品或成交回执。
+        var other = new WorkshopRequest(UUID.randomUUID(), "hub.craft", intent);
+        var stale = new WorkshopStore.Batch(new WorkshopJournal.Identity(owner, owner, id, false, other),
+                before, after, null);
+        var attempted = new Transfer(other.opId(), 3, Transfer.Status.COMMITTED);
+        assertThrows(ExecutionException.class, () -> await(journal.internal(archive, stale.changes(), attempted)));
+        assertNull(journal.previous(stale.identity(), archive));
+        assertEquals(loaded, reloadInternalStocks());
+
+        before.put(id, registered);
+        var request = new WorkshopRequest(UUID.randomUUID(), "hub.craft", intent);
+        var craft = new WorkshopJournal.Identity(owner, owner, id, false, request);
+        var receipt = new Transfer(request.opId(), 3, Transfer.Status.COMMITTED);
+        await(journal.internal(archive, new WorkshopStore.Batch(craft, before, after, null).changes(), receipt));
+        var expected = new HashMap<>(loaded);
+        expected.putAll(after);
+        assertEquals(expected, reloadInternalStocks());
+        assertEquals(receipt, journal.previous(craft, archive));
+
+        var empty = JSON.convertValue(Map.of("entries", Map.of()), patterns);
+        var revoked = codec.encode(hub, 3, Map.of("logistics", routes, "craft_patterns", empty));
+        var revoke = new WorkshopJournal.Identity(owner, owner, id, false,
+                WorkshopRequest.of(UUID.randomUUID(), "hub.revoke", "2", pattern.toString()));
+        var removal = new WorkshopStore.Batch(revoke, Map.of(id, registered), Map.of(id, revoked), null);
+        await(journal.internal(archive, removal.changes(),
+                new Transfer(removal.operation(), 1, Transfer.Status.COMMITTED)));
+        expected.put(id, revoked);
+        assertEquals(expected, reloadInternalStocks());
     }
 
     /** 从独立算例给出期望原文，交由离线目录选取实际库存类型，避免复用计分实现计算期望。 */

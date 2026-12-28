@@ -4,17 +4,18 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopProduction;
-import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 
-import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingStock.DURATION;
+import java.util.concurrent.CancellationException;
+
+import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingProduct.restore;
 
 /**
- * 按机型核验已封存的实物，在同主队列按原批次截止点推进。未安排的余料不自动开工。
+ * 按机型核验已封存的实物，在同主队列按已存截止逐份结算。旧库存只续已确认的批次。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 record ProcessingCycle(NamespacedKey machine, IFoliaItemRegistry items)
         implements IWorkshopProduction<ProcessingStock> {
@@ -39,14 +40,8 @@ record ProcessingCycle(NamespacedKey machine, IFoliaItemRegistry items)
                     || !restore(feed.result()).isSimilar(ItemStack.of(feed.recipe().output)))) {
                 throw new IllegalArgumentException("加工机原料、配方或预期产物不符。");
             }
-            if (state.product() == null) {
+            if (state.product() == null || ProcessingProduct.matches(machine, state.product())) {
                 return;
-            }
-            var product = restore(state.product());
-            for (var recipe : ProcessingRecipe.values()) {
-                if (recipe.machine.equals(machine) && product.isSimilar(ItemStack.of(recipe.output))) {
-                    return;
-                }
             }
         } catch (IllegalArgumentException invalid) {
             throw new InvalidStateException("加工机的持久样品已失效。", invalid);
@@ -54,34 +49,24 @@ record ProcessingCycle(NamespacedKey machine, IFoliaItemRegistry items)
         throw new InvalidStateException("加工机出口存在该机型无法生产的物品。");
     }
 
-    /** 样品解码失败只隔离本机，物品注册表等基础设施异常仍向上传播。 */
-    private static ItemStack restore(StackSample sample) {
-        try {
-            return sample.item(1);
-        } catch (IllegalStateException invalid) {
-            throw new IllegalArgumentException("加工机物品堆叠上限或原始数据不符。", invalid);
-        }
-    }
-
-    /** 迟到唤醒最多结算本批，逐份保留原截止时刻；遇满仓立即停时。 */
+    /** 重启或迟到唤醒时按原截止接续，料尽、旧批结束或无法再容纳整份即停止。 */
     @Override
     public ProcessingStock advanceTo(ProcessingStock state, long now) {
         while (state.nextAt() != Long.MAX_VALUE && state.nextAt() <= now) {
             var feed = state.feed();
-            var result = feed.result();
             int count = state.productCount() + feed.recipe().amount;
-            int input = state.inputCount() - 1;
-            int left = state.remaining() - 1;
-            long due = left > 0 && feed.fits(result, count) ? state.nextAt() + DURATION : Long.MAX_VALUE;
-            state = new ProcessingStock(state.version(), state.nextAt(), input == 0 ? null : feed, input,
-                    result, count, left == 0 ? 0 : state.batch(), left, due);
+            state = state.schedule(state.nextAt(), state.inputCount() - 1, feed.result(), count,
+                    state.remaining() - 1);
         }
         return state;
     }
 
-    /** {@inheritDoc} */
+    /** 时钟回拨时取消本次成品报价，不能在原快照生效前扣取或重置加工时间。 */
     @Override
     public ProcessingStock takeProduct(ProcessingStock state, int amount, long now) {
+        if (now < state.at()) {
+            throw new CancellationException("加工机成品快照尚未生效，请重新核对交付。");
+        }
         return state.withdraw(amount, now);
     }
 }

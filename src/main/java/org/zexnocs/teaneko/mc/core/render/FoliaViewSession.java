@@ -6,7 +6,10 @@ import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.render.bridge.FoliaNpcFrame;
+import org.zexnocs.teaneko.mc.core.render.bridge.FoliaNpcTrack;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayConnection;
+import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaNpcConnection;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaScaledDisplayConnection;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaViewObserver;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
@@ -17,12 +20,14 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -30,9 +35,9 @@ import java.util.function.Consumer;
  * 不在锁内生成物品或发送数据包，发送时重新读取所属区块的最新图像。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 final class FoliaViewSession implements IFoliaViewObserver {
     /**
@@ -44,6 +49,17 @@ final class FoliaViewSession implements IFoliaViewObserver {
      * @version MC-1.5.0
      */
     private record Sent(int id, FoliaDisplayImage image) {
+    }
+
+    /**
+     * 本次跟踪向连接提交的最后一帧。失去跟踪时由引导同时撤回展示和票据。
+     *
+     * @author zExNocs
+     * @date 2026/12/27
+     * @since MC-1.10.0
+     * @version MC-1.10.0
+     */
+    private record Projection(FoliaNpcTrack track, int id, @Nullable FoliaNpcFrame frame) {
     }
 
     private final ConcurrentMap<UUID, FoliaViewSession> sessions;
@@ -61,6 +77,12 @@ final class FoliaViewSession implements IFoliaViewObserver {
     private final Map<FoliaViewChunk, Map<FoliaDisplayKey, Sent>> sent = new HashMap<>();
     private final Map<FoliaViewChunk, Map<FoliaBlockPosition, FoliaLabelImage.Sent>> privateIds = new HashMap<>();
     private final FoliaGlassProjection glass;
+    private final FoliaNpcScene npcs;
+    private final Runnable npcUpdate = this::invalidateNpc;
+    private final Map<UUID, Projection> projections = new HashMap<>();
+    private boolean npcDirty;
+    private long animationSequence;
+    private @Nullable CompletableFuture<Void> animation;
     private final @Nullable FoliaClientChannel channel;
     private final ArrayDeque<IViewPacket> requests = new ArrayDeque<>();
     private @Nullable FoliaClientStream stream;
@@ -76,7 +98,9 @@ final class FoliaViewSession implements IFoliaViewObserver {
                      ConcurrentMap<FoliaViewChunk, Set<FoliaViewSession>> watchers,
                      ConcurrentMap<FoliaViewChunk, Map<FoliaDisplayKey, FoliaDisplayImage>> images,
                      ConcurrentMap<FoliaViewChunk, Map<FoliaBlockPosition, FoliaLabelImage>> labels,
-                     FoliaGlassProjection glass, @Nullable FoliaClientChannel channel, Consumer<Player> rebind) {
+                     FoliaNpcScene npcs, FoliaGlassProjection glass,
+                     @Nullable FoliaClientChannel channel, Consumer<Player> rebind) {
+        this.npcs = npcs;
         this.glass = glass;
         this.channel = channel;
         this.rebind = rebind;
@@ -96,15 +120,22 @@ final class FoliaViewSession implements IFoliaViewObserver {
 
     /** 订阅建立过程中也可能关闭或换世界。 */
     void attach(IFoliaDisplayConnection link) {
+        boolean attached;
+        boolean refresh = false;
         synchronized (this) {
-            if (!stopped && sessions.get(reference.uuid()) == this) {
+            attached = !stopped && sessions.get(reference.uuid()) == this;
+            if (attached) {
                 connection = link;
                 schedule();
-                return;
+                refresh = projections.keySet().stream().anyMatch(uuid -> npcs.current(uuid) != null);
             }
         }
-        link.close();
-        disconnected();
+        if (!attached) {
+            link.close();
+            disconnected();
+        } else if (refresh) {
+            invalidateNpc();
+        }
     }
 
     @Override
@@ -119,6 +150,53 @@ final class FoliaViewSession implements IFoliaViewObserver {
         }
         visible.forEach(chunk -> watch(chunk, available));
         schedule();
+    }
+
+    /** 连接已核实原生配对和资源。普通人形只订阅 UUID，不启动动画。 */
+    @Override
+    public void mannequin(FoliaNpcTrack track, boolean active) {
+        var uuid = track.entityUuid();
+        CompletableFuture<Void> cancel = null;
+        synchronized (this) {
+            if (stopped || reset) {
+                return;
+            }
+            if (active) {
+                projections.put(uuid, new Projection(track, 0, null));
+                npcs.watch(uuid, npcUpdate, true);
+            } else {
+                var old = projections.get(uuid);
+                if (old == null || !old.track.equals(track)) {
+                    return;
+                }
+                projections.remove(uuid);
+                npcs.watch(uuid, npcUpdate, false);
+                if (projections.values().stream().noneMatch(projection ->
+                        projection.frame != null || npcs.current(projection.track.entityUuid()) != null)) {
+                    animationSequence++;
+                    npcDirty = false;
+                    cancel = animation;
+                    animation = null;
+                }
+            }
+        }
+        if (cancel != null) {
+            cancel.cancel(false);
+        }
+        if (active && npcs.current(uuid) != null) {
+            invalidateNpc();
+        }
+    }
+
+    /** 同一刻内的位移和动作变化合并为一次，用最新姿势抢占原定的下一帧。 */
+    private void invalidateNpc() {
+        synchronized (this) {
+            if (npcDirty || connection == null || stopped || reset || !ready || projections.isEmpty()) {
+                return;
+            }
+            npcDirty = true;
+        }
+        scheduleNpc(0);
     }
 
     /** 只接收本次登录。控制队列有界，资源包回执到达前只暂存最近的主动声明。 */
@@ -341,6 +419,108 @@ final class FoliaViewSession implements IFoliaViewObserver {
         }
     }
 
+    /** 与网格发送队列独立。跨域调度与取消在会话锁外执行，迟到的旧任务不能撤掉新任务。 */
+    private void scheduleNpc(long delayTicks) {
+        long sequence;
+        CompletableFuture<Void> previous;
+        synchronized (this) {
+            if (stopped || reset || !ready || projections.isEmpty() || delayTicks > 0 && npcDirty) {
+                return;
+            }
+            sequence = ++animationSequence;
+            previous = animation;
+            animation = null;
+        }
+        if (previous != null) {
+            previous.cancel(false);
+        }
+        CompletableFuture<Void> scheduled;
+        try {
+            Consumer<Player> send = player -> publishNpcs(player, sequence);
+            var stage = delayTicks == 0 ? execution.runForPlayer(reference, send)
+                    : execution.runForPlayerLater(reference, delayTicks, send);
+            scheduled = stage.toCompletableFuture();
+        } catch (RuntimeException failure) {
+            scheduled = CompletableFuture.failedFuture(failure);
+        }
+        boolean obsolete;
+        synchronized (this) {
+            obsolete = stopped || reset || sequence != animationSequence;
+            if (!obsolete) {
+                animation = scheduled;
+            }
+        }
+        if (obsolete) {
+            scheduled.cancel(false);
+        }
+        scheduled.whenComplete((ignored, failure) -> {
+            synchronized (this) {
+                if (sequence != animationSequence || stopped) {
+                    return;
+                }
+                npcDirty = false;
+                animation = null;
+            }
+            if (failure != null) {
+                report(failure);
+            }
+        });
+    }
+
+    /**
+     * 每个观察者只为下一次可见姿势变化安排一次唤醒。投递期间若失去跟踪，
+     * 连接会拒绝旧票据，旧帧也不能写回新订阅。
+     */
+    private void publishNpcs(Player player, long sequence) {
+        List<Projection> pending;
+        IFoliaNpcConnection link;
+        synchronized (this) {
+            if (stopped || reset || !ready || sequence != animationSequence
+                    || !(connection instanceof IFoliaNpcConnection current)) {
+                return;
+            }
+            animation = null;
+            npcDirty = false;
+            link = current;
+            pending = List.copyOf(projections.values());
+        }
+        if (!world.equals(player.getWorld().getUID())) {
+            return;
+        }
+        long delay = Long.MAX_VALUE;
+        for (var sent : pending) {
+            var uuid = sent.track.entityUuid();
+            var pose = npcs.current(uuid);
+            var sample = pose != null && pose.model() != null && pose.body().worldId().equals(world)
+                    && pose.body().entityId() == sent.track.entityId()
+                    ? pose.sample(TimeUnit.NANOSECONDS.toMillis(System.nanoTime())) : null;
+            var frame = sample != null ? sample.frame() : null;
+            if (!Objects.equals(frame, sent.frame) && npcs.current(uuid) == pose) {
+                try {
+                    int id = link.project(player, sent.track, sent.id, sent.frame, frame);
+                    synchronized (this) {
+                        projections.replace(uuid, sent, new Projection(sent.track, id, frame));
+                    }
+                } catch (RuntimeException failure) {
+                    report(failure);
+                    if (sent.frame != null) {
+                        link.project(player, sent.track, sent.id, sent.frame, null);
+                        synchronized (this) {
+                            projections.replace(uuid, sent, new Projection(sent.track, 0, null));
+                        }
+                    }
+                    continue;
+                }
+            }
+            if (sample != null) {
+                delay = Math.min(delay, sample.delayMs());
+            }
+        }
+        if (delay != Long.MAX_VALUE) {
+            scheduleNpc((delay + 49) / 50);
+        }
+    }
+
     /**
      * 私有标牌始终走当前连接的原版展示，不进入客户端公开图层或其激活时回收的编号集合。
      * 授权异常或发送中断时撤销本区块上次的结果，避免旧库存滞留。
@@ -513,11 +693,16 @@ final class FoliaViewSession implements IFoliaViewObserver {
     public void disconnected() {
         IFoliaDisplayConnection link;
         CompletableFuture<Void> pending;
+        CompletableFuture<Void> timer;
         synchronized (this) {
             if (stopped) {
                 return;
             }
             stopped = true;
+            projections.keySet().forEach(uuid -> npcs.watch(uuid, npcUpdate, false));
+            projections.clear();
+            timer = animation;
+            animation = null;
             sessions.remove(reference.uuid(), this);
             glass.forget(reference, world);
             if (ready) {
@@ -530,6 +715,9 @@ final class FoliaViewSession implements IFoliaViewObserver {
             pending = task;
             link = connection;
             connection = null;
+        }
+        if (timer != null) {
+            timer.cancel(false);
         }
         if (pending != null) {
             pending.cancel(false);

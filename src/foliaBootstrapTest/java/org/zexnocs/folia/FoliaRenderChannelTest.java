@@ -1,8 +1,10 @@
 package org.zexnocs.folia;
 
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
 import it.unimi.dsi.fastutil.shorts.Short2ObjectLinkedOpenHashMap;
-import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
@@ -10,22 +12,40 @@ import net.minecraft.network.protocol.common.ClientboundResourcePackPopPacket;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPushPacket;
 import net.minecraft.network.protocol.common.ServerboundResourcePackPacket;
 import net.minecraft.network.protocol.common.ServerboundResourcePackPacket.Action;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
+import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
+import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket;
+import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
 import net.minecraft.network.protocol.game.CommonPlayerSpawnInfo;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData.DataValue;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.server.Bootstrap;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.BarrierBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.scores.Scoreboard;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.zexnocs.folia.storage.FoliaTestRegistries;
+import org.zexnocs.teaneko.mc.core.render.bridge.FoliaNpcFrame;
+import org.zexnocs.teaneko.mc.core.render.bridge.FoliaNpcTrack;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaViewObserver;
 
 import java.util.LinkedHashMap;
@@ -37,12 +57,14 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -56,9 +78,9 @@ import static org.mockito.Mockito.when;
  * 每次测试持有独立连接，不需要启动世界或建立外部连接。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 final class FoliaRenderChannelTest {
     private static final String WORLD = "minecraft:overworld";
@@ -68,11 +90,10 @@ final class FoliaRenderChannelTest {
     private final EmbeddedChannel channel = new EmbeddedChannel(handler);
     private final IFoliaViewObserver observer = mock(IFoliaViewObserver.class);
 
-    /** 重生包编解码器依赖原版注册表，需要先完成版本识别与静态注册。 */
+    /** 姿势包需要完整的原生物品默认组件，与引导其余测试共享注册表。 */
     @BeforeAll
     static void prepareRegistry() {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
+        FoliaTestRegistries.REGISTRIES.lookupOrThrow(Registries.ITEM);
     }
 
     /** 即使断言失败，也要释放尚未读取的入站和出站消息。 */
@@ -85,6 +106,177 @@ final class FoliaRenderChannelTest {
     @Test
     void pinnedDisplayMetadataSupportsIndependentScale() {
         assertDoesNotThrow(FoliaDisplayTransport::new);
+    }
+
+    /** 原生组合包先于订阅，资源迟到时在同一批次交接。增量包不能污染其他连接的副本。 */
+    @Test
+    void latePackProjectsOnlyPairedMannequinAndRestoresLatestFlags() {
+        changeWorld(WORLD);
+        channel.readOutbound();
+        var body = new ClientboundAddEntityPacket(40, UUID.randomUUID(), 2, 65, 4, 0, 0,
+                EntityTypes.MANNEQUIN, 0, Vec3.ZERO, 0);
+        var flags = FoliaDisplayTransport.field(Entity.class, "DATA_SHARED_FLAGS_ID", EntityDataSerializers.BYTE);
+        var metadata = new ClientboundSetEntityDataPacket(40, List.of(DataValue.create(flags, (byte) 8)));
+        var pairing = new ClientboundBundlePacket(List.of(body, metadata));
+        channel.writeOutbound(pairing);
+        assertSame(pairing, channel.readOutbound());
+        handler.bind(WORLD, pack, HASH, observer);
+        var push = new ClientboundResourcePackPushPacket(pack, "https://example.org/pack.zip", HASH,
+                false, Optional.empty());
+        channel.writeOutbound(push);
+        assertSame(push, channel.readOutbound());
+        var ticket = ArgumentCaptor.forClass(FoliaNpcTrack.class);
+        verify(observer, never()).mannequin(ticket.capture(), eq(true));
+        channel.writeInbound(new ServerboundResourcePackPacket(pack, Action.SUCCESSFULLY_LOADED));
+        verify(observer).mannequin(ticket.capture(), eq(true));
+        assertEquals(body.getUUID(), ticket.getValue().entityUuid());
+        var frame = new FoliaNpcFrame(2, 65, 4, 90, "teaneko:npc/test", 1.28f, 1.4f, 1.8f);
+        handler.mannequins.project(ticket.getValue(), 41, FoliaDisplayTransport.npcPackets(41, null, frame));
+        channel.runPendingTasks();
+        ClientboundBundlePacket shown = channel.readOutbound();
+        var packets = shown.subPackets().iterator();
+        var display = assertInstanceOf(ClientboundAddEntityPacket.class, packets.next());
+        assertEquals(EntityTypes.ITEM_DISPLAY, display.getType());
+        assertEquals(frame.yaw(), display.getYRot());
+        assertEquals(41, assertInstanceOf(ClientboundSetEntityDataPacket.class, packets.next()).id());
+        var hidden = assertInstanceOf(ClientboundSetEntityDataPacket.class, packets.next());
+        assertEquals(40, hidden.id());
+        assertEquals((byte) 40, hidden.packedItems().getFirst().value());
+        var move = new FoliaNpcFrame(2.25, 65, 4, 180, frame.itemModel(), frame.scale(), frame.width(), frame.height());
+        handler.mannequins.project(ticket.getValue(), 41, FoliaDisplayTransport.npcPackets(41, frame, move));
+        channel.runPendingTasks();
+        ClientboundBundlePacket moved = channel.readOutbound();
+        var changes = moved.subPackets().iterator();
+        var position = assertInstanceOf(ClientboundTeleportEntityPacket.class, changes.next());
+        assertEquals(41, position.id());
+        assertEquals(move.x(), position.change().position().x());
+        assertEquals(move.yaw(), position.change().yRot());
+        assertFalse(changes.hasNext());
+
+        var name = DataValue.create(FoliaDisplayTransport.field(
+                Entity.class, "DATA_CUSTOM_NAME_VISIBLE", EntityDataSerializers.BOOLEAN), true);
+        var changed = new ClientboundSetEntityDataPacket(40, List.of(name, DataValue.create(flags, (byte) 2)));
+        channel.writeOutbound(new ClientboundBundlePacket(List.of(changed)));
+        ClientboundBundlePacket delivered = channel.readOutbound();
+        var copy = assertInstanceOf(ClientboundSetEntityDataPacket.class, delivered.subPackets().iterator().next());
+        assertSame(name, copy.packedItems().getFirst());
+        assertEquals((byte) 34, copy.packedItems().getLast().value());
+        assertEquals((byte) 2, changed.packedItems().getLast().value());
+        channel.writeOutbound(new ClientboundResourcePackPopPacket(Optional.of(pack)));
+        assertInstanceOf(ClientboundResourcePackPopPacket.class, channel.readOutbound());
+        ClientboundBundlePacket restored = channel.readOutbound();
+        var cleanup = restored.subPackets().iterator();
+        var original = assertInstanceOf(ClientboundSetEntityDataPacket.class, cleanup.next());
+        assertEquals((byte) 2, original.packedItems().getFirst().value());
+        assertEquals(List.of(41), assertInstanceOf(ClientboundRemoveEntitiesPacket.class, cleanup.next()).entityIds());
+        verify(observer).mannequin(ticket.getValue(), false);
+    }
+
+    /** 未写完的配对、旁观模式和编号复用都不接受旧投影，离场不能给新实体补发旧标志。 */
+    @Test
+    void spectatorAndReusedNativeIdInvalidatePendingFrames() {
+        changeWorld(WORLD);
+        channel.readOutbound();
+        channel.writeOutbound(new ClientboundResourcePackPushPacket(pack, "https://example.org/pack.zip", HASH,
+                false, Optional.empty()));
+        channel.readOutbound();
+        channel.writeInbound(new ServerboundResourcePackPacket(pack, Action.SUCCESSFULLY_LOADED));
+        handler.bind(WORLD, pack, HASH, observer);
+        var actor = new ClientboundAddEntityPacket(52, UUID.randomUUID(), 2, 65, 4, 0, 0,
+                EntityTypes.MANNEQUIN, 0, Vec3.ZERO, 0);
+        var ticket = ArgumentCaptor.forClass(FoliaNpcTrack.class);
+        channel.write(actor);
+        verify(observer, never()).mannequin(ticket.capture(), eq(true));
+        channel.flush();
+        assertSame(actor, channel.readOutbound());
+        verify(observer).mannequin(ticket.capture(), eq(true));
+        var first = ticket.getValue();
+        var frame = new FoliaNpcFrame(2, 65, 4, 0, "teaneko:npc/test", 1.28f, 1.4f, 1.8f);
+        var projection = FoliaDisplayTransport.npcPackets(53, null, frame);
+        handler.mannequins.project(first, 53, projection);
+        channel.runPendingTasks();
+        assertInstanceOf(ClientboundBundlePacket.class, channel.readOutbound());
+        var watch = new ClientboundGameEventPacket(ClientboundGameEventPacket.CHANGE_GAME_MODE,
+                GameType.SPECTATOR.getId());
+        channel.writeOutbound(watch);
+        assertInstanceOf(ClientboundBundlePacket.class, channel.readOutbound());
+        assertSame(watch, channel.readOutbound());
+        verify(observer).mannequin(first, false);
+        clearInvocations(observer);
+        channel.writeOutbound(new ClientboundGameEventPacket(ClientboundGameEventPacket.CHANGE_GAME_MODE,
+                GameType.SURVIVAL.getId()));
+        channel.readOutbound();
+        verify(observer).mannequin(ticket.capture(), eq(true));
+        var second = ticket.getValue();
+        handler.mannequins.project(first, 53, projection);
+        channel.runPendingTasks();
+        assertNull(channel.readOutbound());
+        handler.mannequins.project(second, 53, projection);
+        channel.runPendingTasks();
+        assertInstanceOf(ClientboundBundlePacket.class, channel.readOutbound());
+        var team = new PlayerTeam(new Scoreboard(), "npc");
+        var join = ClientboundSetPlayerTeamPacket.createPlayerPacket(
+                team, actor.getUUID().toString(), ClientboundSetPlayerTeamPacket.Action.ADD);
+        channel.writeOutbound(join);
+        assertInstanceOf(ClientboundBundlePacket.class, channel.readOutbound());
+        assertSame(join, channel.readOutbound());
+        verify(observer).mannequin(second, false);
+        clearInvocations(observer);
+        var leave = ClientboundSetPlayerTeamPacket.createRemovePacket(team);
+        channel.writeOutbound(leave);
+        assertSame(leave, channel.readOutbound());
+        verify(observer).mannequin(ticket.capture(), eq(true));
+        var third = ticket.getValue();
+        handler.mannequins.project(third, 53, projection);
+        channel.runPendingTasks();
+        assertInstanceOf(ClientboundBundlePacket.class, channel.readOutbound());
+        var reused = new ClientboundAddEntityPacket(52, UUID.randomUUID(), 2, 65, 4, 0, 0,
+                EntityTypes.PIG, 0, Vec3.ZERO, 0);
+        channel.writeOutbound(reused);
+        ClientboundRemoveEntitiesPacket removed = channel.readOutbound();
+        assertEquals(List.of(53), removed.entityIds());
+        assertSame(reused, channel.readOutbound());
+        handler.mannequins.project(third, 53, projection);
+        channel.runPendingTasks();
+        assertNull(channel.readOutbound());
+    }
+
+    @Test
+    void failedProjectionReleasesItsNumberAndLeavesTheOriginalVisible() {
+        changeWorld(WORLD);
+        channel.readOutbound();
+        channel.writeOutbound(new ClientboundResourcePackPushPacket(pack, "https://example.org/pack.zip", HASH,
+                false, Optional.empty()));
+        channel.readOutbound();
+        channel.writeInbound(new ServerboundResourcePackPacket(pack, Action.SUCCESSFULLY_LOADED));
+        handler.bind(WORLD, pack, HASH, observer);
+        var actor = new ClientboundAddEntityPacket(61, UUID.randomUUID(), 2, 65, 4, 0, 0,
+                EntityTypes.MANNEQUIN, 0, Vec3.ZERO, 0);
+        channel.writeOutbound(actor);
+        channel.readOutbound();
+        var ticket = ArgumentCaptor.forClass(FoliaNpcTrack.class);
+        verify(observer).mannequin(ticket.capture(), eq(true));
+        channel.pipeline().addFirst(new ChannelOutboundHandlerAdapter() {
+            @Override
+            public void write(ChannelHandlerContext context, Object message, ChannelPromise promise) {
+                context.pipeline().remove(this);
+                promise.setFailure(new IllegalStateException("模拟投影写出失败"));
+            }
+        });
+        var frame = new FoliaNpcFrame(2, 65, 4, 0, "teaneko:npc/test", 1.28f, 1.4f, 1.8f);
+        var packets = FoliaDisplayTransport.npcPackets(62, null, frame);
+        handler.mannequins.project(ticket.getValue(), 62, packets);
+        channel.runPendingTasks();
+        verify(observer).mannequin(ticket.getValue(), false);
+        ClientboundBundlePacket fallback = channel.readOutbound();
+        var cleanup = fallback.subPackets().iterator();
+        var flags = assertInstanceOf(ClientboundSetEntityDataPacket.class, cleanup.next());
+        assertEquals(61, flags.id());
+        assertEquals((byte) 0, flags.packedItems().getFirst().value());
+        assertEquals(List.of(62), assertInstanceOf(ClientboundRemoveEntitiesPacket.class, cleanup.next()).entityIds());
+        handler.mannequins.project(ticket.getValue(), 62, packets);
+        channel.runPendingTasks();
+        assertNull(channel.readOutbound());
     }
 
     @Test
@@ -315,6 +507,7 @@ final class FoliaRenderChannelTest {
     private void changeWorld(String world) {
         var info = mock(CommonPlayerSpawnInfo.class);
         when(info.dimension()).thenReturn(ResourceKey.create(Registries.DIMENSION, Identifier.parse(world)));
+        when(info.gameType()).thenReturn(GameType.SURVIVAL);
         channel.writeOutbound(new ClientboundRespawnPacket(info, (byte) 0));
     }
 }

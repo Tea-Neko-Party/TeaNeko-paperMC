@@ -52,6 +52,16 @@ val (irisVersion, irisHash) = if (game == "26.2") {
 }
 val iris = providers.gradleProperty("clientIris").orNull?.let { file(it) }
     ?: home.resolve("mods/iris-fabric-$irisVersion+mc$game.jar")
+// 仅 JEI 自己加载适配入口。编译与测试取对应游戏版本的公开接口，运行包由玩家选装。
+val (jeiVersion, jeiHash) = if (game == "26.2") {
+    "30.48.0.244" to "39f89a5c8d3176f69138a2b24370d3206ba3e39b111e97bc3be30079cc9b56ae"
+} else {
+    "31.25.0.136" to "d72a0429d951329e9d10412e79ab33453e4a932ae50dae31f7ef24b4fe5f2f69"
+}
+val jeiApi = configurations.create("jeiApi") {
+    isCanBeConsumed = false
+    isTransitive = false
+}
 val pack = file(providers.gradleProperty("clientPack").getOrElse(
     "../build/resourcepack/TeaNeko-${versions.getProperty("version")}.zip"
 ))
@@ -71,6 +81,15 @@ val readerItems = readerImages.filterNot { it.startsWith(readerRoot + "wide/") }
 java.toolchain.languageVersion.set(JavaLanguageVersion.of(25))
 repositories {
     mavenCentral()
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = "Jei"
+                url = uri(providers.gradleProperty("jeiRepo").getOrElse("https://maven.blamejared.com/"))
+            }
+        }
+        filter { includeGroup("mezz.jei") }
+    }
 }
 
 // 只读取本地安装的原版及加载器，不将游戏或其依赖打入 Mod。
@@ -87,13 +106,14 @@ val clientLibraries = providers.provider {
 }
 val apiDir = layout.buildDirectory.dir("fabric-api")
 val prepareApi = tasks.register<Sync>("prepareApi") {
-    inputs.files(vanilla, fabric, mixin, iris, bundle)
+    inputs.files(vanilla, fabric, mixin, iris, bundle, jeiApi)
     doFirst {
         for ((jar, hash) in mapOf(
             vanilla to gameHash,
             fabric to "d0c5a082e07410aaff9de7ab196aa6b4236002870f9ba3ad5c1260fcce5110ad",
             mixin to "03f0065023bfc3045d71bfb99872451d9ad5a0800a5a0dac34ab8c7d5c134f5d",
             iris to irisHash,
+            jeiApi.singleFile to jeiHash,
             bundle to apiHash
         )) {
             val actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jar.readBytes()))
@@ -112,6 +132,9 @@ sourceSets.test {
     java.srcDir("src/$game/test")
 }
 dependencies {
+    add(jeiApi.name, "mezz.jei:jei-$game-common-api:$jeiVersion")
+    compileOnly(files(jeiApi))
+    testImplementation(files(jeiApi))
     compileOnly(clientApi)
     compileOnly(files(iris))
     testImplementation(clientApi)
@@ -165,6 +188,10 @@ tasks.processResources {
                     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)) + " " + it.name
                 }.toList()
             require(assets.isNotEmpty() && rows.drop(1) == assets) { "资源文件和同源清单不一致。" }
+            // 旧版 ZIP 的清单也能自洽。两版 Render 都必须带同批的 NPC 目录，图模仍由共用清单逐项核对。
+            require(zip.getEntry("assets/teaneko/npc/catalog.json") != null) {
+                "资源包缺少 NPC 姿势目录，请先执行本版主工程 resourcePack。"
+            }
             val icons = zip.entries().asSequence()
                 .filter { !it.isDirectory && it.name.startsWith("assets/teaneko/textures/item/") }
                 .groupingBy { it.name.substringAfterLast('/') }.eachCount()

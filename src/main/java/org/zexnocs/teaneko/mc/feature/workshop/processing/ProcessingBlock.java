@@ -37,9 +37,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingRecor
  * 实物和物品共用机型身份。结算预约属于区块中的放置实例，独立于面板及玩家在线状态。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 abstract sealed class ProcessingBlock extends WorkshopMachine implements IFoliaItemDefinition, IWorkshopObserver {
     private static final String GRINDER_BODY = "teaneko:machines/grinder/block";
@@ -130,10 +130,10 @@ abstract sealed class ProcessingBlock extends WorkshopMachine implements IFoliaI
         services.panel.open(ref, player);
     }
 
-    /** 库存由工坊统一验空，批次不得单独随拆机取消。 */
+    /** 逐份加工堵塞时没有锁料，拆机仍须等原料和成品全部取空。 */
     @Override
     public final boolean removable(MachineRef ref) {
-        return workshop.read(ref, FIELD, ProcessingStock.class, ProcessingStock.EMPTY).remaining() == 0;
+        return workshop.read(ref, FIELD, ProcessingStock.class, ProcessingStock.EMPTY).removable();
     }
 
     /** 未决、待取和空闲均撤下工作部件。 */

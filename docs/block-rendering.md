@@ -45,7 +45,9 @@
 
 ### 模型选框
 
-育种田、杂交架、田间和栽培盆里的植株各用一个长方体选框。幼苗按当前阶段的可见高度画框，生长后随模型变化。框的横向范围限制在本格内，连架伸入邻田的部分不会把框撑到邻格。机身、盆口和机器状态部件仍按模型的实际轮廓画线。
+育种田、杂交架、田间和栽培盆里的植株各用一个长方体选框。幼苗按当前阶段的可见高度画框，生长后随模型变化。框的横向范围限制在本格内，连架伸入邻田的部分不会把框撑到邻格。
+
+机器选中时只画一个长方体。框的起点和长度、宽度、高度取自当前机身和已显示的状态部件，保留模型的朝向和偏移。比如仓储接口靠近方块的一侧，中继桩虽有一格高，横向仍要收窄。未显示的附件不计入边界。盆内植株单独判断，长高时不改变盆身选框。
 
 [轮廓几何](../client-mod/src/main/java/org/zexnocs/teaneko/client/OutlineGeometry.java)沿用绘制网格的顶点、朝向与抬升。静态贴图按实际 UV 裁去透明像素，动画贴图采用面边界。[田间视线](../client-mod/src/main/java/org/zexnocs/teaneko/client/FieldSight.java)先把射线裁到每块田的横向范围内，再比较田面、植株和正上方可穿透的杂交架。只有最近的可见面决定选层，长方体内的空白不拦截视线。瞄准裸土侧面时保留原版框。栽培盆仍按机身和植株的真实表面比较，只有机器会把视线延伸到不可见载体的格内远端，盆口仍能遮住盆内植株。
 
@@ -57,13 +59,17 @@
 
 ### 本人可见的方块虚影
 
-MC-1.9.0 配套 Render 26.3 的 `1.3.0` 和 26.2 的 `1.3.0-beta.1` 支持预览。主手拿暮铃手杖，副手拿可由玩家正常放置的原版方块，瞄准真实方块的一面即可看到拟放位置。虚影只对本人可见。它没有碰撞和选框，也不会遮住准星的真实目标。右键时服务端重新核对实物、材料和权限，最终放置结果以服务端为准。
+MC-1.10.0 支持三种互斥的预览方式。匹配的 Render 1.4.0 系列在本地计算，旧版 Render 继续接收服务端的方块虚影，普通客户端收到仅本人可见的粒子。关闭全部预览后也不发粒子。主手拿暮铃手杖，副手拿可由玩家正常放置的原版方块，瞄准真实方块的一面即可看到拟放位置。虚影只对本人可见。它没有碰撞和选框，也不会遮住准星的真实目标。右键时服务端重新核对实物、材料和权限，最终放置结果以服务端为准。
 
-其他功能可在玩家 Entity 执行域借用 [FoliaBlockPreview](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaBlockPreview.java)。先用 `available(player)` 判断本次连接是否支持预览。在调用方已核对的当前区域内，向 `show(player, anchor, face, tool, targets)` 传入真实命中格、面、主手物品键及按顺序排列的目标格到拟放 `BlockData` 的映射。目标格是计划填入的位置，不能再沿命中面偏移。每次复核后重交有效计划，离手、目标失效或执行时调用 `clear(player)`。服务不保留玩家、方块及可变的 `BlockData`，也不创建轮询任务。
+[本地预览协商](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaLocalPreview.java)使用独立的 [v2 控制帧](../src/renderProtocol/java/org/zexnocs/teaneko/view/ILocalPreviewPacket.java)。服务端按本次连接提供工具、副手物品和数量上限。确认代次一致后先撤下旧虚影、停止瞄准任务，再回显就绪。双方共用[连通面遍历](../src/renderProtocol/java/org/zexnocs/teaneko/view/PlaneSelection.java)，客户端不上传选面结果。协商超时或撤销后只给当前玩家发粒子，旧代次的确认不能重启本地计算。
 
-[预览帧](../src/renderProtocol/java/org/zexnocs/teaneko/view/BlockPreviewFrame.java)只往已登记 `teaneko:preview/v1` 的连接发送，与世界展示协议 2 独立。每帧包含递增序号和最多 128 个物理位置。手杖每批最多尝试 64 次放置，门、床等一次可占两个位置。每格保留自己的拟放状态，同一状态只编码一次。计划变化立即替换，相同内容每 10 个玩家刻续发一次，空计划撤销。客户端不上传候选格。原版、旧 Mod 或通道受阻的玩家可正常使用工具，服务器资源包本身不提供这一层动态虚影。
+粒子按玩家的实际触距与已加载区域选面，移动时每四刻、静止时每八刻复核。每轮最多标记 24 格，更多位置依次轮换。全服每 50 毫秒最多受理 12 次粒子探测、发送 192 个单点，预算不足时跳过，不补排。客户端的粒子设置会影响可见性，已经发出的点会自然消散。这些额度只影响展示。
 
-[客户端](../client-mod/src/main/java/org/zexnocs/teaneko/client/preview/BlockPreview.java)核对连接、维度、命中格和面、双手及已加载区块。[绘制](../client-mod/src/main/java/org/zexnocs/teaneko/client/preview/BlockGhost.java)按拟放状态取得当前资源栈中的方块模型，用原版半透明通道提交，保留深度遮挡。半砖可在原格合并，楼梯、栅栏、附墙火把和门的各部分按收到的属性选模型。床头、床尾和木桶可按模型绘制。箱子、旗帜等需要专用渲染或缺少模型时，用带深度遮挡的浅蓝色线框标明形状。没有可用形状时只标出格界。邻接变化、额外放置和权限检查以服务端实际执行为准，预览不能阻止放置。换槽、换手、移开准星、实物变化、卸载、换世界、资源重载、退出或关闭本地绘制会撤销画面。连续 30 个客户端刻未续期也会清除。
+需要兼容旧版虚影的功能可在玩家 Entity 执行域借用 [FoliaBlockPreview](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaBlockPreview.java)。先用 `available(player)` 判断本次连接是否支持 v1 虚影。在调用方已核对的当前区域内，向 `show(player, anchor, face, tool, targets)` 传入真实命中格、面、主手物品键及按顺序排列的目标格到拟放 `BlockData` 的映射。目标格是计划填入的位置，不能再沿命中面偏移。每次复核后重交有效计划，离手或目标失效时调用 `clear(player)`。服务不保留玩家、方块及可变的 `BlockData`，也不创建轮询任务。
+
+[预览帧](../src/renderProtocol/java/org/zexnocs/teaneko/view/BlockPreviewFrame.java)只往已登记 `teaneko:preview/v1` 的连接发送，与世界展示协议 2 独立。每帧包含递增序号和最多 128 个物理位置。手杖每批最多尝试 64 次放置，门、床等一次可占两个位置。每格保留自己的拟放状态，同一状态只编码一次。计划变化立即替换，相同内容最早在 4 个玩家刻后续发，空计划撤销。客户端不上传候选格。原版、旧 Mod 或通道受阻的玩家可正常使用工具，服务器资源包本身不提供这一层动态虚影。
+
+[客户端](../client-mod/src/main/java/org/zexnocs/teaneko/client/preview/BlockPreview.java)核对连接、维度、命中格和面、双手及已加载区块。[绘制](../client-mod/src/main/java/org/zexnocs/teaneko/client/preview/BlockGhost.java)按拟放状态取得当前资源栈中的方块模型，用原版半透明通道提交，保留深度遮挡。半砖可在原格合并，楼梯、栅栏、附墙火把和门的各部分按收到的属性选模型。床头、床尾和木桶可按模型绘制。箱子、旗帜等需要专用渲染或缺少模型时，用带深度遮挡的浅蓝色线框标明形状。没有可用形状时只标出格界。邻接变化、额外放置和权限检查以服务端实际执行为准，预览不能阻止放置。使用 v1 时，准星离开原格或改瞄另一面即停画。在服务端尚未撤销或替换计划时，重新对准原格原面且实物核验通过即可恢复，不延长原计划有效期。换槽、换手、实物变化、卸载、换世界、资源重载、退出、关闭本地绘制或连续 30 个客户端刻未续期都会清除计划。
 
 ### 光影切换核对
 
@@ -98,7 +104,7 @@ MC-1.9.0 配套 Render 26.3 的 `1.3.0` 和 26.2 的 `1.3.0-beta.1` 支持预览
 ## 部署和回退
 
 1. 按[构建与部署](../README.md#构建与部署)从同一次构建取得 Shadow JAR、资源包 ZIP 和 `.zip.sha1`。正常停服并备份世界、插件数据、旧包地址及摘要、启动命令和旧版产物。
-2. 在 `plugins/` 中只安装一个 `TeaNeko-MC-1.9.0.jar`。将 `TeaNeko-MC-1.9.0.zip` 放到客户端可下载的位置，设置 `server.properties` 的 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。见[同机分发资源包](../deploy/folia/README.md#同机分发资源包)。
+2. 以已发布的 MC-1.9.0 为例，在 `plugins/` 中只安装一个 `TeaNeko-MC-1.9.0.jar`。将 `TeaNeko-MC-1.9.0.zip` 放到客户端可下载的位置，设置 `server.properties` 的 `resource-pack`、`resource-pack-sha1`，同一资源包沿用 `resource-pack-id`。见[同机分发资源包](../deploy/folia/README.md#同机分发资源包)。
 3. 启用工坊或使用受保护存档时，按[启动保护手册](../deploy/folia/guarded/README.md)核验存档并使用同批独立引导。仅未受保护的普通测试服可直接启动 Folia，此时不支持虚拟组合和工坊存取。
 4. 分别使用原版和配套客户端进服。原版接受资源包，内置资源匹配时核对本服可选包没有重复推送。检查孤立田、相邻田、原版耕地、栅栏门与不同朝向的架子。确认收获后仍有土面，离开视距或重新连接后显示最新状态。
 5. 只回退合并策略时，正常停服，去掉 `teaneko.render.merge` 和 `teaneko.render.width` 两个参数，或显式使用 `-Dteaneko.render.merge=fixed -Dteaneko.render.width=4`。保留同一套插件、ZIP、摘要及引导方式，重启并核实日志为固定 4×4。
@@ -124,7 +130,7 @@ java -Dpaperclip.patchonly=true -jar folia-26.3-31.jar
 
 MC-1.8.0 为私有标牌增加了独立的三轴缩放。机器玻璃修复还更新了按连接观察方块重发的逻辑。从 MC-1.8.1 起，引导 ZIP 文件名包含插件版本。MC-1.9.0 增加玩家原生放置入口，仍锁定 Folia 26.3 Build 31。启用建筑手杖或升级虚拟展示时须停服并同步替换同一次构建的插件和引导。原有展示继续使用单位缩放。
 
-产物为 `build/distributions/TeaNeko-FoliaBootstrap-26.3-31-MC-1.9.0.zip`。将 ZIP 解压到服务器根目录，保持 `bootstrap/TeaNeko-FoliaBootstrap.jar` 和 `bootstrap/lib/` 的相对位置。它们不放入 `plugins/`。依赖为 `sponge-mixin-0.17.5+mixin.0.8.7`、`asm-analysis-9.11.1`、`asm-util-9.11.1`，离线构建可用 `-PrenderLibraries=本机目录` 提供这三个文件。[构建任务](../gradle/folia-bootstrap.gradle.kts)校验摘要。Mixin 原包附带许可，另在引导 JAR 中保留 [ASM 许可](https://asm.ow2.io/LICENSE.txt)。
+产物为 `build/distributions/TeaNeko-FoliaBootstrap-26.3-31-MC-1.10.0.zip`。将 ZIP 解压到服务器根目录，保持 `bootstrap/TeaNeko-FoliaBootstrap.jar` 和 `bootstrap/lib/` 的相对位置。它们不放入 `plugins/`。依赖为 `sponge-mixin-0.17.5+mixin.0.8.7`、`asm-analysis-9.11.1`、`asm-util-9.11.1`，离线构建可用 `-PrenderLibraries=本机目录` 提供这三个文件。[构建任务](../gradle/folia-bootstrap.gradle.kts)校验摘要。Mixin 原包附带许可，另在引导 JAR 中保留 [ASM 许可](https://asm.ow2.io/LICENSE.txt)。
 
 本地开发用 [`runFolia`](../README.md) 完成启动前核账和首次初始化。受保护的服务器使用[值守入口](../deploy/folia/guarded/README.md)，首次升级旧档需要先核账、备份和迁移。保留生产环境变量和原工作目录。值守脚本使用 `auto`，启用固定宽度 4 的合并和客户端协商。不能直接启动引导 JAR 跳过存档核验。
 

@@ -91,6 +91,8 @@ val bootstrapJar = tasks.register<Jar>("foliaBootstrapJar") {
     from(bootstrap.output)
     from(mainOutput) {
         include("org/zexnocs/teaneko/mc/core/render/bridge/**", "org/zexnocs/teaneko/mc/core/storage/bridge/**",
+            "org/zexnocs/teaneko/mc/core/npc/bridge/**",
+            "org/zexnocs/teaneko/mc/core/recipe/bridge/**",
             "org/zexnocs/teaneko/mc/core/placement/bridge/**", "org/zexnocs/teaneko/view/EarlyPack*.class")
     }
     isPreserveFileTimestamps = false

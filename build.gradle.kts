@@ -191,19 +191,25 @@ val generatePluginYml = tasks.register<JavaExec>("generatePluginYml") {
 }
 
 val resourcePackAssets = layout.projectDirectory.dir("resourcepack/assets")
+// 每个角色只登记一个工程前缀，显式追踪配套导出件，不扫描同标识的历史稿和预览图。
+val npcProjects = listOf("docs/schema/sketches/npc/chachamao-small/chachamao")
 val generatedPackDirectory = layout.buildDirectory.dir("generated/resourcepack")
 val packFormat: String = versionProperties.getProperty("resourcePackFormat")
 val generateResourcePack = tasks.register<JavaExec>("generateResourcePack") {
     configureFoliaGenerator("TeaNekoResourcePackGenerator", "render")
-    description = "校验物品模型和贴图，按模板合成图标，生成资源包描述、物品入口和模型。"
+    description = "校验物品和 NPC 源件，生成资源包、姿势目录、物品模型与贴图。"
     inputs.files(resourcePackAssets.asFileTree).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(npcProjects.flatMap { prefix ->
+        listOf("bbmodel", "png", "geo.json", "animation.json").map { file("$prefix.$it") }
+    }).withPropertyName("npcProjects").withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.property("resourcePackFormat", packFormat)
     outputs.dir(generatedPackDirectory)
+    jvmArgs("-Djava.awt.headless=true")
     args(listOf(
         resourcePackAssets.asFile.absolutePath,
         generatedPackDirectory.get().asFile.absolutePath,
         packFormat
-    ) + mainClasses.files.map { it.absolutePath })
+    ) + npcProjects.map { "--npc=" + file("$it.bbmodel").absolutePath } + mainClasses.files.map { it.absolutePath })
 }
 
 val resourcePackZip = tasks.register<Zip>("resourcePackZip") {
@@ -252,7 +258,8 @@ tasks.processResources {
     from(cropMessages)
     from(generatedPluginResourcesDirectory)
     from(generatedPackDirectory) {
-        include("teaneko-render.json", "teaneko-assets.index", "assets/teaneko/render/catalog.json")
+        include("teaneko-render.json", "teaneko-assets.index", "assets/teaneko/render/catalog.json",
+            "assets/teaneko/npc/catalog.json")
     }
     from(packChecksum) {
         rename { "teaneko-render.sha1" }
@@ -539,6 +546,7 @@ tasks.test {
         "docs/schema/crop-diversity/wood-35-best.csv"
     )
     outputs.dir(layout.buildDirectory.dir("reports/hybrid"))
-    // 合版全测在同一进程装载游戏注册表、模拟对象和多轮 Spring 恢复上下文，默认测试堆会耗尽。
+    // 分批释放前一轮的游戏注册表、育种快照和模拟对象，给工坊恢复测试的 Spring 上下文留出空间。
     maxHeapSize = "1g"
+    forkEvery = 64
 }

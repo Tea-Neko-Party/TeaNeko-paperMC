@@ -64,9 +64,9 @@ import static org.mockito.Mockito.*;
  * 从同一次选面的预览和原生放置请求核对顺序、区域边界及两手结算。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 class WandPlanTest {
     private static final Vector HIT = new Vector(0.25, 1, 0.75);
@@ -78,7 +78,7 @@ class WandPlanTest {
     private final List<Block> attempts = new ArrayList<>();
     private final Set<Block> denied = new HashSet<>();
     private final FoliaItemStackFixture stacks = new FoliaItemStackFixture();
-    private ItemStack main = stacks.stack(Material.STICK, 1, new HashMap<>());
+    private ItemStack main = stacks.stack(Material.ECHO_SHARD, 1, new HashMap<>());
     private ItemStack offhand = stacks.stack(Material.GLASS, 3, new HashMap<>());
     private MockedStatic<Bukkit> ownership;
 
@@ -187,6 +187,12 @@ class WandPlanTest {
             var binding = FoliaPlacementUse.forTool(main);
             assertNotNull(binding);
             assertNull(FoliaPlacementUse.forTool(stacks.stack(Material.STICK, 1, new HashMap<>())));
+            assertNull(FoliaPlacementUse.forTool(stacks.stack(Material.ECHO_SHARD, 1, new HashMap<>())));
+            binding.reject(player, FoliaPlacementUse.Rejection.INTERACTION_DENIED);
+            verify(player).sendActionBar(Component.text(content.messages.text("wand.teaneko.interaction_denied")));
+            binding.reject(player, FoliaPlacementUse.Rejection.CHANGED);
+            verify(player).sendActionBar(Component.text(content.messages.text("wand.teaneko.changed")));
+            verifyNoInteractions(placement);
             when(items.keyOf(same(offhand))).thenReturn(Optional.of(machineKey));
             assertNull(wands.preview(player, anchor, UP, HIT));
             binding.dispatch(interaction);
@@ -238,7 +244,7 @@ class WandPlanTest {
             assertTrue(attempts.isEmpty());
             assertEquals(1, main.getAmount());
             assertEquals(3, offhand.getAmount());
-            verify(player).sendActionBar(Component.text(content.messages.text("wand.teaneko.blocked")));
+            verify(player).sendActionBar(Component.text(content.messages.text("wand.teaneko.no_target")));
             wands.close();
             binding.dispatch(interaction);
             verify(player, times(1)).sendActionBar(any(Component.class));
@@ -294,7 +300,20 @@ class WandPlanTest {
         denied.addAll(List.of(first, stone(1, 0), stone(2, 0)));
         var plan = WandPlan.plan(player, first, UP, HIT, 24, placement);
         assertEquals(0, plan.place(player, placement));
+        assertEquals("wand.teaneko.blocked", plan.failureKey());
         assertEquals(3, attempts.size());
+        assertEquals(1, main.getAmount());
+        assertEquals(3, offhand.getAmount());
+    }
+
+    @Test
+    void changedMaterialBeforeFirstAttemptIsDistinctFromPlacementDenial() {
+        var first = stone(0, 0);
+        var plan = WandPlan.plan(player, first, UP, HIT, 24, placement);
+        offhand = stacks.stack(Material.GRASS_BLOCK, 3, new HashMap<>());
+        assertEquals(0, plan.place(player, placement));
+        assertEquals("wand.teaneko.changed", plan.failureKey());
+        assertTrue(attempts.isEmpty());
         assertEquals(1, main.getAmount());
         assertEquals(3, offhand.getAmount());
     }

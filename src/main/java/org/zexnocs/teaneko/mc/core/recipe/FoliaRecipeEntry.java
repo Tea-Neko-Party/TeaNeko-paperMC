@@ -8,7 +8,9 @@ import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeItem;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -17,9 +19,9 @@ import java.util.Set;
  * 样品只在初始化时向扩展请求，后续渲染使用副本。
  *
  * @author zExNocs
- * @date 2026/12/23
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.1.0
+ * @version MC-1.11.0
  */
 public final class FoliaRecipeEntry {
     private final IFoliaRecipe recipe;
@@ -40,7 +42,7 @@ public final class FoliaRecipeEntry {
             if (variants.isEmpty() && recipe instanceof FoliaStationRecipe) {
                 throw new IllegalArgumentException("工作站配方缺少原料样品：" + recipe.id());
             }
-            var keys = new HashSet<IFoliaRecipeItem>();
+            var keys = new LinkedHashSet<IFoliaRecipeItem>();
             for (var sample : variants) {
                 if (sample.isEmpty() || !matcher.matches(sample, items)) {
                     throw new IllegalArgumentException("原料样品不满足配方的匹配条件：" + recipe.id());
@@ -48,7 +50,7 @@ public final class FoliaRecipeEntry {
                 keys.add(itemOf(sample));
             }
             samples.add(variants);
-            identities.add(Set.copyOf(keys));
+            identities.add(Collections.unmodifiableSet(keys));
         }
         this.examples = List.copyOf(samples);
         this.accepted = List.copyOf(identities);
@@ -65,6 +67,11 @@ public final class FoliaRecipeEntry {
      */
     public List<ItemStack> examples(int input) {
         return examples.get(input).stream().map(ItemStack::clone).toList();
+    }
+
+    /** 同槽按样品声明顺序保留去重身份。导出不需要重新解析组件或再次请求样品。 */
+    Set<IFoliaRecipeItem> alternatives(int input) {
+        return accepted.get(input);
     }
 
     /** 只在编译样品和匹配带有身份的输入时解析标记，损坏的声明必须使编译失败。 */

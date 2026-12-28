@@ -21,9 +21,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Statu
  * 使用实际生产规则生成回执两端的快照，验证离线核对不会把即时用料列成另一笔交付。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 class PlanterRecordsTest extends PlanterTestFixture {
     private static final String PLAYER = "player:" + UUID.randomUUID();
@@ -65,7 +65,7 @@ class PlanterRecordsTest extends PlanterTestFixture {
         var removed = act(installed, TAKE_PLUGIN, 1);
         assertTrue(records.matchesTransfer("growth", installed, removed, take(PLAYER, installed.plugin(), 1),
                 request(installed, TAKE_PLUGIN, installed.plugin(), 0)));
-        var running = act(removed, START, 2);
+        var running = act(removed, RESUME, 2);
         var aborted = act(running, ABORT_SEED, 3);
         var abort = request(running, ABORT_SEED, seed, 0);
         assertTrue(records.matchesTransfer("growth", running, aborted, take(PLAYER, seed, 1), abort));
@@ -73,9 +73,50 @@ class PlanterRecordsTest extends PlanterTestFixture {
     }
 
     @Test
+    void automaticPlantingUsesItsOwnReceiptAndChargesOnlyAStartedRound() {
+        var mother = sample("cat_tail");
+        var counter = act(install(EMPTY, "counter"), TOGGLE_BATCH, 0);
+        var three = act(act(counter, PLUS_ONE, 0), PLUS_ONE, 0);
+        var old = cycle.apply(three, PUT_SEED, mother, 1, 10).state();
+        var planted = cycle.apply(three, PUT_SEED_AUTO, mother, 1, 10).state();
+        var mapper = JsonMapper.builder().build();
+        var restored = mapper.readValue(mapper.writeValueAsBytes(planted), State.class);
+        var plan = deposit(mother, 1);
+        var legacy = request(three, PUT_SEED, mother, 1);
+        var automatic = request(three, PUT_SEED_AUTO, mother, 1);
+        assertEquals(old, cycle.advanceTo(old, 86_400_000));
+        assertEquals(3, restored.remaining());
+        assertEquals(10, restored.round().start());
+        assertTrue(records.matchesTransfer("growth", three, restored, plan, automatic));
+        assertTrue(records.matchesTransfer("growth", three, old, plan, legacy));
+        assertFalse(records.matchesTransfer("growth", three, old, plan, automatic));
+        assertFalse(records.matchesTransfer("growth", three, restored, plan, legacy));
+        assertFalse(records.matchesTransfer("growth", three, act(restored, STOP, 11), plan, automatic));
+
+        var feeder = act(install(EMPTY, "fertilizer"), TOGGLE_FERTILIZER, 0);
+        var waiting = cycle.apply(feeder, PUT_SEED_AUTO, mother, 1, 10).state();
+        assertEquals(WAIT_FERTILIZER, waiting.status());
+        assertTrue(records.matchesTransfer("growth", feeder, waiting, plan, automatic));
+        var stocked = cycle.apply(feeder, PUT_SUPPLY, sample("nitrophosphate"), 2, 1).state();
+        var paid = cycle.apply(stocked, PUT_SEED_AUTO, mother, 1, 10).state();
+        assertEquals(1, paid.supplyCount());
+        assertTrue(records.matchesTransfer("growth", stocked, paid, plan, automatic));
+        assertFalse(records.matchesTransfer("growth", stocked, waiting, plan, automatic));
+        assertFalse(records.matchesTransfer("growth", stocked, act(paid, TAKE_SUPPLY, 10), plan, automatic));
+        var full = cycle.advanceTo(cycle.apply(EMPTY, PUT_SEED_AUTO, mother, 1, 0).state(), 86_400_000);
+        var unseeded = act(full, TAKE_SEED, full.at());
+        var ready = cycle.apply(install(unseeded, "fertilizer"), PUT_SUPPLY, sample("nitrophosphate"),
+                1, full.at()).state();
+        var blocked = cycle.apply(ready, PUT_SEED_AUTO, mother, 1, full.at()).state();
+        assertEquals(FULL, blocked.status());
+        assertEquals(1, blocked.supplyCount());
+        assertTrue(records.matchesTransfer("growth", ready, blocked, plan, request(ready, PUT_SEED_AUTO, mother, 1)));
+    }
+
+    @Test
     void waitingForFertilizerConsumesOneOnTheFirstNewRound() {
         var ready = install(seed(breeding.species(TWIN).initial()), "fertilizer");
-        var waiting = act(act(ready, TOGGLE_FERTILIZER, 0), START, 1);
+        var waiting = act(act(ready, TOGGLE_FERTILIZER, 0), RESUME, 1);
         assertEquals(WAIT_FERTILIZER, waiting.status());
         var meal = sample("nitrophosphate");
         var started = cycle.apply(waiting, PUT_SUPPLY, meal, 1, 2).state();
@@ -92,6 +133,11 @@ class PlanterRecordsTest extends PlanterTestFixture {
         assertFalse(records.matchesTransfer("growth", waiting, stocked, deposit(meal, 4), right));
         var partial = new Transfer.Plan(PLAYER, List.of(new Transfer.Slot(0, meal, 4, meal, 3)), 1);
         assertTrue(records.matchesTransfer("growth", waiting, started, partial, right));
+        assertFalse(records.matchesTransfer("growth", waiting, started, partial, four));
+        var nearlyFull = cycle.apply(ready, PUT_SUPPLY, meal, meal.maxStackSize() - 1, 0).state();
+        var filled = cycle.apply(nearlyFull, PUT_SUPPLY, meal, 4, 1).state();
+        assertTrue(records.matchesTransfer("growth", nearlyFull, filled, partial,
+                request(nearlyFull, PUT_SUPPLY, meal, 4)));
         assertFalse(records.matchesTransfer("growth", waiting, stocked, deposit(meal, 3), four));
         var withdrawn = cycle.apply(stocked, TAKE_SUPPLY, null, 3, 3).state();
         var withdraw = request(stocked, TAKE_SUPPLY, meal, 0);
@@ -104,7 +150,7 @@ class PlanterRecordsTest extends PlanterTestFixture {
         var ready = seed(new CropStrain(TWIN, 21, 189, 200, 200, 200, Map.of("clean", 1)));
         var medicine = sample("herbicide");
         var stocked = cycle.apply(install(ready, "weeder"), PUT_SUPPLY, medicine, 1, 0).state();
-        var frozen = cycle.advanceTo(act(stocked, START, 0), 3_600_000);
+        var frozen = cycle.advanceTo(act(stocked, RESUME, 0), 3_600_000);
         assertEquals(2, frozen.weedLevel());
         var resumed = cycle.apply(frozen, PUT_SUPPLY, medicine, 1, 4_000_000).state();
         assertNull(resumed.supply());
@@ -124,14 +170,14 @@ class PlanterRecordsTest extends PlanterTestFixture {
     void completedBatchCanHandOutOneProductWithoutRestarting() {
         var ready = install(seed(breeding.species(TWIN).initial()), "counter");
         var configured = act(act(ready, TOGGLE_BATCH, 0), PLUS_ONE, 0);
-        var completed = cycle.advanceTo(act(configured, START, 0), 86_400_000);
+        var completed = cycle.advanceTo(act(configured, RESUME, 0), 86_400_000);
         assertEquals(COMPLETED, completed.status());
         var next = cycle.takeProduct(completed, 1, 86_400_001);
         var plan = take(PLAYER, completed.product(), 1);
         var right = PlanterRecords.request(UUID.randomUUID(), TAKE_PRODUCT, 1, completed.rounds(), "RIGHT",
                 -1, 0, completed.product());
         assertTrue(records.matchesTransfer("growth", completed, next, plan, right));
-        var altered = act(next, PLUS_ONE, 86_400_002);
+        var altered = act(act(next, TAKE_SEED, 86_400_002), PLUS_ONE, 86_400_002);
         assertNotEquals(next.target(), altered.target());
         assertFalse(records.matchesTransfer("growth", completed, altered, plan, right));
         var stale = request(configured, TAKE_PRODUCT, completed.product(), 0);
@@ -141,7 +187,7 @@ class PlanterRecordsTest extends PlanterTestFixture {
     @Test
     void emptyingAFullPlanterMaySpendFertilizerAndStartANewRound() {
         var ready = install(seed(breeding.species(TWIN).initial()), "fertilizer");
-        var full = cycle.advanceTo(act(ready, START, 0), 86_400_000);
+        var full = cycle.advanceTo(act(ready, RESUME, 0), 86_400_000);
         assertEquals(FULL, full.status());
         var meal = sample("nitrophosphate");
         var stocked = cycle.apply(full, PUT_SUPPLY, meal, 2, 86_400_001).state();

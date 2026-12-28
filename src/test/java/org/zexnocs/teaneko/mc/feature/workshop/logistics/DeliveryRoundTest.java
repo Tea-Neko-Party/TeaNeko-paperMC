@@ -1,6 +1,8 @@
 package org.zexnocs.teaneko.mc.feature.workshop.logistics;
 
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.block.Block;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +19,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterProduct;
+import org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingInput;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
@@ -26,11 +29,14 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LocalCollection.Action.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.PLANTER;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.WorkshopFixture.await;
@@ -39,9 +45,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.WorkshopFixture.
  * 两片田按策划坐标走手动、自动、玩家实收和异常路径，不通过界面数字推断已交货。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 class DeliveryRoundTest {
     private WorkshopFixture f;
@@ -81,14 +87,195 @@ class DeliveryRoundTest {
         f.close();
     }
 
+    /** 老箭头与全网手收均不是授权，试送后还必须单独开线，重复原号只回旧结果。 */
+    @Test
+    void aGrinderNeedsItsOwnGrantEvenWhenTheDestinationIsNetworked() throws Exception {
+        var collector = f.place(COLLECTOR, 1, 2);
+        var grinder = f.place(new NamespacedKey("teaneko", "grinder"), 13, 14);
+        f.route(collector, new Collector(null, silo.instanceId(), null, false));
+        var gravel = StackSample.of(f.stack(11, 1));
+        f.product(grinder, gravel, 8);
+        var service = automatic();
+        try {
+            var local = service.collection();
+            var route = local.choices(collector).getFirst();
+            assertEquals(grinder, route.source());
+            assertTrue(local.choices(west).isEmpty());
+            service.changed(grinder, IWorkshopObserver.Change.LOADED);
+            await(service.collect(hub, f.actor, UUID.randomUUID(), hub));
+            assertEquals(8, f.count(grinder));
+            assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
+            assertEquals("denied", local.preview(grinder, route, TRY_ONE).problem());
+
+            var trial = local.preview(collector, route, TRY_ONE);
+            assertNull(trial.problem());
+            assertEquals(8, trial.sourceCount());
+            assertEquals(0, trial.targetCount());
+            var receipt = await(local.confirm(trial, f.actor));
+            assertEquals(new Transfer(trial.opId(), 1, Transfer.Status.COMMITTED), receipt);
+            assertEquals(receipt, await(local.confirm(trial, f.actor)));
+            assertTrue(new NetworkRoutes(f, grinder).collections(grinder).isEmpty());
+            service.changed(silo, IWorkshopObserver.Change.UPDATED);
+            assertEquals(7, f.count(grinder));
+            assertEquals(1, f.settings.stock(silo).amount());
+
+            var open = local.preview(collector, route, ENABLE);
+            var saved = await(local.confirm(open, f.actor));
+            assertEquals(Transfer.Status.COMMITTED, saved.status());
+            assertEquals(saved, await(local.confirm(open, f.actor)));
+            var permit = new NetworkRoutes(f, grinder).collections(grinder).getFirst();
+            assertEquals(0, local.status(permit).sent());
+            assertEquals(7, f.count(grinder));
+            f.permitted = false;
+            service.changed(collector, IWorkshopObserver.Change.UPDATED);
+            assertEquals(8, f.settings.stock(silo).amount());
+            assertEquals(0, f.count(grinder));
+            assertEquals(7, local.status(permit).sent());
+            assertEquals("empty", local.status(permit).problem());
+            assertEquals(List.of(grinder, grinder), f.successes);
+            f.permitted = true;
+            assertEquals(receipt, await(local.confirm(trial, f.actor)));
+            assertEquals(8, f.settings.stock(silo).amount());
+        } finally {
+            service.close();
+        }
+    }
+
+    /** 本地线与联网盆要合看全仓的首件。混品不抢定，卸载冲突端后立即唤醒剩下的候选。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void firstKindIncludesOtherCollectorsAndOnlyTheRequestedManualSource(boolean unloadMachine) throws Exception {
+        var collector = f.place(COLLECTOR, 1, 2);
+        var machine = f.place(new NamespacedKey("teaneko", "extractor"), 3, 2);
+        f.route(collector, new Collector(null, silo.instanceId(), null, false));
+        f.product(machine, f.wheat, 3);
+        var planter = plots.getFirst();
+        f.product(planter, f.ear, 2);
+        var service = automatic();
+        try {
+            var local = service.collection();
+            var route = local.choices(collector).getFirst();
+            assertEquals("untyped", local.preview(collector, route, TRY_ONE).problem());
+            assertEquals(1, await(local.confirm(local.preview(collector, route, ENABLE), f.actor)).amount());
+            service.changed(collector, IWorkshopObserver.Change.UPDATED);
+            var line = new NetworkRoutes(f, silo).collections(silo).getFirst();
+            assertEquals("untyped", local.status(line).problem());
+            assertEquals("untyped", service.problem(quote(planter)));
+            assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
+            var result = await(service.collect(hub, f.actor, UUID.randomUUID(), hub));
+            assertEquals(0, result.stream().mapToInt(DeliveryRound.Line::sent).sum());
+            var conflict = unloadMachine ? machine : planter;
+            f.offline.add(conflict);
+            service.changed(conflict, IWorkshopObserver.Change.UNLOADED);
+            assertEquals(List.of(unloadMachine ? planter : machine), f.successes);
+            var stock = f.settings.stock(silo);
+            assertEquals(unloadMachine ? f.ear : f.wheat, stock.sample());
+            assertEquals(unloadMachine ? 2 : 3, stock.amount());
+            assertEquals(unloadMachine ? 3 : 2, f.count(conflict));
+        } finally {
+            service.close();
+        }
+    }
+
+    /** 一旦同品已定，仓只剩一格时应按上笔成功者轮转，手收不捎走加工货。 */
+    @Test
+    void sameWheatFromMachineAndPlanterSharesCursorButNotManualAuthority() throws Exception {
+        var collector = f.place(COLLECTOR, 1, 2);
+        var machine = f.place(new NamespacedKey("teaneko", "extractor"), 3, 2);
+        f.route(collector, new Collector(null, silo.instanceId(), null, false));
+        f.product(machine, f.wheat, 3);
+        var planter = plots.getFirst();
+        f.product(planter, f.wheat, 2);
+        var local = new LocalCollection(f, f.execution, f.round);
+        var route = local.choices(collector).getFirst();
+        assertEquals(1, await(local.confirm(local.preview(collector, route, ENABLE), f.actor)).amount());
+        await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub));
+        assertEquals(3, f.count(machine));
+        assertEquals(2, f.settings.stock(silo).amount());
+        f.route(hub, new Hub(true, selected, Map.of()));
+        f.product(planter, f.wheat, 2);
+        f.data.get(silo).put(SiloStock.KEY, new SiloStock(f.wheat, 4095, f.settings.stock(silo).last()));
+        await(f.round.deliver(silo));
+        assertEquals(4096, f.settings.stock(silo).amount());
+        assertEquals(2, f.count(machine));
+        assertEquals(1, await(f.access.withdraw(remote, f.actor, UUID.randomUUID(), f.wheat, true)).amount());
+        await(f.round.deliver(silo));
+        assertEquals(List.of(planter, machine, planter), f.successes);
+        assertEquals(4096, f.settings.stock(silo).amount());
+    }
+
+    /** 已看到试送报价不代表锁仓；别的收集器在确认前来货，或另一台取得原出口时都须重判。 */
+    @Test
+    void aTrialCannotRaceANewProductIntoAnUntypedSiloOrBypassAnOccupiedOutlet() throws Exception {
+        var first = f.place(COLLECTOR, 1, 2);
+        var next = f.place(COLLECTOR, -1, 2);
+        for (var collector : List.of(first, next)) {
+            f.route(collector, new Collector(null, silo.instanceId(), null, false));
+        }
+        var grinder = f.place(new NamespacedKey("teaneko", "grinder"), 3, 2);
+        var local = new LocalCollection(f, f.execution, f.round);
+        f.product(grinder, StackSample.of(f.stack(11, 1)), 2);
+        var route = local.choices(first).getFirst();
+        var trial = local.preview(first, route, TRY_ONE);
+        var competing = local.preview(next, local.choices(next).getFirst(), ENABLE);
+        var planter = plots.getFirst();
+        f.route(hub, new Hub(true, selected, Map.of()));
+        f.beforeSubmit = () -> f.product(planter, f.wheat, 1);
+        assertEquals(Transfer.Status.REJECTED, await(local.confirm(trial, f.actor)).status());
+        assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
+        f.offline.add(planter);
+        assertEquals(0, await(local.confirm(trial, f.actor)).amount());
+        var later = local.preview(first, route, TRY_ONE);
+        var enable = local.preview(first, route, ENABLE);
+        assertEquals(1, await(local.confirm(competing, f.actor)).amount());
+        assertEquals(0, await(local.confirm(later, f.actor)).amount());
+        assertEquals(0, await(local.confirm(enable, f.actor)).amount());
+        assertEquals(2, f.count(grinder));
+        assertTrue(local.choices(first).isEmpty());
+        assertEquals(1, new NetworkRoutes(f, grinder).collections(grinder).size());
+    }
+
+    /** 已许可的空口到期时不能允许另一来源抢定，结算后的空口通知必须唤醒原仓。 */
+    @Test
+    void aDueEmptyProcessingOutletHoldsFirstKindUntilItsSettlement() throws Exception {
+        var collector = f.place(COLLECTOR, 1, 2);
+        var machine = f.place(new NamespacedKey("teaneko", "extractor"), 3, 2);
+        f.route(collector, new Collector(null, silo.instanceId(), null, false));
+        f.product(machine, f.wheat, 1);
+        var service = automatic();
+        try {
+            var local = service.collection();
+            var grant = local.preview(collector, local.choices(collector).getFirst(), ENABLE);
+            assertEquals(1, await(local.confirm(grant, f.actor)).amount());
+            f.product(machine, f.wheat, 0);
+            f.due.add(machine);
+            var planter = plots.getFirst();
+            f.product(planter, f.ear, 2);
+            service.changed(planter, IWorkshopObserver.Change.UPDATED);
+            assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
+            assertEquals(2, f.count(planter));
+            f.due.remove(machine);
+            service.changed(machine, IWorkshopObserver.Change.UPDATED);
+            assertEquals(f.ear, f.settings.stock(silo).sample());
+            assertEquals(2, f.settings.stock(silo).amount());
+            assertEquals(List.of(planter), f.successes);
+        } finally {
+            service.close();
+        }
+    }
+
     private LogisticsService automatic() {
         var service = new LogisticsService(f, f.execution, f.items, f.containers, f.settings,
-                f.persistence, mock(ILogger.class));
+                f.persistence, mock(ILogger.class), new ProcessingInput(f, f.items));
         when(f.execution.supplyAsync(any())).thenAnswer(call ->
                 completedFuture(call.<Supplier<?>>getArgument(0).get()));
         f.route(hub, new Hub(true, selected, Map.of()));
         service.initialize(mock(JavaPlugin.class, RETURNS_DEEP_STUBS));
         return service;
+    }
+
+    private Quote quote(MachineRef planter) {
+        return new NetworkRoutes(f, planter).quote(f, f.items, planter, f.offer(planter), null);
     }
 
     @ParameterizedTest
@@ -103,7 +290,7 @@ class DeliveryRoundTest {
         var service = automatic();
         try {
             service.changed(first, IWorkshopObserver.Change.LOADED);
-            assertEquals("recovering", service.problem(first));
+            assertEquals("recovering", service.problem(quote(first)));
             var result = await(service.collect(west, f.actor, UUID.randomUUID(), hub));
             assertEquals(0, result.stream().mapToInt(DeliveryRound.Line::sent).sum());
             assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
@@ -112,8 +299,8 @@ class DeliveryRoundTest {
             assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
             f.ready = true;
             service.ready();
-            assertEquals("untyped", service.problem(first));
-            assertEquals("untyped", service.problem(second));
+            assertEquals("untyped", service.problem(quote(first)));
+            assertEquals("untyped", service.problem(quote(second)));
             assertEquals(7, f.count(plots.getFirst()));
             assertEquals(3, f.count(plots.getLast()));
             assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
@@ -152,7 +339,7 @@ class DeliveryRoundTest {
         var held = f.stack(1, 2);
         when(f.inventory.getItem(0)).thenReturn(held);
         f.carried = 2;
-        var slot = new SiloAccess.Slot(0, f.ear, 2);
+        var slot = new SiloAccess.Slot(0, f.ear, 2, 0, 0);
         assertEquals(1, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), slot, true, false, f.revision(silo))).amount());
         assertEquals(f.ear, f.settings.stock(silo).sample());
         assertEquals(1, f.settings.stock(silo).amount());
@@ -199,8 +386,8 @@ class DeliveryRoundTest {
             service.changed(silo, IWorkshopObserver.Change.LOADED);
             assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
             assertTrue(f.successes.isEmpty());
-            assertEquals("untyped", service.problem(plots.getFirst()));
-            assertEquals("untyped", service.problem(late));
+            assertEquals("untyped", service.problem(quote(plots.getFirst())));
+            assertEquals("untyped", service.problem(quote(late)));
         } finally {
             service.close();
         }
@@ -242,7 +429,7 @@ class DeliveryRoundTest {
         assertEquals(1, f.settings.stock(silo).amount());
         var held = f.stack(1, 1);
         when(f.inventory.getItem(0)).thenReturn(held);
-        assertEquals(1, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), new SiloAccess.Slot(0, f.ear, 1),
+        assertEquals(1, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), new SiloAccess.Slot(0, f.ear, 1, 0, 0),
                 true, false, f.revision(silo))).amount());
         assertEquals(2, f.settings.stock(silo).amount());
         f.route(hub, new Hub(true, selected, Map.of()));
@@ -296,7 +483,8 @@ class DeliveryRoundTest {
         f.carried = 1;
         var stack = f.stack(1, 1);
         when(f.inventory.getItem(1)).thenReturn(stack);
-        await(f.access.deposit(remote, f.actor, UUID.randomUUID(), new SiloAccess.Slot(1, f.ear, 1), false, false, 0));
+        await(f.access.deposit(remote, f.actor, UUID.randomUUID(),
+                new SiloAccess.Slot(1, f.ear, 1, 0, 0), false, false, f.revision(silo)));
         await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub));
         assertEquals(8, f.settings.stock(silo).amount());
         assertEquals(3, f.count(nearby));
@@ -383,24 +571,70 @@ class DeliveryRoundTest {
         var fewer = f.stack(1, 4);
         var more = f.stack(1, 6);
         when(f.inventory.getItem(3)).thenReturn(original, fewer, original, more);
-        var slot = new SiloAccess.Slot(3, f.ear, 5);
+        var slot = new SiloAccess.Slot(3, f.ear, 5, 0, 0);
         f.carried = 4;
-        assertEquals(0, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), slot, true, false, 0)).amount());
+        assertEquals(0, await(f.access.deposit(remote, f.actor, UUID.randomUUID(),
+                slot, true, false, f.revision(silo))).amount());
         assertEquals(4, f.carried);
         f.carried = 6;
-        assertEquals(0, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), slot, false, false, 0)).amount());
+        assertEquals(0, await(f.access.deposit(remote, f.actor, UUID.randomUUID(),
+                slot, false, false, f.revision(silo))).amount());
         assertEquals(6, f.carried);
         assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
+    }
+
+    /** 同一张仓票、同一修订，排队时卸载重载仍要撤销原槽扣料。重新选料后才可实际存入。 */
+    @Test
+    void aReloadBetweenSelectionAndQueueBindingRejectsTheOldSlot() throws Exception {
+        var stack = f.stack(1, 2);
+        when(f.inventory.getItem(3)).thenReturn(stack);
+        f.carried = 2;
+        long revision = f.revision(silo);
+        for (var endpoint : List.of(silo, hub)) {
+            var slot = new SiloAccess.Slot(3, f.ear, 2, f.loadEpoch(hub), f.loadEpoch(silo));
+            f.beforeSubmit = () -> f.epochs.merge(endpoint, 1L, Long::sum);
+            assertEquals(0, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), slot, false, false,
+                    revision)).amount());
+            assertEquals(2, f.carried);
+            assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
+        }
+        var fresh = new SiloAccess.Slot(3, f.ear, 2, f.loadEpoch(hub), f.loadEpoch(silo));
+        assertEquals(2, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), fresh, false, false,
+                revision)).amount());
+        assertEquals(0, f.carried);
+        assertEquals(2, f.settings.stock(silo).amount());
+    }
+
+    @Test
+    void aWithdrawalCannotExpandAnAlreadyQuotedDeposit() throws Exception {
+        f.data.get(silo).put(SiloStock.KEY, new SiloStock(f.ear, 4095, null));
+        var slot = new SiloAccess.Slot(3, f.ear, 64, 0, 0);
+        var original = f.stack(1, 64);
+        when(f.inventory.getItem(3)).thenReturn(original);
+        f.carried = 64;
+        long quoted = f.revision(silo);
+        f.room = 32;
+        assertEquals(32, await(f.access.withdraw(remote, f.actor, UUID.randomUUID(), f.ear, false)).amount());
+
+        var stale = await(f.access.deposit(remote, f.actor, UUID.randomUUID(), slot, false, false, quoted));
+        assertEquals(0, stale.amount(), "原报价只剩一个空位，取货后不得按新余位多扣");
+        assertEquals(96, f.carried);
+        assertEquals(4063, f.settings.stock(silo).amount());
+        var fresh = await(f.access.deposit(remote, f.actor, UUID.randomUUID(), slot, false, false, f.revision(silo)));
+        assertEquals(33, fresh.amount());
+        assertEquals(63, f.carried);
+        assertEquals(4096, f.settings.stock(silo).amount());
     }
 
     @Test
     void partialPlayerDeliveryAndRetypingRequireTheOriginalEmptyWarehouse() throws Exception {
         f.data.get(silo).put(SiloStock.KEY, new SiloStock(f.ear, 4094, null));
         f.carried = 5;
-        var slot = new SiloAccess.Slot(3, f.ear, 5);
+        var slot = new SiloAccess.Slot(3, f.ear, 5, 0, 0);
         var actual = f.stack(1, 5);
         when(f.inventory.getItem(3)).thenReturn(actual);
-        assertEquals(2, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), slot, false, false, 0)).amount());
+        assertEquals(2, await(f.access.deposit(remote, f.actor, UUID.randomUUID(),
+                slot, false, false, f.revision(silo))).amount());
         assertEquals(3, f.carried);
         assertEquals(4096, f.settings.stock(silo).amount());
         f.room = 0;
@@ -414,7 +648,7 @@ class DeliveryRoundTest {
         assertEquals(0, empty.room(new StackSample(1, "Ag==", 1), true));
         var small = f.stack(4, 4);
         when(f.inventory.getItem(3)).thenReturn(small);
-        var change = new SiloAccess.Slot(3, f.small, 4);
+        var change = new SiloAccess.Slot(3, f.small, 4, 0, 0);
         var direct = new SiloAccess.Access(silo, silo, enrollment);
         long revision = f.revision(silo);
         assertEquals(0, await(f.access.deposit(remote, f.actor, UUID.randomUUID(), change, true, true, revision)).amount());
@@ -441,9 +675,10 @@ class DeliveryRoundTest {
             f.product(plots.getFirst(), f.wheat, 3);
             f.beforeSubmit = () -> fail("分仓时不应为无实际来货的默认仓提交操作");
             await(f.round.deliver(silo));
-            f.beforeSubmit = () -> {};
+            f.beforeSubmit = () -> fail("已满的指定仓不应反复提交拒绝回执");
             service.changed(plots.getFirst(), IWorkshopObserver.Change.UPDATED);
-            assertEquals("sink_full", service.problem(plots.getFirst()));
+            assertEquals("sink_full", service.problem(quote(plots.getFirst())));
+            f.beforeSubmit = () -> {};
             clearInvocations(f.execution);
             var unrelated = f.place(PLANTER, 70, 70);
             f.route(unrelated, Binding.MANUAL);
@@ -463,7 +698,7 @@ class DeliveryRoundTest {
         f.product(plots.getLast(), f.wheat, 3);
         try {
             service.changed(silo, IWorkshopObserver.Change.UPDATED);
-            assertEquals("untyped", service.problem(plots.getFirst()));
+            assertEquals("untyped", service.problem(quote(plots.getFirst())));
             assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
             f.route(plots.getLast(), Binding.MANUAL);
             service.changed(plots.getLast(), IWorkshopObserver.Change.UPDATED);
@@ -580,6 +815,165 @@ class DeliveryRoundTest {
         assertEquals(sameChunk ? 1L : 0L, tickets.getLast().previous());
         assertEquals(0, f.count(source) + f.count(plots.getFirst()));
         assertEquals(2, f.feedback.stream().mapToInt(DeliveryRound.Line::sent).sum());
+    }
+
+    @Test
+    void manualCollectionQueuedBehindAutomaticDeliveryRechecksTheSameOwnersRemainingStock() throws Exception {
+        var source = plots.getFirst();
+        f.route(hub, new Hub(true, selected, Map.of()));
+        f.data.get(silo).put(SiloStock.KEY, new SiloStock(f.ear, 4092, null));
+        f.product(source, f.ear, 7);
+        var release = new CompletableFuture<Void>();
+        doAnswer(call -> {
+            call.<Consumer<Block>>getArgument(1).accept(mock(Block.class));
+            return release;
+        }).when(f.execution).runAtBlock(eq(silo.position()), any());
+        var automatic = f.round.deliver(silo);
+        var manual = f.round.collect(hub, f.actor, UUID.randomUUID(), hub);
+        try {
+            assertFalse(automatic.toCompletableFuture().isDone());
+            assertFalse(manual.toCompletableFuture().isDone());
+            assertEquals(7, f.count(source));
+        } finally {
+            release.complete(null);
+        }
+        await(automatic);
+        var line = await(manual).getFirst();
+        assertEquals(0, line.sent());
+        assertEquals(3, line.remaining());
+        assertEquals("sink_full", line.reason());
+        assertEquals(4096, f.settings.stock(silo).amount());
+        assertEquals(3, f.count(source));
+        assertEquals(List.of(source), f.successes);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aSourceUnavailableWhileTheManualRequestWaitsIsNotReportedAsEmpty(boolean pending) throws Exception {
+        var source = plots.getFirst();
+        f.product(source, f.ear, 7);
+        f.beforeSubmit = () -> (pending ? f.held : f.offline).add(source);
+        var line = await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub)).getFirst();
+        assertEquals(pending ? "unsettled" : "unloaded", line.reason());
+        assertEquals(0, line.sent());
+        assertEquals(7, f.count(source));
+        assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
+    }
+
+    @Test
+    void aLateBoxFailureCannotEraseTheNewMixedSiloResult() {
+        var source = plots.getFirst();
+        var target = new ContainerSeal.Ref(new FoliaBlockPosition(f.world, -16, 65, 1),
+                Material.BARREL, UUID.randomUUID());
+        f.route(west, new Collector(null, null, target, false));
+        f.product(source, f.ear, 7);
+        f.product(plots.getLast(), f.wheat, 3);
+        var late = new CompletableFuture<ContainerTarget.Result<Optional<Cursor>>>();
+        var replaced = new ContainerTarget.Result<Optional<Cursor>>(null, "replaced");
+        when(f.containers.cursor(target)).thenReturn(late).thenReturn(completedFuture(replaced));
+        var service = automatic();
+        try {
+            service.changed(west, IWorkshopObserver.Change.LOADED);
+            verify(f.containers).cursor(target);
+            var original = f.offer(source);
+            f.route(west, new Collector(hub.instanceId(), null, null, false));
+            service.changed(west, IWorkshopObserver.Change.UPDATED);
+            assertEquals("untyped", service.problem(quote(source)));
+            late.complete(replaced);
+            assertEquals(original, f.offer(source));
+            assertEquals("untyped", service.problem(quote(source)));
+            assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
+
+            // 同一个原箱在当前仍获授权时，确实失效的原因必须可见。
+            f.route(west, new Collector(null, null, target, false));
+            service.changed(west, IWorkshopObserver.Change.UPDATED);
+            assertEquals("replaced", service.problem(quote(source)));
+            verify(f.containers, never()).plan(any(), any(), any(), any());
+            assertEquals(7, f.count(source));
+        } finally {
+            service.close();
+        }
+    }
+
+    @Test
+    void aDueOfferAtATypedSiloRequiresRecheckingWhileLostPermissionRemainsRevoked() throws Exception {
+        var source = plots.getFirst();
+        var last = plots.getLast();
+        var previous = new SiloStock(f.ear, 4, new Cursor(last.position(), last.instanceId()));
+        f.data.get(silo).put(SiloStock.KEY, previous);
+        f.product(source, f.ear, 7);
+        // 在目标区域已完成验仓、主人事务尚未扣货时跨过截止点。
+        doAnswer(call -> {
+            call.<Consumer<Block>>getArgument(1).accept(mock(Block.class));
+            f.due.add(source);
+            return completedFuture(null);
+        }).doAnswer(call -> {
+            call.<Consumer<Block>>getArgument(1).accept(mock(Block.class));
+            return completedFuture(null);
+        }).when(f.execution).runAtBlock(eq(silo.position()), any());
+        var expired = await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub)).getFirst();
+        assertEquals("recheck", expired.reason());
+        assertEquals(0, expired.sent());
+        assertEquals(7, expired.remaining());
+        assertEquals(previous, f.settings.stock(silo));
+        f.due.remove(source);
+        f.permitted = false;
+        var denied = await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub)).getFirst();
+        assertEquals("revoked", denied.reason());
+        assertEquals(7, f.count(source));
+        assertEquals(previous, f.settings.stock(silo));
+        f.permitted = true;
+        assertEquals(7, await(f.round.collect(hub, f.actor, UUID.randomUUID(), hub)).getFirst().sent());
+        assertEquals(11, f.settings.stock(silo).amount());
+        assertEquals(List.of(source), f.successes);
+    }
+
+    @Test
+    void aChangedDestinationDoesNotInheritTheOtherSilosFeedback() {
+        var first = plots.getFirst();
+        f.product(first, f.ear, 2);
+        f.product(plots.getLast(), f.wheat, 3);
+        var service = automatic();
+        try {
+            service.changed(first, IWorkshopObserver.Change.UPDATED);
+            assertEquals("untyped", service.problem(quote(first)));
+            var other = f.place(SILO, 1, 2);
+            var member = new Membership(hub.instanceId(), UUID.randomUUID());
+            f.route(other, member);
+            var ear = new Selection(other.instanceId(), member.ticket());
+            f.route(hub, new Hub(true, selected, Map.of(PlanterProduct.EAR, ear)));
+            assertNull(service.problem(quote(first)));
+            service.changed(hub, IWorkshopObserver.Change.UPDATED);
+            assertEquals(2, f.settings.stock(other).amount());
+            assertEquals(3, f.settings.stock(silo).amount());
+            assertEquals(0, f.count(first) + f.count(plots.getLast()));
+        } finally {
+            service.close();
+        }
+    }
+
+    @Test
+    void anUnknownProductCannotBeRoutedAsDefaultOrBypassIdentificationIntoAContainer() {
+        var source = plots.getFirst();
+        f.product(source, f.ear, 7);
+        // 去掉定制身份后，纸质载体本身不是栽培盆产品。
+        doReturn(Optional.empty()).when(f.items).keyOf(any());
+        assertThrows(IllegalArgumentException.class, () -> f.round.collect(west, f.actor, UUID.randomUUID(), hub));
+        f.route(hub, new Hub(true, selected, Map.of()));
+        var warehouseError = assertThrows(ExecutionException.class, () -> await(f.round.deliver(silo)));
+        assertInstanceOf(IllegalArgumentException.class, warehouseError.getCause());
+        assertEquals(SiloStock.EMPTY, f.settings.stock(silo));
+
+        var target = new ContainerSeal.Ref(new FoliaBlockPosition(f.world, -16, 65, 1),
+                Material.BARREL, UUID.randomUUID());
+        f.route(west, new Collector(null, null, target, false));
+        when(f.containers.cursor(target)).thenReturn(completedFuture(
+                new ContainerTarget.Result<>(Optional.empty(), null)));
+        var boxError = assertThrows(ExecutionException.class, () -> await(f.round.deliver(target, List.of(west))));
+        assertInstanceOf(IllegalArgumentException.class, boxError.getCause());
+        verify(f.containers, never()).plan(any(), any(), any(), any());
+        assertEquals(7, f.count(source));
+        assertTrue(f.successes.isEmpty());
     }
 
     @Test

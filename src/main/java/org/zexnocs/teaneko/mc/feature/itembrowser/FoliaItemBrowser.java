@@ -23,18 +23,19 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaPagedMenu;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeItem;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletionStage;
 
 /**
- * 管理员模型预览与玩家配方图鉴共用分类布局。两种入口在建页时绑定不同的动作，不根据玩家身份切换。
+ * 管理员模型预览沿用公开物品的图鉴分类，仅供预览的模型保留原分类。两种入口在建页时绑定各自的动作。
  * 分类声明只在初始化时扫描，玩家实体域按需创建当前页图标。
  *
  * @author zExNocs
  * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 @TeaNekoInitializer(priority = 450, dependsOn = {IFoliaItemRegistry.class, FoliaMenuService.class,
         FoliaRecipeService.class})
@@ -72,8 +73,11 @@ public final class FoliaItemBrowser implements ITeaNekoInitializer {
                     classes.getClassesWithAnnotation(FoliaItemCategory.class), resolve);
             var messages = FoliaMessages.load(plugin.getDataFolder().toPath(), "item-browser");
             var allName = messages.text("browser.teaneko.category.all");
-            var categories = FoliaBrowserCategory.collect(items.modelCategories(), icons, allName);
-            var publicCategories = FoliaBrowserCategory.collect(items.recipeCategories(), icons, allName);
+            var published = items.recipeCategories();
+            var models = new HashMap<>(items.modelCategories());
+            models.replaceAll((key, category) -> published.getOrDefault(key, category));
+            var categories = FoliaBrowserCategory.collect(models, icons, allName);
+            var publicCategories = FoliaBrowserCategory.collect(published, icons, allName);
             return new Directory(messages,
                     new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS,
                             Component.text(messages.text("browser.teaneko.models"), NamedTextColor.GOLD), categories,
@@ -113,7 +117,7 @@ public final class FoliaItemBrowser implements ITeaNekoInitializer {
     /** 分类按钮保留来源页码与入口类型，翻页始终沿用同一个会话的权限。 */
     private FoliaMenuButton categoryButton(FoliaBrowserCategory category, int origin, boolean preview) {
         var icon = ItemStack.of(category.icon());
-        var name = Component.text(category.name(), NamedTextColor.GOLD);
+        var name = category.title();
         var size = directory.requireReady().messages().format("browser.teaneko.category.size",
                 Map.of("count", category.keys().size()));
         if (!icon.editMeta(meta -> {
@@ -132,10 +136,10 @@ public final class FoliaItemBrowser implements ITeaNekoInitializer {
             var back = FoliaMenuButton.named(Material.COMPASS, Component.text(caption, NamedTextColor.YELLOW))
                     .withAction(previous -> categories.show(previous, origin));
             if (preview) {
-                return new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS, name, category.keys(),
-                        (key, page) -> previewButton(key), back).show(click, 1);
+                return category.listing(menus, items.recipeNames(), (key, page) -> previewButton(key), back)
+                        .show(click, 1);
             }
-            var listing = new RecipeListing(menus, items, recipes, current.messages(), name, category.keys(), back);
+            var listing = new RecipeListing(menus, items, recipes, current.messages(), category, back);
             return listing.menu.show(click, 1);
         });
     }
@@ -169,7 +173,7 @@ public final class FoliaItemBrowser implements ITeaNekoInitializer {
      * @author zExNocs
      * @date 2026/12/27
      * @since MC-1.9.0
-     * @version MC-1.9.0
+     * @version MC-1.11.0
      */
     private static final class RecipeListing {
         private final FoliaMenuService menus;
@@ -179,28 +183,24 @@ public final class FoliaItemBrowser implements ITeaNekoInitializer {
         private final FoliaLargeChestMenu<NamespacedKey> menu;
 
         private RecipeListing(FoliaMenuService menus, IFoliaItemRegistry items, FoliaRecipeService recipes,
-                              FoliaMessages messages, Component title, List<NamespacedKey> keys, FoliaMenuButton back) {
+                              FoliaMessages messages, FoliaBrowserCategory category, FoliaMenuButton back) {
             this.menus = menus;
             this.items = items;
             this.recipes = recipes;
             this.messages = messages;
-            var names = items.recipeNames();
-            var fallback = new FoliaPagedMenu<>(menus, FoliaMenu.DEFAULT_ROWS, title, keys, this::button, back);
-            menu = new FoliaLargeChestMenu<>(fallback,
-                    key -> names.getOrDefault(key, key.asString()) + " " + key.asString());
+            menu = category.listing(menus, items.recipeNames(), this::button, back);
         }
 
         /** 左右键始终只查询产物或用途，即使操作者另有管理员权限。 */
         private FoliaMenuButton button(NamespacedKey key, int page) {
             var item = new IFoliaRecipeItem.Registered(key);
-            var outputs = recipes.producing(item);
-            var uses = recipes.using(item);
+            var listing = recipes.browse(item);
             return FoliaMenuButton.described(item.icon(items),
                     Component.text(key.asString(), NamedTextColor.DARK_GRAY),
-                    Component.text(messages.format("browser.teaneko.open.craft", Map.of("count", outputs.size())),
-                            NamedTextColor.GREEN),
-                    Component.text(messages.format("browser.teaneko.open.uses", Map.of("count", uses.size())),
-                            NamedTextColor.AQUA))
+                    Component.text(messages.format("browser.teaneko.open.craft",
+                            Map.of("count", listing.producing().size())), NamedTextColor.GREEN),
+                    Component.text(messages.format("browser.teaneko.open.uses",
+                            Map.of("count", listing.using().size())), NamedTextColor.AQUA))
                     .withPlayerStage((click, viewer) -> {
                         boolean usage = click.click() == ClickType.RIGHT;
                         var detail = new FoliaRecipePages(menus, items, recipes, messages,

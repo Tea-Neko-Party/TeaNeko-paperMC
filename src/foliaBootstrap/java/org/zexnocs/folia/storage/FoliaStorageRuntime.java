@@ -38,9 +38,9 @@ import java.util.function.Supplier;
  * 玩家和世界只在当前回调内重新取得，跨域保留位置、原文和实际写者的完成凭据。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 public final class FoliaStorageRuntime implements IFoliaStorageBridge {
     private static final UUID RUN = UUID.randomUUID();
@@ -189,6 +189,12 @@ public final class FoliaStorageRuntime implements IFoliaStorageBridge {
     @Override
     public boolean held(UUID world, int x, int y, int z) {
         return FoliaContainerGuard.held(world, new BlockPos(x, y, z));
+    }
+
+    /** {@inheritDoc} 与原生背包写槽、交互及存盘保护共用同一个玩家写者。 */
+    @Override
+    public boolean held(UUID player) {
+        return FoliaPlayerStorage.held(owner(player));
     }
 
     /** {@inheritDoc} */

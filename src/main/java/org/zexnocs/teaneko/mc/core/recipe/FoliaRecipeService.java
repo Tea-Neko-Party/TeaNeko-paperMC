@@ -16,6 +16,7 @@ import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeItem;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeProvider;
 import org.zexnocs.teaneko.mc.core.recipe.interfaces.IFoliaRecipeDeclarations;
+import org.zexnocs.teaneko.view.RecipeCatalog;
 
 import java.util.*;
 import java.util.stream.Stream;
@@ -27,9 +28,9 @@ import java.util.stream.Stream;
  * 服务不拥有调用方的库存，也不持有可被关闭释放的库存资源。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 @TeaNekoInitializer(priority = 650, dependsOn = {IFoliaRecipeDeclarations.class, IFoliaItemRegistry.class})
 public final class FoliaRecipeService implements ITeaNekoInitializer {
@@ -74,17 +75,37 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
         Map<NamespacedKey, List<FoliaProcessingRecipe>> grouped = new HashMap<>();
         Map<IFoliaRecipeItem, List<FoliaRecipeEntry>> products = new HashMap<>();
         Map<IFoliaRecipeItem, List<FoliaRecipeEntry>> uses = new HashMap<>();
+        var icons = items.recipeIcons();
+        var catalog = new FoliaRecipeCatalog(icons, items.keys());
+        var visible = new HashSet<FoliaRecipeEntry>();
         for (var recipe : declared.values()) {
             var entry = new FoliaRecipeEntry(recipe, items);
             entries.put(recipe.id(), entry);
+            var ingredients = entry.ingredients();
             if (recipe instanceof FoliaProcessingRecipe processing) {
                 grouped.computeIfAbsent(processing.scope(), ignored -> new ArrayList<>()).add(processing);
+                if (icons.containsKey(processing.scope())) {
+                    ingredients.add(new IFoliaRecipeItem.Registered(processing.scope()));
+                }
             }
-            recipe.outputs().stream().map(entry::itemOf).distinct()
+            var results = recipe.outputs();
+            var identities = results.stream().map(entry::itemOf).toList();
+            identities.stream().distinct()
                     .forEach(key -> products.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry));
-            entry.ingredients().forEach(key -> uses.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry));
+            ingredients.forEach(key -> uses.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry));
+            if (catalog.collect(entry, ingredients, identities, results)) {
+                visible.add(entry);
+            }
         }
-        return new Snapshot(Collections.unmodifiableMap(entries), freeze(grouped), freeze(products), freeze(uses));
+        var listings = new HashMap<NamespacedKey, PublicRecipes>();
+        for (var key : icons.keySet()) {
+            var item = new IFoliaRecipeItem.Registered(key);
+            listings.put(key, new PublicRecipes(
+                    products.getOrDefault(item, List.of()).stream().filter(visible::contains).toList(),
+                    uses.getOrDefault(item, List.of()).stream().filter(visible::contains).toList()));
+        }
+        return new Snapshot(Collections.unmodifiableMap(entries), freeze(grouped), freeze(products), freeze(uses),
+                catalog.snapshot(), Map.copyOf(listings));
     }
 
     /** 同时冻结索引和每个标识下按配方顺序排列的结果。 */
@@ -96,6 +117,44 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
     /** @return 按标识排序的完整声明索引，供工作站在初始化时一次性注册 */
     public Map<NamespacedKey, FoliaRecipeEntry> entries() {
         return recipes.requireReady().byId();
+    }
+
+    /**
+     * @return 本轮成功发布的公开目录。只含纯数据，可在异步域按快照身份共享编码结果。
+     * @since MC-1.11.0
+     */
+    public RecipeCatalog catalog() {
+        return recipes.requireReady().catalog();
+    }
+
+    /**
+     * 按已发布的图鉴范围查阅。未公开物品不能作为反查入口，业务完整索引仍由制作与加工逻辑使用。
+     *
+     * @param item 当前查阅的注册物品
+     * @return 与本轮公开目录一致的做法和用途
+     * @since MC-1.11.0
+     */
+    public PublicRecipes browse(IFoliaRecipeItem.Registered item) {
+        return recipes.requireReady().listings().getOrDefault(item.key(), PublicRecipes.EMPTY);
+    }
+
+    /**
+     * 玩家图鉴中同一物品的两种查询结果。列表按钮和详情页使用同一份已筛选的索引。
+     *
+     * @param producing 允许查阅的做法
+     * @param using 允许查阅的用途，包括以当前物品为加工设备的配方
+     * @author zExNocs
+     * @date 2026/12/27
+     * @since MC-1.11.0
+     * @version MC-1.11.0
+     */
+    public record PublicRecipes(List<FoliaRecipeEntry> producing, List<FoliaRecipeEntry> using) {
+        private static final PublicRecipes EMPTY = new PublicRecipes(List.of(), List.of());
+
+        public PublicRecipes {
+            producing = List.copyOf(producing);
+            using = List.copyOf(using);
+        }
     }
 
     /** @return 产物与用途索引中出现的普通材料，按物品标识排序并去重 */
@@ -118,7 +177,7 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
 
     /**
      * @param item 已注册的物品身份或普通材料
-     * @return 使用此物品作为原料、备选或催化剂的全部配方
+     * @return 使用此物品作为原料、备选、催化剂或公开加工设备的全部配方
      */
     public List<FoliaRecipeEntry> using(IFoliaRecipeItem item) {
         return recipes.requireReady().uses().getOrDefault(item, List.of());
@@ -306,16 +365,17 @@ public final class FoliaRecipeService implements ITeaNekoInitializer {
     }
 
     /**
-     * 同时发布的声明、加工范围、产物与用途索引，其实例身份也用于验证加工计划的版本。
+     * 同次发布规则、加工范围、产物及用途索引与公开说明，其实例身份用于验证加工计划的版本。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/27
      * @since MC-1.0.0
-     * @version MC-1.1.0
+     * @version MC-1.11.0
      */
     private record Snapshot(Map<NamespacedKey, FoliaRecipeEntry> byId,
                             Map<NamespacedKey, List<FoliaProcessingRecipe>> byScope,
                             Map<IFoliaRecipeItem, List<FoliaRecipeEntry>> products,
-                            Map<IFoliaRecipeItem, List<FoliaRecipeEntry>> uses) {
+                            Map<IFoliaRecipeItem, List<FoliaRecipeEntry>> uses, RecipeCatalog catalog,
+                            Map<NamespacedKey, PublicRecipes> listings) {
     }
 }

@@ -34,9 +34,9 @@ import static org.mockito.Mockito.*;
  * 验证执行域调度、指令反馈、取消传播、关闭竞态和已加载区块恢复。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 class FoliaExecutionServiceTest {
     private final JavaPlugin plugin = mock(JavaPlugin.class);
@@ -157,6 +157,45 @@ class FoliaExecutionServiceTest {
         later.toCompletableFuture().get(1, TimeUnit.SECONDS);
         assertEquals(List.of(player), shown);
         assertTrue(actions.isEmpty());
+    }
+
+    @Test
+    void entityRegistrationCannotBeReusedAfterReleaseRetirementOrShutdown() throws Exception {
+        Entity entity = mock();
+        EntityScheduler scheduler = mock();
+        var actions = new ArrayDeque<Dispatch>();
+        var retired = new ArrayDeque<Runnable>();
+        when(entity.getScheduler()).thenReturn(scheduler);
+        when(entity.getUniqueId()).thenReturn(UUID.randomUUID());
+        when(entity.isValid()).thenReturn(true);
+        when(scheduler.runDelayed(eq(plugin), any(), any(), eq(1L))).thenAnswer(call -> {
+            var next = new Dispatch(mock(), call.getArgument(1));
+            actions.add(next);
+            retired.add(call.getArgument(2));
+            return next.task();
+        });
+        assertThrows(IllegalArgumentException.class, () -> execution.registerEntity(entity));
+        when(server.isOwnedByCurrentRegion(entity)).thenReturn(true);
+        var original = execution.registerEntity(entity);
+        var obsolete = execution.supplyForEntity(original, 1, borrowed -> fail("旧票据访问了新一代实体。"));
+        execution.releaseEntity(original);
+        var fresh = execution.registerEntity(entity);
+        actions.remove().fire();
+        retired.remove();
+        assertTrue(obsolete.toCompletableFuture().isCancelled());
+        assertFalse(execution.checkOwnedEntity(original, ignored -> true));
+        assertTrue(execution.checkOwnedEntity(fresh, borrowed -> borrowed == entity));
+        var active = execution.supplyForEntity(fresh, 1, Entity::getUniqueId);
+        actions.remove().fire();
+        retired.remove();
+        assertEquals(entity.getUniqueId(), active.toCompletableFuture().get(1, TimeUnit.SECONDS));
+        var leaving = execution.supplyForEntity(fresh, 1, borrowed -> fail("实体已退休。"));
+        retired.remove().run();
+        actions.remove().fire();
+        assertTrue(leaving.toCompletableFuture().isCancelled());
+        execution.close();
+        execution.initialize(plugin);
+        assertFalse(execution.checkOwnedEntity(fresh, ignored -> true));
     }
 
     @Test

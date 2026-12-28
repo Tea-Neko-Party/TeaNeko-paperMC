@@ -10,6 +10,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -17,9 +18,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * 验证第三方阶段的等待、取消权与关闭边界。
  *
  * @author zExNocs
- * @date 2026/12/21
+ * @date 2026/12/28
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.11.0
  */
 class StageScopeTest {
     @Test
@@ -121,7 +122,18 @@ class StageScopeTest {
             assertInstanceOf(TimeoutException.class, failure.getCause());
             assertEquals("发送", cancelled.get(2, TimeUnit.SECONDS));
             assertFalse(result.cancel(false));
-            assertEquals(0, shared.getNumberOfDependents());
+            // 超时撤回可先于 anyOf 摘除观察，必须在原所有者完成共享源之前确认清理。
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            int dependents = shared.getNumberOfDependents();
+            while (dependents != 0) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    break;
+                }
+                LockSupport.parkNanos(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(1)));
+                dependents = shared.getNumberOfDependents();
+            }
+            assertEquals(0, dependents);
             assertTrue(shared.complete(1));
             assertEquals(1, calls.get());
         } finally {

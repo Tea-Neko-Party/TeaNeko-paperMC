@@ -27,7 +27,7 @@ import java.util.*;
  * @author zExNocs
  * @date 2026/12/27
  * @since MC-1.0.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 @TeaNekoInitializer(priority = 700, dependsOn = IFoliaItemDeclarations.class)
 public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRegistry {
@@ -237,6 +237,19 @@ public final class FoliaItemService implements ITeaNekoInitializer, IFoliaItemRe
     @Override
     public Map<NamespacedKey, String> recipeNames() {
         return registry.requireReady().recipeNames();
+    }
+
+    /** 只投影与公开分类共同编译的名称，隐藏物品及其模型均不进入配方字典。 */
+    @Override
+    public Map<NamespacedKey, RecipeIcon> recipeIcons() {
+        var current = registry.requireReady();
+        var icons = new HashMap<NamespacedKey, RecipeIcon>();
+        current.recipeNames().forEach((key, name) -> {
+            var item = current.items().get(key);
+            icons.put(key, new RecipeIcon(item.version(), item.material().getKey(),
+                    name.isBlank() ? key.asString() : name, item.model(), item.menuFallback()));
+        });
+        return Map.copyOf(icons);
     }
 
     /** {@inheritDoc} */

@@ -47,9 +47,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropItemModels.PACKET;
  * 登记起步作物、专属特性、种袋、收成和配方。原版材料直接起种，夜苔和一阶作物用带品系的种袋复种。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 @Component
 @CropTraitScope(trait = "tillers", include = "teaneko:wheat_seedling")
@@ -395,7 +395,7 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * 初始化时展开栅栏门标签，让任意木种共用一个合成结果和同一份图鉴条目。
      *
      * @param items 已初始化的物品注册表
-     * @return 基肥与作物架可在背包合成，种袋与材料转化仅限工作台，每份原料独占一格
+     * @return 基肥与杂交架允许背包和样板合成，种袋与材料转化仅限工作台，每份原料独占一格
      */
     @Override
     public List<FoliaStationRecipe> recipes(IFoliaItemRegistry items) {
@@ -411,10 +411,10 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
         return List.of(
                 FoliaStationRecipe.shapeless(FERTILIZER, items.create(FERTILIZER, 3),
                         FoliaIngredientMatchers.material(Material.GUNPOWDER),
-                        FoliaIngredientMatchers.material(Material.BONE_MEAL)),
+                        FoliaIngredientMatchers.material(Material.BONE_MEAL)).allowPattern(1),
                 FoliaStationRecipe.shapeless(RACK, items.create(RACK, 1),
                         FoliaIngredientMatchers.anyOf(gates),
-                        FoliaIngredientMatchers.custom(FERTILIZER)),
+                        FoliaIngredientMatchers.custom(FERTILIZER)).allowPattern(1),
                 FoliaStationRecipe.shapeless(SPIDER_RECIPE, items.create(SPIDER_ORCHID, 1),
                         new EarIngredient(CAT_TAIL_EAR),
                         FoliaIngredientMatchers.plain(Material.FERMENTED_SPIDER_EYE)).workbenchOnly(),

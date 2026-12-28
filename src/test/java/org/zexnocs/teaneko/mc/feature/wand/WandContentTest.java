@@ -6,12 +6,17 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.Registry;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.ItemType;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
+import org.zexnocs.teaneko.mc.core.placement.FoliaPlacementService;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse;
+import org.zexnocs.teaneko.mc.core.placement.bridge.IFoliaBlockPlacement;
 import org.zexnocs.teaneko.mc.core.recipe.FoliaRecipeService;
 import org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeItem.Registered;
@@ -33,9 +38,9 @@ import static org.zexnocs.teaneko.mc.feature.wand.WandContent.DUSK_BELL_WAND;
  * 通过正式育种物品和配方索引核对暮铃手杖的做法、用途与同材质物品的身份边界。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 class WandContentTest {
     @Test
@@ -57,7 +62,8 @@ class WandContentTest {
     void craftsOneWandFromHarvestAndTwoOrdinarySticks(@TempDir Path directory) throws IOException {
         Files.writeString(directory.resolve("config.yml"), "building-wand:\n  limit: 3\n");
         FoliaMenuTypeFixture.initialize();
-        for (var material : List.of(Material.STICK, Material.PAPER, Material.LILY_OF_THE_VALLEY, Material.PURPLE_DYE)) {
+        for (var material : List.of(Material.STICK, Material.ECHO_SHARD, Material.PAPER,
+                Material.LILY_OF_THE_VALLEY, Material.PURPLE_DYE)) {
             doReturn(mock(ItemType.class)).when(Registry.ITEM).get(material.getKey());
         }
         var bell = new NamespacedKey("teaneko", "dusk_bell");
@@ -67,6 +73,9 @@ class WandContentTest {
         var content = catalog(wands, PlanterCropFixture.HARVESTS.get(bell), seed);
         var items = new FoliaItemService(content);
         var recipes = new FoliaRecipeService(content, items);
+        var placement = mock(FoliaPlacementService.class);
+        doReturn(mock(IFoliaBlockPlacement.class)).when(placement).placement();
+        var tool = new WandService(wands, items, List::of, placement, mock(ILogger.class));
         var plugin = mock(JavaPlugin.class);
         when(plugin.namespace()).thenReturn("teanekomc");
         var stacks = new FoliaItemStackFixture();
@@ -75,6 +84,7 @@ class WandContentTest {
                     .thenAnswer(call -> stacks.stack(call.getArgument(0), 1, new HashMap<>()));
             items.initialize(plugin);
             recipes.initialize(plugin);
+            tool.initialize(plugin);
 
             var entry = recipes.using(new Registered(bell)).getFirst();
             assertEquals(List.of(entry), recipes.producing(new Registered(DUSK_BELL_WAND)));
@@ -82,8 +92,29 @@ class WandContentTest {
             assertTrue(recipe.requiresWorkbench());
             assertEquals(List.of("B  ", " S ", "  S"), recipe.shape());
             var wand = recipe.outputs().getFirst();
+            assertEquals(Material.ECHO_SHARD, wand.getType());
+            assertEquals(Material.ECHO_SHARD.getKey(), items.menuFallback(wand).orElseThrow());
+            var rules = tool.localRules();
+            assertEquals(DUSK_BELL_WAND.asString(), rules.tool().key());
+            assertEquals("minecraft:echo_shard", rules.tool().material());
+            assertEquals(1, rules.tool().version());
+            assertEquals(3, rules.limit());
+            assertTrue(rules.allowed().isEmpty());
             assertEquals(1, wand.getAmount());
-            assertEquals(64, items.create(DUSK_BELL_WAND, 64).getAmount());
+            var granted = items.create(DUSK_BELL_WAND, 1);
+            var full = items.create(DUSK_BELL_WAND, 64);
+            assertEquals(64, full.getAmount());
+            assertTrue(wand.isSimilar(granted));
+            var binding = FoliaPlacementUse.forTool(wand);
+            assertNotNull(binding);
+            assertSame(binding, FoliaPlacementUse.forTool(granted));
+            assertSame(binding, FoliaPlacementUse.forTool(full));
+            var imitation = ItemStack.of(Material.ECHO_SHARD);
+            imitation.editMeta(meta -> meta.setItemModel(wand.getItemMeta().getItemModel()));
+            assertNull(FoliaPlacementUse.forTool(imitation));
+            granted.editPersistentDataContainer(tags -> tags.set(new NamespacedKey(plugin, "item/version"),
+                    PersistentDataType.INTEGER, Integer.MAX_VALUE));
+            assertNull(FoliaPlacementUse.forTool(granted));
             assertThrows(IllegalArgumentException.class, () -> items.create(DUSK_BELL_WAND, 65));
             var limit = wands.messages.format("item.teaneko.dusk_bell_wand.limit", Map.of("limit", 3));
             assertTrue(limit.contains("3"));
@@ -98,6 +129,7 @@ class WandContentTest {
                 assertFalse(entry.matches(slot, wand));
             }
         } finally {
+            tool.close();
             recipes.close();
             items.close();
         }

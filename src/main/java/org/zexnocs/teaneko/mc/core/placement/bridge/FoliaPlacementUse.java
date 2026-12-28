@@ -10,6 +10,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -21,27 +22,32 @@ import java.util.function.Predicate;
  * @author zExNocs
  * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 @NullMarked
 public final class FoliaPlacementUse implements AutoCloseable {
     private static final AtomicReference<FoliaPlacementUse> ACTIVE = new AtomicReference<>();
     private final Predicate<ItemStack> matches;
     private final Consumer<PlayerInteractEvent> action;
+    private final BiConsumer<Player, Rejection> rejected;
 
-    private FoliaPlacementUse(Predicate<ItemStack> matches, Consumer<PlayerInteractEvent> action) {
+    private FoliaPlacementUse(Predicate<ItemStack> matches, Consumer<PlayerInteractEvent> action,
+                              BiConsumer<Player, Rejection> rejected) {
         this.matches = matches;
         this.action = action;
+        this.rejected = rejected;
     }
 
     /**
      * @param matches 当前注册表对主手实物的身份判定
      * @param action 只在主手点击已通过原生保护后同步调用
+     * @param rejected 原事件明确拒绝或两手已变化时仅反馈，不执行工具
      * @return 本轮绑定，关闭后旧回调立即失效
      * @throws IllegalStateException 已有工具接管选面
      */
-    public static FoliaPlacementUse bind(Predicate<ItemStack> matches, Consumer<PlayerInteractEvent> action) {
-        var binding = new FoliaPlacementUse(matches, action);
+    public static FoliaPlacementUse bind(Predicate<ItemStack> matches, Consumer<PlayerInteractEvent> action,
+                                         BiConsumer<Player, Rejection> rejected) {
+        var binding = new FoliaPlacementUse(matches, action, rejected);
         if (!ACTIVE.compareAndSet(null, binding)) {
             throw new IllegalStateException("方块选面入口已经绑定。");
         }
@@ -62,6 +68,28 @@ public final class FoliaPlacementUse implements AutoCloseable {
         if (ACTIVE.get() == this) {
             action.accept(event);
         }
+    }
+
+    /**
+     * @param player 仍在原世界的操作者
+     * @param reason 引导在接管默认交互前确认的拒绝原因
+     */
+    public void reject(Player player, Rejection reason) {
+        if (ACTIVE.get() == this) {
+            rejected.accept(player, reason);
+        }
+    }
+
+    /**
+     * 主手工具未执行的原因，交互被拒不代表玩家缺少权限。
+     *
+     * @author zExNocs
+     * @date 2026/12/27
+     * @since MC-1.10.0
+     * @version MC-1.10.0
+     */
+    public enum Rejection {
+        INTERACTION_DENIED, CHANGED
     }
 
     /**

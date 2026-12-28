@@ -21,16 +21,17 @@ import java.util.regex.Pattern;
  * @param sequence 服务端递增序号，同一连接只接受更新的帧
  * @param scene 当前玩家可见的一批目标，空值表示撤销
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 public record BlockPreviewFrame(long sequence, Optional<Scene> scene) {
     public static final String CHANNEL = "teaneko:preview/v1";
     // 一次操作可同时改变两格，例如一扇门。这里限制物理位置数，不限制调用方的消耗规则。
     public static final int MAX_TARGETS = 128;
-    public static final int HEARTBEAT_TICKS = 10;
-    public static final int LIFETIME_TICKS = 3 * HEARTBEAT_TICKS;
+    // 旧客户端短暂移开准星后需要下一次完整帧。缩短服务端续期间隔，保持 v1 原有的失联期限。
+    public static final int HEARTBEAT_TICKS = 4;
+    public static final int LIFETIME_TICKS = 30;
     private static final int KEY_LENGTH = 256;
     private static final int STATE_LENGTH = 384;
     // 最长帧含三个资源键、锚点及每个位置互不相同的状态，低于插件消息的长度上限。

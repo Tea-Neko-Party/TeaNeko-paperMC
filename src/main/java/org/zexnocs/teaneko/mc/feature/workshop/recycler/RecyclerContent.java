@@ -26,9 +26,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.recycler.RecyclerRecords.*
  * 芽珀是回收机独有的可堆叠产物。工作台只登记造机配方，三个可替换格分别保留自己的用途索引。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 @Component
 @FoliaItemModel(value = "teaneko:machines/parts/bud_amber", category = "neko_tech",
@@ -37,7 +37,7 @@ final class RecyclerContent implements IFoliaItemDefinition, IFoliaRecipeProvide
     final FoliaMessages messages;
 
     RecyclerContent(@Value("${teaneko.mc.data-directory}") String dataDirectory) {
-        messages = FoliaMessages.load(Path.of(dataDirectory), "workshop-recycler", "workshop");
+        messages = FoliaMessages.load(Path.of(dataDirectory), "workshop-recycler", "workshop", "breeding");
     }
 
     /** {@inheritDoc} */

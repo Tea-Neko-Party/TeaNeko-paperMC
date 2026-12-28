@@ -22,12 +22,12 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 验证视觉层之间的遮挡、穿透载体和原版命中范围。无需创建客户端或加载世界。
+ * 验证机器合框、盆内植株与田间各层的遮挡，以及原版命中范围。无需创建客户端或加载世界。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.1
+ * @version MC-1.11.0
  */
 class SelectionOutlineTest {
     private final UUID instance = UUID.randomUUID();
@@ -38,7 +38,10 @@ class SelectionOutlineTest {
             model("teaneko:machines/planter/block", false, 0),
             model("teaneko:machines/planter/plants/seedling", true, .5625f),
             model("teaneko:crops/rack_single/joined_18", false, -.0625f),
-            model("test:indicator", true, 0)
+            model("test:indicator", true, 0),
+            new ViewCatalog.Model(new ViewCatalog.Key("teaneko:machines/planter/plants/seedling", 1, true, 0, 0),
+                    "test:grown", .5625f, ViewCatalog.ITEM),
+            model("test:display", false, 0)
     )));
     private final VoxelShape ground = Shapes.box(0, .9375, 0, 1, 1, 1);
     private final VoxelShape plant = Shapes.box(.25, .9375, .25, .75, 1.25, .75);
@@ -62,17 +65,22 @@ class SelectionOutlineTest {
     }
 
     @Test
-    void insetMachineUsesOnlyNearestLayerBehindItsInvisibleCarrier() {
+    void planterRimStillOccludesThePlantButTheBoxAcrossTheOpeningDoesNot() {
         load(1, -60, 3, 4);
-        var machine = Shapes.box(.05, .05, .05, .95, .55, .95);
-        var crop = Shapes.box(.45, .55, .45, .55, .8, .55);
-        var selection = new SelectionOutline(state, index -> index == 3 ? machine : crop);
+        var machine = surfaces(plane(.05, .95, .05), plane(.05, .375, .78), plane(.625, .95, .78));
+        var crop = Shapes.box(.25, .5625, .25, .75, .7, .75);
+        var grown = Shapes.box(.25, .5625, .25, .75, 1.25, .75);
+        var selection = new SelectionOutline(state, Map.of(3, machine, 4, crop, 7, grown)::get);
         var carrier = new BlockOutlineRenderState(pos, false, false, Shapes.block());
         var top = new Vec3(-.5, -59, -16.5);
         assertBox(crop.bounds(), selection.select(carrier, eye, top, _ -> false).shape());
-        assertSame(machine, selection.select(carrier, eye.add(.2, 0, 0), top.add(.2, 0, 0), _ -> false).shape());
+        assertBox(machine.bounds(), selection.select(carrier, eye.add(.2, 0, 0), top.add(.2, 0, 0), _ -> false).shape());
         var below = new Vec3(-.5, -62, -16.5);
-        assertSame(machine, selection.select(carrier, below, top.add(0, -1, 0), _ -> false).shape());
+        assertBox(machine.bounds(), selection.select(carrier, below, top.add(0, -1, 0), _ -> false).shape());
+        load(2, -60, 3, 7);
+        assertBox(grown.bounds(), selection.select(carrier, eye, top, _ -> false).shape());
+        load(3, -60, 3, -1);
+        assertBox(machine.bounds(), selection.select(carrier, eye, top, _ -> false).shape());
     }
 
     @Test
@@ -84,8 +92,8 @@ class SelectionOutlineTest {
         var carrier = new BlockOutlineRenderState(pos, false, false, Shapes.block());
         var from = new Vec3(-2, -59.5, -16.5);
         var to = new Vec3(-1, -59.5, -16.5);
-        assertSame(post, selection.select(carrier, from, to, _ -> true).shape());
-        assertSame(post, selection.select(carrier, to, to, _ -> true).shape());
+        assertBox(post.bounds(), selection.select(carrier, from, to, _ -> true).shape());
+        assertBox(post.bounds(), selection.select(carrier, to, to, _ -> true).shape());
     }
 
     @Test
@@ -171,17 +179,33 @@ class SelectionOutlineTest {
     }
 
     @Test
-    void unrelatedUpperAndMachineIndicatorKeepTheirOwnAccurateOutline() {
+    void unrelatedUpperAndNonMachineIndicatorKeepTheirOwnAccurateOutline() {
         load(1, -60, 0, -1);
         load(2, -59, 3, -1);
         var selection = new SelectionOutline(state, i -> i == 0 ? ground : plant);
         assertBox(ground.bounds(), selection.select(vanilla, eye, hit, _ -> fail("不应查询无关载体")).shape());
-        load(3, -60, 3, 6);
+        load(3, -60, 8, 6);
         var indicator = surfaces(plane(.2, .3, .95), plane(.45, .55, .9));
         var body = Shapes.box(.05, .05, .05, .95, .5, .95);
-        var machine = new SelectionOutline(state, i -> i == 3 ? body : indicator);
+        var display = new SelectionOutline(state, i -> i == 8 ? body : indicator);
         var carrier = new BlockOutlineRenderState(pos, false, false, Shapes.block());
-        assertSame(indicator, machine.select(carrier, eye, hit.add(0, .0625, 0), _ -> true).shape());
+        assertSame(indicator, display.select(carrier, eye, hit.add(0, .0625, 0), _ -> true).shape());
+    }
+
+    @Test
+    void machineUsesOneOffsetBoxForItsCurrentPartsRegardlessOfTheAimedSurface() {
+        var body = surfaces(plane(.15, .9, 0), plane(.2, .85, .6), plane(.3, .7, .4));
+        var indicator = surfaces(plane(.4, .55, .95), plane(.8, .98, .8));
+        var machine = new SelectionOutline(state, i -> i == 3 ? body : indicator);
+        load(1, -60, 3, 6);
+        var expected = new AABB(.15, 0, .25, .98, .95, .75);
+        var result = machine.select(vanilla, eye, hit, _ -> false);
+        assertBox(expected, result.shape());
+        assertSame(vanilla.interactionShape(), result.interactionShape());
+        assertSame(vanilla.collisionShape(), result.collisionShape());
+        assertBox(expected, machine.select(vanilla, eye.add(-.25, 0, 0), hit.add(-.25, 0, 0), _ -> false).shape());
+        load(2, -60, 3, -1);
+        assertBox(body.bounds(), machine.select(vanilla, eye, hit, _ -> false).shape());
     }
 
     @Test

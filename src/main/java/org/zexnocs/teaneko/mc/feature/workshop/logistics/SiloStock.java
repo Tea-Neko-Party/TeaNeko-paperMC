@@ -3,6 +3,7 @@ package org.zexnocs.teaneko.mc.feature.workshop.logistics;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
+import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent.SILO_STACKS;
 
@@ -13,9 +14,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
  * @param amount 可核实的总件数
  * @param last 最后一次实际交货的栽培盆
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 record SiloStock(@Nullable StackSample sample, int amount, NetworkRoutes.@Nullable Cursor last) {
     static final SiloStock EMPTY = new SiloStock(null, 0, null);
@@ -49,6 +50,26 @@ record SiloStock(@Nullable StackSample sample, int amount, NetworkRoutes.@Nullab
             return SILO_STACKS * incoming.maxStackSize();
         }
         return sample.similar(incoming) ? limit() - amount : 0;
+    }
+
+    /**
+     * 本次报价在仓内的可收量。只有完全收不下才返回阻塞原因，部分成交以事务回执为准。
+     *
+     * @author zExNocs
+     * @date 2026/12/27
+     * @since MC-1.11.0
+     * @version MC-1.11.0
+     */
+    record Intake(int amount, @Nullable String reason) {
+    }
+
+    /** 面板和事务均按当前仓样及同一份报价判断，异品即使遇到满仓也不能靠腾位解决。 */
+    Intake intake(Transfer.Offer offer) {
+        if (sample != null && amount == limit()) {
+            return new Intake(0, sample.similar(offer.sample()) ? "sink_full" : "mismatch");
+        }
+        int accepted = Math.min(offer.available(), room(offer.sample(), false));
+        return new Intake(accepted, accepted == 0 ? "mismatch" : null);
     }
 
     /** 仅在同笔操作已确定可收量后构造下一版，手存不改变盆的先后顺序。 */

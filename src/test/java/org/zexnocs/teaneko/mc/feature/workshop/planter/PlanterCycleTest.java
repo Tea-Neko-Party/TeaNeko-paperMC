@@ -44,9 +44,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Statu
  * 用真实育种物品、身份服务和可恢复的物品副本核对基础盆的生命周期、结算与库存。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 class PlanterCycleTest extends PlanterTestFixture {
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -141,7 +141,7 @@ class PlanterCycleTest extends PlanterTestFixture {
         var ready = seed(new CropStrain(TWIN, 11, 180, 100, 100, 100, Map.of()));
         var stock = new State(1, 0, 0, 0, IDLE, ready.mother(), null, false, Module.NONE,
                 null, false, false, 1, 0, null, 0, ready.mother().product(), count);
-        var running = act(stock, START, 0);
+        var running = act(stock, RESUME, 0);
         if (take > 0) {
             running = cycle.takeProduct(running, take, 179_999);
         }
@@ -162,7 +162,7 @@ class PlanterCycleTest extends PlanterTestFixture {
         }
         assertEquals(64, quota.target());
         assertEquals(0, cycle.apply(quota, PLUS_ONE, null, 1, 0).amount());
-        var full = cycle.advanceTo(act(quota, START, 0), 86_400_000);
+        var full = cycle.advanceTo(act(quota, RESUME, 0), 86_400_000);
         assertEquals(FULL, full.status());
         assertEquals(64 - full.rounds(), full.remaining());
         var next = cycle.takeProduct(restore(full), 1, 86_400_000);
@@ -188,9 +188,9 @@ class PlanterCycleTest extends PlanterTestFixture {
                 : new CropStrain(key, 0, type.initial().baseSeconds(), 4, 4, 3, Map.of());
         var ready = seed(mother);
         assertEquals(duration, cycle.duration(ready));
-        var running = act(ready, START, 0);
+        var running = act(ready, RESUME, 0);
         assertEquals((duration + 1) / 2, running.nextAt());
-        assertEquals(0, cycle.apply(running, START, null, 1, 1).amount());
+        assertEquals(0, cycle.apply(running, RESUME, null, 1, 1).amount());
         var harvest = restore(cycle.advanceTo(restore(running), duration));
         var output = harvest.product().item(1);
         assertEquals(material, output.getType());
@@ -226,7 +226,7 @@ class PlanterCycleTest extends PlanterTestFixture {
         var strain = new CropStrain(key, 1, seconds, 8, 1, 7, Map.of("locked", 1, "reserve", 1));
         var ready = seed(strain);
         var packet = cycle.seed(ready);
-        var active = restore(act(ready, START, 0));
+        var active = restore(act(ready, RESUME, 0));
         var harvested = restore(cycle.advanceTo(active, active.round().duration()));
         assertEquals(strain, cycle.strain(harvested));
         assertEquals(packet, cycle.seed(harvested));
@@ -253,7 +253,7 @@ class PlanterCycleTest extends PlanterTestFixture {
             assertThrows(IllegalArgumentException.class, () -> PlanterProduct.identify(items, packet));
             var planted = cycle.apply(EMPTY, PUT_SEED, packet, 1, 0);
             assertEquals(1, planted.amount(), row.id().asString());
-            var running = restore(act(planted.state(), START, 0));
+            var running = restore(act(planted.state(), RESUME, 0));
             var harvest = restore(cycle.advanceTo(running, running.round().duration()));
             assertEquals(packet, cycle.seed(harvest));
             var output = harvest.product().item(1);
@@ -277,7 +277,7 @@ class PlanterCycleTest extends PlanterTestFixture {
         var original = StackSample.of(seed);
         var planted = cycle.apply(EMPTY, PUT_SEED, original, 2, 0);
         assertEquals(1, planted.amount());
-        var running = restore(act(planted.state(), START, 0));
+        var running = restore(act(planted.state(), RESUME, 0));
         var stopped = act(running, STOP, 1);
         var harvested = restore(cycle.advanceTo(stopped, running.round().duration()));
         assertEquals(IDLE, harvested.status());
@@ -295,8 +295,8 @@ class PlanterCycleTest extends PlanterTestFixture {
         int seconds = breeding.species(key).initial().baseSeconds();
         var plain = seed(new CropStrain(key, 11, seconds, 100, 100, 100, Map.of()));
         var special = seed(new CropStrain(key, 11, seconds, 100, 100, 100, Map.of(trait, 3)));
-        var baseline = act(plain, START, 0);
-        var running = act(special, START, 0);
+        var baseline = act(plain, RESUME, 0);
+        var running = act(special, RESUME, 0);
         assertEquals(baseline.round(), running.round());
         var harvest = restore(cycle.advanceTo(running, running.round().duration()));
         assertEquals(baseline.round().harvest(), harvest.productCount());
@@ -320,7 +320,7 @@ class PlanterCycleTest extends PlanterTestFixture {
         }
         var ready = seed(breeding.species(TWIN).initial());
         assertEquals(0, cycle.apply(ready, PUT_SEED, sample("cat_tail"), 1, 0).amount());
-        var stopped = act(act(ready, START, 0), STOP, 1);
+        var stopped = act(act(ready, RESUME, 0), STOP, 1);
         var taken = act(stopped, TAKE_SEED, 556_475);
         assertEquals(0, cycle.apply(taken, PUT_SEED, sample("wheat_seedling"), 1, taken.at()).amount());
         assertEquals(1, cycle.apply(taken, PUT_SEED, sample("cat_tail"), 1, taken.at()).amount());
@@ -329,6 +329,22 @@ class PlanterCycleTest extends PlanterTestFixture {
     private static State idle(@Nullable Mother mother, @Nullable StackSample stock) {
         return new State(1, 0, 0, 0, IDLE, mother, null, false, Module.NONE, null, false, false, 1, 0,
                 null, 0, stock, stock == null ? 0 : 1);
+    }
+
+    @Test
+    void unseededPlanterMustVerifyTheInstalledModuleAndItsSupplyBeforeTheNextSeed() {
+        var feeder = install(EMPTY, "fertilizer");
+        var fertilizer = sample("nitrophosphate");
+        var wrongSupply = new State(1, 0, 0, 0, IDLE, null, null, false, Module.FERTILIZER, feeder.plugin(),
+                false, false, 1, 0, sample("herbicide"), 1, null, 0);
+        var wrongModule = new State(1, 0, 0, 0, IDLE, null, null, false, Module.FERTILIZER, sample("planter_weeder"),
+                false, false, 1, 0, fertilizer, 1, null, 0);
+        assertThrows(InvalidStateException.class, () -> restore(wrongSupply));
+        assertThrows(InvalidStateException.class, () -> restore(wrongModule));
+        var stocked = cycle.apply(feeder, PUT_SUPPLY, fertilizer, 1, 0).state();
+        var planted = cycle.apply(restore(stocked), PUT_SEED_AUTO, sample("cat_tail"), 1, 2).state();
+        assertTrue(planted.round().fertilized());
+        assertNull(planted.supply());
     }
 
     @Test
@@ -425,7 +441,7 @@ class PlanterCycleTest extends PlanterTestFixture {
     @Test
     void damagedRoundMustDecodeForTheSameSpeciesBeforeItCanDegradeTheSeed() {
         var ready = seed(new CropStrain(TWIN, 21, 171, 200, 200, 200, Map.of("clean", 1)));
-        var running = act(ready, START, 0);
+        var running = act(ready, RESUME, 0);
         var locked = running.round().damage();
         assertNotNull(locked);
         var json = JSON.writeValueAsString(running);
@@ -441,7 +457,7 @@ class PlanterCycleTest extends PlanterTestFixture {
     void offlineProgressMatchesEachDeadlineAndFullStorageResumesOnlyWhenGoodsLeave() {
         var ready = seed(breeding.species(TWIN).initial());
         assertEquals(0.0103846154, cycle.extraYield(ready), 1e-9);
-        var start = act(ready, START, 0);
+        var start = act(ready, RESUME, 0);
         var hour = cycle.advanceTo(restore(start), 3_600_000);
         assertEquals(7, hour.rounds());
         assertEquals(6 * 556_475L, hour.round().start());
@@ -472,7 +488,7 @@ class PlanterCycleTest extends PlanterTestFixture {
         assertEquals(0, cycle.apply(installed, PUT_SUPPLY, sample("herbicide"), 2, 0).amount());
         var stocked = cycle.apply(installed, PUT_SUPPLY, fertilizer, 1, 0).state();
         assertEquals(0, cycle.apply(stocked, TAKE_PLUGIN, null, 1, 0).amount());
-        var fast = act(stocked, START, 0);
+        var fast = act(stocked, RESUME, 0);
         assertTrue(fast.round().fertilized());
         assertEquals(445_180, fast.round().duration());
         assertNull(fast.supply());
@@ -485,7 +501,7 @@ class PlanterCycleTest extends PlanterTestFixture {
         assertEquals(63, next.supplyCount());
         assertEquals(445_180, next.round().duration());
 
-        var waiting = cycle.advanceTo(act(act(stocked, TOGGLE_FERTILIZER, 0), START, 0), 3_600_000);
+        var waiting = cycle.advanceTo(act(act(stocked, TOGGLE_FERTILIZER, 0), RESUME, 0), 3_600_000);
         assertEquals(WAIT_FERTILIZER, waiting.status());
         var resumed = cycle.apply(restore(waiting), PUT_SUPPLY, fertilizer, 1, 3_600_000).state();
         assertEquals(3_600_000, resumed.round().start());
@@ -507,16 +523,16 @@ class PlanterCycleTest extends PlanterTestFixture {
         assertEquals(0, cycle.strain(ready).weedChance());
         var gleaner = install(ready, "gleaner");
         assertEquals(0.4375, cycle.extraYield(gleaner));
-        assertEquals(0.4375, act(gleaner, START, 0).round().extraYield());
+        assertEquals(0.4375, act(gleaner, RESUME, 0).round().extraYield());
         var one = act(install(ready, "counter"), TOGGLE_BATCH, 0);
         var two = act(one, PLUS_ONE, 0);
-        var start = act(two, START, 0);
+        var start = act(two, RESUME, 0);
         assertEquals(2, start.remaining());
         var stopped = cycle.advanceTo(act(start, STOP, 1), 180_000);
         assertEquals(IDLE, stopped.status());
         assertEquals(1, stopped.remaining());
         assertEquals(2, stopped.productCount());
-        var completed = cycle.advanceTo(act(restore(stopped), START, 180_000), 360_000);
+        var completed = cycle.advanceTo(act(restore(stopped), RESUME, 180_000), 360_000);
         assertEquals(completed, cycle.advanceTo(start, 360_000));
         assertEquals(3, completed.productCount());
         assertEquals(COMPLETED, completed.status());
@@ -524,7 +540,12 @@ class PlanterCycleTest extends PlanterTestFixture {
         var picked = cycle.takeProduct(completed, 3, 400_000);
         assertEquals(COMPLETED, picked.status());
         assertNull(picked.round());
-        assertEquals(2, act(picked, START, 500_000).remaining());
+        assertEquals(0, cycle.apply(picked, RESUME, null, 1, 500_000).amount());
+        var returned = act(stopped, TAKE_SEED, 180_000);
+        assertEquals(0, returned.remaining());
+        var replanted = cycle.apply(returned, PUT_SEED_AUTO, cycle.seed(stopped), 1, 180_001).state();
+        assertEquals(2, replanted.remaining());
+        assertEquals(stopped.productCount(), replanted.productCount());
         var reset = act(stopped, PLUS_EIGHT, 180_000);
         assertEquals(0, reset.remaining());
         assertEquals(10, reset.target());
@@ -536,7 +557,7 @@ class PlanterCycleTest extends PlanterTestFixture {
         var ready = seed(new CropStrain(TWIN, 21, 189, 200, 200, 200, Map.of("clean", 1)));
         var herbicide = sample("herbicide");
         var withOne = cycle.apply(install(ready, "weeder"), PUT_SUPPLY, herbicide, 1, 0).state();
-        var running = act(withOne, START, 0);
+        var running = act(withOne, RESUME, 0);
         long half = running.nextAt();
         assertEquals(0, cycle.advanceTo(running, half - 1).weedLevel());
         var frozen = cycle.advanceTo(running, 3_600_000);
@@ -545,7 +566,7 @@ class PlanterCycleTest extends PlanterTestFixture {
         assertEquals(50, frozen.percent(3_600_000));
         assertEquals(1, frozen.supplyCount());
         assertEquals(frozen, cycle.advanceTo(restore(frozen), 4_000_000));
-        for (var action : List.of(ABORT_SEED, TAKE_SEED, TAKE_PLUGIN, START)) {
+        for (var action : List.of(ABORT_SEED, TAKE_SEED, TAKE_PLUGIN, RESUME)) {
             assertEquals(0, cycle.apply(frozen, action, null, 1, 4_000_000).amount());
         }
         var resumed = cycle.apply(frozen, PUT_SUPPLY, herbicide, 1, 4_000_000).state();
@@ -556,7 +577,7 @@ class PlanterCycleTest extends PlanterTestFixture {
         assertEquals(cycle.seed(ready), cycle.seed(completed));
         assertTrue(completed.productCount() >= 1);
         var enough = cycle.apply(withOne, PUT_SUPPLY, herbicide, 3, 0).state();
-        var treated = cycle.advanceTo(act(enough, START, 0), half);
+        var treated = cycle.advanceTo(act(enough, RESUME, 0), half);
         assertEquals(2, treated.supplyCount());
         assertEquals(running.round().duration(), treated.nextAt());
         assertEquals(2, cycle.advanceTo(restore(treated), treated.nextAt()).supplyCount());
@@ -565,7 +586,7 @@ class PlanterCycleTest extends PlanterTestFixture {
     @Test
     void untreatedAndAbandonedWeedsDegradeTheOneOriginalSeedWithoutErasingItsName() {
         var ready = seed(new CropStrain(TWIN, 21, 171, 200, 200, 200, Map.of("clean", 1)));
-        var running = act(ready, START, 0);
+        var running = act(ready, RESUME, 0);
         var failed = cycle.apply(running, ABORT_SEED, null, 0, running.nextAt());
         assertEquals(0, failed.amount());
         var damaged = restore(failed.state());
@@ -582,13 +603,13 @@ class PlanterCycleTest extends PlanterTestFixture {
         assertEquals(strain, ICropSeedItem.read(result, TWIN, breeding));
         assertFalse(original.isSimilar(result));
         assertTrue(act(damaged, TAKE_SEED, 3_600_000).removable());
-        var waiting = cycle.advanceTo(act(install(ready, "weeder"), START, 0), 3_600_000);
+        var waiting = cycle.advanceTo(act(install(ready, "weeder"), RESUME, 0), 3_600_000);
         var abandoned = act(restore(waiting), ABANDON, 3_600_000);
         assertTrue(cycle.seed(damaged).similar(cycle.seed(abandoned)));
         var batch = act(install(ready, "counter"), TOGGLE_BATCH, 0);
-        var halted = cycle.advanceTo(act(batch, START, 0), 3_600_000);
+        var halted = cycle.advanceTo(act(batch, RESUME, 0), 3_600_000);
         assertEquals(1, halted.remaining());
         assertEquals(DEGRADED, halted.status());
-        assertEquals(1, act(halted, START, 3_600_000).remaining());
+        assertEquals(0, cycle.apply(halted, RESUME, null, 1, 3_600_000).amount());
     }
 }

@@ -19,9 +19,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingRecip
  * 图鉴、投料与结算共用的单份加工规则。枚举名随原料存档，成品均为普通原版物品。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 enum ProcessingRecipe implements IFoliaIngredientMatcher {
     COBBLESTONE(GRINDER, Material.COBBLESTONE, Material.GRAVEL),
@@ -68,10 +68,14 @@ enum ProcessingRecipe implements IFoliaIngredientMatcher {
         this.handAmount = handAmount;
     }
 
+    /** 物流选择的工艺与图鉴登记共用同一配方标识。 */
+    NamespacedKey id() {
+        return new NamespacedKey("teaneko", machine.getKey() + "/" + ingredient.getKey());
+    }
+
     /** 以实物键作为加工范围，工作台不参与机器的逐份加工。 */
     FoliaProcessingRecipe declaration() {
-        var id = new NamespacedKey("teaneko", machine.getKey() + "/" + ingredient.getKey());
-        return new FoliaProcessingRecipe(id, machine, List.of(new FoliaIngredient(this, 1, true)),
+        return new FoliaProcessingRecipe(id(), machine, List.of(new FoliaIngredient(this, 1, true)),
                 List.of(ItemStack.of(output, amount)));
     }
 

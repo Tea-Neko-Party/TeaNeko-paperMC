@@ -25,23 +25,26 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.zexnocs.teaneko.view.BlockPreviewFrame;
 import org.zexnocs.teaneko.view.BlockPreviewFrame.Scene;
+import org.zexnocs.teaneko.view.ILocalPreviewPacket;
+import org.zexnocs.teaneko.view.LocalPreviewCodec;
 
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
 /**
- * 每条连接只持有当前一批短期虚影。客户端只核对瞄准和双手，不预测放置结果，也不向服务端回传位置。
- * 接收、失效和画面收集均在客户端线程执行。
+ * 每条连接只绘制一批虚影。新服按已确认的规则在本地选面，旧服仍接收完整场景。
+ * 接收、失效和画面收集均在客户端线程执行，不向服务端回传位置。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 public final class BlockPreview {
     private static final Logger LOGGER = LoggerFactory.getLogger("TeaNeko Render");
     private final BooleanSupplier enabled;
     private @Nullable ClientPacketListener owner;
+    private @Nullable LocalPreviewSession session;
     private long sequence;
     private int remaining;
     private @Nullable Plan current;
@@ -51,38 +54,51 @@ public final class BlockPreview {
         this.enabled = enabled;
     }
 
-    /** 只登记下行消息。退出通知可来自网络线程，排队期间旧连接不能撤销新连接的计划。 */
+    /** 退出通知可来自网络线程，排队期间旧连接不能撤销新连接的计划。 */
     public void register() {
+        PayloadTypeRegistry.clientboundPlay().register(LocalPreviewPayload.TYPE, LocalPreviewPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(LocalPreviewPayload.TYPE, LocalPreviewPayload.CODEC);
+        ClientPlayNetworking.registerGlobalReceiver(LocalPreviewPayload.TYPE, (payload, context) -> {
+            var connection = context.client().getConnection();
+            var channel = session;
+            if (channel == null || connection == null || owner != connection || !connection.isAcceptingMessages()
+                    || context.responseSender() != ClientPlayNetworking.getSender()
+                    || !ClientPlayNetworking.canSend(LocalPreviewPayload.TYPE)) {
+                return;
+            }
+            try {
+                var response = channel.receive(LocalPreviewCodec.decode(payload.data()));
+                if (response != null) {
+                    send(response);
+                }
+            } catch (RuntimeException | LinkageError failure) {
+                failed(channel, failure);
+            }
+        });
         PayloadTypeRegistry.clientboundPlay().register(PreviewPayload.TYPE, PreviewPayload.CODEC);
         ClientPlayNetworking.registerGlobalReceiver(PreviewPayload.TYPE, (payload, context) -> {
             var client = context.client();
             var connection = client.getConnection();
-            if (connection != null && connection.isAcceptingMessages()
+            if (connection != null && connection.isAcceptingMessages() && (owner != connection || session == null)
                     && context.responseSender() == ClientPlayNetworking.getSender()) {
                 receive(connection, client, payload.data());
             }
         });
         ClientPlayConnectionEvents.DISCONNECT.register((connection, client) -> client.execute(() -> {
             if (owner == connection) {
-                clear();
-                owner = null;
+                reset(null);
             }
         }));
         ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register((client, level) -> clear());
         ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
             var plan = current;
-            if (plan != null && level == Minecraft.getInstance().level && plan.containsChunk(chunk.getPos().x(),
-                    chunk.getPos().z())) {
+            if (level == Minecraft.getInstance().level && (session != null
+                    || plan != null && plan.containsChunk(chunk.getPos().x(), chunk.getPos().z()))) {
                 clear();
             }
         });
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> clear());
-        ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            var plan = current;
-            if (plan != null && (--remaining <= 0 || !valid(client, plan))) {
-                clear();
-            }
-        });
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> reset(null));
+        ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         LevelRenderEvents.COLLECT_SUBMITS.register(this::collect);
     }
 
@@ -90,14 +106,90 @@ public final class BlockPreview {
     public void clear() {
         current = null;
         remaining = 0;
+        var local = session == null ? null : session.active();
+        if (local != null) {
+            local.clear();
+        }
+    }
+
+    /** 连接更换后两个协议的代次都必须作废。 */
+    private void reset(@Nullable ClientPacketListener connection) {
+        clear();
+        owner = connection;
+        sequence = 0;
+        session = null;
+    }
+
+    /** 通道首次可用或主动切换开关时才发起协商。没有 v2 的旧服继续按原寿命核验场景。 */
+    private void tick(Minecraft client) {
+        var connection = client.getConnection();
+        if (connection == null || !connection.isAcceptingMessages()) {
+            if (owner != null) {
+                reset(null);
+            }
+            return;
+        }
+        if (owner != connection) {
+            reset(connection);
+        }
+        if (!ClientPlayNetworking.canSend(LocalPreviewPayload.TYPE)) {
+            if (session != null) {
+                clear();
+                session = null;
+            }
+            var plan = current;
+            if (plan != null && (--remaining <= 0 || !valid(client, plan))) {
+                clear();
+            }
+            return;
+        }
+        if (client.player == null || client.level == null) {
+            clear();
+            return;
+        }
+        boolean show = enabled.getAsBoolean();
+        var channel = session;
+        ILocalPreviewPacket outgoing;
+        if (channel == null || channel.hello.enabled() != show) {
+            clear();
+            channel = new LocalPreviewSession(show);
+            session = channel;
+            outgoing = channel.hello;
+        } else {
+            outgoing = channel.tick();
+        }
+        if (outgoing != null) {
+            try {
+                send(outgoing);
+            } catch (RuntimeException | LinkageError failure) {
+                failed(channel, failure);
+            }
+        }
+    }
+
+    private static void send(ILocalPreviewPacket packet) {
+        ClientPlayNetworking.send(new LocalPreviewPayload(LocalPreviewCodec.encode(packet)));
+    }
+
+    /** 先使本地能力失效，再通知原连接。即便发送失败也不能继续绘制旧规则。 */
+    private void failed(LocalPreviewSession channel, Throwable failure) {
+        var revoke = channel.revoke();
+        if (revoke != null && session == channel && owner != null && owner.isAcceptingMessages()
+                && owner == Minecraft.getInstance().getConnection()
+                && ClientPlayNetworking.canSend(LocalPreviewPayload.TYPE)) {
+            try {
+                send(revoke);
+            } catch (RuntimeException | LinkageError sending) {
+                failure.addSuppressed(sending);
+            }
+        }
+        LOGGER.warn("本地预览已停止，保留服务端判定。", failure);
     }
 
     /** 完整解码后整批替换。相同心跳只续期，不重新解析模型。 */
     private void receive(ClientPacketListener connection, Minecraft client, byte[] data) {
         if (owner != connection) {
-            clear();
-            owner = connection;
-            sequence = 0;
+            reset(connection);
         }
         try {
             var frame = BlockPreviewFrame.decode(data);
@@ -146,15 +238,12 @@ public final class BlockPreview {
         }
     }
 
-    /** 准星必须仍指向同一实物的同一面。 */
+    /** 检查计划能否保留。服务端按玩家刻取样，帧抵达时客户端可能已短暂移开准星。 */
     private static boolean matches(Minecraft client, ClientLevel level, Scene scene, BlockPos anchor) {
         var player = client.player;
         if (player == null || player != client.getCameraEntity() || !player.isAlive() || player.isSpectator()
                 || client.gui.screen() != null || client.gui.overlay() != null
                 || !level.dimension().identifier().toString().equals(scene.world())
-                || !(client.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK
-                || hit.isWorldBorderHit() || hit.isInside() || !anchor.equals(hit.getBlockPos())
-                || !hit.getDirection().name().equals(scene.face())
                 || !level.hasChunk(anchor.getX() >> 4, anchor.getZ() >> 4)) {
             return false;
         }
@@ -181,16 +270,48 @@ public final class BlockPreview {
         return true;
     }
 
-    /** 原版收集本帧几何时再核对一次，避免两次客户端刻之间的准星移动留下旧画面。 */
+    /** 新服随当前命中立即选面。旧服暂时偏离只跳过绘制，不延长租约。 */
     private void collect(LevelRenderContext context) {
+        var client = Minecraft.getInstance();
+        var level = client.level;
+        var channel = session;
+        if (channel != null) {
+            var local = channel.active();
+            if (local == null) {
+                return;
+            }
+            var player = client.player;
+            if (owner == null || owner != client.getConnection() || !owner.isAcceptingMessages()
+                    || !enabled.getAsBoolean() || level == null || player == null || player != client.getCameraEntity()
+                    || !player.isAlive() || client.gui.screen() != null || client.gui.overlay() != null
+                    || !(client.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK
+                    || hit.isWorldBorderHit() || hit.isInside()) {
+                local.clear();
+                return;
+            }
+            try {
+                var material = local.material(player.getMainHandItem(), player.getOffhandItem());
+                if (material == null) {
+                    local.clear();
+                } else {
+                    local.submit(context, client, level, player, hit, material);
+                }
+            } catch (RuntimeException | LinkageError failure) {
+                failed(channel, failure);
+            }
+            return;
+        }
         var plan = current;
         if (plan == null) {
             return;
         }
-        var client = Minecraft.getInstance();
-        var level = client.level;
         if (level == null || !valid(client, plan)) {
             clear();
+            return;
+        }
+        if (!(client.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK
+                || hit.isWorldBorderHit() || hit.isInside() || !plan.anchor.equals(hit.getBlockPos())
+                || !hit.getDirection().name().equals(plan.scene.face())) {
             return;
         }
         for (var ghost : plan.ghosts) {

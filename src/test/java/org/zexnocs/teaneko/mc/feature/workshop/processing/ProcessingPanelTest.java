@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
@@ -53,12 +55,12 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingRecor
 import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingStock.EMPTY;
 
 /**
- * 从加工机开窗入口核对同窗选料、按原槽交付、批量加工、取货和关窗释放。
+ * 从加工机开窗入口核对同窗选料、按原槽交付、入料续作、取货和关窗释放。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 class ProcessingPanelTest {
     private final Player owner = mock();
@@ -67,6 +69,8 @@ class ProcessingPanelTest {
     private final ItemStack[] storage = new ItemStack[36];
     private final IFoliaItemRegistry items = mock();
     private final IWorkshop workshop = mock();
+    private final IShipment shipment = mock();
+    private final FoliaExecutionService execution = mock();
     private final FoliaMenuService menus = mock();
     private final FoliaMenuActionFixture actions = new FoliaMenuActionFixture(owner, player, UUID.randomUUID());
     private MockedStatic<ItemStack> factory;
@@ -82,6 +86,7 @@ class ProcessingPanelTest {
     private Map<Integer, FoliaMenuButton> buttons;
     private FoliaMenuActionFixture.Deposit menu;
     private CompletableFuture<Void> timer;
+    private Runnable back;
 
     @BeforeAll
     static void registry() {
@@ -113,13 +118,17 @@ class ProcessingPanelTest {
         icons = mockStatic(WorkshopIcons.class);
         icons.when(() -> WorkshopIcons.icon(anyString(), any(), anyBoolean()))
                 .thenAnswer(call -> ItemStack.of(call.getArgument(1, Material.class)));
-        var execution = mock(FoliaExecutionService.class);
         var slots = new PlayerSlots(mock(), execution, mock());
         var inventory = mock(PlayerInventory.class);
         var edit = mock(IWorkshopEdit.class);
         var records = new ProcessingRecords();
         content = new ProcessingContent(directory.toString());
-        panel = new ProcessingPanel(workshop, items, menus, execution, content, mock());
+        panel = new ProcessingPanel(workshop, shipment, items, menus, execution, content, mock());
+        when(shipment.button(eq(ref), eq(player), anyBoolean(), any())).thenAnswer(call -> {
+            Runnable returnToMachine = call.getArgument(3);
+            var icon = call.getArgument(2, Boolean.class) ? Material.PAPER : Material.HOPPER;
+            return new FoliaMenuButton(ItemStack.of(icon)).withPlayerAction((click, viewer) -> back = returnToMachine);
+        });
         when(owner.getUniqueId()).thenReturn(player.uuid());
         when(owner.getGameMode()).thenReturn(GameMode.SURVIVAL);
         var emptyCursor = stacks.stack(Material.AIR, 0, new HashMap<>());
@@ -142,8 +151,21 @@ class ProcessingPanelTest {
         });
         when(menus.openSession(eq(player), eq(""), any())).thenAnswer(call -> {
             Function<Player, ?> create = call.getArgument(2);
-            var window = assertInstanceOf(FoliaMenu.class, create.apply(owner));
+            FoliaMenu window;
+            try {
+                window = assertInstanceOf(FoliaMenu.class, create.apply(owner));
+            } catch (CancellationException denied) {
+                return CompletableFuture.failedFuture(denied);
+            }
             assertTrue(window.buttons().isEmpty(), "加工机订阅就绪前不可显示操作");
+            assertEquals(3, window.rows());
+            var title = Component.text(content.messages.text("item.teaneko." + ref.type().getKey() + ".name"));
+            if (menus.hasMenuResources(owner)) {
+                assertEquals("teaneko:menu/" + ref.type().getKey() + "_live",
+                        window.title().children().getFirst().font().asString());
+            } else {
+                assertEquals(title, window.title());
+            }
             var session = mock(FoliaMenuSession.class);
             when(session.id()).thenReturn(actions.session());
             return completedFuture(session);
@@ -199,10 +221,78 @@ class ProcessingPanelTest {
         assertNotNull(menu);
     }
 
+    /** 原窗跟随物流变化重画；取消选料才恢复入口，返回时仍须具备原机操作权。 */
+    @Test
+    void shipmentFollowsTheActiveWindowAndRechecksAccessOnReturn(@TempDir Path directory) throws Exception {
+        var watch = mock(AutoCloseable.class);
+        var reopened = mock(AutoCloseable.class);
+        when(shipment.watch(any(), any())).thenReturn(watch, reopened);
+        storage[0] = stacks.stack(Material.COBBLESTONE, 3, new HashMap<>());
+        open(ProcessingRecipe.COBBLESTONE, directory);
+        assertEquals(Material.HOPPER, actions.icon(buttons, 22).getType());
+        var refresh = ArgumentCaptor.forClass(Runnable.class);
+        verify(shipment).watch(eq(ref), refresh.capture());
+        menu.select(0, LEFT);
+        when(menus.hasMenuResources(owner)).thenReturn(true);
+        refresh.getValue().run();
+        assertFalse(buttons.containsKey(22));
+        assertEquals(3, actions.icon(buttons, 10).getAmount());
+        menu.click(25, LEFT);
+        assertNull(back);
+        refresh.getValue().run();
+        assertEquals(Material.PAPER, actions.icon(buttons, 22).getType());
+        menu.click(22, LEFT);
+        subscription.close();
+        verify(watch).close();
+        back.run();
+        verify(menus, times(2)).openSession(eq(player), eq(""), any());
+        back = null;
+        menu.click(22, LEFT);
+        subscription.close();
+        subscription = null;
+        verify(reopened).close();
+        when(workshop.authorized(owner, ref)).thenReturn(false);
+        back.run();
+        verify(owner).closeInventory();
+        verify(shipment, times(2)).watch(eq(ref), any());
+        verify(workshop, never()).submit(eq(ref), eq(player), any(), any());
+    }
+
     @ParameterizedTest
-    @CsvSource({"BRINE_SUGAR, RIGHT, 1, 1", "COBBLESTONE, LEFT, 10, 7"})
+    @ValueSource(booleans = {false, true})
+    void clockRollbackRefreshesIdleAndBlockedStockOnceWithoutPollingOverdueWork(
+            boolean blocked, @TempDir Path directory) {
+        open(ProcessingRecipe.COBBLESTONE, directory);
+        var feed = ProcessingStock.Feed.of(ProcessingRecipe.COBBLESTONE, ItemStack.of(Material.COBBLESTONE), null);
+        long start = System.currentTimeMillis();
+        long at = start + 60000;
+        stock = new ProcessingStock(1, at, feed, 2, blocked ? feed.result() : null, blocked ? 64 : 0,
+                blocked ? 1 : 0, blocked ? 1 : 0, Long.MAX_VALUE);
+        panel.changed(ref, IWorkshopObserver.Change.UPDATED);
+        long end = System.currentTimeMillis();
+        assertFalse(buttons.containsKey(10));
+        var refresh = ArgumentCaptor.<Consumer<Player>>captor();
+        verify(execution).runForPlayerLater(eq(player),
+                longThat(ticks -> ticks >= Math.ceilDiv(at - end, 50L) && ticks <= Math.ceilDiv(at - start, 50L)),
+                refresh.capture());
+
+        // 保持同一修订和实存，用已生效的时间戳模拟时钟追上库存，不修改系统时间。
+        stock = new ProcessingStock(1, start, feed, 2, stock.product(), stock.productCount(),
+                stock.batch(), stock.remaining(), Long.MAX_VALUE);
+        timer.complete(null);
+        refresh.getValue().accept(owner);
+        assertEquals(2, actions.icon(buttons, 10).getAmount());
+        stock = EMPTY.accept(feed, 2, 0);
+        panel.changed(ref, IWorkshopObserver.Change.UPDATED);
+        assertFalse(buttons.containsKey(10));
+        verify(execution).runForPlayerLater(eq(player), anyLong(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"BRINE_SUGAR, RIGHT, 1, true", "COBBLESTONE, LEFT, 10, false"})
     void inputPreviewAndPickupFollowTheSameCommittedMachine(ProcessingRecipe recipe, ClickType select,
-            int input, int batch, @TempDir Path directory) throws Exception {
+            int input, boolean resources, @TempDir Path directory) throws Exception {
+        when(menus.hasMenuResources(owner)).thenReturn(resources);
         if (recipe == ProcessingRecipe.BRINE_SUGAR) {
             storage[35] = stacks.stack(Material.PAPER, 2, new HashMap<>());
             when(items.keyOf(any())).thenAnswer(call -> call.getArgument(0, ItemStack.class).getType() == Material.PAPER
@@ -210,39 +300,45 @@ class ProcessingPanelTest {
         } else {
             storage[35] = stacks.stack(Material.COBBLESTONE, 10, new HashMap<>());
         }
-        storage[19] = storage[35].clone();
+        storage[10] = storage[35].clone();
         int before = storage[35].getAmount();
         open(recipe, directory);
         menu.select(35, select);
-        var preview = actions.icon(menu.draw(), 19);
+        var preview = actions.icon(menu.draw(), 10);
         assertEquals(input, preview.getAmount());
         assertEquals(storage[35].getType(), preview.getType());
         assertEquals(before, storage[35].getAmount());
         assertTrue(stock.removable());
-        menu.click(19, RIGHT);
+        // 同一实例已经重新上线，区块的异步通知还没到，玩家点的是上一次加载时的报价。
+        when(workshop.loadEpoch(ref)).thenReturn(2L);
+        menu.click(10, LEFT);
+        assertEquals(before, storage[35] == null ? 0 : storage[35].getAmount(), "旧报价不能扣原槽");
+        assertTrue(stock.removable());
+        menu.select(35, select);
+        menu.click(10, RIGHT);
         verify(workshop, never()).submit(eq(ref), eq(player), any(), any());
-        menu.click(19, LEFT);
+        menu.click(10, LEFT);
         assertEquals(select.name(), lastRequest.arguments().get(1));
         assertEquals(35, plan.slots().getFirst().index());
-        assertEquals(before, storage[19].getAmount(), "不能从同号的玩家储物格扣料");
+        assertEquals(before, storage[10].getAmount(), "不能从同号的玩家储物格扣料");
         assertEquals(before - input, storage[35] == null ? 0 : storage[35].getAmount());
         assertEquals(input, stock.inputCount());
-        menu.click(19, LEFT);
+        menu.click(10, LEFT);
         verify(workshop).submit(eq(ref), eq(player), any(), any());
-        assertFalse(menu.draw().containsKey(14));
-        if (input > batch) {
-            menu.click(12, LEFT);
-            assertTrue(menu.draw().containsKey(14));
-        }
         menu.click(13, LEFT);
-        assertEquals(3, revision, "投料和开工应各提交一次");
-        assertEquals(batch, stock.remaining());
+        assertEquals(2, revision, "投料与开工必须同笔成交，重复点击和点机芯不能另开批");
+        assertEquals("processing.put_auto", lastRequest.action());
+        assertEquals(1, stock.remaining());
         assertNotNull(timer);
         var next = stock.nextAt();
-        if (input > batch) {
-            menu.click(10, RIGHT);
+        if (input > 1) {
+            assertEquals(9, actions.icon(menu.draw(), 19).getAmount());
+            when(workshop.loadEpoch(ref)).thenReturn(3L);
+            menu.click(19, RIGHT);
+            assertEquals(10, stock.inputCount(), "退料也要在事务绑定后核对原页面的加载代次");
+            menu.click(19, RIGHT);
             assertEquals(9, stock.inputCount());
-            assertEquals(2, stock.available());
+            assertEquals(8, stock.available());
             assertEquals(next, stock.nextAt());
         }
         subscription.close();
@@ -252,7 +348,7 @@ class ProcessingPanelTest {
         assertSame(closed, buttons, "关窗后不再跟随机器变化重绘");
         var cycle = recipe == ProcessingRecipe.BRINE_SUGAR
                 ? content.extractorProduction(items) : content.grinderProduction(items);
-        assertEquals(batch * recipe.amount, cycle.advanceTo(stock, next + 48000).productCount());
+        assertEquals(stock.inputCount() * recipe.amount, cycle.advanceTo(stock, next + 80000).productCount());
         verify(menus).openSession(eq(player), eq(""), any());
         verify(menus, never()).replaceForViewer(any(), anyString(), any());
     }
@@ -264,19 +360,84 @@ class ProcessingPanelTest {
         storage[2] = stacks.stack(Material.COBBLESTONE, 9, new HashMap<>());
         open(ProcessingRecipe.COBBLESTONE, directory);
         menu.select(0, LEFT);
-        menu.click(19, LEFT);
+        menu.click(10, LEFT);
         menu.select(1, LEFT);
         assertFalse(menu.draw().containsKey(25));
         menu.select(2, LEFT);
-        assertEquals(2, actions.icon(menu.draw(), 19).getAmount());
-        assertEquals(62, actions.icon(menu.draw(), 10).getAmount());
-        menu.click(19, LEFT);
+        assertEquals(62, actions.icon(menu.draw(), 10).getAmount(), "追加预览保留机内读数");
+        var quote = Component.text(content.messages.format("processing.teaneko.confirm", Map.of("amount", 2)),
+                net.kyori.adventure.text.format.NamedTextColor.GOLD);
+        assertTrue(actions.icon(menu.draw(), 10).getItemMeta().lore().contains(quote));
+        assertEquals(2, actions.icon(menu.draw(), 4).getAmount(), "投前读数只列可实收的两份");
+        verify(owner).sendActionBar(quote.appendSpace().append(Component.text(
+                content.messages.text("processing.teaneko.not_deposited"),
+                net.kyori.adventure.text.format.NamedTextColor.WHITE)));
+        menu.click(4, LEFT);
+        assertEquals(9, storage[2].getAmount());
+        var deadline = stock.nextAt();
+        menu.click(10, LEFT);
         assertEquals(64, stock.inputCount());
+        assertEquals(deadline, stock.nextAt(), "追加不重计本份");
         assertEquals(7, storage[2].getAmount());
         menu.select(2, RIGHT);
         assertFalse(menu.draw().containsKey(25));
-        menu.click(19, LEFT);
+        menu.click(10, LEFT);
         verify(workshop, times(2)).submit(eq(ref), eq(player), any(), any());
+    }
+
+    @Test
+    void legacyBatchRejectsNewFeedAndReturnsOnlyUnlockedInput(@TempDir Path directory)
+            throws Exception {
+        var recipe = ProcessingRecipe.BRINE_SUGAR;
+        storage[0] = stacks.stack(Material.PAPER, 4, new HashMap<>());
+        when(items.keyOf(any())).thenReturn(Optional.of(recipe.ingredient));
+        open(recipe, directory);
+        var feed = ProcessingStock.Feed.of(recipe, storage[0], null);
+        stock = new ProcessingStock(1, 0, feed, 63, feed.result(), 63, 8, 8, Long.MAX_VALUE);
+        revision++;
+        panel.changed(ref, IWorkshopObserver.Change.UPDATED);
+
+        menu.select(0, LEFT);
+        assertFalse(menu.draw().containsKey(25));
+        menu.click(10, LEFT);
+        assertEquals(4, storage[0].getAmount());
+        assertEquals(63, stock.inputCount());
+        assertEquals(55, actions.icon(menu.draw(), 19).getAmount());
+        menu.click(19, LEFT);
+        assertEquals(59, storage[0].getAmount());
+        assertEquals(8, stock.inputCount());
+        assertEquals(8, stock.remaining());
+        assertEquals(Long.MAX_VALUE, stock.nextAt());
+        assertEquals(63, stock.productCount());
+    }
+
+    @Test
+    void extractorWaitsForWholeOutputThenRestartsAtActualPickup(@TempDir Path directory) throws Exception {
+        var recipe = ProcessingRecipe.BRINE_SUGAR;
+        storage[0] = stacks.stack(Material.PAPER, 22, new HashMap<>());
+        when(items.keyOf(any())).thenReturn(Optional.of(recipe.ingredient));
+        open(recipe, directory);
+        menu.select(0, LEFT);
+        menu.click(10, LEFT);
+        var cycle = content.extractorProduction(items);
+        var feed = stock.feed();
+        // 沿真实入料规则构造已到期的队列，避免用墙钟等待 21 份。
+        stock = cycle.advanceTo(EMPTY.accept(feed, 22, 0), 21 * 8000L);
+        revision++;
+        panel.changed(ref, IWorkshopObserver.Change.UPDATED);
+        assertEquals(1, actions.icon(buttons, 19).getAmount());
+        assertTrue(buttons.containsKey(15));
+        menu.click(16, RIGHT);
+        assertEquals(62, stock.productCount());
+        assertTrue(stock.blocked());
+        assertEquals(Long.MAX_VALUE, stock.nextAt());
+        menu.click(16, RIGHT);
+        assertEquals(61, stock.productCount());
+        assertEquals(8000L, stock.nextAt() - stock.at());
+        assertFalse(buttons.containsKey(19));
+        assertFalse(buttons.containsKey(15));
+        assertEquals(64, cycle.advanceTo(stock, stock.nextAt()).productCount());
+        assertEquals(2, storage[0].getAmount());
     }
 
     @Test
@@ -287,9 +448,9 @@ class ProcessingPanelTest {
         menu.click(13, LEFT);
         menu.select(9, LEFT);
         menu.select(8, RIGHT);
-        assertEquals(6, actions.icon(menu.draw(), 19).getAmount());
+        assertEquals(6, actions.icon(menu.draw(), 10).getAmount());
         menu.click(25, LEFT);
-        menu.click(19, LEFT);
+        menu.click(10, LEFT);
         var event = mock(PlayerInventorySlotChangeEvent.class);
         when(event.getPlayer()).thenReturn(owner);
         when(event.getSlot()).thenReturn(9);
@@ -298,27 +459,27 @@ class ProcessingPanelTest {
         panel.onSlotChange(event);
         assertFalse(buttons.containsKey(25));
         storage[9].setAmount(6);
-        menu.click(19, LEFT);
+        menu.click(10, LEFT);
         menu.select(9, LEFT);
         storage[9].editMeta(meta -> meta.itemName(Component.text("替换过的原料")));
-        menu.click(19, LEFT);
+        menu.click(10, LEFT);
         storage[9] = storage[8].clone();
         menu.select(9, LEFT);
         storage[9] = null;
-        menu.click(19, LEFT);
+        menu.click(10, LEFT);
         menu.select(8, RIGHT);
         panel.changed(ref, IWorkshopObserver.Change.UNLOADED);
         panel.changed(ref, IWorkshopObserver.Change.LOADED);
         assertFalse(buttons.containsKey(25), "重载同一修订也要撤掉旧报价");
-        menu.click(19, LEFT);
+        menu.click(10, LEFT);
         menu.select(8, RIGHT);
         revision++;
         panel.changed(ref, IWorkshopObserver.Change.UPDATED);
         assertFalse(buttons.containsKey(25));
-        menu.click(19, LEFT);
+        menu.click(10, LEFT);
         menu.select(8, RIGHT);
         revision++;
-        menu.click(19, LEFT);
+        menu.click(10, LEFT);
         menu.select(8, LEFT);
         assertTrue(menu.draw().containsKey(25));
         subscription.close();
@@ -336,7 +497,7 @@ class ProcessingPanelTest {
         open(ProcessingRecipe.COBBLESTONE, directory);
         menu.select(9, LEFT);
         when(workshop.authorized(owner, ref)).thenReturn(false);
-        assertThrows(CancellationException.class, () -> menu.click(19, LEFT));
+        assertThrows(CancellationException.class, () -> menu.click(10, LEFT));
         verify(owner).closeInventory();
         verify(workshop, never()).submit(eq(ref), eq(player), any(), any());
     }
@@ -347,7 +508,7 @@ class ProcessingPanelTest {
         Arrays.fill(storage, input);
         open(ProcessingRecipe.COBBLESTONE, directory);
         var feed = ProcessingStock.Feed.of(ProcessingRecipe.COBBLESTONE, input, null);
-        stock = content.grinderProduction(items).advanceTo(EMPTY.changeInput(feed, 1, 0).start(1, 0), 8000);
+        stock = content.grinderProduction(items).advanceTo(EMPTY.accept(feed, 1, 0), 8000);
         revision++;
         panel.changed(ref, IWorkshopObserver.Change.UPDATED);
         menu.click(16, LEFT);

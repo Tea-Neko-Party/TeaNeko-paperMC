@@ -20,7 +20,7 @@
   "browser.teaneko.guide.read.title": "读懂配方页",
   "browser.teaneko.guide.read.body": "左边九格放材料，\n右边看成品和数量。\n有序合成照图留空。\n工作台旁有绿书时，\n每份占一格，位置不限。\n\n点材料可看备选。\n点「查看做法」查配方。\n点指南针逐层返回。",
   "browser.teaneko.guide.planter.title": "第一盆双尾麦",
-  "browser.teaneko.guide.planter.body": "先在田里育出双尾麦。\n在工作台同一列\n从上到下依次放入\n猫尾穗、泥土、堆肥桶。\n\n右键栽培盆，点母种格，\n选择双尾麦种子。\n点「开始生产」并确认。\n盆里收穗，田里留种。",
+  "browser.teaneko.guide.planter.body": "先在田里育出双尾麦。\n在工作台同一列\n从上到下依次放入\n猫尾穗、泥土、堆肥桶。\n\n右键盆，从下方背包\n选种袋，左键点母种格。\n条件满足后自动生长。\n盆里收穗，田里留种。",
   "browser.teaneko.guide.collect.title": "送进箱桶",
   "browser.teaneko.guide.collect.body": "八支猫尾穗加一枚铜锭\n合成拨轮。再用拨轮、\n漏斗和木桶做收集器。\n\n在盆边放置收集器，\n同高紧贴木桶或单箱。\n将箭头对准箱桶，\n选好栽培盆后确认。",
   "browser.teaneko.guide.network.title": "在家取货",

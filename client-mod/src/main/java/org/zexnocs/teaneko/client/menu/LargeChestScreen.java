@@ -22,6 +22,8 @@ import org.zexnocs.teaneko.view.ILargeMenuPacket.Seen;
 
 import java.util.function.Predicate;
 
+import static com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT;
+import static com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_RIGHT;
 import static org.zexnocs.teaneko.client.menu.LargeMenuPanel.*;
 import static org.zexnocs.teaneko.view.ILargeMenuPacket.COLUMNS;
 import static org.zexnocs.teaneko.view.ILargeMenuPacket.MAX_QUERY;
@@ -32,7 +34,7 @@ import static org.zexnocs.teaneko.view.ILargeMenuPacket.MAX_QUERY;
  * @author zExNocs
  * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 final class LargeChestScreen extends ContainerScreen {
     private final Predicate<ILargeMenuPacket> send;
@@ -260,12 +262,14 @@ final class LargeChestScreen extends ContainerScreen {
                 return true;
             }
         }
-        if (event.hasShiftDown() || event.hasControlDown() || event.hasAltDown() || button < 0 || button > 1) {
+        // 26.2 和 26.3 的鼠标编号不同，左右键也不一定连续。
+        if (event.hasShiftDown() || event.hasControlDown() || event.hasAltDown()
+                || button != MOUSE_BUTTON_LEFT && button != MOUSE_BUTTON_RIGHT) {
             return true;
         }
         var layout = panel.layout;
         int total = panel.frame.total();
-        if (button == 0 && layout.limit(total) > 0 && x >= layout.trackX()
+        if (button == MOUSE_BUTTON_LEFT && layout.limit(total) > 0 && x >= layout.trackX()
                 && x < layout.trackX() + LargeMenuLayout.TRACK_WIDTH && y >= layout.gridY()
                 && y < layout.gridY() + layout.pitch() * layout.rows()) {
             int size = layout.thumbSize(total);
@@ -276,7 +280,7 @@ final class LargeChestScreen extends ContainerScreen {
         } else {
             // 原版双击标记不比较坐标，快速选分类后点另一个位置也会命中。按实际帧和控件配对。
             int action = panel.hit(x, y);
-            if (action != NONE && (action < BACK || session.ready()) && (button == 0 || action >= 0)
+            if (action != NONE && (action < BACK || session.ready()) && (button == MOUSE_BUTTON_LEFT || action >= 0)
                     && (action != CLEAR || !session.query().isEmpty())) {
                 pressed = new Press(panel.frame.binding(), action);
             }
@@ -289,7 +293,7 @@ final class LargeChestScreen extends ContainerScreen {
         if (session == null) {
             return button == event.button() || super.mouseDragged(event, dx, dy);
         }
-        if (panel != null && grab >= 0 && event.button() == 0) {
+        if (panel != null && grab >= 0 && event.button() == MOUSE_BUTTON_LEFT) {
             session.scroll(panel.layout, panel.layout.dragOffset(panel.frame.total(), event.y() - grab));
         } else if (search != null && search.isFocused()) {
             search.mouseDragged(event, dx, dy);
@@ -329,7 +333,8 @@ final class LargeChestScreen extends ContainerScreen {
                 }
             }
             default -> {
-                var click = session.click(start.binding(), start.action(), event.button() == 1, panel.layout);
+                var click = session.click(start.binding(), start.action(), event.button() == MOUSE_BUTTON_RIGHT,
+                        panel.layout);
                 if (click != null && !send.test(click)) {
                     fallback(false);
                 }

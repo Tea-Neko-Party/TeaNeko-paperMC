@@ -14,6 +14,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.State;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.SplittableRandom;
 import java.util.UUID;
 
 import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.GROWTH;
@@ -23,9 +24,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Statu
  * 核对栽培盆生产存档与外部实际交付。只比较封存的两个时刻，不在恢复时推进生产或重抽收成。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 @Component
 final class PlanterRecords implements IWorkshopRecords {
@@ -82,6 +83,11 @@ final class PlanterRecords implements IWorkshopRecords {
                 || !args.get(7).equals(Integer.toString(sample.maxStackSize()))) {
             return false;
         }
+        // 新旧菜单均按补入前的空位报价，立即用掉的肥药不增加本次可补数量。
+        if (action == Action.PUT_SUPPLY && plan.amount() != Math.min(one ? 1 : slot.beforeCount(),
+                sample.maxStackSize() - current.supplyCount())) {
+            return false;
+        }
         // 补入已有用料时，实体域按原版同品验真，改槽计划沿用原库存编码。
         return action == Action.PUT_SUPPLY && current.supply() != null || args.get(6).equals(sample.encoded());
     }
@@ -108,6 +114,21 @@ final class PlanterRecords implements IWorkshopRecords {
                 || current.waitFertilizer() != next.waitFertilizer()) {
             return false;
         }
+        boolean sameProgress = current.rounds() == next.rounds() && current.random() == next.random();
+        boolean sameStock = current.productCount() == next.productCount()
+                && Objects.equals(current.product(), next.product());
+        // 实投同笔开轮。旧 PUT_SEED 只能对应原样停机，不能把未开工的凭据解释为已扣肥。
+        if (deposit && !sameMother && confirmed(request, Action.PUT_SEED_AUTO, current, plan)) {
+            if (!samePlugin || !sameStock || plan.amount() != 1 || current.mother() != null
+                    || next.mother() == null || next.mother().changed() || !sample.equals(next.mother().original())
+                    || next.stopAfterRound() || next.remaining() != (current.batch() ? current.target() : 0)) {
+                return false;
+            }
+            if (current.product() != null && current.productCount() == current.product().maxStackSize()) {
+                return next.status() == FULL && sameProgress && sameSupply;
+            }
+            return opensRound(current, next, sameProgress, sameSupply);
+        }
         if (removePlugin || !sameMother && !deposit) {
             if (next.remaining() != 0 || next.stopAfterRound()) {
                 return false;
@@ -115,8 +136,7 @@ final class PlanterRecords implements IWorkshopRecords {
         } else if (current.remaining() != next.remaining() || current.stopAfterRound() != next.stopAfterRound()) {
             return false;
         }
-        boolean sameProgress = current.rounds() == next.rounds() && current.random() == next.random();
-        if (current.productCount() != next.productCount() || !Objects.equals(current.product(), next.product())) {
+        if (!sameStock) {
             if (deposit || !sameMother || !samePlugin || !confirmed(request, Action.TAKE_PRODUCT, current, plan)
                     || current.productCount() - next.productCount() != plan.amount()
                     || !sample.equals(current.product()) || next.product() != null && !sample.equals(next.product())) {
@@ -126,18 +146,7 @@ final class PlanterRecords implements IWorkshopRecords {
                 return sameSupply && sameProgress && current.status() == next.status()
                         && Objects.equals(current.round(), next.round());
             }
-            if (current.waitFertilizer() && current.supplyCount() == 0) {
-                return sameSupply && sameProgress && next.status() == WAIT_FERTILIZER;
-            }
-            boolean fertilized = current.module() == Module.FERTILIZER && current.supplyCount() > 0;
-            if (!started(current, next, fertilized)) {
-                return false;
-            }
-            if (!fertilized) {
-                return sameSupply;
-            }
-            return current.supplyCount() - next.supplyCount() == 1
-                    && (next.supply() == null || next.supply().equals(current.supply()));
+            return opensRound(current, next, sameProgress, sameSupply);
         }
         if (!sameMother) {
             if (!samePlugin || !sameSupply || !sameProgress || plan.amount() != 1) {
@@ -171,6 +180,18 @@ final class PlanterRecords implements IWorkshopRecords {
                 && matchesSupply(current, next, sample, deposit ? plan.amount() : -plan.amount());
     }
 
+    /** 投种或腾位后都先等肥，只有确实开轮才核销一份现肥。 */
+    private static boolean opensRound(State current, State next, boolean sameProgress, boolean sameSupply) {
+        if (current.waitFertilizer() && current.supplyCount() == 0) {
+            return sameSupply && sameProgress && next.status() == WAIT_FERTILIZER;
+        }
+        boolean fertilized = current.module() == Module.FERTILIZER && current.supplyCount() > 0;
+        return started(current, next, fertilized) && (fertilized
+                ? current.supplyCount() - next.supplyCount() == 1
+                && (next.supply() == null || next.supply().equals(current.supply()))
+                : sameSupply);
+    }
+
     /** 等肥补一件可立即开轮；等药补齐后须一次扣足整剂，实存可能不增反减。 */
     private static boolean matchesSupply(State current, State next, StackSample sample, int delta) {
         long count = (long) current.supplyCount() + delta;
@@ -192,9 +213,10 @@ final class PlanterRecords implements IWorkshopRecords {
                 && next.supplyCount() == count;
     }
 
-    /** 本笔腾出满组位置或补足肥料时，只能从操作时刻新开一轮。 */
+    /** 本笔只能从操作时刻新开一轮。校验序列的下一项，不重抽已封存的草害和产量。 */
     private static boolean started(State current, State next, boolean fertilized) {
         return next.status() == RUNNING && next.rounds() == current.rounds() + 1
+                && next.random() == new SplittableRandom(current.random()).nextLong()
                 && next.round().start() == next.at() && next.round().fertilized() == fertilized;
     }
 }

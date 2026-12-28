@@ -7,6 +7,7 @@
   "environment": "client",
   "entrypoints": {
     "client": ["org.zexnocs.teaneko.client.TeaNekoRenderClient"],
+    "jei_mod_plugin": ["org.zexnocs.teaneko.client.jei.TeaNekoJei"],
     "teaneko:geometry": ["org.zexnocs.teaneko.client.ItemModelSource"]
   },
   "mixins": [

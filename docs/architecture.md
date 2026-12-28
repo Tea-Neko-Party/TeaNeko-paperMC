@@ -18,8 +18,8 @@ TeaNeko MC 以 Folia 插件与资源包提供完整玩法。可选的 Fabric 客
 | `mc.core.content` | `FoliaContentLoader` 收集声明，`FoliaContentCatalog` 发布三个只读视图 | 运行服务只注入所需的声明接口，运行期不查询容器 |
 | `mc.core.inventory` | 计算整份产物的可用空间，提交库存写入并在失败时回滚 | 只由所属执行域同步借用，不依赖配方或机器 |
 | `mc.core.item/block/menu/machine` | 身份、实例状态、菜单会话与批量转换 | 各服务维护自己的校验和运行规则 |
-| `mc.core.recipe` | [统一配方声明与原料保护](extension-foundations.md#配方声明与原料保护) | 注册表编译产物和用途索引，机器按范围提交库存计划，`station` 负责工作站的注册和事件校验 |
-| `mc.feature.itembrowser` | [配方图鉴与管理员模型预览](menu.md#物品浏览器) | 合并物品分类、图标与配方检索项。通用菜单负责分页与窗口权限，领取动作单独复核权限 |
+| `mc.core.recipe` | [统一配方声明与原料保护](extension-foundations.md#配方声明与原料保护) | 声明一次编译为产物、用途和[JEI 公开目录](jei.md#新增配方)。机器按范围提交库存计划，`station` 负责工作站的注册与事件校验。`sync` 与独立引导负责[普通配方同步](jei.md#普通配方与数据包) |
+| `mc.feature.itembrowser` | [配方图鉴与管理员模型预览](menu.md#物品浏览器) | 合并分类、图标与检索项。[配方通道](../src/main/java/org/zexnocs/teaneko/mc/feature/itembrowser/FoliaRecipeChannel.java)按连接和浏览权限提供公开目录。领取物品单独复核权限 |
 | `mc.feature.breeding` | [田间杂交与双尾麦](crop-breeding.md) | `api` 定义物种、品系和[作物 ESC](crop-esc.md) 扩展契约，`config` 读取[共享育种规则](breeding-rules.md)，`HybridReloadService` 管理异步校验和整代发布，`genetics` 从配对快照计算潜力、三项补正、特性、留种和概率。`CropTutorial` 用已登记的物种与特性编排[三册手册](crop-breeding.md#杂交选育三册手册)。`CropField` 用区块字段和到期唤醒管理接粉、生长和减速。`BreedingField` 统一田块与架上的交互，`LegacyCropRacks` 迁移历史架，`CropVisuals` 按实物状态提供土面、作物和杂草快照 |
 | `mc.feature.workshop` | [低级机器与实际交付](workshop-development.md) | `api` 统一归属、实存和操作号。`planter` 负责栽培，`logistics` 负责路由、仓储和箱桶，`transfer` 管理玩家储物槽的改槽前后像。[新增机型](workshop-development.md#新机最少要做什么)声明持久字段和可选生产规则，复用同主队列、条件写入和同号恢复。 |
 | `mc.feature` | 具体扩展的定义、业务状态及行为 | 组合平台契约，平台不反向引用扩展 |
@@ -63,6 +63,7 @@ flowchart TD
 | `mc.core.content.api`、`mc.core.item.api` | 声明内容与物品，向配方和方块提供 `IFoliaItemRegistry`。 |
 | `mc.core.block.api` | 方块定义、实例身份及交互和移除回调数据。 |
 | `mc.core.block.storage`、`mc.core.block.state` | 坐标存储只访问目标区块。实例状态写入时通过方块服务复核身份，与服务共用坐标存储。 |
+| [mc.core.npc](npc.md) | 负责公共角色的实例与档案、真身认领、逐人切换外观、实际命中和跟随移动。业务按 [IFoliaNpcRole](../src/main/java/org/zexnocs/teaneko/mc/core/npc/api/IFoliaNpcRole.java) 声明类型与简介。 |
 | [mc.core.placement](../src/main/java/org/zexnocs/teaneko/mc/core/placement/) | 在玩家所属执行域借用当前右键事件。手杖通过同批独立引导预判落点并执行原生放置，保护插件可拒绝每次单格或多格放置。[铲子还田](crop-breeding.md#铲子快速还田)在事件返回后复核许可，接管成功时拦下同次点击的副手操作。 |
 | [mc.core.render](block-rendering.md) | `api` 声明稳定外观与瞬时效果。场景按区块维护快照，原版实现按高度和水平位置建立基础网格，可按实际共边动态合并。在原版组合编码前分出单格外观，[按玩家连接选择输出](../client-mod/README.md#数据和绘制)。布局与临时展示均不写回实物。渲染模块的 `bridge` 只处理引导的网络通知和展示传输。 |
 | [mc.core.storage](../src/main/java/org/zexnocs/teaneko/mc/core/storage/) | 连接同一运行代的执行域、停服排空和原生保存。通过 `bridge` 传递存储单元、票、槽位和实物存盘证明。停写工具可独立读取原版事实，交易结论由[工坊](workshop-development.md#做一次可靠的交付)裁定。 |
@@ -81,6 +82,7 @@ flowchart TD
 
 | 扩展模块 | 模块内部职责 | 复用的底层能力 |
 |---|---|---|
+| [npc](../src/main/java/org/zexnocs/teaneko/mc/feature/npc/) | 茶茶猫、玩家可读的角色简介和 `/tnnpc` | [角色管理](npc.md)、通用菜单、指令与权限、语言表 |
 | [wand](../src/main/java/org/zexnocs/teaneko/mc/feature/wand/) | [暮铃手杖](schema/building-wand.md)的配方、同面相连位置、放置上限和整批结算 | 物品身份、工作台配方、[仅本人可见的预览](block-rendering.md#本人可见的方块虚影)、玩家原生放置 |
 | [mainmenu](../src/main/java/org/zexnocs/teaneko/mc/feature/mainmenu/FoliaMainMenuService.java) | [玩家主菜单与教程](menu.md#主菜单与教程)和[管理员菜单](menu.md#管理员菜单)共用注解，按入口归属和各自权限分开展示 | 启动扫描、不可变快照、库存会话、玩家实体域权限复核 |
 | [home](../src/main/java/org/zexnocs/teaneko/mc/feature/home/README.md) | 位置、名称规则、数量限制和名称补全 | 玩家引用、串行队列、EasyData |

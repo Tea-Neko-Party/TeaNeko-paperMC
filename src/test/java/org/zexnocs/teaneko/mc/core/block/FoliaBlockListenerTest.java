@@ -216,7 +216,8 @@ class FoliaBlockListenerTest {
     void activePlacementToolTakesPriorityOverOpeningAnExtensionPanel() throws Exception {
         var instance = service.attach(block, TYPE, item);
         when(definition.onInteract(eq(block), eq(instance), any())).thenReturn(true);
-        try (var binding = FoliaPlacementUse.bind(item::equals, event -> fail("只有原生事件返回后才能执行"))) {
+        try (var binding = FoliaPlacementUse.bind(item::equals, event -> fail("只有原生事件返回后才能执行"),
+                (player, reason) -> fail("方块监听器不能代替原生交互作出裁定"))) {
             var intercepted = interaction(EquipmentSlot.HAND);
             dispatch("interacted", intercepted);
             verify(definition, never()).onInteract(any(), any(), any());

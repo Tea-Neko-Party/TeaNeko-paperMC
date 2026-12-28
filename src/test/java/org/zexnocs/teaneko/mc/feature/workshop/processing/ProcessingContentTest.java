@@ -23,6 +23,7 @@ import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.breeding.ICropSeedItem;
 import org.zexnocs.teaneko.mc.feature.breeding.PlanterCropFixture;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEdit;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopProduction;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
@@ -43,9 +44,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingStock
  * 通过正式配方索引和收成身份，核对工作台、加工投料、装载验真与可拆工作层。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 class ProcessingContentTest {
     @BeforeAll
@@ -118,9 +119,16 @@ class ProcessingContentTest {
                     Map.entry("birch_core", Material.BIRCH_LOG), Map.entry("cherry_core", Material.CHERRY_LOG),
                     Map.entry("poplar_core", Material.POPLAR_LOG));
             var display = new ProcessingDisplay(content.messages, false);
+            var directoryData = recipes.catalog();
             int checked = 0;
             for (var rule : List.of(content.grinderProduction(items), content.extractorProduction(items))) {
                 assertEquals(rule.machine().equals(GRINDER) ? 4 : 9, recipes.recipes(rule.machine()).size());
+                var usages = recipes.browse(new IFoliaRecipeItem.Registered(rule.machine())).using();
+                var published = directoryData.rules().stream()
+                        .filter(entry -> entry.scope().equals(rule.machine().asString())).toList();
+                assertEquals(recipes.recipes(rule.machine()).size(), published.size());
+                assertEquals(usages.stream().map(entry -> entry.recipe().id().asString()).toList(),
+                        published.stream().map(entry -> entry.id()).toList());
                 for (var declaration : recipes.recipes(rule.machine())) {
                     var input = recipes.entries().get(declaration.id()).examples(0).getFirst();
                     var recipe = ProcessingRecipe.identify(rule.machine(), input, items);
@@ -133,7 +141,14 @@ class ProcessingContentTest {
                     };
                     int amount = output == Material.SUGAR || core ? 3 : 1;
                     assertEquals(amount, declaration.outputs().getFirst().getAmount());
-                    var active = EMPTY.changeInput(ProcessingStock.Feed.of(recipe, input, null), 1, 0).start(1, 0);
+                    var exported = published.stream().filter(entry -> entry.id().equals(declaration.id().asString()))
+                            .findFirst().orElseThrow();
+                    int source = exported.inputs().getFirst().alternatives().getFirst();
+                    assertEquals(recipe.ingredient.asString(), directoryData.items().get(source).key());
+                    var product = exported.outputs().getFirst();
+                    assertEquals(output.getKey().asString(), directoryData.items().get(product.item()).key());
+                    assertEquals(amount, product.amount());
+                    var active = EMPTY.accept(ProcessingStock.Feed.of(recipe, input, null), 1, 0);
                     rule.validateLoad(active);
                     assertSame(active, rule.advanceTo(active, 7999));
                     var done = rule.advanceTo(active, 8000);
@@ -157,15 +172,26 @@ class ProcessingContentTest {
             var wrong = new ProcessingStock.Feed(ProcessingRecipe.BRINE_SUGAR, StackSample.of(cocoon),
                     StackSample.of(ItemStack.of(Material.SUGAR)));
             assertThrows(IWorkshopProduction.InvalidStateException.class,
-                    () -> content.extractorProduction(items).validateLoad(EMPTY.changeInput(wrong, 1, 0)));
+                    () -> content.extractorProduction(items).validateLoad(EMPTY.accept(wrong, 1, 0)));
 
             var instance = new FoliaBlockInstance(EXTRACTOR, UUID.randomUUID(), Material.GLASS);
             var ref = new MachineRef(new FoliaBlockPosition(UUID.randomUUID(), 0, 64, 0), EXTRACTOR,
                     instance.instanceId(), UUID.randomUUID());
             when(workshop.find(instance.instanceId())).thenReturn(ref);
             when(workshop.online(ref)).thenReturn(true);
+            var intake = new ProcessingInput(workshop, items);
+            var ear = StackSample.of(items.create(ProcessingRecipe.CAT_TAIL_EAR.ingredient, 1));
+            when(workshop.read(ref, ProcessingRecords.FIELD, ProcessingStock.class, EMPTY)).thenReturn(EMPTY);
+            var wheat = intake.inspect(ref, ear);
+            assertEquals("teaneko:extractor/cat_tail_ear", wheat.recipe().asString());
+            assertEquals(Material.WHEAT, wheat.result().item(1).getType());
+            var edit = mock(IWorkshopEdit.class);
+            when(edit.read(ref, ProcessingRecords.FIELD, ProcessingStock.class, EMPTY)).thenReturn(EMPTY);
+            assertEquals(0, intake.receive(edit, ref, ear, ProcessingRecipe.BRINE_SUGAR.id(), 8, 1));
+            verify(edit, never()).write(any(), anyString(), any());
+            assertEquals(1, intake.receive(edit, ref, ear, wheat.recipe(), 8, 1));
             var feed = ProcessingStock.Feed.of(ProcessingRecipe.DREAM_COCOON, cocoon, null);
-            var active = EMPTY.changeInput(feed, 1, 0).start(1, 0);
+            var active = EMPTY.accept(feed, 1, 0);
             var blocked = new ProcessingStock(1, 0, feed, 1, StackSample.of(ItemStack.of(Material.SUGAR)),
                     1, 1, 1, Long.MAX_VALUE);
             when(workshop.read(ref, ProcessingRecords.FIELD, ProcessingStock.class, EMPTY))
@@ -222,22 +248,21 @@ class ProcessingContentTest {
         assertEquals(List.of(1, 3), amounts.stream().sorted().toList());
 
         var other = StackSample.of(ItemStack.of(output == Material.OAK_LOG ? Material.BIRCH_LOG : Material.OAK_LOG));
-        var incompatible = new ProcessingStock(1, 0, active.feed(), 2, other, 1, 0, 0, Long.MAX_VALUE).start(2, 0);
+        var incompatible = new ProcessingStock(1, 0, active.feed(), 2, other, 1, 2, 2, Long.MAX_VALUE);
         rule.validateLoad(incompatible);
         assertSame(incompatible, rule.advanceTo(incompatible, 16000));
         var restart = rule.takeProduct(incompatible, 1, 16000);
         assertSame(restart, rule.advanceTo(restart, 23999));
         assertEquals(3, rule.advanceTo(restart, 24000).productCount());
 
-        var blocked = new ProcessingStock(1, 0, active.feed(), 2, done.product(), 62,
-                0, 0, Long.MAX_VALUE).start(2, 0);
+        var blocked = new ProcessingStock(2, 0, active.feed(), 2, done.product(), 62, 0, 0, Long.MAX_VALUE);
         assertSame(blocked, rule.advanceTo(blocked, 16000));
         var resumed = rule.takeProduct(blocked, 1, 16000);
         assertEquals(24000, resumed.nextAt());
         var full = rule.advanceTo(resumed, 32000);
         assertEquals(64, full.productCount());
         assertEquals(1, full.inputCount());
-        assertEquals(1, full.remaining());
+        assertEquals(1, full.available());
         assertEquals(Long.MAX_VALUE, full.nextAt());
         var finished = rule.advanceTo(rule.takeProduct(full, 64, 32000), 40000);
         assertEquals(3, finished.productCount());

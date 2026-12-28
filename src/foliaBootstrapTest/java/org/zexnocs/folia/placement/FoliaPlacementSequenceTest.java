@@ -35,6 +35,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.zexnocs.folia.storage.FoliaTestRegistries;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse.Interaction;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse.Rejection;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -55,7 +56,7 @@ import static org.mockito.Mockito.*;
  * @author zExNocs
  * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 @Isolated
 final class FoliaPlacementSequenceTest {
@@ -67,9 +68,11 @@ final class FoliaPlacementSequenceTest {
     private final Inventory slots = mock();
     private final org.bukkit.inventory.ItemStack tool = mock();
     private final ItemStack stack = new ItemStack(Items.STICK);
+    private final ItemStack offhand = new ItemStack(Items.GRASS_BLOCK, 2);
     private final BlockHitResult hit = new BlockHitResult(new Vec3(1.25, 65, -1.5), Direction.UP,
             new BlockPos(1, 64, -2), false);
     private final List<PlayerInteractEvent> actions = new ArrayList<>();
+    private final List<Rejection> rejected = new ArrayList<>();
 
     @BeforeAll
     static void bootstrap() {
@@ -82,6 +85,7 @@ final class FoliaPlacementSequenceTest {
         var inventory = mock(PlayerInventory.class);
         when(world.getUID()).thenReturn(UUID.randomUUID());
         when(actor.getWorld()).thenReturn(world);
+        when(actor.isConnected()).thenReturn(true);
         when(actor.getInventory()).thenReturn(inventory);
         when(inventory.getItemInMainHand()).thenReturn(tool);
         when(player.getBukkitEntity()).thenReturn(actor);
@@ -89,6 +93,7 @@ final class FoliaPlacementSequenceTest {
         when(player.level()).thenReturn(level);
         when(player.getInventory()).thenReturn(slots);
         when(player.getItemInHand(MAIN_HAND)).thenReturn(stack);
+        when(player.getItemInHand(OFF_HAND)).thenReturn(offhand);
         player.containerMenu = mock(AbstractContainerMenu.class);
     }
 
@@ -125,12 +130,58 @@ final class FoliaPlacementSequenceTest {
     @ParameterizedTest
     @CsvSource({"DENY,ALLOW", "ALLOW,DENY"})
     void eitherFinalDenialVetoesTheWandAndTheOffhand(Result block, Result item) {
-        try (var binding = FoliaPlacementUse.bind(tool::equals, actions::add)) {
+        try (var binding = FoliaPlacementUse.bind(tool::equals, actions::add, (sender, reason) -> {
+            assertSame(actor, sender);
+            rejected.add(reason);
+        })) {
             var event = click(40, block, item);
             assertTrue(actions.isEmpty());
+            assertEquals(List.of(Rejection.INTERACTION_DENIED), rejected);
             assertSame(DENY, event.useInteractedBlock());
             assertSame(DENY, event.useItemInHand());
             assertTrue(sequence.follows(player, new ServerboundUseItemOnPacket(OFF_HAND, hit, 41)));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"slot", "stack", "count", "components", "offhand", "offCount", "offComponents"})
+    void changedHandsTakePrecedenceOverAnExplicitDenial(String change) {
+        try (var binding = FoliaPlacementUse.bind(tool::equals, actions::add, (sender, reason) -> rejected.add(reason))) {
+            click(50, event -> {
+                switch (change) {
+                    case "slot" -> when(slots.getSelectedSlot()).thenReturn(1);
+                    case "stack" -> when(player.getItemInHand(MAIN_HAND)).thenReturn(stack.copy());
+                    case "count" -> stack.grow(1);
+                    case "components" -> stack.set(DataComponents.CUSTOM_NAME, Component.literal("已改名"));
+                    case "offhand" -> when(player.getItemInHand(OFF_HAND)).thenReturn(offhand.copy());
+                    case "offCount" -> offhand.shrink(1);
+                    case "offComponents" -> offhand.set(DataComponents.CUSTOM_NAME, Component.literal("已改名"));
+                }
+                if (change.equals("slot")) {
+                    event.setUseItemInHand(DENY);
+                }
+            });
+            assertTrue(actions.isEmpty());
+            assertEquals(List.of(Rejection.CHANGED), rejected);
+            assertTrue(sequence.follows(player, new ServerboundUseItemOnPacket(OFF_HAND, hit, 51)));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void staleClickCannotSendFeedbackToAnotherConnectionOrWorld(boolean disconnected) {
+        try (var binding = FoliaPlacementUse.bind(tool::equals, actions::add, (sender, reason) -> rejected.add(reason))) {
+            click(53, event -> {
+                event.setUseInteractedBlock(DENY);
+                if (disconnected) {
+                    when(actor.isConnected()).thenReturn(false);
+                } else {
+                    var other = mock(ServerLevel.class);
+                    when(player.level()).thenReturn(other);
+                }
+            });
+            assertTrue(actions.isEmpty());
+            assertTrue(rejected.isEmpty());
         }
     }
 
@@ -140,7 +191,7 @@ final class FoliaPlacementSequenceTest {
             actions.add(event);
             stack.shrink(1);
             when(tool.isEmpty()).thenReturn(true);
-        })) {
+        }, (sender, reason) -> fail("合法点击不能被拒绝"))) {
             var event = click(80, DEFAULT, DEFAULT);
             assertTrue(stack.isEmpty());
             assertSame(DENY, event.useInteractedBlock());
@@ -164,7 +215,7 @@ final class FoliaPlacementSequenceTest {
         try (var binding = FoliaPlacementUse.bind(tool::equals, event -> {
             actions.add(event);
             when(slots.getSelectedSlot()).thenReturn(3);
-        })) {
+        }, (sender, reason) -> fail("实际执行后的换槽不能追溯拒绝"))) {
             var first = click(10, DEFAULT, DEFAULT);
             player.tickCount++;
             assertTrue(sequence.follows(player, new ServerboundUseItemOnPacket(OFF_HAND, hit, 11)));
@@ -178,7 +229,8 @@ final class FoliaPlacementSequenceTest {
 
     @Test
     void rejectsReusedNumbersAndDifferentFacesAndLetsTheNextMainClickStartAgain() {
-        try (var binding = FoliaPlacementUse.bind(tool::equals, actions::add)) {
+        try (var binding = FoliaPlacementUse.bind(tool::equals, actions::add,
+                (sender, reason) -> fail("合法点击不能被拒绝"))) {
             var first = click(20, DEFAULT, DEFAULT);
             assertFalse(sequence.follows(player, new ServerboundUseItemOnPacket(OFF_HAND, hit, 20)));
             var second = click(21, DEFAULT, DEFAULT);
@@ -298,14 +350,17 @@ final class FoliaPlacementSequenceTest {
     void closedBindingCannotDispatchOrRemoveItsReplacement() {
         FoliaPlacementUse old;
         PlayerInteractEvent event;
-        try (var binding = FoliaPlacementUse.bind(tool::equals, actions::add)) {
+        try (var binding = FoliaPlacementUse.bind(tool::equals, actions::add,
+                (sender, reason) -> fail("旧绑定不应再发反馈"))) {
             old = binding;
             event = click(30, DEFAULT, DEFAULT);
         }
         assertNull(FoliaPlacementUse.forTool(tool));
         var received = new ArrayList<PlayerInteractEvent>();
-        try (var current = FoliaPlacementUse.bind(tool::equals, received::add)) {
+        try (var current = FoliaPlacementUse.bind(tool::equals, received::add,
+                (sender, reason) -> fail("新绑定不应收到旧反馈"))) {
             old.dispatch(event);
+            old.reject(actor, Rejection.CHANGED);
             old.close();
             assertSame(current, FoliaPlacementUse.forTool(tool));
             var next = click(31, DEFAULT, DEFAULT);

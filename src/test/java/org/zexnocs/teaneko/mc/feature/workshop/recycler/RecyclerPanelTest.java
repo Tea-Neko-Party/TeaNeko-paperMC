@@ -3,6 +3,7 @@ package org.zexnocs.teaneko.mc.feature.workshop.recycler;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
+import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -25,15 +26,18 @@ import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.*;
 import org.zexnocs.teaneko.mc.feature.workshop.transfer.PlayerSlots;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
 
 import static java.util.concurrent.CompletableFuture.completedFuture;
+import static net.kyori.adventure.text.format.NamedTextColor.RED;
 import static org.bukkit.event.inventory.ClickType.LEFT;
 import static org.bukkit.event.inventory.ClickType.RIGHT;
 import static org.junit.jupiter.api.Assertions.*;
@@ -41,12 +45,12 @@ import static org.mockito.Mockito.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.recycler.RecyclerRecords.*;
 
 /**
- * 核对回收机各页在订阅就绪后才显示操作，验证首次确认投料、失效拦截、另行取货和独立弃余确认。
+ * 使用真实投料页核对同窗预估、原槽实扣、失效拦截、取货与独立弃余确认。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 class RecyclerPanelTest {
     private final Player owner = mock();
@@ -61,6 +65,7 @@ class RecyclerPanelTest {
     private FoliaMenu window;
     private Map<Integer, FoliaMenuButton> buttons;
     private FoliaMenuActionFixture actions;
+    private FoliaMenuActionFixture.Deposit menu;
 
     @BeforeAll
     static void registry() {
@@ -78,10 +83,23 @@ class RecyclerPanelTest {
         var execution = mock(FoliaExecutionService.class);
         var slots = new PlayerSlots(mock(), execution, mock());
         var inventory = mock(PlayerInventory.class);
+        if (resources) {
+            var language = Files.createDirectories(directory.resolve("i18n/zh_cn"));
+            Files.writeString(language.resolve("breeding.json"), """
+                    {
+                      "seed.teaneko.stats": "三维 {growth}/{yield}/{resistance}",
+                      "seed.teaneko.potential": "上限 {cap}，潜力 {potential}"
+                    }
+                    """);
+        }
         var content = new RecyclerContent(directory.toString());
         var panel = new RecyclerPanel(workshop, inputs, items, menus, execution, content, mock());
         when(owner.getUniqueId()).thenReturn(player.uuid());
         when(owner.getInventory()).thenReturn(inventory);
+        when(owner.getGameMode()).thenReturn(GameMode.SURVIVAL);
+        var cursor = mock(ItemStack.class);
+        when(cursor.isEmpty()).thenReturn(true);
+        when(owner.getItemOnCursor()).thenReturn(cursor);
         when(inventory.getStorageContents()).thenAnswer(call -> storage.clone());
         when(inventory.getItem(anyInt())).thenAnswer(call -> storage[call.getArgument(0, Integer.class)]);
         when(inventory.getMaxStackSize()).thenReturn(64);
@@ -91,12 +109,12 @@ class RecyclerPanelTest {
         when(workshop.read(ref, FIELD, RecyclerStock.class, RecyclerStock.empty())).thenAnswer(call -> stock);
         when(menus.hasMenuResources(owner)).thenReturn(resources);
         when(menus.openSession(eq(player), eq(""), any())).thenAnswer(call -> open(call.getArgument(2)));
-        when(menus.replaceForViewer(any(), eq(""), any())).thenAnswer(call -> open(call.getArgument(2)));
-        when(menus.watchForViewer(eq(player), any(), isNull(), any(), any())).thenAnswer(call -> {
+        when(menus.watchDepositForViewer(eq(player), any(), isNull(), any(), any())).thenAnswer(call -> {
+            assertEquals(actions.session(), call.getArgument(1, UUID.class));
             Function<Runnable, AutoCloseable> subscribe = call.getArgument(3);
-            Function<Player, Map<Integer, FoliaMenuButton>> draw = call.getArgument(4);
-            subscription = subscribe.apply(() -> buttons = draw.apply(owner));
-            buttons = draw.apply(owner);
+            menu = actions.deposit(call.getArgument(4));
+            subscription = subscribe.apply(() -> buttons = menu.draw());
+            buttons = menu.draw();
             return completedFuture(null);
         });
         var edit = mock(IWorkshopEdit.class);
@@ -141,7 +159,9 @@ class RecyclerPanelTest {
         });
 
         var stacks = new FoliaItemStackFixture();
-        try (var factory = mockStatic(ItemStack.class)) {
+        try (var factory = mockStatic(ItemStack.class); var icons = mockStatic(WorkshopIcons.class)) {
+            icons.when(() -> WorkshopIcons.icon(anyString(), any(), anyBoolean()))
+                    .thenAnswer(call -> ItemStack.of(call.getArgument(1, Material.class)));
             factory.when(() -> ItemStack.of(any(Material.class)))
                     .thenAnswer(call -> stacks.stack(call.getArgument(0), 1, new HashMap<>()));
             factory.when(() -> ItemStack.deserializeBytes(any()))
@@ -149,10 +169,15 @@ class RecyclerPanelTest {
             storage[35] = stacks.stack(Material.PAPER, 64, new HashMap<>());
             storage[4] = stacks.stack(Material.DIRT, 4, new HashMap<>());
             var product = new RecyclerInputs.Ingredient(new RecyclerValue(3, 0, 0, 0), 0);
-            when(inputs.identify(storage[35])).thenReturn(product);
             storage[5] = stacks.stack(Material.PAPER, 64, new HashMap<>());
             var seed = new RecyclerInputs.Ingredient(new RecyclerValue(-1, 200, 100, 1), 21);
-            when(inputs.identify(storage[5])).thenReturn(seed);
+            when(inputs.identify(any())).thenAnswer(call -> {
+                ItemStack item = call.getArgument(0);
+                if (storage[5].isSimilar(item)) {
+                    return seed;
+                }
+                return storage[35] != null && storage[35].isSimilar(item) ? product : null;
+            });
             var name = Component.text("原有种袋标题");
             List<Component> original = List.of(Component.text("旧版说明"), Component.text("原有可见特性"));
             storage[5].editMeta(meta -> {
@@ -163,89 +188,137 @@ class RecyclerPanelTest {
             var amber = StackSample.of(ItemStack.of(Material.PAPER));
             stock = new RecyclerStock(1, 300_001, amber, 63);
             panel.open(ref, player);
-            assertWindow(resources, "recycler", 3, messages.text("item.teaneko.recycler.name"));
+            assertWindow(resources, "recycler_live", 3, messages.text("item.teaneko.recycler.name"));
             var home = window;
-            actions.click(buttons, 10, LEFT);
-            assertWindow(resources, "recycler_select", 5, messages.text("recycler.teaneko.select"));
-            assertFalse(buttons.containsKey(4));
-            var selected = actions.icon(buttons, 5).getItemMeta();
-            assertEquals(name, selected.itemName());
-            assertEquals(original, selected.lore().subList(0, original.size()));
+            menu.select(4, LEFT);
+            verify(owner).sendMessage(Component.text(messages.text("recycler.teaneko.none"), RED));
+            menu.select(5, LEFT);
+            menu.click(10, LEFT);
+            verify(workshop, never()).submit(eq(ref), eq(player), any(), any());
+            assertEquals(64, storage[5].getAmount(), "放不下六枚时拒绝整笔，不能截断");
+            stock = new RecyclerStock(1, 300_001, amber, 58);
+            revision++;
+            panel.changed(ref, IWorkshopObserver.Change.UPDATED);
+            menu.select(5, LEFT);
+            buttons = menu.draw();
+            assertSame(home, window);
+            var preview = actions.icon(buttons, 10).getItemMeta();
+            assertEquals(name, preview.itemName());
+            assertEquals(original, preview.lore().subList(0, original.size()));
             String strain = messages.format("recycler.teaneko.strain",
                     Map.of("growth", 200, "yield", 100, "resistance", 1));
             String potential = messages.format("recycler.teaneko.potential", Map.of("potential", 21));
             String need = messages.format("recycler.teaneko.need", Map.of("amount", 8));
-            assertTrue(lore(5).containsAll(List.of(strain, potential, need)));
-            actions.click(buttons, 5, LEFT);
-            assertWindow(resources, "recycler_confirm", 3, messages.text("recycler.teaneko.preview"));
-            var preview = actions.icon(buttons, 10).getItemMeta();
-            assertEquals(name, preview.itemName());
-            assertEquals(original, preview.lore().subList(0, original.size()));
             String empty = messages.text("recycler.teaneko.seed_empty");
             var spent = messages.format("recycler.teaneko.slot", Map.of("before", 64, "amount", 64, "after", 0));
-            assertTrue(lore(10).containsAll(List.of(strain, potential, need, spent, empty)));
+            var confirm = messages.format("recycler.teaneko.deposit.confirm", Map.of("amount", 64));
+            assertTrue(lore(10).containsAll(List.of(strain, potential, need, spent, empty, confirm)));
             assertTrue(lore(13).contains(messages.format("recycler.teaneko.yield", Map.of("amount", 6))));
-            assertTrue(lore(16).contains(messages.format("recycler.teaneko.free_space", Map.of("amount", 5))));
-            actions.click(buttons, 16, LEFT);
-            verify(workshop, never()).submit(eq(ref), eq(player), any(), any());
-            assertEquals(64, storage[5].getAmount());
+            assertEquals(messages.format("recycler.teaneko.progress", Map.of("progress", 300001, "threshold", 1000000)),
+                    assertInstanceOf(TextComponent.class, actions.icon(buttons, 13).getItemMeta().itemName()).content());
+            assertEquals(empty, assertInstanceOf(TextComponent.class, actions.icon(buttons, 4)
+                    .getItemMeta().itemName()).content(), "原格末粒风险不只放在种袋原说明之后");
+            assertEquals(58, actions.icon(buttons, 16).getAmount(), "预估产出不能冒充可取实存");
+            menu.click(22, LEFT);
+            menu.click(10, LEFT);
             assertEquals(original, storage[5].getItemMeta().lore());
-            actions.click(buttons, 22, LEFT);
-            actions.click(buttons, 5, RIGHT);
+            // 同一品系换成完整种袋，首要追加的是实际扣量和末粒后果，不能再叠一份简写。
+            var full = List.<Component>of(original.getLast(), Component.text(messages.format("seed.teaneko.potential",
+                    Map.of("potential", 21, "cap", 200)), RED), Component.text(messages.format("seed.teaneko.stats",
+                    Map.of("growth", 200, "yield", 100, "resistance", 1))));
+            storage[5].editMeta(meta -> meta.lore(full));
+            menu.select(5, LEFT);
+            buttons = menu.draw();
+            var lines = lore(10);
+            assertEquals(full, actions.icon(buttons, 10).getItemMeta().lore().subList(0, full.size()));
+            assertEquals(List.of(confirm, empty, messages.text("recycler.teaneko.consume"), spent,
+                    messages.format("recycler.teaneko.unit", Map.of("points", seed.value().points())), need),
+                    lines.subList(full.size(), lines.size()));
+            menu.click(22, LEFT);
+            menu.select(5, RIGHT);
+            buttons = menu.draw();
             assertFalse(lore(10).contains(empty));
+            assertFalse(buttons.containsKey(4));
             assertTrue(lore(10).contains(messages.format("recycler.teaneko.slot",
                     Map.of("before", 64, "amount", 1, "after", 63))));
             storage[5].editMeta(meta -> meta.lore(List.of(Component.text("刷新后的说明"))));
-            actions.click(buttons, 16, LEFT);
-            verify(workshop, never()).submit(eq(ref), eq(player), any(), any());
-            actions.click(buttons, 22, LEFT);
-            actions.click(buttons, 44, LEFT);
+            menu.click(10, LEFT);
             stock = RecyclerStock.empty();
             revision++;
             panel.changed(ref, IWorkshopObserver.Change.UPDATED);
-            actions.click(buttons, 10, LEFT);
-            actions.click(buttons, 35, RIGHT);
-            assertEquals(1, actions.icon(buttons, 10).getAmount());
+            menu.select(35, RIGHT);
             storage[35].editMeta(meta -> meta.itemName(Component.text("新版木芯标题")));
-            actions.click(buttons, 16, LEFT);
-            verify(workshop, never()).submit(eq(ref), eq(player), any(), any());
-            actions.click(buttons, 22, LEFT);
-            actions.click(buttons, 35, RIGHT);
+            menu.click(10, LEFT);
+            menu.select(35, RIGHT);
             storage[35].setAmount(63);
-            actions.click(buttons, 16, LEFT);
-            verify(workshop, never()).submit(eq(ref), eq(player), any(), any());
+            menu.click(10, LEFT);
             storage[35].setAmount(64);
-            actions.click(buttons, 22, LEFT);
-            actions.click(buttons, 35, LEFT);
-            assertEquals(64, actions.icon(buttons, 10).getAmount());
-            assertTrue(stock.removable());
-            actions.click(buttons, 16, LEFT);
-            verify(workshop).submit(eq(ref), eq(player), any(), any());
+            menu.select(35, LEFT);
+            when(workshop.loadEpoch(ref)).thenReturn(2L);
+            menu.click(10, LEFT);
+            assertEquals(64, storage[35] == null ? 0 : storage[35].getAmount(), "通知到达前也不能按旧报价回收");
+            assertEquals(0, stock.progress());
+            menu.select(35, LEFT);
+            panel.changed(ref, IWorkshopObserver.Change.UNLOADED);
+            panel.changed(ref, IWorkshopObserver.Change.LOADED);
+            menu.click(10, LEFT);
+            menu.select(35, RIGHT);
+            assertEquals(1, actions.icon(menu.draw(), 10).getAmount());
+            menu.click(10, RIGHT);
+            verify(workshop, never()).submit(eq(ref), eq(player), any(), any());
+            menu.click(10, LEFT);
+            assertEquals(63, storage[35].getAmount());
+            assertEquals(40_000, stock.progress());
+            menu.select(35, LEFT);
+            assertEquals(63, actions.icon(menu.draw(), 10).getAmount());
+            menu.click(10, LEFT);
+            verify(workshop, times(2)).submit(eq(ref), eq(player), any(), any());
+            menu.click(10, LEFT);
             assertNull(storage[35]);
             assertEquals(560_000, stock.progress());
             assertEquals(2, stock.productCount());
             assertFalse(buttons.containsKey(22));
-            actions.click(buttons, 16, RIGHT);
+            menu.select(5, RIGHT);
+            menu.click(16, RIGHT);
+            menu.click(10, LEFT);
+            assertEquals(64, storage[5].getAmount(), "取货不确认选中的种袋，取货后须重新选择");
             assertEquals(1, stock.productCount());
-            actions.click(buttons, 16, LEFT);
+            menu.click(16, LEFT);
             assertEquals(2, storage[0].getAmount());
             assertFalse(stock.removable());
-            actions.click(buttons, 22, LEFT);
-            assertWindow(resources, "recycler_discard", 3, messages.text("recycler.teaneko.discard"));
-            actions.click(buttons, 10, LEFT);
-            assertEquals(home, window);
+            menu.click(22, RIGHT);
+            assertFalse(menu.draw().containsKey(23));
+            menu.click(22, LEFT);
+            assertSame(home, window);
+            menu.click(23, RIGHT);
+            menu.select(5, LEFT);
+            menu.click(10, LEFT);
+            menu.click(21, LEFT);
             assertEquals(560_000, stock.progress());
-            actions.click(buttons, 22, LEFT);
+            menu.click(22, LEFT);
+            when(workshop.loadEpoch(ref)).thenReturn(3L);
+            menu.click(23, LEFT);
+            assertEquals(560_000, stock.progress(), "重载前的弃余确认不能清除进度");
+            menu.click(21, LEFT);
+            menu.click(22, LEFT);
             stock = new RecyclerStock(1, 570_000, null, 0);
             revision++;
             panel.changed(ref, IWorkshopObserver.Change.UPDATED);
-            actions.click(buttons, 16, LEFT);
+            menu.click(23, LEFT);
             assertEquals(570_000, stock.progress());
-            actions.click(buttons, 10, LEFT);
-            actions.click(buttons, 22, LEFT);
-            actions.click(buttons, 16, LEFT);
+            menu.click(21, LEFT);
+            menu.click(22, LEFT);
+            menu.click(23, LEFT);
+            menu.click(23, LEFT);
+            verify(menus, never()).replaceForViewer(any(), any(), any());
+            verify(menus).openSession(eq(player), eq(""), any());
             assertTrue(stock.removable());
-            assertEquals(7, revision);
+            assertEquals(9, revision);
+            menu.select(5, RIGHT);
+            when(workshop.authorized(owner, ref)).thenReturn(false);
+            assertThrows(CancellationException.class, () -> menu.click(10, LEFT));
+            verify(owner).closeInventory();
+            assertEquals(64, storage[5].getAmount());
         } finally {
             if (subscription != null) {
                 subscription.close();
@@ -254,7 +327,7 @@ class RecyclerPanelTest {
         }
     }
 
-    /** 资源可用时背景随页面切换，未加载时标题不得含有专用字体或占位字形。 */
+    /** 资源可用时使用三行回收机背景，未加载时标题不得含有专用字体或占位字形。 */
     private void assertWindow(boolean resources, String skin, int rows, String title) {
         assertEquals(rows, window.rows());
         if (!resources) {
@@ -273,7 +346,7 @@ class RecyclerPanelTest {
                 .map(line -> assertInstanceOf(TextComponent.class, line).content()).toList();
     }
 
-    /** 切页先撤销旧订阅，在首次刷新覆盖开窗布局之前检查玩家能看到的内容。 */
+    /** 在订阅首刷之前检查开窗布局，避免过早出现可点按钮。 */
     private CompletionStage<FoliaMenuSession> open(Function<Player, ?> factory) throws Exception {
         if (subscription != null) {
             subscription.close();

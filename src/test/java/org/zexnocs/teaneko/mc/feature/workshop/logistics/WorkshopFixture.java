@@ -42,9 +42,9 @@ import static org.mockito.Mockito.*;
  * 用内存账本模拟同号重提、端点前后像和排空。物流主流程、匹配、路由、轮转和交付使用生产入口。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 final class WorkshopFixture implements IWorkshop, AutoCloseable {
     final UUID world = UUID.randomUUID();
@@ -63,6 +63,7 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
     final Map<MachineRef, Map<String, Object>> data = new LinkedHashMap<>();
     final Map<MachineRef, Transfer.Offer> products = new LinkedHashMap<>();
     final Map<MachineRef, Long> revisions = new HashMap<>();
+    final Map<MachineRef, Long> epochs = new HashMap<>();
     final Set<MachineRef> offline = new HashSet<>();
     final Set<MachineRef> held = new HashSet<>();
     final Set<MachineRef> due = new HashSet<>();
@@ -71,7 +72,7 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
     final LogisticsSettings settings = new LogisticsSettings(this, containers, execution, items);
     final SiloAccess access = new SiloAccess(this, execution);
     final DeliveryRound round = new DeliveryRound(this, execution, containers, items, persistence,
-            feedback::add, target -> {});
+            feedback::add, target -> {}, source -> {});
     final MockedStatic<ItemStack> factory;
     private final UUID archive = UUID.randomUUID();
     private final UUID run = UUID.randomUUID();
@@ -105,6 +106,10 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
         factory.when(() -> ItemStack.deserializeBytes(any(byte[].class)))
                 .thenAnswer(call -> stack(call.<byte[]>getArgument(0)[0], 1));
         factory.when(() -> ItemStack.of(Material.WHEAT)).thenAnswer(call -> stack(2, 1));
+        factory.when(() -> ItemStack.of(Material.GRAVEL)).thenAnswer(call -> stack(11, 1));
+        factory.when(() -> ItemStack.of(Material.SUGAR)).thenAnswer(call -> stack(12, 1));
+        factory.when(() -> ItemStack.of(Material.SAND)).thenAnswer(call -> stack(13, 1));
+        factory.when(() -> ItemStack.of(Material.COBBLESTONE)).thenAnswer(call -> stack(14, 1));
         var key = new NamespacedKey("teaneko", "cat_tail_ear");
         when(items.create(key, 1)).thenAnswer(call -> stack(1, 1));
         when(items.keyOf(any())).thenAnswer(call ->
@@ -116,7 +121,14 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
         when(item.getAmount()).thenReturn(count);
         when(item.getPersistentDataContainer()).thenReturn(mock());
         when(item.getMaxStackSize()).thenReturn(id == 4 ? 16 : 64);
-        when(item.getType()).thenReturn(id == 2 ? Material.WHEAT : Material.PAPER);
+        when(item.getType()).thenReturn(switch (id) {
+            case 2 -> Material.WHEAT;
+            case 11 -> Material.GRAVEL;
+            case 12 -> Material.SUGAR;
+            case 13 -> Material.SAND;
+            case 14 -> Material.COBBLESTONE;
+            default -> Material.PAPER;
+        });
         when(item.serializeAsBytes()).thenReturn(new byte[]{(byte) id});
         when(item.clone()).thenAnswer(call -> stack(id, 1));
         when(item.isSimilar(any())).thenAnswer(call -> call.<ItemStack>getArgument(0).serializeAsBytes()[0] == id);
@@ -179,6 +191,12 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
     @Override
     public boolean online(MachineRef ref) {
         return data.containsKey(ref) && !offline.contains(ref);
+    }
+
+    /** 模拟同一实物重新加载，库存和入网票均不变。 */
+    @Override
+    public long loadEpoch(MachineRef ref) {
+        return online(ref) ? epochs.getOrDefault(ref, 0L) : -1;
     }
 
     @Override
@@ -283,9 +301,9 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
      * 隔离尚未提交的改动，以便模拟条件拒绝与不明回执。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/27
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.11.0
      */
     private final class Edit implements IWorkshopEdit {
         final MachineRef entry;
@@ -297,6 +315,8 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
         @Nullable Set<MachineRef> unloaded;
         final List<Runnable> changes = new ArrayList<>();
         final Set<MachineRef> modified = new HashSet<>();
+        final Map<MachineRef, Long> bound = new HashMap<>();
+        final Set<String> permissions = new HashSet<>();
         Transfer.@Nullable Plan plan;
         @Nullable IWorkshopEndpoint endpoint;
 
@@ -322,7 +342,17 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
         public boolean require(MachineRef ref, long version, boolean loaded) {
             invalid |= !ref.ownerId().equals(entry.ownerId()) || !data.containsKey(ref) || revision(ref) != version
                     || loaded && !online(ref) || pending(ref);
+            if (loaded) {
+                long epoch = loadEpoch(ref);
+                var previous = bound.putIfAbsent(ref, epoch);
+                invalid |= previous != null && previous != epoch;
+            }
             return !invalid;
+        }
+
+        @Override
+        public void requirePermission(String node) {
+            permissions.add(node);
         }
 
         @Override
@@ -344,10 +374,15 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
             return WorkshopFixture.this.offer(ref);
         }
 
+        /** 与正式扣取一致，报价后任一已绑定来源到期都会让整笔操作失效。 */
         @Override
         public boolean take(Transfer.Offer offer, int amount) {
             var ref = offer.ref();
             assertEquals(offer, offer(ref));
+            if (expired) {
+                invalid = true;
+                return false;
+            }
             assertTrue(amount > 0 && amount <= offer.available());
             modified.add(ref);
             changes.add(() -> {
@@ -434,6 +469,8 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
         private boolean current() {
             return draining == null && !invalid && !expired && online(entry) && !pending(entry)
                     && (actorId == null || authorized(player, entry))
+                    && (permissions.isEmpty() || actorId != null && permissions.stream().allMatch(player::hasPermission))
+                    && bound.entrySet().stream().allMatch(pair -> loadEpoch(pair.getKey()) == pair.getValue())
                     && (unloaded == null || ready && unloaded.equals(offline));
         }
 

@@ -1,6 +1,6 @@
 # 工坊开发指南
 
-原四机适用 MC-1.8.0。MC-1.9.0 本地候选另接入两台加工机、回收机和 14 款可放置的机身。玩法见[首玩指南](workshop-quickstart.md)，规则见[生产](schema/neko-pilot.md)和[物流](schema/neko-pilot-logistics.md)，验证见[实施记录](plan/old/neko-pilot-implementation.md)。本版无供电前置，不模拟电量。
+本文按 MC-1.11.0 开发版、Folia 26.3 #31 的八机代码说明。栽培盆、碾磨机、提取机、回收机、单品仓、收集器、转运器和工坊中枢均不要求供电，另有 13 款机身。新版同窗投料与自动续作尚待合版实测。原四机的[实施记录](plan/old/neko-pilot-implementation.md)对应 MC-1.8.0。玩法见[首玩指南](workshop-quickstart.md)，规则见[生产](schema/neko-pilot.md)和[物流](schema/neko-pilot-logistics.md)。
 
 ## 从哪一层接入
 
@@ -19,8 +19,23 @@
 
 - **只有机身。** [机身声明](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/machine/MachineContent.java)登记物品及方块，[记录声明](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/machine/MachineRecords.java)取同一组标识。没有库存字段和工作台配方。保留管理员浏览分类，空置 `recipeCategory`，避免未开放的物品出现在玩家配方页。工作态只作为同一实物的附加模型。
 - **开始生产。** 碾磨机和提取机用一套[加工流程](workshop-quickstart.md#碾磨机和提取机)。从机身列表移交时同时移走旧物品、方块、模型和记录声明，沿用原来的物品和机器标识。可缺省的库存字段能读取无字段的旧记录，第一次投料时建立库存。若必须让旧机器一开始就有数据，先做实际迁移，再要求字段必填。
-- **按确认即时结算。** [回收机](schema/recycler.md#结算与取回)把规则版本、未满一枚的余量和出口样品及数量保存在同一库存字段。预览锁定原槽、整叠数量、单件样品和机器修订。确认时重新识别并复核，足量扣料后在同一次提交中写入全部进度和产出，领取另走工坊交付。重启核账依据这笔操作固定的三维或阶位重算，不能套用新物种表。无定时进度。拆机条件包括余量为零，机主放弃零头必须另行确认。
-- **开放合成。** 工作台的原料与成品同时进入公开配方和用途索引。机器内部按机型区分加工配方，不能放在工作台直接合成。重启恢复只续完先前已确认的批次，不能自动把余料排入下一批。菜单、实物外观和已登记的库存应显示同一批次的状态。
+- **按确认即时结算。** [回收机](schema/recycler.md#结算与取回)把规则版本、未满一枚的余量和出口样品及数量保存在同一库存字段。预览锁定原槽、整叠数量、单件样品和机器修订。左键点亮的回收格即确认，重新识别并复核，足量扣料后在同一次提交中写入全部进度和产出，超出出口容量整笔拒绝，领取另走工坊交付。重启核账依据这笔操作固定的三维或阶位重算，不能套用新物种表。无定时进度。拆机条件包括余量为零，机主放弃零头必须另行确认。
+- **开放合成。** 工作台的原料与成品同时进入公开配方和用途索引。机器内部按机型区分加工配方，不能放在工作台直接合成。菜单、机身和物流都读取同一份生产库存。开窗、预览和刷新不触发加工。
+
+### 加工机逐份锁料与旧档
+
+[加工库存](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/processing/ProcessingStock.java)把主料、工艺、成品和截止时刻放在 `processing` 字段。先按字段内的 `version` 判断，不能按插件版本、是否有余料或是否打开过面板推断授权。
+
+| 状态 | 可做的事 | 恢复边界 |
+| --- | --- | --- |
+| v1 旧批 | 只续原 `remaining`，含已锁但待出口腾位的份数 | 未排余料可退。旧主料未清空时拒绝混投与补料，取走成品不会启动闲料 |
+| 新机或已清空主料 | 首次有效接收由 `ProcessingStock.accept` 同笔写 v2、锁一份并定截止 | 保留已有出口，异品或容不下整份时拒收。只读旧档不升级 |
+| v2 有料 | `inputCount` 包含在制。运行时 `batch = remaining = 1`，可退数为 `inputCount - remaining` | 手投同品可追加至原料堆叠上限，不重置当前截止。自动补料等空闲 |
+| v2 出口堵塞 | 不锁下一份，未锁主料可退 | 玩家取货、收集和直送都由 `withdraw` 按实际腾位重排。仍放不下时继续等 |
+
+[加工周期](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/processing/ProcessingCycle.java)每份 8 秒。到期扣一份主料、增加整份产物，按原截止接续，最多推进至料尽或堵塞。堵塞期不计入下一份。一次产 3 件、上限 64 时，出口从 63 减到 62 仍堵，减到 61 才从本次取货起重新计满 8 秒。生产由机身到期唤醒和库存变更驱动，关窗不停止生产。
+
+[加工回执](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/processing/ProcessingRecords.java)用 `processing.put_auto` 核对实际接收与首份排期，旧 `processing.put` 只验原 v1 存料结果。新旧退料、取成品都依前态复算。玩家原槽扣减与生产库存变化必须属于同一笔交付，不在完成回调中再启动一笔。
 
 ## 新机最少要做什么
 
@@ -62,9 +77,44 @@ public Map<String, Field<?>> fields(NamespacedKey type) {
 
 开发时先对照[记录契约测试](../src/test/java/org/zexnocs/teaneko/mc/feature/workshop/WorkshopCodecTest.java)、[另一种生产机的接入测试](../src/test/java/org/zexnocs/teaneko/mc/feature/workshop/WorkshopProductionTest.java)和[事务测试](../src/test/java/org/zexnocs/teaneko/mc/feature/workshop/WorkshopStoreTest.java)。至少用本机的真实字段检查非空拆除、旧档缺项、重复请求和过期报价等适用分支。涉及外部交付时，验证计划与实际增减不符会在改槽前被拒绝，并复用停服、断电和同档重启场景。
 
+## 让一条现有做法可登记为中枢样板
+
+MC-1.11.0 开发版使用[原工作站声明](../src/main/java/org/zexnocs/teaneko/mc/core/recipe/api/FoliaStationRecipe.java)和已发布的公开配方目录。扩展同类做法时，只在原声明上调用 `allowPattern(1)`，参见[硝磷基肥与杂交架](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/NekoCrops.java)。无需向中枢或客户端另交一份配方表。
+
+- 先确认原料逐格完全消耗、无容器返还和额外副作用，产物和件数固定。首批接受无序合成，每格一件，最多有一个格子提供多种替代。用料和成品都要能在单品仓中堆叠。同一声明上的 `workbenchOnly()` 和样板许可互斥。
+- [HubRecipes](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/logistics/HubRecipes.java) 对照公开条目和原声明判断资格。真实仓物要同时符合原料匹配器和登记时所选品样。扩展新门种可随原配方出现，旧样板仍只用原来选定的门种。
+- [缺料查上一步](workshop-quickstart.md#缺料时查上一步)沿用已授权中枢的同一帧库存和样板。`HubCraft.View.sourcesFor` 按完整品样匹配其他有效登记的产物。新增可登记做法无需另配前后关系。菜单只为确有缺口的原料开放一步查询，每次制作独立选仓、预览和提交。
+- 做法兼容版本跟随制作语义。修改消耗、产出或替代规则，导致旧选择不能按原意执行时，提升该版本。变更语言或界面时保留原版本。移除许可或使旧样板失效后，保留机主撤销的入口，不能替换旧登记的原料或产物。
+- [HubStock](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/logistics/HubStock.java) 为查货和合成提供同一批实仓数据。预览不占用库存。核准的一份制作在同一笔工坊内部提交中扣料、入仓和记账。领取另走原仓的玩家存取，不能根据合成回执再次发货。
+- 样板跟随中枢实物。有登记时，即使断开了所有仓，也应使用现有拆机确认。已失效的样板同样计入。确认之后登记内容改变，若仍有登记，需重新确认。拆机页只警告会丢失样板，不显示受限做法。
+
+**升级和回退。** 中枢的 `craft_patterns` 是可选设置，旧中枢没有这个字段时按空表处理。库中一旦出现新字段，旧版解码器会拒绝读取，即使登记已全部撤销。升级前保留同一停写点的世界、玩家、数据库和配置。回退时保留新字段的读取能力，或按[恢复规范](#故障复核与回退)处理，不要单独回滚一座仓。
+
+## 接入本地加工线路
+
+**收加工成品。** [本地收货](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/logistics/LocalCollection.java)只在收集器上创建许可。用加工机、收集器和目标仓的实例确认线路。持续许可保存在收集器可选设置 `collection_permits` 中。旧机没有此字段就不收加工成品。旧盆关系、仅能打开菜单或能向仓里放物品，都不能代替这一授权。
+
+- 新工艺沿用[加工声明](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/processing/ProcessingRecipe.java)。[成品核对](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/processing/ProcessingProduct.java)确认机型与实际出口能交出的完整品样。主料和当前批次不能用来推断出口留下的旧货。旧品样无法识别时停止该线，仍允许按原许可暂停或解除。
+- [仓内交付](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/logistics/DeliveryRound.java)按目标仓排队，再进同主事务。试送只取点名的一件。未定品仓先合看同仓获准的盆产和加工成品，异品并存时等机主先存一件。使用 `edit.offer` 报价和 `edit.take` 扣出口，在同一次编辑里按实收数写入仓。不要把加工成品归入盆产分类。
+- 试送、增权和搬运要重验当前设备、许可、范围、朝向与在线条件。暂停或解除只减少原许可，可从仍在线的关联端操作。恢复要重新检查并换许可号。库存、关联、区块装卸或原批到期触发重查。收走成品可能让来源机解堵续作，入仓后还可能触发另一条已获准的补料线。
+
+**给加工机补主料。** [本地补料](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/logistics/LocalSupply.java)从转运器背后的已定品仓或加工成品口取货，正面只接主料。同一高度、同一机主、三台紧贴成直线。上游的同一成品口在收集和直送之间只选一路。下游的一个主料口只接受一条补料线。暂停仍占用，另选方向先解除。
+
+- [加工机进料](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/processing/ProcessingInput.java)在受料机所属区域核品样和工艺。`inspect` 的 `stored` 包含在制，`space` 是当前可接收量。旧闲料返回 `legacy_input`，在制、堵塞或待重核时不扣货。`receive` 与玩家手投共用 `ProcessingStock.accept`。返回 0 时放弃整笔，成功时同笔接料并排期。
+- 在同一笔编辑中重查来源。仓线按实存减全仓留量，直送按原报价减本线留量。实际可送量还受主料缺口、可用空间和单组上限约束。转运试送最多一件，到机即加工。持续需另行确认，补到值 1～8 限制机内数量，不限制累计消耗。按目标实际接收量扣仓或原成品报价，任一步不成立就放弃整笔草稿。持续补料按转运器合并唤醒，实存、许可、留量、装卸或批次变化时重查。
+- [线路设置](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/logistics/LogisticsRecords.java)保留原 `teaneko:transporter` 实例。许可写转运器的 `supply_setting`，共用留量写单品仓的 `silo_reserve`。无许可字段的机壳不送，无留量字段的仓按零读取。仓改品前须解除相关线路并清空留量。手取和手动样板合成不受自动补料留量限制。
+- [路由恢复](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/logistics/NetworkRoutes.java)把 v1 仓补和直送许可一律视为暂停，保留线路、占位和原许可号。需机主重验端点并明确授权后换号启用 v2。收集许可、盆关系、入网凭证和仓留量维持原语义。
+- 暂停与解除复核机主、当前入口和原许可，远端卸载、旧品样失效时仍可减权。停送只拦后续搬运，已成交的新料照常加工。持续线可在机主离线但设备在线且可核实时工作，不能补算离线搬运。设置成功与实际搬运回执分开。
+
+**升级和回退。** 本地收货、补料和留量均会保存新字段。旧解码器遇到未知字段可能拒绝启动。清空设置不能代替[同一停写点的完整回退](#故障复核与回退)。
+
 ## 做一次可靠的交付
 
 先选定本次操作的入口。现场请求使用带连接标识的 `FoliaOnlinePlayerRef` 和 `submit(entry, actor, request, work)`，自动收集使用没有玩家的重载。`WorkshopRequest` 固定本次操作号、动作和原始参数，业务再绑定主人、入口实例和发起人。重提同一请求只查原结果，不能改用新号重做，也不能用旧号替换参数。
+
+涉及多座实仓的预览可参照 [HubCraft](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/logistics/HubCraft.java)。只核对实际参与的中枢和仓，读取前后比较各自修订和 `IWorkshop.loadEpoch`，负值不可用。进入队列执行时先用 `edit.require(ref, revision, true)` 绑定当前代次，再与预览比对。卸载再加载即使修订相同也要重看。代次不进入存档或原号参数。
+
+登记、撤销与制作都要在编辑回调内调用 `edit.requirePermission(FoliaItemBrowser.RECIPE_PERMISSION)`。声明的节点全部生效，不能用无玩家提交代替。公共层核对相关实物后，回到原连接的玩家实体域同时判断现场操作资格与附加权限。以这一次复验作权限裁决，拒绝时不改物料，事后撤权不推翻已成交回执。
 
 1. 在回调里校验预览修订、在线要求、同主关系和操作条件。`require(ref, revision, true)` 同时绑定加载代次。未绑定在线代次的关联机只允许更新设置或关系。只读快照不能作为下一次的扣减依据。
 2. 汇收到未定品仓时，在列举候选前调用 `requireLoadedSet()`。启动补扫未完时先登记受影响的仓，等 `IWorkshopObserver.ready()` 再看。已在线候选都经 `edit.offer` 报价，无货的盆也要记录下一结算点。到期、同主加载集合改变或任一报价过期都要重新计算。玩家手存不需要比较各盆。
@@ -79,15 +129,30 @@ public Map<String, Field<?>> fields(NamespacedKey type) {
 
 ### 让第一次可见的点击就生效
 
-工坊面板用 `openSession` 或 `replaceForViewer` 开窗后再调用 `watchForViewer` 时，首次订阅刷新完成前，菜单服务会拦截点击。开窗先在玩家执行域校验权限，设置标题、皮肤和行数。布局留空，或只显示没有动作的核验提示。等订阅生效，再检查权限和最新修订，一次绘出内容与可用按钮。加工倒计时也从这一帧开始预约。
+工坊面板用 `openSession` 或 `replaceForViewer` 开窗后再调用 `watchForViewer` 或 `watchDepositForViewer` 时，首次订阅刷新完成前，菜单服务会拦截点击。开窗先在玩家执行域校验权限，设置标题、皮肤和行数。布局留空，或只显示没有动作的核验提示。等订阅生效，再检查权限和最新修订，一次绘出内容与可用按钮。从这一帧开始预约进度重绘，实际截止取库存记录。
 
 换页后不重放旧槽位的点击。验收时在真实按钮首次出现后立即单击，核对扣料、库存和返回页面。若操作来得过早，尚未开放的按钮不应出现在界面上。
 
 ### 同窗投料
 
-[碾磨机和提取机](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/processing/ProcessingPanel.java)共用[投料菜单](menu.md#投料菜单)。选料时保存背包原格、当时按键、完整品样、原叠数量、可投数量和目标修订。背包变动与机身通知都触发重绘。对应原件或机内状态变化时，旧预览不能继续提交。
+[栽培盆](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/planter/PlanterPanel.java)、[单品仓](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/logistics/SiloPanel.java)、[回收机](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/recycler/RecyclerPanel.java)、[碾磨机和提取机](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/processing/ProcessingPanel.java)共用[投料菜单](menu.md#投料菜单)。选料时保存背包原格、当时按键、完整品样、原叠数量、可投数量和目标修订。背包变动与机身通知都触发重绘。对应原件或机内状态变化时，旧预览不能继续提交。
 
-投料格为 19，取消为 25，机内原料和成品分别显示在 10、16。确认时用本次操作号发起 `workshop.submit`，把选料时的原槽、品样、原数量和本次可投数交给 `edit.deposit`。例如右键选一件再左键确认，交付依据仍是右键选中的一件。机内原料写到原有库存字段，未加工的可用量按实际取货另走 `withdraw`。界面上的样品不计入库存，物流不能提走预览。
+下表为开发版主页面上栏槽号，从 0 开始，每行九格。投料区只有已选实物对应的目标能接受左键。设置、确认与管理页有各自的动作表，不把同一个编号跨页解释为同一操作。
+
+| 入口 | 行数与投料目标 | 另行保护的动作 |
+| --- | --- | --- |
+| 碾磨机、提取机 | 3 行，10 主料 | 追加时 4 所示本次数量、13 工艺、15 堵塞提示只读，16 取货、19 退未锁余料、22 物流、25 撤选 |
+| 栽培盆 | 5 行，10 插件、19 母种、28 补给 | 7 物流、22 进度、25 取收成、36 配方或拆插件、37 退补给、38 取种、42 停或续养、43 放弃救治、44 撤选或返回。复核页 39 取消、41 执行 |
+| 回收机 | 3 行，10 回收 | 13 余点只读，16 取芽珀。22 有选择时撤选，未选且成品已取空、有余点时可发起弃余，复核用 21／23 |
+| 单品仓 | 4 行，11 存入 | 4 品样、13 实存、15 取货、22 留量、28 线路、31 撤选、34 设置。空仓改品另看新旧样，30 取消、32 确认存一件 |
+| 工坊中枢 | 6 行，9～17 选实仓后才开放 29 代存 | 31 同品合计只读，33 从原仓取，49 撤选或返回。筛选和排序不能更换已选实仓，不能远程改品 |
+| 收集器、转运器 | 5 行普通箱，无玩家投料目标 | 线路试送、持续、暂停与解除分开。机身复核用 39／41，六行管理窗用 48／50。试送成品入仓和试送主料开工后果不同 |
+
+中枢主窗 38 筛选、40 样板、42 管理。管理或样板返回时只沿用本窗的条件、顺序和有效仓票，重新核对原仓及权限，重建订阅。背包选择和已发起的确认不能跨页保留。汇收页开启自动汇收后仍回该页，49 逐级退到管理页和仓列表。首页 4 停收的复核结束后回首页。
+
+仓前存入、改品和中枢代存选料时，由 `SiloAccess.Slot` 保存入口与实仓的加载代次。重绘、提交以及队内 `edit.require` 绑定后都要核对原代次和实仓修订。重载后即使库存相同也须重新选料，代次不写入持久化请求。选料时只能存一件，期间即使有人取走 32 件，也不能将已核对的数量扩大成 33 件。
+
+确认时用本次操作号发起 `workshop.submit`，把选料时的原槽、品样、原数量和本次可投数交给 `edit.deposit`。例如右键选一件再左键确认，交付依据仍是右键选中的一件。机内原料写到原有库存字段，未加工的可用量按实际取货另走 `withdraw`。界面上的样品不计入库存，物流不能提走预览。
 
 ### 只按实际取出的件数扣货
 
@@ -140,7 +205,9 @@ return workshop.submit(ref, actor, request, edit -> {
 
 ## 栽培与外观
 
-[栽培周期](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/planter/PlanterCycle.java)保留母种样品和品系。田间与盆内共享有效特性及草害计算。开轮即固定时长、用料和本轮的判定结果，半程才公开草害。更新到当前时刻时依次推进，直到遇到满组、等待用料、停机或仍在生长的轮次。离线时不会补做外部送货。取走库存才释放容量。
+[栽培周期](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/planter/PlanterCycle.java)保留母种样品和品系。插件先装。新投一袋母种使用 `planter.PUT_SEED_AUTO`，同笔设置定量余轮并尝试开轮。先判满盆、等肥，实际开轮才扣肥、固定时长和本轮结果，半程才公开草害。药足一次扣清并续原轮。满盆等实取腾位，离线不补做外部送货。
+
+[栽培回执](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/planter/PlanterRecords.java)仍按旧 `planter.PUT_SEED` 验装种未开轮。旧停机母种保持原状。生长中要求停机则本轮收完再停，待肥、满盆可直接停。仅有母种的空闲态可确认续养，定量有余轮就续余轮。调量、切换模式、拆下计数插件或取回母种会清余轮。取回再投按当前设置另起，定量完成或退化不会自行重种。
 
 世界展示只安排下一次可见阶段和结算点。八个阶段的盆栽模型从田间贴图派生，机身、植株和仓牌各自更新。新增外观沿用[展示模型声明](block-rendering.md)，只引用[已交付原图](schema/neko-pilot-art.md)。配套资源包的四位数字由单件图标和分位数据组成，最多显示 4096。只给授权连接发送仓牌内容，不能使用私有通道时共用空白牌，具体库存仍能由主人打开面板读取。原地切换游戏模式时，按登录代次、世界和已订阅区块合并一次玩家实体域同步。下一刻重核本人标牌授权，旁观时撤下图标与数字，恢复生存后按当前库存重建，无需移动或重新开窗。
 

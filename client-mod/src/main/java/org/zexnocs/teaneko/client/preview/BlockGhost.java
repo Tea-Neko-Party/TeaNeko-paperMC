@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -39,9 +40,9 @@ import java.util.Optional;
  * 收集阶段只提交值数据，延后执行的顶点回调不持有世界、玩家、渲染上下文或自有显存。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 record BlockGhost(BlockPos pos, BlockState original, Vec3 origin, List<Face> faces, VoxelShape marker) {
     private static final int ALPHA = 0x66000000;
@@ -78,7 +79,11 @@ record BlockGhost(BlockPos pos, BlockState original, Vec3 origin, List<Face> fac
             }
             targets.put(pos, state);
         }
+        return bake(client, level, targets);
+    }
 
+    /** 本地计划直接使用原版状态，旧服消息才需要解析字符串。仅旧版未知状态保留位置标记。 */
+    static List<BlockGhost> bake(Minecraft client, ClientLevel level, Map<BlockPos, Optional<BlockState>> targets) {
         var models = client.getModelManager().getBlockStateModelSet();
         var result = new ArrayList<BlockGhost>(targets.size());
         var parts = new ArrayList<BlockStateModelPart>();

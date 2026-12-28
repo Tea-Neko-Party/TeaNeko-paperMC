@@ -1,10 +1,13 @@
 package org.zexnocs.teaneko.mc.feature.breeding;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.format.TextColor;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
@@ -35,9 +38,9 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  * 一次启动共用的育种文案与样式。物品工厂、背包更新和田间面板只读同一份快照。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/28
  * @since MC-1.6.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 @Service
 public final class CropLabels {
@@ -186,6 +189,55 @@ public final class CropLabels {
         return stack;
     }
 
+    /**
+     * 种袋和投料预览共用的两行属性。只处理展示，不从说明反推品系或计分。
+     *
+     * @param potential 潜力说明
+     * @param stats 生长、产量和抗性说明
+     * @author zExNocs
+     * @date 2026/12/28
+     * @since MC-1.11.0
+     * @version MC-1.11.0
+     */
+    public record SeedLines(TextComponent potential, TextComponent stats) {
+        /**
+         * 只使用调用方已核验的数值，潜力上限沿用品系规则。
+         *
+         * @param messages 含育种文案的语言表
+         * @param level 潜力等级
+         * @param growth 生长点数
+         * @param yield 产量点数
+         * @param resistance 抗性点数
+         * @param color 种袋或补充说明的文字颜色
+         */
+        public SeedLines(FoliaMessages messages, int level, int growth, int yield, int resistance, TextColor color) {
+            this(text(messages.format("seed.teaneko.potential",
+                            Map.of("potential", level, "cap", CropStrain.Cultivation.limit(level))), color),
+                    text(messages.format("seed.teaneko.stats",
+                            Map.of("growth", growth, "yield", yield, "resistance", resistance)), color));
+        }
+
+        /**
+         * 旧种袋的说明可能只有特性。忽略颜色，逐项按整行比对，保留原样品的全部说明。
+         *
+         * @param seed 玩家域内的种袋图标
+         * @param hints 待追加的菜单提示
+         * @param compact 面板已有的简写，为空时直接补种袋原格式
+         */
+        public void appendMissing(ItemStack seed, List<Component> hints, @Nullable SeedLines compact) {
+            var lore = seed.getItemMeta().lore();
+            var lines = lore == null ? List.<String>of()
+                    : lore.stream().map(PlainTextComponentSerializer.plainText()::serialize).toList();
+            var fallback = compact == null ? this : compact;
+            if (!lines.contains(potential.content()) && !lines.contains(fallback.potential.content())) {
+                hints.add(fallback.potential);
+            }
+            if (!lines.contains(stats.content()) && !lines.contains(fallback.stats.content())) {
+                hints.add(fallback.stats);
+            }
+        }
+    }
+
     /** 只把当前种粒的实际属性写上种袋，额外组件的说明由声明它的扩展提供。 */
     List<Component> seedLore(CropSpecies species, CropStrain strain) {
         var lines = new ArrayList<Component>();
@@ -195,10 +247,10 @@ public final class CropLabels {
                 ? messages.format("seed.standard.story", Map.of("species", species.name()))
                 : messages.text(storyKey);
         lines.add(text(description, story));
-        lines.add(text(messages.format("seed.teaneko.potential",
-                Map.of("potential", strain.potential(), "cap", strain.limit())), body));
-        lines.add(text(messages.format("seed.teaneko.stats", Map.of("growth", strain.growth(),
-                "yield", strain.yield(), "resistance", strain.resistance())), body));
+        var attributes = new SeedLines(messages, strain.potential(), strain.growth(), strain.yield(),
+                strain.resistance(), body);
+        lines.add(attributes.potential());
+        lines.add(attributes.stats());
         for (var id : traits(strain)) {
             lines.add(trait(species, id, strain.level(id)));
         }

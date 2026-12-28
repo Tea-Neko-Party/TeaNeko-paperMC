@@ -98,6 +98,7 @@ import org.zexnocs.teaneko.mc.feature.breeding.config.HybridConfig;
 import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
+import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropPedigree;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.HybridSnapshot;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -134,9 +135,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropExtensionFixture.LOCUS
  * 在模拟区域内通过真实物品注册、育种田回调、区块字段和库存提交走完施肥、两类收获和复种。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.1.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 class BreedingFieldTest {
     private static final NamespacedKey SPIDER_ORCHID = new NamespacedKey("teaneko", "spider_orchid");
@@ -818,6 +819,14 @@ class BreedingFieldTest {
         assertEquals(birth.strain(), decode(drops.get(1)));
         assertEquals(NekoCrops.CAT_TAIL_EAR, items.keyOf(drops.getLast()).orElseThrow());
         assertFalse(drops.getLast().getPersistentDataContainer().has(ICropSeedItem.STRAIN));
+        var before = CropData.field(state(center));
+        for (boolean textured : List.of(false, true)) {
+            when(menus.hasMenuResources(player)).thenReturn(textured);
+            interact(center, true);
+            assertEquals(CropTestData.LABELS.field("sample.eligible"), tooltip(24).getLast());
+        }
+        assertArrayEquals(before, CropData.field(state(center)));
+        assertNull(slots[0]);
         leftClick(center);
         assertEquals(drops.get(1).getAmount(), slots[0].getAmount());
         assertTrue(slots[0].getAmount() == 2 || slots[0].getAmount() == 3);
@@ -835,6 +844,9 @@ class BreedingFieldTest {
         assertEquals(drops.get(1).getAmount() - 1, slots[0].getAmount());
         assertEquals(birth.strain(), state(next).plant().strain());
         assertNull(state(next).plant().pedigree());
+        interact(next, true);
+        assertEquals(CropTestData.LABELS.field("sample.noRecord"), tooltip(10).getLast());
+        assertFalse(buttons.containsKey(24));
     }
 
     @Test
@@ -1437,7 +1449,8 @@ class BreedingFieldTest {
     @Test
     void sameSpeciesMutationRetainsBothParentsAndShowsHybridOrigin() {
         var starter = breeding.starter(Material.WHEAT_SEEDS).orElseThrow();
-        var parents = List.of(new CropParent(0, starter, 0), new CropParent(8, starter, 0));
+        var other = new CropStrain(starter.species(), 0, 120, 5, 5, 2, Map.of());
+        var parents = List.of(new CropParent(0, starter, 0), new CropParent(8, other, 0));
         long now = System.currentTimeMillis();
         var child = PollenWindow.calculate(CropFieldState.rack(now - 10_000), parents, now,
                 breeding, breeding.snapshot(), mock(RandomGenerator.class)).state();
@@ -1446,6 +1459,82 @@ class BreedingFieldTest {
         interact(center, true);
         assertTrue(tooltip(10).getFirst().contains(" · 杂交 · "));
         assertTrue(tooltip(24).contains("小麦 × 小麦"));
+        assertEquals(CropTestData.LABELS.field("sample.sameSpecies"), tooltip(24).getLast());
+    }
+
+    @Test
+    void oldChildKeepsItsBirthAcrossMaturityDismantlingNeighborChangesAndRuleReload() throws Exception {
+        hatch(0);
+        // 刚出苗时累计进度为零，在旧版四分之一毫秒和现版二十分之一毫秒中编码一致。
+        var bytes = CropData.field(state(center));
+        bytes[0] = 4;
+        var old = CropData.field(bytes, breeding, 0);
+        var mature = old.plant().matureAt();
+        var labels = CropTestData.LABELS;
+        var panel = new CropInspection(breeding, new CropJournal(false, labels, items), old, Map.of(), mature - 1,
+                new CropPrediction.Selection(() -> fail()), null, (viewer, action) -> fail(), (click, action) -> fail());
+        buttons = panel.layout().buttons();
+        assertEquals(labels.field("sample.growing"), tooltip(24).getLast());
+        assertEquals(mature, panel.nextChangeAt());
+        var instance = placed.get(center);
+        field.change(center, instance, state(center), old, new FoliaInventoryChanges(), mature);
+        interact(center, true);
+        var original = tooltip(24);
+        assertEquals(labels.field("sample.eligible"), original.getLast());
+        field.dismount(center, instance, mature);
+        sow(flower, breeding.starter(Material.WHEAT_SEEDS).orElseThrow(), mature);
+        pending.run();
+        assertFalse(buttons.containsKey(26));
+        assertEquals(original, tooltip(24));
+
+        var before = breeding.snapshot();
+        var mapper = JsonMapper.builder().build();
+        var rules = mapper.readTree(Files.readAllBytes(Path.of("src/main/resources", HybridConfig.RESOURCE)));
+        ((ObjectNode) rules.at("/rules/formula")).put("q", 0);
+        var next = before.prepare(mapper.writeValueAsBytes(rules));
+        pending = null;
+        breeding.publish(before, next);
+        assertNotNull(pending);
+        pending.run();
+        assertEquals(original, tooltip(24));
+        pending = null;
+        assertThrows(IllegalArgumentException.class, () -> next.prepare(new byte[]{'{'}));
+        assertSame(next, breeding.snapshot());
+        assertNull(pending);
+        assertEquals(original, tooltip(24));
+        assertEquals(old.plant().pedigree(), state(center).plant().pedigree());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "cat_tail, wheat_seedling, cat_tail, eligible",
+            "cat_tail, wheat_seedling, wheat_seedling, lowTier",
+            "test_crop, wheat_seedling, cat_tail, unavailable",
+            "cat_tail, wheat_seedling, test_crop, unavailable"
+    })
+    void birthChecksActualBackcrossChildAndRequiresRuleData(String first, String second, String child, String reason) {
+        var sample = breeding.species(NekoCrops.CAT_TAIL);
+        var extra = new CropSpecies(new CropStrain(new NamespacedKey("teaneko", "test_crop"),
+                0, 120, 4, 4, 3, Map.of()), "试种", "试种袋", 1, 1, null, sample.product(), sample.form(), null,
+                strain -> 0, strain -> 0, List.of());
+        ICropFamily extension = () -> List.of(extra);
+        try (var extended = new CropBreeding(List.of(crops, extension))) {
+            var a = extended.species(new NamespacedKey("teaneko", first)).initial();
+            var b = extended.species(new NamespacedKey("teaneko", second)).initial();
+            var type = extended.species(new NamespacedKey("teaneko", child));
+            var birth = new CropPedigree(new CropParent(0, a, 0), new CropParent(8, b, 0),
+                    (a.growth() + b.growth()) / 2.0, (a.yield() + b.yield()) / 2.0,
+                    (a.resistance() + b.resistance()) / 2.0, type.initial());
+            var plant = CropPlant.start(type, type.initial(), 0, birth);
+            var bytes = CropData.field(CropFieldState.empty(0).planted(plant));
+            var plot = CropData.field(bytes, extended, plant.matureAt());
+            var labels = CropTestData.LABELS;
+            var panel = new CropInspection(extended, new CropJournal(true, labels, items), plot, Map.of(),
+                    plant.matureAt(), new CropPrediction.Selection(() -> fail()), null,
+                    (viewer, action) -> fail(), (click, action) -> fail());
+            buttons = panel.layout().buttons();
+            assertEquals(labels.field("sample." + reason), tooltip(24).getLast());
+        }
     }
 
     @Test
@@ -2909,6 +2998,10 @@ class BreedingFieldTest {
         }
         assertTrue(support.onInteract(gate, rack, new FoliaBlockInteraction(reference, false)));
         assertTrue(buttons.containsKey(17));
+        if (weed > 0) {
+            assertEquals(CropTestData.LABELS.field("sample.weed"), tooltip(10).getLast());
+            assertFalse(buttons.containsKey(24));
+        }
         assertNull(slots[0]);
         when(gate.getType()).thenReturn(Material.OAK_FENCE_GATE);
         leftClick(gate);

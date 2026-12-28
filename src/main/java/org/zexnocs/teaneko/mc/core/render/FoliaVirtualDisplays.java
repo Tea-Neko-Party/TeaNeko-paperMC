@@ -33,11 +33,12 @@ import java.util.concurrent.ConcurrentMap;
  * 每个连接的实体域批量比对已发送状态，无人观看时不创建物品或分配实体编号。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
+    final FoliaNpcScene npcs = new FoliaNpcScene();
     private final FoliaGlassProjection glass;
     private final ConcurrentMap<FoliaViewChunk, Map<FoliaDisplayKey, FoliaDisplayImage>> images =
             new ConcurrentHashMap<>();
@@ -173,7 +174,7 @@ final class FoliaVirtualDisplays implements IFoliaDisplayOutput, Listener {
             return;
         }
         var viewer = new FoliaViewSession(reference, world, execution, logger,
-                sessions, watchers, images, labels, glass, channel, this::connect);
+                sessions, watchers, images, labels, npcs, glass, channel, this::connect);
         var previous = sessions.put(reference.uuid(), viewer);
         if (previous != null) {
             previous.disconnected();

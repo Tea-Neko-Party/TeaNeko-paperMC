@@ -6,6 +6,8 @@ import org.zexnocs.teaneko.mc.feature.breeding.CropJournal.Icon;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropSpecies;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
+import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropPedigree;
+import org.zexnocs.teaneko.mc.feature.breeding.genetics.HybridSnapshot;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,9 +21,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropText.percent;
  * 已占用田格的只读说明。只用观察时可见的进度和概率，不提前展示变草、收获或退化抽取结果。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.6.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding,
                    Map<Integer, CropPlant> neighbors, long now) {
@@ -41,6 +43,10 @@ record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding
         for (var extra : strain.attributes()) {
             center.add(text(extra.describe(strain.components()), labels.story));
         }
+        var birth = plant.pedigree();
+        if (birth == null) {
+            center.add(journal.line("sample.noRecord"));
+        }
         var name = plantName(type, plant);
         buttons.put(10, journal.plant(type, plant, now, true, journal.focus(name), center));
         stats(buttons, type, plant, risk, ripe, seconds);
@@ -55,7 +61,6 @@ record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding
                     : journal.line(snapshot.hasTraitTarget(id) ? "trait.conditional" : "trait." + id);
             buttons.put(slot++, journal.button(Icon.trait(id), labels.trait(type, id, strain.level(id)), hint));
         }
-        var birth = plant.pedigree();
         if (birth != null) {
             var base = birth.baseline();
             buttons.put(24, journal.button(Icon.FAMILY, text(labels.field("family"), labels.name),
@@ -65,7 +70,8 @@ record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding
                             "resistance", base.resistance())),
                     journal.line("family.diff", of("growth", delta(strain.growth() - base.growth()),
                             "yield", delta(strain.yield() - base.yield()),
-                            "resistance", delta(strain.resistance() - base.resistance())))));
+                            "resistance", delta(strain.resistance() - base.resistance()))),
+                    sample(birth, strain, snapshot, ripe)));
         }
         String key = ripe ? "title.ripe" : "title.growing";
         var values = of("species", type.name(), "progress", progress, "growth", strain.growth(),
@@ -74,6 +80,27 @@ record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding
         // 默认字体下为箱子标题留出两端边距，长名称的完整三维始终能在中心格查看。
         int width = title.codePoints().map(c -> c == ' ' ? 4 : c > 127 ? 9 : 6).sum();
         return width > 160 ? labels.field(key + ".short", values) : title;
+    }
+
+    /**
+     * 只认出苗时实际选中的双亲和本株物种，不按当前邻株或新规则重算出生概率。
+     * 规则发布前已核验各物种的供粉和育出需求，单独登记的扩展物种可能没有对应数据。
+     */
+    private Component sample(CropPedigree birth, CropStrain strain, HybridSnapshot snapshot, boolean ripe) {
+        var first = birth.first().strain().species();
+        var second = birth.second().strain().species();
+        if (first.equals(second)) {
+            return journal.line("sample.sameSpecies");
+        }
+        var rules = snapshot.config().species();
+        var child = rules.get(strain.species());
+        if (child == null || !rules.containsKey(first) || !rules.containsKey(second)) {
+            return journal.line("sample.unavailable");
+        }
+        if (child.tier() < 1) {
+            return journal.line("sample.lowTier");
+        }
+        return journal.line(ripe ? "sample.eligible" : "sample.growing");
     }
 
     /** 中心格与产物、种袋两格共用同一收获范围，只按公开属性计算，不读取本株的实际抽取结果。 */
@@ -195,7 +222,7 @@ record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding
         var name = labels.field("weed.origin", of("weed", weed, "species", type.name()));
         var impact = journal.line("weed.speed", of("speed", (4 - grade) * 25));
         buttons.put(10, journal.plant(type, plant, now, true, journal.focus(name),
-                List.of(journal.line("weed.sterile"), impact, journal.line("weed.refund"))));
+                List.of(journal.line("weed.sterile"), impact, journal.line("weed.refund"), journal.line("sample.weed"))));
         buttons.put(13, journal.button(Icon.WEED_WARNING,
                 text(labels.field("weed.danger", of("weed", weed)), labels.warning),
                 impact, journal.line("weed.area"), journal.line("weed.strongest")));

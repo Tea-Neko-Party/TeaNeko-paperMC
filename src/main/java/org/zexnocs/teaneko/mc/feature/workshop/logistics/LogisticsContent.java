@@ -32,19 +32,21 @@ import static org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe.shapeles
  * 猫猫科技的物流零件、机器和工作台配方。簧片与栽培盆插件共用同一物品身份。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 @Service
 final class LogisticsContent implements IFoliaContentModule {
     static final NamespacedKey PADDLE_WHEEL = new NamespacedKey("teaneko", "paddle_wheel");
     static final NamespacedKey REED = new NamespacedKey("teaneko", "reed");
     static final NamespacedKey COLLECTOR = new NamespacedKey("teaneko", "collector");
+    static final NamespacedKey TRANSPORTER = new NamespacedKey("teaneko", "transporter");
     static final NamespacedKey SILO = new NamespacedKey("teaneko", "silo");
     static final NamespacedKey HUB = new NamespacedKey("teaneko", "workshop_hub");
     static final int SILO_STACKS = 64;
     static final String COLLECTOR_MODEL = "teaneko:machines/collector/block";
+    static final String TRANSPORTER_MODEL = "teaneko:machines/transporter/block";
     static final String SILO_MODEL = "teaneko:machines/silo/block";
     static final String HUB_MODEL = "teaneko:machines/workshop_hub/block";
     static final String HUB_ONLINE = "teaneko:machines/workshop_hub/online";
@@ -55,7 +57,8 @@ final class LogisticsContent implements IFoliaContentModule {
     LogisticsContent(LogisticsText language) {
         var labels = language.messages;
         items = List.of(new PaddleWheel(PADDLE_WHEEL, labels), new Reed(REED, labels),
-                new Collector(COLLECTOR, labels), new Silo(SILO, labels), new Hub(HUB, labels));
+                new Collector(COLLECTOR, labels), new Transporter(TRANSPORTER, labels),
+                new Silo(SILO, labels), new Hub(HUB, labels));
     }
 
     /** {@inheritDoc} */
@@ -74,7 +77,7 @@ final class LogisticsContent implements IFoliaContentModule {
      * 每份穗和簧片各占一格。初始化时展开普通告示牌标签，所有木种共用一条配方和图鉴索引。
      *
      * @param items 已初始化的物品注册表
-     * @return 只在工作台开放的五条无序配方
+     * @return 只在工作台开放的无序配方
      */
     @Override
     public List<FoliaStationRecipe> recipes(IFoliaItemRegistry items) {
@@ -94,6 +97,8 @@ final class LogisticsContent implements IFoliaContentModule {
                         .workbenchOnly(),
                 shapeless(COLLECTOR, items.create(COLLECTOR, 1),
                         custom(PADDLE_WHEEL), material(Material.HOPPER), material(Material.BARREL)).workbenchOnly(),
+                shapeless(TRANSPORTER, items.create(TRANSPORTER, 1),
+                        custom(PADDLE_WHEEL), plain(Material.DROPPER)).workbenchOnly(),
                 shapeless(SILO, items.create(SILO, 1),
                         ear, material(Material.BARREL), anyOf(signs)).workbenchOnly(),
                 shapeless(HUB, items.create(HUB, 1),
@@ -195,6 +200,23 @@ final class LogisticsContent implements IFoliaContentModule {
     private static final class Collector extends Product {
         Collector(NamespacedKey key, FoliaMessages labels) {
             super(key, Material.GLASS, labels, text(labels.text("item.teaneko.collector.use")));
+        }
+    }
+
+    /**
+     * 沿用原转运器机壳的物品身份和玻璃载体，已发出的旧物品仍可放置。
+     *
+     * @author zExNocs
+     * @date 2026/12/28
+     * @since MC-1.9.0
+     * @version MC-1.11.0
+     */
+    @FoliaItemModel(value = "teaneko:machines/transporter", variants = TRANSPORTER_MODEL,
+            category = CATEGORY, recipeCategory = "machines", menuFallback = Material.HOPPER)
+    private static final class Transporter extends Product {
+        Transporter(NamespacedKey key, FoliaMessages labels) {
+            super(key, Material.GLASS, labels, text(labels.text("item.teaneko.transporter.use")),
+                    text(labels.text("item.teaneko.transporter.manual")));
         }
     }
 

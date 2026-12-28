@@ -26,17 +26,16 @@ import static org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation.BACK;
  * 按机型一次声明背包图标、静态机身和可拆部件。装配时同一实例同时贡献物品与方块。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 @Service
 final class MachineContent implements IFoliaContentModule {
-    private static final String CATEGORY = "neko_tech";
+    private static final String CATEGORY = "machines";
     private static final String MODELS = "teaneko:machines/";
     static final Map<NamespacedKey, Function<MachineShell.Assembly, MachineShell>> TYPES = Map.ofEntries(
             entry(new NamespacedKey("teaneko", "seed_cabinet"), SeedCabinet::new),
-            entry(new NamespacedKey("teaneko", "transporter"), Transporter::new),
             entry(new NamespacedKey("teaneko", "storage_interface"), StorageInterface::new),
             entry(new NamespacedKey("teaneko", "relay_post"), RelayPost::new),
             entry(new NamespacedKey("teaneko", "power_furnace"), PowerFurnace::new),
@@ -91,23 +90,6 @@ final class MachineContent implements IFoliaContentModule {
     private static final class SeedCabinet extends MachineShell {
         SeedCabinet(Assembly assembly) {
             super(assembly, MODELS + "seed_cabinet/block");
-        }
-    }
-
-    /**
-     * 转运器的机身及物品图标。
-     *
-     * @author zExNocs
-     * @date 2026/12/27
-     * @since MC-1.9.0
-     * @version MC-1.9.0
-     */
-    @FoliaItemModel(value = MODELS + "transporter", variants = MODELS + "transporter/block",
-            category = CATEGORY, menuFallback = Material.HOPPER)
-    @FoliaViewModel(value = MODELS + "transporter/block", rotations = BACK)
-    private static final class Transporter extends MachineShell {
-        Transporter(Assembly assembly) {
-            super(assembly, MODELS + "transporter/block");
         }
     }
 

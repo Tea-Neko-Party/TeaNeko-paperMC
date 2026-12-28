@@ -2,6 +2,7 @@ package org.zexnocs.teaneko.mc.feature.workshop.logistics;
 
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
+import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
@@ -18,6 +19,7 @@ import java.util.IntSummaryStatistics;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import static net.kyori.adventure.text.format.NamedTextColor.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent.COLLECTOR;
@@ -27,9 +29,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.BY
  * 中枢和在线收集器看到的是同一份待收清单。历史汇收回执只展示实际结果，不再次执行交付。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 final class CollectionPanel extends LogisticsDisplay {
     private final LogisticsPage page;
@@ -78,60 +80,97 @@ final class CollectionPanel extends LogisticsDisplay {
         return new Pending(planters, offers, lines);
     }
 
-    /** 一次手动汇收不改自动设置，按钮观察到完整回执后再显示按盆明细。 */
-    void controls(MachineRef hub) {
-        page.link(28, button(WorkshopIcons.icon("pending", Material.FLOWER_POT, textured), tr(ALL + "pending"),
-                snapshot(hub).summary()), p -> new CollectionPanel(p).pending(hub, 0));
-        var collect = icon("collect_all", Material.HOPPER, tr(ALL + "collect_all"), tr(ALL + "once"));
-        page.buttons.put(30, page.act(collect, click ->
-                panel.service.collect(page.entry, click.player(), click.clickId(), hub)
-                        .thenCompose(result -> page.show(click, p -> new CollectionPanel(p).report(result, 0)))));
-        boolean automatic = routes.hub(hub).automatic();
-        var toggle = icon(automatic ? "enabled" : "disabled", Material.LEVER,
-                tr(ALL + (automatic ? "enabled" : "disabled")), tr(ALL + (automatic ? "disable" : "enable")),
-                tr(ALL + (automatic ? "disable_hint" : "enable_hint")));
-        var request = new Request(Action.AUTOMATIC, hub, null, null, Set.of(), null, !automatic);
-        var preview = panel.settings.preview(routes, request);
-        page.buttons.put(32, page.act(toggle, click ->
-                panel.settings.confirm(page.entry, click.player(), click.clickId(), preview)
-                        .thenCompose(receipt -> page.window.tell(switch (receipt.status()) {
-                            case COMMITTED -> tr(ALL + (automatic ? "disabled" : "enabled")).color(GREEN);
-                            case REJECTED -> tr(L + "error.changed").color(RED);
-                            case UNCERTAIN -> reason("unsettled").color(RED);
-                        }))));
+    /** 中枢首页只提供停收，不需要先展开一台在线收集器。 */
+    void stop() {
+        if (routes.hub(page.entry).automatic()) {
+            toggle(4, page.entry, true, null);
+        }
     }
 
-    private void pending(MachineRef hub, int index) {
-        page.backHome();
+    /** 只读合计与逐盆账目分开。当前无实物时不提供手动汇收入口。 */
+    void controls(MachineRef hub, @Nullable Consumer<LogisticsPage> parent) {
+        if (!hub.equals(routes.network(page.entry)) || !page.available(hub)) {
+            page.overview(reason("offline"));
+            page.backHome();
+            return;
+        }
+        var current = snapshot(hub);
+        int total = current.offers().values().stream().mapToInt(Transfer.Offer::available).sum();
+        var amount = WorkshopIcons.icon("pending", Material.FLOWER_POT, textured);
+        if (total > 1 && total <= amount.getMaxStackSize()) {
+            amount.setAmount(total);
+        }
+        page.buttons.put(40, button(amount, tr(ALL + "pending"), current.summary()));
+        if (total > 0) {
+            var collect = icon("collect_all", Material.HOPPER, tr(ALL + "collect_all"), tr(ALL + "once"));
+            page.buttons.put(36, page.left(collect, click -> page.confirm(click, tr(ALL + "confirm_once"),
+                    p -> new CollectionPanel(p).once(hub, current.offers(), parent))));
+        }
+        toggle(44, hub, routes.hub(hub).automatic(), p -> new CollectionPanel(p).controls(hub, parent));
+        if (parent != null) {
+            page.back(parent);
+        } else {
+            page.link(22, icon("inspect", Material.SPYGLASS, tr(ALL + "pending")),
+                    next -> new CollectionPanel(next).pending(hub, 0, p -> new CollectionPanel(p).controls(hub, null)));
+            page.backHome();
+        }
+    }
+
+    private void toggle(int slot, MachineRef hub, boolean automatic, @Nullable Consumer<LogisticsPage> parent) {
+        var toggle = icon(automatic ? "paused" : "repeat", Material.LEVER,
+                tr(ALL + (automatic ? "disable" : "enable")), tr(ALL + (automatic ? "enabled" : "disabled")),
+                tr(ALL + (automatic ? "disable_hint" : "enable_hint")));
+        var request = new Request(Action.AUTOMATIC, hub, null, null, Set.of(), null, !automatic);
+        new RoutingPanel(page).review(slot, toggle, request, parent);
+    }
+
+    /** 保留本次可见的实物报价，切换去向或撤销成员后不得把原动作转给新网络。 */
+    private void once(MachineRef hub, Map<MachineRef, Transfer.Offer> offers, @Nullable Consumer<LogisticsPage> parent) {
+        page.buttons.put(48, page.left(icon("button_cancel", Material.RED_DYE, tr(L + "cancel")), click ->
+                page.show(click, p -> new CollectionPanel(p).controls(hub, parent))));
+        if (!hub.equals(routes.network(page.entry)) || !page.available(hub) || !offers.equals(snapshot(hub).offers())) {
+            page.overview(tr(L + "preview.changed").color(RED));
+            return;
+        }
+        page.buttons.put(50, page.left(icon("collect_all", Material.HOPPER, tr(ALL + "collect_all"),
+                tr(ALL + "once")), click -> panel.service.collect(page.entry, click.player(), click.clickId(), hub)
+                .thenCompose(result -> page.show(click, p -> new CollectionPanel(p).report(result, 0)))));
+    }
+
+    void pending(MachineRef hub, int index, Consumer<LogisticsPage> parent) {
+        page.back(parent);
         if (!hub.equals(routes.network(page.entry)) || !page.available(hub)) {
             page.overview(reason("offline"), tr(L + "help.offline"));
             return;
         }
         var pending = snapshot(hub);
         page.overview(tr(ALL + "pending"), pending.summary().toArray(Component[]::new));
-        var products = new HashMap<MachineRef, PlanterProduct>();
+        var quotes = new HashMap<MachineRef, NetworkRoutes.Quote>();
         var totals = new EnumMap<PlanterProduct, IntSummaryStatistics>(PlanterProduct.class);
-        pending.offers().forEach((planter, offer) -> {
-            var product = PlanterProduct.identify(panel.items, offer.sample());
-            products.put(planter, product);
-            totals.computeIfAbsent(product, ignored -> new IntSummaryStatistics()).accept(offer.available());
-        });
+        for (var planter : pending.planters()) {
+            var offer = pending.offers().get(planter);
+            var quote = routes.quote(panel.workshop, panel.items, planter, offer, null);
+            quotes.put(planter, quote);
+            if (offer != null) {
+                totals.computeIfAbsent(quote.product(), ignored -> new IntSummaryStatistics()).accept(offer.available());
+            }
+        }
         if (pending.planters().isEmpty()) {
             page.buttons.put(22, icon("idle", Material.PAPER, tr(ALL + "none_pending")));
         }
-        page.list(pending.planters(), index, 36, next -> p -> new CollectionPanel(p).pending(hub, next), planter -> {
-            var offer = pending.offers().get(planter);
-            var product = products.get(planter);
-            var path = routes.path(panel.workshop, planter, product, null);
+        page.list(pending.planters(), index, 36, next -> p -> new CollectionPanel(p).pending(hub, next, parent), planter -> {
+            var quote = quotes.get(planter);
+            var product = quote.product();
+            var path = quote.path();
             var title = path.collector() == null ? device(planter)
                     : tr(ALL + "source", "collector", device(path.collector()), "planter", device(planter));
-            var status = page.available(planter) ? productLine(offer) : page.online(planter);
+            var status = page.available(planter) ? productLine(quote.offer()) : page.online(planter);
             var info = new ArrayList<>(List.of(status, destination(path)));
             if (product != null) {
                 var sum = totals.get(product);
                 info.add(tr(ALL + "same_kind", "planters", sum.getCount(), "amount", sum.getSum()));
             }
-            var problem = path.reason() == null && offer != null ? panel.service.problem(planter) : path.reason();
+            var problem = problem(quote);
             if (problem != null) {
                 info.add(reason(problem).color(YELLOW));
                 info.add(tr(L + "help." + problem));
@@ -160,8 +199,8 @@ final class CollectionPanel extends LogisticsDisplay {
 
     private FoliaMenuButton receipt(Line line) {
         var hints = new ArrayList<Component>();
-        if (line.sample() != null && !"unsettled".equals(line.reason())) {
-            hints.add(tr(ALL + "result", "product", name(line.sample()), "amount", line.sent(),
+        if (line.offer() != null && !"unsettled".equals(line.reason())) {
+            hints.add(tr(ALL + "result", "product", name(line.offer().sample()), "amount", line.sent(),
                     "remaining", line.remaining()));
         } else if (line.reason() == null) {
             hints.add(tr(ALL + "no_stock"));

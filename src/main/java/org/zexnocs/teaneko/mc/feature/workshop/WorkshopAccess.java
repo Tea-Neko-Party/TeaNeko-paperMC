@@ -33,9 +33,9 @@ import static java.util.concurrent.CompletableFuture.failedStage;
  * 菜单与物流共用的已提交实存视图。按放置者串行推进和交付，入口代次在排队之前截取。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 @Service
 final class WorkshopAccess implements IWorkshop {
@@ -85,6 +85,12 @@ final class WorkshopAccess implements IWorkshop {
     @Override
     public boolean online(MachineRef ref) {
         return presence.epoch(ref) >= 0;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public long loadEpoch(MachineRef ref) {
+        return presence.epoch(ref);
     }
 
     @Override

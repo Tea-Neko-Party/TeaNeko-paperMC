@@ -7,6 +7,9 @@
   "item.teaneko.dusk_bell_wand.limit": "每批最多放置 {limit} 件。",
   "item.teaneko.dusk_bell_wand.cost": "生存模式下，放置成功就消耗一把手杖，每批只扣一次。",
   "wand.teaneko.material": "请在副手拿可放置的方块。手杖不能放机器。",
+  "wand.teaneko.interaction_denied": "主手交互被拒绝，手杖未生效。",
+  "wand.teaneko.changed": "未放置方块，请核对主副手物品后重新瞄准。",
+  "wand.teaneko.no_target": "这面放不下方块，请换个面试试。",
   "wand.teaneko.blocked": "未放置任何物品，手杖未消耗。",
   "wand.teaneko.partial": "已放置 {placed} 件"
 }

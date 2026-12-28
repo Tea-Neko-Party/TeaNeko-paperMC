@@ -4,13 +4,22 @@ package org.zexnocs.teaneko.mc.core.render.bridge;
  * 每次订阅只服务一个连接代次和世界。网络线程只可查询内存快照、记录不可变信息及投递任务。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 public interface IFoliaViewObserver {
     /** @param available 本次连接的原版包已加载或自带资源已通过协商，失效时为假 */
     void ready(boolean available);
+
+    /**
+     * 原生配对已写入且可安全接替时订阅。解绑由引导直接回收，旧票据不能复用。
+     *
+     * @param track 一次可投影的原生跟踪
+     * @param active 是否接受姿势
+     */
+    default void mannequin(FoliaNpcTrack track, boolean active) {
+    }
 
     /**
      * @param x 区块横坐标

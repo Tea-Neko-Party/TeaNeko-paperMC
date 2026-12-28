@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.feature.workshop;
 
+import org.bukkit.NamespacedKey;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
 import org.springframework.context.support.GenericApplicationContext;
@@ -10,6 +11,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -21,11 +23,36 @@ import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopPlots.PLANTER;
  * 从停服核对实际能扫描到的记录入口回读空机，验证无库存机器仍保留占位与归属。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 final class MachineShellRecoveryTest {
+    /** 旧机壳的空记录须在新目录中唯一登记，恢复时不能凭空生成方向或许可。 */
+    @Test
+    void legacyTransporterKeepsItsClaimWithoutGainingASupplyPermit() {
+        var type = new NamespacedKey("teaneko", "transporter");
+        var pos = new FoliaBlockPosition(UUID.randomUUID(), 3, 64, 4);
+        var ref = new MachineRef(pos, type, UUID.randomUUID(), UUID.randomUUID());
+        IWorkshopRecords legacyShell = () -> Set.of(type);
+        var old = new WorkshopCodec(List.of(legacyShell)).initial(ref);
+        try (var context = new GenericApplicationContext()) {
+            var scanner = new ClassPathBeanDefinitionScanner(context, false);
+            scanner.addIncludeFilter(new AssignableTypeFilter(IWorkshopRecords.class));
+            var workshop = WorkshopCodec.class.getPackageName();
+            scanner.scan(workshop + ".machine", workshop + ".logistics");
+            context.refresh();
+            var codec = new WorkshopCodec(List.copyOf(context.getBeansOfType(IWorkshopRecords.class).values()));
+            var restored = codec.decode(ref.instanceId().toString(), old.raw());
+            assertEquals(old, restored);
+            assertTrue(restored.fields().isEmpty());
+            assertTrue(codec.removable(restored));
+            var plots = new WorkshopPlots();
+            assertTrue(plots.restore(restored.ref()));
+            assertEquals(new WorkshopPlots.Claim(ref.instanceId(), ref.ownerId(), type), plots.claim(pos));
+        }
+    }
+
     @Test
     void coldRecordsKeepIdentityAndClaimWithoutConsumingProductivePlanterSlots() {
         try (var context = new GenericApplicationContext()) {

@@ -20,9 +20,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingStock
  * 仅在玩家域构造按钮副本。原版物品名交由客户端翻译，收成名称沿用育种语言表。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 record ProcessingDisplay(FoliaMessages labels, boolean textured) {
     static final String PREFIX = "processing.teaneko.";
@@ -43,7 +43,7 @@ record ProcessingDisplay(FoliaMessages labels, boolean textured) {
         return new FoliaMenuButton(item);
     }
 
-    /** 只列本机实际可用的单份配方，投料后按已选份数计算整批产量。 */
+    /** 零份展示单份配方，正数预估指定原料的总产量。 */
     Component recipe(ProcessingRecipe recipe, int batch) {
         var line = batch == 0 ? labels.format(PREFIX + "recipe", Map.of(
                 "input", "{input}", "output", "{output}", "amount", recipe.amount))
@@ -57,16 +57,25 @@ record ProcessingDisplay(FoliaMessages labels, boolean textured) {
                 .replaceText(rule -> rule.matchLiteral("{input}").replacement(input));
     }
 
-    /** 秒数向上取整。等待腾空时本份未开工，剩余加工时间固定。 */
+    /** 运行时机芯至少亮一段，旧批不把闲料计入工时。堵塞时停在空档，不预计完成时间。 */
     FoliaMenuButton progress(ProcessingStock stock, long now) {
-        boolean blocked = stock.nextAt() == Long.MAX_VALUE;
-        int seconds = blocked ? SECONDS : Math.clamp(Math.ceilDiv(stock.nextAt() - now, 1000L), 0, SECONDS);
-        var progress = labels.format(PREFIX + "progress", Map.of("done", stock.batch() - stock.remaining(),
-                "total", stock.batch(), "elapsed", SECONDS - seconds, "seconds", SECONDS));
-        var remaining = labels.format(PREFIX + "remaining",
-                Map.of("seconds", (stock.remaining() - 1) * SECONDS + seconds));
-        return icon(blocked ? "product_full" : "running", blocked ? Material.CHEST : Material.CLOCK,
-                blocked ? "blocked" : "running", text(progress, WHITE).decoration(ITALIC, false),
-                text(remaining, WHITE).decoration(ITALIC, false));
+        var recipe = stock.feed().recipe();
+        String model = recipe.machine.getKey() + "_";
+        boolean legacy = stock.legacyInput();
+        int portions = legacy ? stock.remaining() : stock.inputCount();
+        var queue = legacy ? text(labels.format(PREFIX + "legacy.active", Map.of("remaining", portions)), WHITE)
+                .decoration(ITALIC, false) : hint("input.queue");
+        if (stock.blocked()) {
+            return icon(model + 0, Material.CHEST, "blocked", recipe(recipe, 0), queue);
+        }
+        long millis = stock.nextAt() - now;
+        int seconds = Math.clamp(Math.ceilDiv(millis, 1000L), 0, SECONDS);
+        int frame = Math.clamp(SECONDS - Math.floorDiv(millis, 1000L), 1, SECONDS);
+        var progress = legacy ? labels.format(PREFIX + "progress", Map.of("done", stock.batch() - portions,
+                "total", stock.batch(), "elapsed", SECONDS - seconds, "seconds", SECONDS))
+                : labels.format(PREFIX + "current", Map.of("elapsed", SECONDS - seconds, "seconds", SECONDS));
+        var remaining = labels.format(PREFIX + "remaining", Map.of("seconds", (portions - 1) * SECONDS + seconds));
+        return icon(model + frame, Material.CLOCK, "running", recipe(recipe, 0), queue,
+                text(progress, WHITE).decoration(ITALIC, false), text(remaining, WHITE).decoration(ITALIC, false));
     }
 }

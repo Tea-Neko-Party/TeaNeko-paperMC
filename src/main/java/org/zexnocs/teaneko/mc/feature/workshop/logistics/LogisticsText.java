@@ -11,12 +11,12 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * 工坊物流的物品说明和面板共享文案，保留客户端的原版物品翻译与定制名称。
+ * 工坊物流的物品说明和面板共享文案。转运器保留原机壳的名称与故事，工艺使用实际主料和产物组件。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 @Service
 final class LogisticsText {
@@ -25,7 +25,7 @@ final class LogisticsText {
 
     LogisticsText(@Value("${teaneko.mc.data-directory}") String dataDirectory) {
         messages = FoliaMessages.load(Path.of(dataDirectory), "workshop-logistics", "workshop-items",
-                "workshop-planter", "breeding");
+                "workshop-planter", "workshop-machines", "workshop-processing", "breeding");
     }
 
     /**

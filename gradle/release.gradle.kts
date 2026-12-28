@@ -85,7 +85,11 @@ tasks.register("verifyRelease") {
         val pack = artifact("build/resourcepack/TeaNeko-$pluginVersion.zip")
         val sha1 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(pack.readBytes()))
         require(sha1 == artifact("$pack.sha1").readText().trim()) { "资源包与 SHA-1 文件不一致。" }
-        val assets = ZipFile(pack).use { it.entryBytes("teaneko-assets.index") }
+        // 单看同源索引无法发现 JAR 打包时漏掉或替换了目录，按本次所选目标逐件比较原始字节。
+        val npcPath = "assets/teaneko/npc/catalog.json"
+        val (assets, npcCatalog) = ZipFile(pack).use {
+            it.entryBytes("teaneko-assets.index") to it.entryBytes(npcPath)
+        }
         if ("plugin" in targets) {
             val game = versions.getProperty("foliaVersion")
             val build = versions.getProperty("foliaBuild")
@@ -102,6 +106,7 @@ tasks.register("verifyRelease") {
                 require(jar.getEntry("application-dev.properties") == null) { "插件误含开发配置。" }
                 require(jar.entryBytes("teaneko-render.sha1").decodeToString().trim() == sha1 &&
                     jar.entryBytes("teaneko-assets.index").contentEquals(assets)) { "插件与资源包不匹配。" }
+                require(jar.entryBytes(npcPath).contentEquals(npcCatalog)) { "插件的 NPC 姿势目录与资源包不一致。" }
             }
             val bootstrap = artifact("build/distributions/TeaNeko-FoliaBootstrap-$game-$build-$pluginVersion.zip")
             ZipFile(bootstrap).use { zip ->
@@ -132,6 +137,9 @@ tasks.register("verifyRelease") {
                     depends["minecraft"] == game) { "${mod.name} 内置标识、版本或游戏版本不匹配。" }
                 require(jar.entryBytes("teaneko-assets.index").contentEquals(assets)) {
                     "${mod.name} 与资源包不是同一套素材。"
+                }
+                require(jar.entryBytes(npcPath).contentEquals(npcCatalog)) {
+                    "${mod.name} 的 NPC 姿势目录与资源包不一致。"
                 }
                 require(starters.isNotEmpty() && jar.entryBytes("teaneko-starters.txt").contentEquals(starters)) {
                     "${mod.name} 的原版播种材料与同批清单不一致。"

@@ -14,9 +14,9 @@ import java.util.function.Function;
  * 机器目录、实存视图和单一业务提交入口。菜单、物流和生产读取同一份已提交状态。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 public interface IWorkshop {
     /** @return 仅供方块定义转发现场事件的生命周期入口 */
@@ -36,6 +36,14 @@ public interface IWorkshop {
 
     /** @return 当前是否已通过同代加载和身份核查 */
     boolean online(MachineRef ref);
+
+    /**
+     * 只用于核对本次预览与提交之间的连续加载，不持久化，也不计入请求身份。
+     *
+     * @param ref 机器实例
+     * @return 当前加载代次，负值表示已失效
+     */
+    long loadEpoch(MachineRef ref);
 
     /** @return 目录已恢复且启动时的全部已加载区块已补扫，未定品的汇收可开始比较来源 */
     boolean ready();

@@ -9,9 +9,9 @@ import java.util.concurrent.CompletionStage;
  * 一笔按主人串行的操作。仅供本次异步回调逐步编排，不得缓存、并发使用或嵌套提交。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 public interface IWorkshopEdit {
     /** @return 本次请求的唯一编号 */
@@ -33,6 +33,15 @@ public interface IWorkshopEdit {
      * @return 当前是否允许继续，失败使整笔操作失效
      */
     boolean require(MachineRef ref, long revision, boolean online);
+
+    /**
+     * 声明现场核验后仍须满足的玩家权限。所有节点均须通过，无原玩家连接时拒绝提交。
+     *
+     * @param node 非空白的权限节点
+     * @throws IllegalArgumentException 权限节点为空白
+     * @throws IllegalStateException 本次操作回调已经结束
+     */
+    void requirePermission(String node);
 
     /**
      * @param ref 机器实例

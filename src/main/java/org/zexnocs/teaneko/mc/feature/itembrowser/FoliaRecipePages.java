@@ -41,7 +41,7 @@ import static net.kyori.adventure.text.format.NamedTextColor.*;
  * @author zExNocs
  * @date 2026/12/27
  * @since MC-1.1.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, FoliaRecipeService recipes,
                         FoliaMessages messages, boolean textured,
@@ -68,7 +68,8 @@ record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, FoliaR
      */
     CompletionStage<Void> show(FoliaMenuClick click, Page page, boolean fromTable) {
         var buttons = new HashMap<Integer, FoliaMenuButton>();
-        var entries = page.usage ? recipes.using(page.subject) : recipes.producing(page.subject);
+        var listing = recipes.browse(page.subject);
+        var entries = page.usage ? listing.using() : listing.producing();
         String label = messages.text(page.usage ? "browser.teaneko.uses" : "browser.teaneko.craft");
         if (entries.isEmpty()) {
             buttons.put(4, subjectButton(page, false));

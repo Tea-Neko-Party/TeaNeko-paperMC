@@ -24,8 +24,11 @@ import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.placement.FoliaPlacementService;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse;
 import org.zexnocs.teaneko.mc.core.placement.bridge.IFoliaBlockPlacement;
+import org.zexnocs.teaneko.mc.core.render.FoliaLocalPreview;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopMachine;
+import org.zexnocs.teaneko.view.ILocalPreviewPacket;
 
+import java.util.Comparator;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -37,9 +40,9 @@ import static org.zexnocs.teaneko.mc.feature.wand.WandContent.DUSK_BELL_WAND;
  * 可选展示端独立订阅，未安装展示能力不改变实际放置及结算。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 @TeaNekoInitializer(dependsOn = {FoliaPlacementService.class, FoliaBlockService.class,
         IFoliaItemRegistry.class, IFoliaBlockDeclarations.class})
@@ -68,12 +71,20 @@ final class WandService implements ITeaNekoInitializer {
                 .map(IFoliaBlockDefinition::key).collect(Collectors.toUnmodifiableSet());
         tools.register(() -> new Tools(service.placement(), placeable), active ->
                 active.binding = FoliaPlacementUse.bind(stack -> tools.current() == active && holding(stack),
-                        event -> clicked(active, event)));
+                        event -> clicked(active, event), (player, reason) -> {
+                            if (available(active, player)) {
+                                var key = switch (reason) {
+                                    case INTERACTION_DENIED -> "wand.teaneko.interaction_denied";
+                                    case CHANGED -> "wand.teaneko.changed";
+                                };
+                                player.sendActionBar(Component.text(content.messages.text(key)));
+                            }
+                        }));
     }
 
     /** @return 主手为当前登记的暮铃手杖，损坏标记不能凭外观激活 */
     boolean holding(@Nullable ItemStack stack) {
-        if (stack == null || stack.isEmpty() || stack.getType() != Material.STICK) {
+        if (stack == null || stack.isEmpty() || stack.getType() != Material.ECHO_SHARD) {
             return false;
         }
         try {
@@ -81,6 +92,19 @@ final class WandService implements ITeaNekoInitializer {
         } catch (IllegalArgumentException invalidIdentity) {
             return false;
         }
+    }
+
+    /** 由本轮实放白名单生成一次声明。只发布真实物品的材料和版本，机器或纯程序放置物不在其中。 */
+    FoliaLocalPreview.Definition localRules() {
+        var allowed = tools.requireReady().placeable.stream()
+                .sorted(Comparator.comparing(NamespacedKey::asString))
+                .map(this::identity).toList();
+        return new FoliaLocalPreview.Definition(identity(DUSK_BELL_WAND), content.limit, allowed);
+    }
+
+    private ILocalPreviewPacket.Item identity(NamespacedKey key) {
+        var sample = items.create(key, 1);
+        return new ILocalPreviewPacket.Item(key.asString(), items.definitionVersion(key), sample.getType().key().asString());
     }
 
     /** 只向当前玩家的同步瞄准回调借出本轮计划，禁止将其用于下一次右键。 */
@@ -95,20 +119,24 @@ final class WandService implements ITeaNekoInitializer {
         tools.close();
     }
 
+    /** 仅向当轮仍在本域的有效操作者反馈，拒绝分支不访问背包。 */
+    private boolean available(Tools active, Player player) {
+        return tools.current() == active && Bukkit.isOwnedByCurrentRegion(player)
+                && player.isOnline() && player.isValid() && !player.isDead()
+                && (player.getGameMode() == GameMode.SURVIVAL || player.getGameMode() == GameMode.CREATIVE);
+    }
+
     /** 入口来自已完成保护裁定的主手命中，绝不复用两刻前的预览计划。 */
     private void clicked(Tools active, PlayerInteractEvent event) {
         var player = event.getPlayer();
-        if (tools.current() != active || !Bukkit.isOwnedByCurrentRegion(player)) {
+        if (!available(active, player)) {
             return;
         }
         try {
             var block = event.getClickedBlock();
             var hit = event.getClickedPosition();
             var face = event.getBlockFace();
-            var mode = player.getGameMode();
             if (block == null || hit == null || !face.isCartesian() || player.getWorld() != block.getWorld()
-                    || !player.isOnline() || !player.isValid() || player.isDead()
-                    || mode != GameMode.SURVIVAL && mode != GameMode.CREATIVE
                     || !holding(player.getInventory().getItemInMainHand())) {
                 return;
             }
@@ -118,11 +146,11 @@ final class WandService implements ITeaNekoInitializer {
                 return;
             }
             int placed = plan.place(player, active.placement);
-            if (tools.current() != active || !Bukkit.isOwnedByCurrentRegion(player) || !player.isOnline()) {
+            if (!available(active, player) || player.getWorld() != block.getWorld()) {
                 return;
             }
             if (placed == 0) {
-                player.sendActionBar(Component.text(content.messages.text("wand.teaneko.blocked")));
+                player.sendActionBar(Component.text(content.messages.text(plan.failureKey())));
             } else if (plan.partial(placed)) {
                 player.sendActionBar(Component.text(content.messages.format(
                         "wand.teaneko.partial", Map.of("placed", placed))));

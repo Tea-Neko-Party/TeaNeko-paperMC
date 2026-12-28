@@ -1,6 +1,9 @@
 package org.zexnocs.teaneko.mc.core.render;
 
+import org.bukkit.Bukkit;
+import org.bukkit.Color;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Particle;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
@@ -32,17 +35,20 @@ import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * 面向单个玩家的短期方块虚影。调用方在玩家实体域内借出本次选取，放置时仍须按实物重新判定。
+ * 面向单个玩家的短期方块虚影与原版落点粒子。玩家实体域只借用本次选取，放置时仍须按实物重新判定。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 @TeaNekoInitializer(priority = 700, dependsOn = FoliaPlayerDirectory.class)
 public final class FoliaBlockPreview implements ITeaNekoInitializer {
+    private static final Particle.DustOptions MARKER = new Particle.DustOptions(Color.fromRGB(0x62EBFF), 1.0f);
+    private static final int POINTS_PER_ROUND = 24;
     private final FoliaPlayerDirectory players;
     private final ILogger logger;
     private final AtomicLong sequence = new AtomicLong();
@@ -57,14 +63,16 @@ public final class FoliaBlockPreview implements ITeaNekoInitializer {
         this.logger = logger;
     }
 
-    /** 只注册下行通道。客户端通过原版通道登记声明支持的版本。 */
+    /** 关闭客户端通道时保留原版粒子，关闭全部渲染时不创建任何预览预算。 */
     @Override
     public void initialize(JavaPlugin plugin) {
-        if (!Boolean.parseBoolean(System.getProperty("teaneko.render.client", "true"))
-                || "off".equals(System.getProperty("teaneko.render"))) {
+        if ("off".equals(System.getProperty("teaneko.render"))) {
             return;
         }
         channels.register(() -> new Channel(plugin, players), channel -> {
+            if (!channel.network) {
+                return;
+            }
             var server = plugin.getServer();
             server.getMessenger().registerOutgoingPluginChannel(plugin, BlockPreviewFrame.CHANNEL);
             server.getPluginManager().registerEvents(channel, plugin);
@@ -76,8 +84,76 @@ public final class FoliaBlockPreview implements ITeaNekoInitializer {
      * @return 本次连接是否已声明支持预览
      */
     public boolean available(Player player) {
-        return channels.current() != null && player.isOnline()
+        var channel = channels.current();
+        return channel != null && channel.network && player.isOnline()
                 && player.getListeningPluginChannels().contains(BlockPreviewFrame.CHANNEL);
+    }
+
+    /**
+     * 原版路线在射线之前申请一次全服探测额度。未获额度时跳过本轮，不积压重算。
+     *
+     * @return 预览运行中且当前 50 毫秒窗口尚有探测额度
+     */
+    public boolean tryParticleProbe() {
+        var channel = channels.current();
+        return channel != null && channel.probes.reserve(1) != 0;
+    }
+
+    /**
+     * 玩家实体域按计划顺序轮转，每次最多发送 24 个本人可见的单点。预算不足时保留未发送的位置。
+     *
+     * @param player 已选用原版路线的当前玩家
+     * @param anchor 已按实际触距核实的射线命中格
+     * @param face 命中的六向面
+     * @param targets 本次有序实物计划，仅读取坐标
+     * @param cursor 上次返回的位置，切换目标时从零开始
+     * @return 下一次起始位置
+     */
+    public int particles(Player player, Block anchor, BlockFace face, Map<Block, BlockData> targets, int cursor) {
+        var channel = channels.current();
+        int size = targets.size();
+        if (channel == null || size == 0 || size > BlockPreviewFrame.MAX_TARGETS || !face.isCartesian()
+                || !Bukkit.isOwnedByCurrentRegion(player) || !player.isOnline() || channel.connection(player) == null
+                || anchor.getWorld() != player.getWorld()) {
+            return 0;
+        }
+        int start = Math.floorMod(cursor, size);
+        int count = channel.points.reserve(Math.min(size, POINTS_PER_ROUND));
+        if (count == 0) {
+            return start;
+        }
+        var eye = player.getEyeLocation();
+        var world = player.getWorld();
+        int minHeight = world.getMinHeight();
+        int maxHeight = world.getMaxHeight();
+        int nx = face.getModX();
+        int ny = face.getModY();
+        int nz = face.getModZ();
+        int plane = anchor.getX() * nx + anchor.getY() * ny + anchor.getZ() * nz;
+        var blocks = targets.keySet().toArray(Block[]::new);
+        for (int index = 0; index < count && channels.current() == channel; index++) {
+            var block = blocks[(start + index) % size];
+            if (block.getWorld() != world) {
+                continue;
+            }
+            int x = block.getX();
+            int y = block.getY();
+            int z = block.getZ();
+            // 同一底面上的叠合格让标记略突出命中面，避免粒子埋在原有半砖中。
+            double offset = x * nx + y * ny + z * nz == plane ? 0.54 : 0.0;
+            double px = x + 0.5 + nx * offset;
+            double py = y + 0.5 + ny * offset;
+            double pz = z + 0.5 + nz * offset;
+            double dx = px - eye.getX();
+            double dy = py - eye.getY();
+            double dz = pz - eye.getZ();
+            if (dx * dx + dy * dy + dz * dz > 32 * 32 || y < minHeight || y >= maxHeight
+                    || !Bukkit.isOwnedByCurrentRegion(world, x >> 4, z >> 4) || !world.isChunkLoaded(x >> 4, z >> 4)) {
+                continue;
+            }
+            player.spawnParticle(Particle.DUST, px, py, pz, 1, 0, 0, 0, 0, MARKER, false);
+        }
+        return (start + count) % size;
     }
 
     /**
@@ -186,14 +262,60 @@ public final class FoliaBlockPreview implements ITeaNekoInitializer {
     }
 
     /**
+     * 同一初始化周期内所有区域共享的 50 毫秒额度。争用时跳过，绝不在锁内访问世界或连接。
+     *
+     * @author zExNocs
+     * @date 2026/12/27
+     * @since MC-1.10.0
+     * @version MC-1.10.0
+     */
+    private static final class ParticleBudget {
+        private final ReentrantLock gate = new ReentrantLock();
+        private final int limit;
+        private long start;
+        private int used;
+
+        ParticleBudget(int limit) {
+            this.limit = limit;
+        }
+
+        /**
+         * 以第一次申请为窗口起点，批量预留时只扣除剩余可用额度。
+         *
+         * @param requested 本轮拟用额度
+         * @return 实际获得的额度，锁被占用或额度耗尽时为零
+         */
+        int reserve(int requested) {
+            if (!gate.tryLock()) {
+                return 0;
+            }
+            try {
+                long now = System.nanoTime();
+                if (used == 0 || now - start >= 50_000_000L) {
+                    start = now;
+                    used = 0;
+                }
+                int granted = Math.min(requested, limit - used);
+                used += granted;
+                return granted;
+            } finally {
+                gate.unlock();
+            }
+        }
+    }
+
+    /**
      * 一个初始化周期内的连接缓存和监听。每条连接由其玩家实体域串行提交，不跨代复用。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/27
      * @since MC-1.9.0
-     * @version MC-1.9.0
+     * @version MC-1.10.0
      */
     private static final class Channel implements Listener, AutoCloseable {
+        private final boolean network = Boolean.parseBoolean(System.getProperty("teaneko.render.client", "true"));
+        private final ParticleBudget probes = new ParticleBudget(12);
+        private final ParticleBudget points = new ParticleBudget(192);
         private final JavaPlugin plugin;
         private final FoliaPlayerDirectory players;
         private final Map<FoliaOnlinePlayerRef, Published> sent = new ConcurrentHashMap<>();
@@ -242,9 +364,11 @@ public final class FoliaBlockPreview implements ITeaNekoInitializer {
         /** 包括监听注册中途失败时的释放。 */
         @Override
         public void close() {
-            HandlerList.unregisterAll(this);
-            sent.clear();
-            plugin.getServer().getMessenger().unregisterOutgoingPluginChannel(plugin, BlockPreviewFrame.CHANNEL);
+            if (network) {
+                HandlerList.unregisterAll(this);
+                sent.clear();
+                plugin.getServer().getMessenger().unregisterOutgoingPluginChannel(plugin, BlockPreviewFrame.CHANNEL);
+            }
         }
     }
 }

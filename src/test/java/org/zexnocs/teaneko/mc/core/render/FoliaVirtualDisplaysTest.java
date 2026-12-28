@@ -38,11 +38,16 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaNpcBody;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaNpcModel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaPrivateLabel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
+import org.zexnocs.teaneko.mc.core.render.bridge.FoliaNpcFrame;
+import org.zexnocs.teaneko.mc.core.render.bridge.FoliaNpcTrack;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaBundledPackTransport;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayConnection;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayTransport;
+import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaNpcConnection;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaScaledDisplayConnection;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaViewObserver;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
@@ -73,9 +78,9 @@ import static org.mockito.Mockito.*;
  * 控制区块和资源包通知的先后顺序，以真实的玩家订阅入口核对跨域合并及连接隔离。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 class FoliaVirtualDisplaysTest {
     private static final FoliaPrivateLabel.Layout LAYOUT =
@@ -107,7 +112,7 @@ class FoliaVirtualDisplaysTest {
         when(world.getUID()).thenReturn(worldId);
         when(players.referenceOf(player)).thenReturn(new FoliaOnlinePlayerRef(user, "View", UUID.randomUUID()));
         when(transport.observe(any(), eq(pack), eq(digest), any())).thenAnswer(call -> {
-            var link = mock(IFoliaScaledDisplayConnection.class);
+            var link = mock(IFoliaNpcConnection.class);
             when(link.spawn(any(), anyDouble(), anyDouble(), anyDouble(), anyFloat(), anyFloat(), any(), any()))
                     .thenReturn(41, 42, 43);
             when(link.spawnScaled(any(), anyDouble(), anyDouble(), anyDouble(), anyFloat(), anyFloat(),
@@ -137,6 +142,63 @@ class FoliaVirtualDisplaysTest {
     void close() {
         output.close();
         verifyNoMoreInteractions(logger);
+    }
+
+    @Test
+    void onlyActualNpcTrackingSchedulesFramesAndOutdatedMotionCannotOverrideGreeting() {
+        var clock = new ArrayList<CompletableFuture<Void>>();
+        when(execution.runForPlayerLater(any(), anyLong(), any())).thenAnswer(call -> {
+            var stage = new CompletableFuture<Void>();
+            clock.add(stage);
+            return stage;
+        });
+        var body = new FoliaNpcBody(UUID.randomUUID(), 1, UUID.randomUUID(), 10, worldId);
+        var idle = new FoliaNpcModel.Clip(4000, true, List.of(new FoliaNpcModel.Frame(0, "example:idle")));
+        var walk = new FoliaNpcModel.Clip(1200, true, List.of(new FoliaNpcModel.Frame(0, "example:walk")));
+        var greet = new FoliaNpcModel.Clip(2400, false, List.of(new FoliaNpcModel.Frame(0, "example:greet")));
+        var model = new FoliaNpcModel("example:still", 1.25f, new FoliaNpcModel.Bounds(1.4f, 1.8f),
+                Map.of("idle", idle, "walk", walk, "greet", greet));
+        output.connect(player);
+        var link = (IFoliaNpcConnection) links.getFirst();
+        var viewer = observers.getFirst();
+        viewer.ready(true);
+        output.npcs.show(body, 1, 1, model, 1, 65, 4, 90, false, false);
+        viewer.mannequin(new FoliaNpcTrack(9, UUID.randomUUID(), 1), true);
+        assertTrue(tasks.isEmpty());
+        assertTrue(clock.isEmpty());
+        var track = new FoliaNpcTrack(10, body.entityUuid(), 2);
+        viewer.mannequin(track, true);
+        var first = new FoliaNpcFrame(1, 65, 4, 90, "example:idle", 1.25f, 1.4f, 1.8f);
+        when(link.project(player, track, 0, null, first)).thenReturn(11);
+        tasks.remove().run();
+        verify(link).project(player, track, 0, null, first);
+        output.npcs.show(body, 1, 2, model, 1, 65, 4, 90, false, true);
+        output.npcs.show(body, 1, 3, model, 1.25, 65, 4, 90, true, false);
+        output.npcs.show(body, 1, 1, null, 1, 65, 4, 90, false, false);
+        var greeting = new FoliaNpcFrame(1.25, 65, 4, 90, "example:greet", 1.25f, 1.4f, 1.8f);
+        when(link.project(player, track, 11, first, greeting)).thenReturn(11);
+        tasks.remove().run();
+        verify(link).project(player, track, 11, first, greeting);
+        output.npcs.show(body, 2, 4, null, 1.25, 65, 4, 90, false, false);
+        viewer.chunk(-1, 1, true);
+        output.put(block, key, image());
+        tasks.remove().run();
+        verify(link).project(player, track, 11, greeting, null);
+        verify(link, never()).spawn(any(), anyDouble(), anyDouble(), anyDouble(), anyFloat(), anyFloat(), any(), any());
+        tasks.remove().run();
+        verify(link).spawn(eq(player), anyDouble(), anyDouble(), anyDouble(), anyFloat(), anyFloat(), any(), any());
+        viewer.mannequin(track, false);
+        assertTrue(clock.stream().allMatch(CompletableFuture::isCancelled));
+        output.npcs.show(body, 3, 5, model, 1.5, 65, 4, 90, true, false);
+        assertTrue(tasks.isEmpty());
+        viewer.mannequin(new FoliaNpcTrack(10, body.entityUuid(), 3), true);
+        clearInvocations(link);
+        viewer.disconnected();
+        tasks.remove().run();
+        verify(link).close();
+        verifyNoMoreInteractions(link);
+        output.npcs.remove(body);
+        assertTrue(tasks.isEmpty());
     }
 
     @Test

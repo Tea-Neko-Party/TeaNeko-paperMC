@@ -22,6 +22,8 @@ import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.core.menu.FoliaDepositMenu;
+import org.zexnocs.teaneko.mc.core.menu.FoliaDepositMenu.Selection;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenu;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuClick;
@@ -41,11 +43,13 @@ import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Status;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 import static java.util.concurrent.CompletableFuture.completedFuture;
@@ -59,15 +63,18 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.GROWT
  * 页面订阅随会话释放，计时只驱动观察中的倒计时，不推进或保存生产状态。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.11.0
  */
 @TeaNekoInitializer(dependsOn = {FoliaMenuService.class, IFoliaItemRegistry.class})
 public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitializer, Listener {
-    private static final FoliaMenuSkin SKIN = new FoliaMenuSkin(PlanterContent.PLANTER, 5);
-    private static final FoliaMenuSkin OPTIONS = new FoliaMenuSkin(new NamespacedKey("teaneko", "planter_options"), 5);
-    private final RegistrationSlot<Listener> listener = new RegistrationSlot<>("栽培盆选物页", HandlerList::unregisterAll);
+    private static final int PLUGIN = 10;
+    private static final int SEED = 19;
+    private static final int SUPPLY = 28;
+    private static final Set<Integer> TARGETS = Set.of(SEED, PLUGIN, SUPPLY);
+    private static final FoliaMenuSkin SKIN = new FoliaMenuSkin(new NamespacedKey("teaneko", "planter_live"), 5);
+    private final RegistrationSlot<Listener> listener = new RegistrationSlot<>("栽培盆背包选料", HandlerList::unregisterAll);
     private final FoliaChangeListeners<UUID> changes = new FoliaChangeListeners<>();
     private final FoliaChangeListeners<UUID> selectors = new FoliaChangeListeners<>();
     private final IWorkshop workshop;
@@ -133,10 +140,10 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
         }
     }
 
-    /** 同一主人名下的收集器、仓和网络变化也会使出货摘要失效。 */
+    /** 同盆失效时撤销选料。其他同主机器只刷新出货摘要，不中断本盆的选择。 */
     @Override
     public void changed(MachineRef ref, Change change) {
-        changes.changed(ref.ownerId());
+        changes.changed(ref.instanceId());
         selectors.changed(ref.ownerId());
     }
 
@@ -148,84 +155,204 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
         changes.close();
     }
 
-    /** 在玩家域读取同一份显示快照，绘制和操作均须复核读取前取得的修订。 */
-    private Page snapshot(MachineRef ref, FoliaOnlinePlayerRef player, Player viewer) {
+    /** 首次开窗与从危险确认页返回时各自订阅，主窗选料和提交不替换窗口。 */
+    private CompletionStage<Void> watch(MachineRef ref, FoliaOnlinePlayerRef player, UUID session) {
+        var observation = new Observation();
+        var menu = new FoliaDepositMenu<Deposit>(TARGETS,
+                (viewer, source) -> select(ref, observation, viewer, source),
+                (viewer, deposit) -> draw(ref, player, observation, viewer, deposit));
+        return menus.watchDepositForViewer(player, session, null,
+                signal -> observation.subscribe(ref, player, shipment, changes, selectors, signal), menu);
+    }
+
+    /** 只读已提交的快照。倒计时缓存不含确认按钮，取消、换栈和失效后不能重现旧报价。 */
+    private Map<Integer, FoliaMenuButton> draw(MachineRef ref, FoliaOnlinePlayerRef player, Observation observation,
+                                               Player viewer, @Nullable Deposit deposit) {
+        authorize(ref, viewer);
+        boolean changed = observation.beginRefresh();
+        long generation = observation.generation.get();
+        long loadEpoch = workshop.loadEpoch(ref);
         long revision = workshop.revision(ref);
         var state = workshop.read(ref, GROWTH, State.class, State.empty());
         var display = new PlanterDisplay(cycle, items, labels, state, menus.hasMenuResources(viewer));
-        return new Page(ref, player, revision, display);
+        var page = new Page(ref, player, revision, loadEpoch, observation.generation, generation, display);
+        long now = System.currentTimeMillis();
+        boolean current = page.current(workshop, now);
+        observation.page = current ? page : null;
+        boolean running = current && state.status() == Status.RUNNING;
+        var frame = observation.frame(page, now, running && !changed, () -> buttons(page, now, current));
+        if (running) {
+            observation.schedule(player, execution, logger, state, now);
+        }
+        if (!current || deposit == null || !deposit.page.current(workshop, now)) {
+            return frame;
+        }
+        var selected = new HashMap<>(frame);
+        selected.keySet().removeIf(slot -> slot >= 36 || slot == 7);
+        selected.put(25, display.product(false));
+        selected.put(deposit.target, deposit.offer.withPlayerStage((click, owner) -> {
+            authorize(ref, owner);
+            if (!deposit.page.current(workshop, System.currentTimeMillis())) {
+                owner.sendMessage(text(display.label("changed"), RED));
+                return completedFuture(null);
+            }
+            return submit(deposit.page, click, owner, deposit.action, deposit.source, deposit.sample, deposit.amount);
+        }));
+        selected.put(44, display.icon("button_cancel", Material.BARRIER, display.label("deposit.cancel"))
+                .withPlayerAction((click, owner) -> authorize(ref, owner)));
+        return selected;
     }
 
-    /** 每次返回主页面均重新订阅并读取提交值，旧窗口迟到的结果不会重新打开面板。 */
-    private CompletionStage<Void> watch(MachineRef ref, FoliaOnlinePlayerRef player, UUID session) {
-        var observation = new Observation();
-        return menus.watchForViewer(player, session, null,
-                signal -> observation.subscribe(ref, shipment, changes, signal),
-                viewer -> {
-                    if (!workshop.authorized(viewer, ref)) {
-                        viewer.closeInventory();
-                        throw new CancellationException("栽培盆离线、已拆除或玩家不再具有权限。");
-                    }
-                    boolean changed = observation.beginRefresh();
-                    var page = snapshot(ref, player, viewer);
-                    long now = System.currentTimeMillis();
-                    var state = page.display.state();
-                    boolean running = state.status() == Status.RUNNING && now < state.nextAt()
-                            && !workshop.pending(ref);
-                    boolean reuse = running && !changed && workshop.revision(ref) == page.revision;
-                    var frame = observation.frame(page, now, reuse, () -> buttons(page, now));
-                    if (running && frame.containsKey(12)) {
-                        observation.schedule(player, execution, logger, state, now);
-                    }
-                    return frame;
-                });
+    /** 在原槽选料时按实物身份和本盆状态试装，只有原生产规则认可的数量才允许确认。 */
+    private @Nullable Deposit select(MachineRef ref, Observation observation, Player viewer,
+                                     Selection source) {
+        authorize(ref, viewer);
+        var page = observation.page;
+        if (page == null || !page.current(workshop, System.currentTimeMillis())) {
+            viewer.sendMessage(text(labels.text("planter.teaneko.changed"), RED));
+            return null;
+        }
+        var stack = source.stack();
+        var state = page.display.state();
+        NamespacedKey key;
+        try {
+            key = items.keyOf(stack).orElse(null);
+        } catch (IllegalArgumentException damaged) {
+            key = null;
+        }
+        var display = page.display;
+        if (key == null) {
+            viewer.sendMessage(text(display.label("mother.invalid"), RED));
+            return null;
+        }
+        // 装种只验粒、看品系。预览不运行生产时钟，实际成交才按当前委托开轮。
+        var action = PlanterProduct.SEEDS.containsKey(key) ? PUT_SEED
+                : Module.PLUGINS.containsKey(key) ? PUT_PLUGIN : PUT_SUPPLY;
+        var sample = StackSample.of(stack);
+        var quote = cycle.apply(state, action, sample, source.amount(), state.at());
+        int accepted = quote.amount();
+        if (accepted == 0) {
+            String reason;
+            if (action == PUT_SEED && state.mother() != null) {
+                reason = display.label(state.status() == Status.WAIT_HERBICIDE ? "weed.resolve" : "mother.occupied");
+            } else if (action == PUT_SEED && state.product() != null) {
+                reason = display.label("product.incompatible");
+            } else if (action == PUT_PLUGIN) {
+                reason = display.label(state.stopped() ? "plugin.occupied" : "plugin.stop");
+            } else if (PlanterContent.HERBICIDE.equals(key) && state.module() != Module.WEEDER
+                    || "teaneko:nitrophosphate".equals(key.asString()) && state.module() != Module.FERTILIZER) {
+                reason = display.format("plugin.need", Map.of("plugin", display.item(PlanterContent.HERBICIDE.equals(key)
+                        ? "planter_weeder" : "planter_fertilizer")));
+            } else if (state.supply() != null && state.supplyCount() == state.supply().maxStackSize()) {
+                reason = display.label("supply.full");
+            } else {
+                reason = display.label("deposit.invalid");
+            }
+            viewer.sendMessage(text(reason, RED));
+            return null;
+        }
+        var origin = text(display.format("deposit.slot", Map.of("slot", source.slot() + 1, "amount", accepted,
+                "left", source.count() - accepted)), AQUA);
+        var confirm = text(display.format("deposit.confirm", Map.of("amount", accepted)), GREEN);
+        var pending = text(display.label("deposit.pending"), YELLOW);
+        if (action == PUT_SEED) {
+            var preview = new PlanterDisplay(cycle, items, labels, quote.state(), display.textured());
+            var terms = text(preview.opening(), GOLD);
+            viewer.sendActionBar(terms);
+            var offer = preview.mother(confirm, origin, pending, text(display.label("mother.auto"), WHITE), terms);
+            return new Deposit(page, PUT_SEED_AUTO, SEED, source, sample, accepted, offer);
+        }
+        if (action == PUT_PLUGIN) {
+            var offer = FoliaMenuButton.described(sample.item(1), origin, pending, confirm);
+            return new Deposit(page, action, PLUGIN, source, sample, accepted, offer);
+        }
+        int left = quote.state().supplyCount();
+        int used = state.supplyCount() + accepted - left;
+        var terms = text(display.format("supply.offer", Map.of("stock", state.supplyCount(), "amount", accepted,
+                "used", used, "left", left)), used == 0 ? WHITE : GOLD);
+        String effect;
+        if (quote.state().status() == Status.WAIT_HERBICIDE) {
+            effect = display.format("weed.wait", Map.of("herbicide", display.supply(),
+                    "missing", state.weedLevel() - left));
+        } else if (used > 0) {
+            effect = display.label(state.status() == Status.WAIT_HERBICIDE ? "supply.cure" : "supply.begin");
+            viewer.sendActionBar(terms);
+        } else {
+            effect = display.label(state.module() == Module.FERTILIZER ? "supply.next" : "supply.reserve");
+        }
+        var offer = FoliaMenuButton.described(sample.item(accepted), origin, pending, terms,
+                text(effect, YELLOW), confirm);
+        return new Deposit(page, action, SUPPLY, source, sample, accepted, offer);
     }
 
-    /** 物流页只保留回到原实例和原连接的入口，不延长旧页面与库存快照的寿命。 */
-    private FoliaMenuButton shipmentButton(MachineRef ref, FoliaOnlinePlayerRef player, boolean textured) {
-        return shipment.button(ref, player, textured, () -> open(ref, player));
+    /**
+     * 同一窗口一次选择的投料目标与已核准数量。原槽、原按键和整叠数量不随确认动作变化。
+     *
+     * @author zExNocs
+     * @date 2026/12/28
+     * @since MC-1.10.0
+     * @version MC-1.11.0
+     */
+    private record Deposit(Page page, Action action, int target, Selection source,
+                           StackSample sample, int amount, FoliaMenuButton offer) {
     }
 
     /**
      * 一次主页面观察。外部通知只标记刷新，倒计时最多保留一个玩家实体域预约。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/28
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.11.0
      */
-    private static final class Observation {
+    private static final class Observation implements AutoCloseable {
+        private final AtomicLong generation = new AtomicLong();
+        private @Nullable Page page;
+        private @Nullable AutoCloseable machines;
+        private @Nullable AutoCloseable inventory;
+        private @Nullable AutoCloseable shipping;
         private final StageScope timers = new StageScope();
         private final AtomicBoolean invalidated = new AtomicBoolean(true);
         private Map<Integer, FoliaMenuButton> previous = Map.of();
         private long revision = -1;
+        private long loadEpoch = -1;
         private boolean textured;
         private @Nullable CompletableFuture<Void> timer;
         private Runnable refresh;
 
         /** 主页面失效时即使某项释放失败，也要注销其余订阅。 */
-        private AutoCloseable subscribe(MachineRef ref, IShipment shipment, FoliaChangeListeners<UUID> changes,
+        private AutoCloseable subscribe(MachineRef ref, FoliaOnlinePlayerRef player, IShipment shipment,
+                                        FoliaChangeListeners<UUID> changes, FoliaChangeListeners<UUID> selectors,
                                         Runnable signal) {
             refresh = signal;
             Runnable changed = () -> {
                 invalidated.set(true);
                 signal.run();
             };
-            var machines = changes.watch(ref.ownerId(), changed);
             try {
-                var shipping = shipment.watch(ref, changed);
-                return () -> {
-                    try (machines; shipping) {
-                        timers.close();
-                    }
-                };
+                machines = changes.watch(ref.instanceId(), () -> {
+                    // 同修订卸载重载也必须重新选料，即使通知合并成了一次重画。
+                    generation.incrementAndGet();
+                    changed.run();
+                });
+                inventory = selectors.watch(player.uuid(), changed);
+                shipping = shipment.watch(ref, changed);
+                return this;
             } catch (RuntimeException failure) {
                 try {
-                    machines.close();
+                    close();
                 } catch (Exception cleanup) {
                     failure.addSuppressed(cleanup);
                 }
                 throw failure;
+            }
+        }
+
+        /** 任一来源订阅失败，或当前主窗已离开，均释放已取得的订阅和原预约。 */
+        @Override
+        public void close() throws Exception {
+            try (var machine = machines; var slots = inventory; var logistics = shipping) {
+                timers.close();
             }
         }
 
@@ -238,15 +365,17 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
             return invalidated.getAndSet(false);
         }
 
-        /** 同修订、同皮肤的秒边界刷新只需复制按钮并改写进度，外部变更还要重新读取出货路线。 */
+        /** 仅在同一加载代次内复用按钮，避免秒边界刷新沿用重载前的操作。 */
         private Map<Integer, FoliaMenuButton> frame(Page page, long now, boolean reuse,
                                                      Supplier<Map<Integer, FoliaMenuButton>> draw) {
-            if (reuse && revision == page.revision && textured == page.display.textured() && previous.containsKey(12)) {
+            if (reuse && revision == page.revision && loadEpoch == page.loadEpoch
+                    && textured == page.display.textured() && previous.containsKey(SEED)) {
                 previous = new HashMap<>(previous);
                 page.display.progress(previous, now);
             } else {
                 previous = draw.get();
                 revision = page.revision;
+                loadEpoch = page.loadEpoch;
                 textured = page.display.textured();
             }
             return previous;
@@ -271,284 +400,265 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
      * 本次按钮绑定的实物、连接和部件快照。窗口、背包及其物品只在实体域回调中临时借用。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/28
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.11.0
      */
-    private record Page(MachineRef ref, FoliaOnlinePlayerRef player, long revision, PlanterDisplay display) {
-        /** 定量未完时保留余轮，整批完成后按原目标重开。 */
-        private String startTitle() {
-            var state = display.state();
-            if (!state.batch()) {
-                return display.label("start");
-            }
-            if (state.remaining() > 0) {
-                return display.format("batch.resume", Map.of("remaining", state.remaining()));
-            }
-            return display.format(state.status() == Status.COMPLETED ? "batch.restart" : "batch.start",
-                    Map.of("target", state.target()));
-        }
-
-        /** 选物入口和背包选择页使用相同的允许物品说明。 */
-        private String selectHint(Action action) {
-            return switch (action) {
-                case PUT_SEED -> display.label("mother.select_packet");
-                case PUT_PLUGIN -> display.format("plugin.select", Map.of(
-                        "fertilizer", display.item("planter_fertilizer"),
-                        "gleaner", display.item("planter_gleaner"), "weeder", display.item("planter_weeder"),
-                        "counter", display.item("planter_counter")));
-                case PUT_SUPPLY -> display.format("supply.invalid", Map.of("material", display.supply()));
-                default -> throw new IllegalArgumentException("未知的栽培盆选物入口。");
-            };
+    private record Page(MachineRef ref, FoliaOnlinePlayerRef player, long revision, long loadEpoch,
+                        AtomicLong notifications, long generation, PlanterDisplay display) {
+        /** 选料、重绘与提交都绑定同一加载代次、已提交修订和结算点。 */
+        private boolean current(IWorkshop workshop, long now) {
+            return generation == notifications.get() && revision == workshop.revision(ref)
+                    && loadEpoch >= 0 && loadEpoch == workshop.loadEpoch(ref)
+                    && !workshop.pending(ref) && now < display.state().nextAt();
         }
     }
 
-    /** 主视图只按当前已安装插件展示设置和耗材。 */
-    private Map<Integer, FoliaMenuButton> buttons(Page page, long now) {
+    /** 主视图只在有对应状态时提供操作。复核与设置页复用只读物品区。 */
+    private Map<Integer, FoliaMenuButton> buttons(Page page, long now, boolean current) {
         var display = page.display;
         var state = display.state();
         var buttons = new HashMap<Integer, FoliaMenuButton>();
-        buttons.put(43, FoliaMenuButton.named(Material.BARRIER, text(display.label("close"), RED))
-                .withPlayerAction((click, viewer) -> viewer.closeInventory()));
-        if (workshop.pending(page.ref) || workshop.revision(page.ref) != page.revision || now >= state.nextAt()) {
-            buttons.put(4, display.icon("pending", Material.CLOCK, display.label("busy"), display.label("refresh"))
+        if (!current) {
+            buttons.put(22, display.icon("pending", Material.CLOCK, display.label("busy"), display.label("refresh"))
                     .withAction(click -> watch(page.ref, page.player, click.sessionId())));
             return buttons;
         }
-        buttons.put(1, new FoliaMenuButton(items.create(PlanterContent.PLANTER, 1)));
-        buttons.put(4, display.status());
-        buttons.put(7, shipmentButton(page.ref, page.player, display.textured()));
-        if (state.mother() == null) {
-            buttons.put(10, display.icon("load_seed", Material.WHEAT_SEEDS, display.label("mother.empty"),
-                    page.selectHint(PUT_SEED)).withAction(click -> options(page, click, PUT_SEED)));
-        } else {
-            buttons.put(10, display.mother());
-            if (state.status() == Status.WAIT_HERBICIDE) {
-                buttons.put(19, display.icon("untreated", Material.DEAD_BUSH, display.label("weed.resolve")));
-            } else if (state.status() == Status.RUNNING) {
-                buttons.put(19, display.icon("end_take", Material.SHEARS, display.label("confirm.seed"),
-                        display.label("mother.take_now")).withAction(click -> options(page, click, ABORT_SEED)));
-            } else {
-                buttons.put(19, direct(page, display.icon("return_seed", Material.WHEAT_SEEDS,
-                        display.label("mother.take")), TAKE_SEED));
-            }
+        contents(display, buttons, now, true);
+        buttons.put(7, shipment.button(page.ref, page.player, display.textured(), () -> open(page.ref, page.player)));
+        if (state.product() != null) {
+            buttons.put(25, direct(page, buttons.get(25), TAKE_PRODUCT));
         }
-        display.progress(buttons, now);
-        var product = display.product();
-        buttons.put(16, state.product() == null ? product : direct(page, product, TAKE_PRODUCT));
-        modules(page, buttons);
-        if (state.status() == Status.WAIT_HERBICIDE) {
-            buttons.put(40, display.icon("give_up", Material.DEAD_BUSH, display.label("weed.give_up"),
-                    display.label("weed.warn")).withAction(click -> options(page, click, ABANDON)));
-        } else if (state.stopped()) {
-            var start = display.icon("start", Material.LIME_DYE, page.startTitle(),
-                    display.label(state.mother() == null ? "start.need" : "start.confirm"));
-            buttons.put(40, state.mother() == null ? start : start.withAction(click -> options(page, click, START)));
-        } else if (state.stopAfterRound()) {
-            buttons.put(40, display.icon("stop_later", Material.CLOCK, display.label("stopping")));
-        } else {
+        if (state.module() == Module.NONE) {
+            buttons.put(36, FoliaMenuButton.named(Material.BOOK, text(display.label("plugin.recipes"), GOLD))
+                    .withPlayerStage((click, viewer) -> {
+                        authorize(page.ref, viewer);
+                        return browser.openRecipes(page.player);
+                    }));
+        } else if (state.stopped() && state.status() != Status.COMPLETED && state.supply() == null) {
+            buttons.put(36, direct(page, display.icon("eject", Material.CHEST,
+                    display.format("plugin.retrieve", Map.of("plugin", display.module())),
+                    display.label("plugin.reset")), TAKE_PLUGIN));
+        }
+        if (state.supply() != null) {
+            buttons.put(37, direct(page, display.icon("withdraw", Material.CHEST, display.label("supply.take"),
+                    display.label("select.take")), TAKE_SUPPLY));
+        }
+        if (state.mother() != null && state.status() != Status.WAIT_HERBICIDE) {
             boolean active = state.status() == Status.RUNNING;
-            buttons.put(40, direct(page, display.icon(active ? "stop_later" : "stop", Material.RED_DYE,
+            var take = display.icon(active ? "end_take" : "return_seed", active ? Material.SHEARS : Material.WHEAT_SEEDS,
+                    display.label(active ? "confirm.seed" : "mother.take"), loss(display, active ? ABORT_SEED : TAKE_SEED));
+            buttons.put(38, active || state.remaining() > 0
+                    ? take.withPlayerStage((click, viewer) -> confirm(page, click, viewer, active ? ABORT_SEED : TAKE_SEED))
+                    : direct(page, take, TAKE_SEED));
+        }
+        if (state.stopped() && state.module() == Module.FERTILIZER) {
+            buttons.put(40, direct(page, display.icon(state.waitFertilizer() ? "fert_wait" : "fert_skip",
+                    Material.BONE_MEAL, display.label(state.waitFertilizer() ? "supply.wait" : "supply.fallback"),
+                    display.label("supply.toggle")), TOGGLE_FERTILIZER));
+        } else if (state.stopped() && state.status() != Status.COMPLETED && state.module() == Module.COUNTER) {
+            buttons.put(40, display.icon("rounds", Material.CLOCK, display.format("plugin.settings",
+                    Map.of("plugin", display.module())), display.mode(), display.label("batch.reset"))
+                    .withPlayerStage((click, viewer) -> {
+                        authorize(page.ref, viewer);
+                        return menus.watchForViewer(page.player, click.sessionId(), null,
+                                signal -> changes.watch(page.ref.instanceId(), signal), owner -> settings(page, owner));
+                    }));
+        }
+        if (state.status() == Status.WAIT_HERBICIDE) {
+            buttons.put(43, display.icon("give_up", Material.DEAD_BUSH, display.label("weed.give_up"),
+                    display.label("weed.warn")).withPlayerStage((click, viewer) -> confirm(page, click, viewer, ABANDON)));
+        } else if (state.status() == Status.IDLE && state.mother() != null) {
+            buttons.put(42, display.icon("repeat", Material.LIME_DYE, display.label("resume"), display.opening())
+                    .withPlayerStage((click, viewer) -> confirm(page, click, viewer, RESUME)));
+        } else if (state.stopAfterRound()) {
+            buttons.put(42, display.icon("stop_later", Material.CLOCK, display.label("stopping")));
+        } else if (!state.stopped()) {
+            boolean active = state.status() == Status.RUNNING;
+            buttons.put(42, direct(page, display.icon(active ? "stop_later" : "stop", Material.RED_DYE,
                     display.label(active ? "stop_after" : "stop")), STOP));
         }
         return buttons;
     }
 
-    /** 只有已停机并取清余料才可卸件。计数只允许在定量模式停机调整。 */
-    private void modules(Page page, Map<Integer, FoliaMenuButton> buttons) {
-        var display = page.display;
+    /** 实物替换空槽剪影。插件、母种和耗材均不在本格授予取回动作。 */
+    private void contents(PlanterDisplay display, Map<Integer, FoliaMenuButton> buttons, long now, boolean main) {
         var state = display.state();
+        buttons.put(SEED, state.mother() == null
+                ? display.icon("ghost_seed", Material.WHEAT_SEEDS, display.label("mother.empty"),
+                        display.label("mother.select_packet"), display.label("mother.setup"),
+                        display.label("ready"), display.label("deposit.choose"))
+                : display.mother());
+        display.progress(buttons, now);
+        buttons.put(25, display.product(main));
+        if (state.status() == Status.FULL) {
+            buttons.put(34, display.icon("product_full", Material.CHEST, display.label("state.full"),
+                    display.label("product.full")));
+        } else if (state.status() == Status.WAIT_HERBICIDE || state.status() == Status.WAIT_FERTILIZER) {
+            boolean cure = state.status() == Status.WAIT_HERBICIDE;
+            int missing = cure ? state.weedLevel() - state.supplyCount() : 1;
+            buttons.put(29, display.icon("supply_low", cure ? Material.GLASS_BOTTLE : Material.BONE_MEAL,
+                    display.format("supply.short", Map.of("material", display.supply(), "missing", missing)),
+                    display.label("deposit.choose")));
+        }
         if (state.module() == Module.NONE) {
-            var empty = display.icon("socket", Material.IRON_NUGGET,
-                    display.format("plugin.empty", Map.of("tier", 1)), page.selectHint(PUT_PLUGIN),
-                    display.label(state.stopped() ? "plugin.recipes" : "plugin.stop"));
-            buttons.put(22, state.stopped() ? empty.withAction(click -> options(page, click, PUT_PLUGIN)) : empty);
+            var hint = display.format("plugin.select", Map.of(
+                    "fertilizer", display.item("planter_fertilizer"), "gleaner", display.item("planter_gleaner"),
+                    "weeder", display.item("planter_weeder"), "counter", display.item("planter_counter")));
+            buttons.put(PLUGIN, display.icon("ghost_module", Material.IRON_NUGGET,
+                    display.format("plugin.empty", Map.of("tier", 1)), hint,
+                    display.label(state.stopped() ? "deposit.choose" : "plugin.stop")));
+            buttons.put(SUPPLY, display.icon("ghost_supply", Material.FLOWER_POT,
+                    display.label("supply.empty"), display.label("supply.module")));
             return;
         }
-        boolean remove = state.stopped() && state.supply() == null;
-        String hint = remove ? display.format("plugin.retrieve", Map.of("plugin", display.module()))
-                : state.stopped() ? display.format("supply.clear", Map.of("material", display.supply()))
-                : display.label("plugin.stop");
         String effect = switch (state.module()) {
             case FERTILIZER -> display.format("plugin.fertilize", Map.of("fertilizer", display.supply(),
                     "amount", 1, "percent", 20));
             case GLEANER -> display.format("plugin.glean", Map.of("chance", 10));
             case WEEDER -> display.format("plugin.weed", Map.of("low", 1, "high", 3));
-            case COUNTER -> display.format("batch.bound", Map.of("low", 1, "high", 64));
+            case COUNTER -> display.mode();
             case NONE -> throw new IllegalStateException("尚未安装栽培盆插件。");
         };
-        var plugin = FoliaMenuButton.described(state.plugin().item(1), text(effect, WHITE), text(hint, YELLOW));
-        buttons.put(22, remove ? direct(page, plugin, TAKE_PLUGIN) : plugin);
+        String hint;
+        if (!state.stopped()) {
+            hint = display.label("plugin.stop");
+        } else if (state.status() == Status.COMPLETED) {
+            hint = display.label("mother.replant");
+        } else if (state.supply() != null) {
+            hint = display.format("supply.clear", Map.of("material", display.supply()));
+        } else {
+            hint = display.format("plugin.retrieve", Map.of("plugin", display.module()));
+        }
+        buttons.put(PLUGIN, FoliaMenuButton.described(state.plugin().item(1), text(effect, WHITE), text(hint, YELLOW)));
         if (state.module() == Module.FERTILIZER || state.module() == Module.WEEDER) {
             var supply = display.supply();
             String title = display.format("supply.stock", Map.of("material", supply, "amount", state.supplyCount(),
                     "limit", state.supply() == null ? 64 : state.supply().maxStackSize()));
             var line = display.format("supply.add", Map.of("material", supply));
-            var stock = state.supply() == null ? display.icon("feed", Material.FLOWER_POT, title, line)
+            var choose = display.label("deposit.choose");
+            var stock = state.supply() == null ? display.icon("ghost_supply", Material.FLOWER_POT, title, line, choose)
                     : FoliaMenuButton.described(state.supply().item(state.supplyCount()), text(title, WHITE),
-                    text(line, YELLOW));
-            buttons.put(25, stock.withAction(click -> options(page, click, PUT_SUPPLY)));
-        }
-        if (state.module() == Module.FERTILIZER) {
-            var toggle = display.icon("gear", Material.BONE_MEAL,
-                    display.label(state.waitFertilizer() ? "supply.wait" : "supply.fallback"),
-                    display.label(state.stopped() ? "supply.toggle" : "plugin.setting"),
-                    state.status() == Status.RUNNING ? display.label("supply.next") : effect);
-            buttons.put(31, state.stopped() ? direct(page, toggle, TOGGLE_FERTILIZER) : toggle);
-        } else if (state.module() == Module.COUNTER) {
-            String title = display.label("batch.continuous");
-            if (state.batch()) {
-                title = state.remaining() == 0
-                        ? display.format("batch.set", Map.of("target", state.target()))
-                        : display.format("batch.target", Map.of("target", state.target(),
-                                "remaining", state.remaining()));
-            }
-            var toggle = display.icon("gear", Material.CLOCK, title,
-                    display.label(state.stopped() ? "batch.toggle" : "plugin.setting"));
-            buttons.put(31, state.stopped() ? direct(page, toggle, TOGGLE_BATCH) : toggle);
-            if (state.stopped() && state.batch()) {
-                buttons.put(29, adjustment(page, -8, MINUS_EIGHT));
-                buttons.put(30, adjustment(page, -1, MINUS_ONE));
-                buttons.put(32, adjustment(page, 1, PLUS_ONE));
-                buttons.put(33, adjustment(page, 8, PLUS_EIGHT));
-            }
+                    text(line, YELLOW), text(choose, WHITE));
+            buttons.put(SUPPLY, stock);
         }
     }
 
+    /** 独占的定量页按实物通知刷新。调量提交后仍留在本页，读数本身不切换模式。 */
+    private Map<Integer, FoliaMenuButton> settings(Page source, Player viewer) {
+        authorize(source.ref, viewer);
+        long loadEpoch = workshop.loadEpoch(source.ref);
+        var revision = workshop.revision(source.ref);
+        var state = workshop.read(source.ref, GROWTH, State.class, State.empty());
+        var display = new PlanterDisplay(cycle, items, labels, state, menus.hasMenuResources(viewer));
+        var page = new Page(source.ref, source.player, revision, loadEpoch,
+                source.notifications, source.generation, display);
+        var buttons = new HashMap<Integer, FoliaMenuButton>();
+        buttons.put(44, display.icon("button_back", Material.ARROW, display.label("back"))
+                .withAction(click -> watch(page.ref, page.player, click.sessionId())));
+        long now = System.currentTimeMillis();
+        if (!page.current(workshop, now) || state.module() != Module.COUNTER || !state.stopped()
+                || state.status() == Status.COMPLETED) {
+            buttons.put(40, display.icon("pending", Material.CLOCK, display.label("changed")));
+            return buttons;
+        }
+        contents(display, buttons, now, false);
+        buttons.put(37, direct(page, display.icon("button_mode", Material.REDSTONE_TORCH, display.label("batch.toggle"),
+                display.label("batch.reset")), TOGGLE_BATCH));
+        var mode = display.icon(state.batch() ? "quota" : "repeat", Material.CLOCK, display.mode());
+        buttons.put(40, state.batch() ? mode.withIcon(icon -> icon.asQuantity(state.target())) : mode);
+        if (state.batch()) {
+            buttons.put(38, adjustment(page, -8, MINUS_EIGHT));
+            buttons.put(39, adjustment(page, -1, MINUS_ONE));
+            buttons.put(41, adjustment(page, 1, PLUS_ONE));
+            buttons.put(42, adjustment(page, 8, PLUS_EIGHT));
+        }
+        return buttons;
+    }
+
+    /** 达到上下限后只保留提示。 */
     private FoliaMenuButton adjustment(Page page, int change, Action action) {
         var display = page.display;
-        String value = "%+d".formatted(change);
-        var button = display.icon(change > 0 ? "plus" : "minus", change > 0 ? Material.LIME_DYE : Material.RED_DYE,
-                display.format("batch.shift", Map.of("change", value)),
-                display.format("batch.bound", Map.of("low", 1, "high", 64)))
-                .withIcon(icon -> icon.asQuantity(Math.abs(change)));
+        String model = (change > 0 ? "button_plus_" : "button_minus_") + Math.abs(change);
+        var button = display.icon(model, change > 0 ? Material.LIME_DYE : Material.RED_DYE,
+                display.format("batch.shift", Map.of("change", "%+d".formatted(change))),
+                display.format("batch.bound", Map.of("low", 1, "high", 64)), display.label("batch.reset"));
         return display.state().target() == (change > 0 ? 64 : 1) ? button : direct(page, button, action);
     }
 
-    /** 只在进出净底子页时换窗。背包和盆内变化重画新会话中的按钮，不沿用旧窗口权限。 */
-    private CompletionStage<Void> options(Page page, FoliaMenuClick click, Action action) {
-        var display = page.display;
-        boolean selecting = action == PUT_SEED || action == PUT_PLUGIN || action == PUT_SUPPLY;
-        var notifications = selecting ? selectors : changes;
-        return menus.replaceForViewer(click, "", viewer -> {
-            requireOptionAccess(page, viewer);
-            var title = text(display.label(selecting ? "options.select" : "options.confirm"));
-            var skin = OPTIONS.title(title, 5, menus.hasMenuResources(viewer));
-            return new FoliaMenu(skin, 5, Map.of());
-        }).thenCompose(session -> menus.watchForViewer(page.player, session.id(), null,
-                signal -> notifications.watch(page.player.uuid(), signal),
-                viewer -> child(page, viewer, action, selecting)));
-    }
-
-    /** 开窗与订阅刷新分别核对授权，避免换窗期间失权后仍能看到选物或确认内容。 */
-    private void requireOptionAccess(Page page, Player viewer) {
-        if (!workshop.authorized(viewer, page.ref)) {
+    /** 开窗、选料与确认均须重新核对当前玩家对实物的访问权限。 */
+    private void authorize(MachineRef ref, Player viewer) {
+        if (!workshop.authorized(viewer, ref)) {
             viewer.closeInventory();
             throw new CancellationException("栽培盆操作页已失效。");
         }
     }
 
-    /** 损失确认只能用于原轮次。失效时立即撤下确认与背包映像，保留安全的返回入口。 */
-    private Map<Integer, FoliaMenuButton> child(Page page, Player viewer, Action action, boolean selecting) {
-        requireOptionAccess(page, viewer);
-        var display = page.display;
-        var buttons = new HashMap<Integer, FoliaMenuButton>();
-        buttons.put(43, FoliaMenuButton.named(Material.ARROW, text(display.label("back"), GOLD))
-                .withAction(click -> back(page, click)));
-        if (workshop.pending(page.ref) || workshop.revision(page.ref) != page.revision
-                || System.currentTimeMillis() >= display.state().nextAt()) {
-            buttons.put(40, display.icon("pending", Material.CLOCK, display.label("changed"), display.label("back"))
-                    .withAction(click -> back(page, click)));
-        } else if (selecting) {
-            select(page, viewer, action, buttons);
-        } else {
-            confirm(page, action, buttons);
+    /** 取种时仅在确有余轮时说明重投规则。 */
+    private String loss(PlanterDisplay display, Action action) {
+        if (action == ABANDON) {
+            return display.label("weed.warn");
         }
-        return buttons;
+        if (display.state().remaining() > 0) {
+            return display.format(action == ABORT_SEED ? "mother.abort_batch" : "mother.return_batch",
+                    Map.of("remaining", display.state().remaining(), "target", display.state().target()));
+        }
+        return display.label(action == ABORT_SEED ? "mother.take_now" : "mother.return");
     }
 
-    /** 选择页仅投影背包储物槽。序号、数量及单件组件均要在点击时复核。 */
-    private void select(Page page, Player viewer, Action action, Map<Integer, FoliaMenuButton> buttons) {
-        var display = page.display;
-        var state = display.state();
-        var storage = viewer.getInventory().getStorageContents();
-        int count = 0;
-        for (int slot = 0; slot < storage.length; slot++) {
-            var stack = storage[slot];
-            if (stack == null || stack.isEmpty() || !items.hasIdentity(stack)) {
-                continue;
-            }
-            var sample = StackSample.of(stack);
-            int amount = stack.getAmount();
-            int accepted = cycle.apply(state, action, sample, amount, state.at()).amount();
-            if (accepted == 0) {
-                continue;
-            }
-            int index = slot;
-            var title = display.format("select.slot", Map.of("slot", slot + 1, "amount", accepted));
-            buttons.put(slot, FoliaMenuButton.described(stack, text(title, AQUA),
-                    text(display.label("select.deposit"), GREEN)).withPlayerStage((press, owner) -> {
-                var current = owner.getInventory().getItem(index);
-                if (current == null || current.isEmpty() || current.getAmount() != amount
-                        || !current.isSimilar(sample.item(1))) {
-                    owner.sendMessage(text(display.label("changed.slot"), RED));
-                    return back(page, press);
-                }
-                return submit(page, press, owner, action, index, sample, amount, accepted);
-            }));
-            count++;
+    /** 同窗切换到独占复核页。实物变动后只留取消，不能沿用上一轮或卸载前的同意。 */
+    private CompletionStage<Void> confirm(Page page, FoliaMenuClick click, Player viewer, Action action) {
+        authorize(page.ref, viewer);
+        if (click.click() != ClickType.LEFT || !page.current(workshop, System.currentTimeMillis())) {
+            return completedFuture(null);
         }
-        String title = switch (action) {
-            case PUT_SEED -> display.label("mother.empty");
-            case PUT_PLUGIN -> display.label("plugin.choose");
-            case PUT_SUPPLY -> display.format("supply.add", Map.of("material", display.supply()));
-            default -> throw new IllegalArgumentException("未知的栽培盆装入操作。");
-        };
-        String hint = count == 0 && action == PUT_SEED && state.product() == null
-                ? display.label("mother.invalid") : page.selectHint(action);
-        buttons.put(40, display.icon("deposit", Material.HOPPER, title, hint,
-                display.label(count == 0 ? "select.empty" : "select.deposit")));
-        if (action == PUT_PLUGIN) {
-            buttons.put(38, FoliaMenuButton.named(Material.BOOK, text(display.label("plugin.recipes"), GOLD))
-                    .withAction(ignored -> browser.openRecipes(page.player)));
-        } else if (action == PUT_SUPPLY && state.supply() != null) {
-            buttons.put(38, direct(page, display.icon("withdraw", Material.CHEST, display.label("supply.take"),
-                    display.label("select.take")), TAKE_SUPPLY));
-        }
-    }
-
-    /** 二次确认仍绑定看到损失提示时的修订，不把过期同意沿用到下一轮。 */
-    private void confirm(Page page, Action action, Map<Integer, FoliaMenuButton> buttons) {
         var display = page.display;
-        var title = switch (action) {
-            case START -> page.startTitle();
-            case ABORT_SEED -> display.label("confirm.seed");
-            case ABANDON -> display.label("weed.give_up");
+        String title = display.label(switch (action) {
+            case RESUME -> "resume";
+            case TAKE_SEED -> "mother.take";
+            case ABORT_SEED -> "confirm.seed";
+            case ABANDON -> "weed.give_up";
             default -> throw new IllegalArgumentException("未知的栽培盆确认操作。");
-        };
-        var hint = switch (action) {
-            case ABORT_SEED -> display.label("mother.take_now");
-            case ABANDON -> display.label("weed.warn");
-            default -> display.label("start.confirm");
-        };
-        buttons.put(13, display.mother());
-        buttons.put(21, direct(page, display.icon("accept", Material.LIME_DYE,
-                display.format("confirm", Map.of("action", title)), hint), action));
-        buttons.put(23, FoliaMenuButton.named(Material.BARRIER, text(display.label("cancel"), RED))
-                .withAction(click -> back(page, click)));
+        });
+        String hint = action == RESUME ? display.opening() : loss(display, action);
+        viewer.sendActionBar(text(hint, action == RESUME ? GOLD : RED));
+        return menus.watchForViewer(page.player, click.sessionId(), null,
+                signal -> changes.watch(page.ref.instanceId(), () -> {
+                    page.notifications.incrementAndGet();
+                    signal.run();
+                }), owner -> {
+                    authorize(page.ref, owner);
+                    var buttons = new HashMap<Integer, FoliaMenuButton>();
+                    buttons.put(39, display.icon("button_cancel", Material.BARRIER, display.label("cancel"))
+                            .withAction(cancel -> cancel.click() == ClickType.LEFT
+                                    ? watch(page.ref, page.player, cancel.sessionId()) : completedFuture(null)));
+                    long now = System.currentTimeMillis();
+                    if (!page.current(workshop, now)) {
+                        buttons.put(22, display.icon("pending", Material.CLOCK, display.label("changed")));
+                        return buttons;
+                    }
+                    contents(display, buttons, now, false);
+                    String model = switch (action) {
+                        case RESUME -> "repeat";
+                        case ABANDON -> "give_up";
+                        case ABORT_SEED -> "end_take";
+                        default -> "return_seed";
+                    };
+                    buttons.put(40, display.icon(model, action == RESUME ? Material.CLOCK : Material.DEAD_BUSH, hint));
+                    var confirm = display.icon("accept", Material.LIME_DYE, display.format("confirm",
+                            Map.of("action", title)), hint);
+                    buttons.put(41, direct(page, confirm, action));
+                    return buttons;
+                });
     }
 
-    /** 只有实际仍在查看这张子页时，才允许重新打开五行主盆。 */
-    private CompletionStage<Void> back(Page page, FoliaMenuClick click) {
-        return menus.replaceForViewer(click, "", viewer -> main(page.ref, viewer))
-                .thenCompose(session -> watch(page.ref, page.player, session.id()));
-    }
-
-    /** 主盆上的直接动作只重读当前窗口，选物或确认完成后才切换主题。 */
+    /** 主窗和设置页依靠原订阅刷新，复核页结案后回到本实例的主窗。 */
     private CompletionStage<Void> finish(Page page, FoliaMenuClick click, Action action) {
         return switch (action) {
-            case PUT_SEED, PUT_PLUGIN, PUT_SUPPLY, TAKE_SUPPLY, START, ABORT_SEED, ABANDON -> back(page, click);
-            default -> watch(page.ref, page.player, click.sessionId());
+            case RESUME, ABORT_SEED, ABANDON -> watch(page.ref, page.player, click.sessionId());
+            case TAKE_SEED -> page.display.state().remaining() > 0
+                    ? watch(page.ref, page.player, click.sessionId()) : completedFuture(null);
+            default -> completedFuture(null);
         };
     }
 
@@ -556,6 +666,10 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
     private FoliaMenuButton direct(Page page, FoliaMenuButton button, Action action) {
         var state = page.display.state();
         return button.withPlayerStage((click, viewer) -> {
+            if (click.click() != ClickType.LEFT && action != TAKE_PRODUCT && action != TAKE_SUPPLY
+                    || !page.current(workshop, System.currentTimeMillis())) {
+                return completedFuture(null);
+            }
             var sample = switch (action) {
                 case TAKE_SEED, ABORT_SEED -> cycle.seed(state);
                 case TAKE_PLUGIN -> state.plugin();
@@ -568,25 +682,29 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
                 case TAKE_PRODUCT -> state.productCount();
                 default -> 1;
             };
-            return submit(page, click, viewer, action, -1, sample, 0, amount);
+            return submit(page, click, viewer, action, null, sample, amount);
         });
     }
 
-    /** 所有按钮走同主事务。背包可收量和当前可取量不同时，只提交实际交付数。 */
-    private CompletionStage<Void> submit(Page page, FoliaMenuClick click, Player viewer, Action action, int slot,
-                                         @Nullable StackSample sample, int expectedCount, int limit) {
+    /** 投料只接受核定的完整数量，取回按背包实收量提交。两者均绑定原始按键和本次业务修订。 */
+    private CompletionStage<Void> submit(Page page, FoliaMenuClick click, Player viewer, Action action,
+                                         @Nullable Selection source, @Nullable StackSample sample,
+                                         int limit) {
         var display = page.display;
         if (!workshop.authorized(viewer, page.ref)) {
             viewer.sendMessage(text(display.label("denied"), RED));
             viewer.closeInventory();
             return completedFuture(null);
         }
+        var press = source == null ? click.click() : source.click();
+        int slot = source == null ? -1 : source.slot();
+        int expectedCount = source == null ? 0 : source.count();
         var request = PlanterRecords.request(click.clickId(), action, page.revision, display.state().rounds(),
-                click.click().name(), slot, expectedCount, sample);
-        int max = click.click() == ClickType.RIGHT ? 1 : limit;
+                press.name(), slot, expectedCount, sample);
+        int max = press == ClickType.RIGHT ? 1 : limit;
         var noSpace = new AtomicBoolean();
         return workshop.submit(page.ref, page.player, request, edit -> {
-            if (!edit.require(page.ref, page.revision, true)) {
+            if (!edit.require(page.ref, page.revision, true) || workshop.loadEpoch(page.ref) != page.loadEpoch) {
                 return completedFuture(0);
             }
             var current = edit.read(page.ref, GROWTH, State.class, State.empty());
@@ -604,7 +722,7 @@ public final class PlanterPanel implements IWorkshopObserver, ITeaNekoInitialize
                 planned = edit.withdraw(sample, max);
             }
             return planned.thenCompose(amount -> {
-                if (amount <= 0) {
+                if (amount <= 0 || slot >= 0 && amount != max) {
                     noSpace.set(slot < 0 && sample != null);
                     return completedFuture(0);
                 }

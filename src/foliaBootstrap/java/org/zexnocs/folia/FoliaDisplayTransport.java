@@ -2,15 +2,22 @@ package org.zexnocs.folia;
 
 import io.netty.channel.Channel;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializer;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData.DataValue;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.PositionMoveRotation;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 import org.bukkit.craftbukkit.entity.CraftPlayer;
 import org.bukkit.craftbukkit.inventory.CraftItemStack;
@@ -22,16 +29,20 @@ import org.joml.Quaternionfc;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
 import org.jspecify.annotations.Nullable;
+import org.zexnocs.teaneko.mc.core.render.bridge.FoliaNpcFrame;
+import org.zexnocs.teaneko.mc.core.render.bridge.FoliaNpcTrack;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaBundledPackTransport;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayConnection;
-import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaScaledDisplayConnection;
+import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaNpcConnection;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaViewObserver;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 
@@ -39,9 +50,9 @@ import java.util.concurrent.CancellationException;
  * Folia 26.3 Build 31 原版连接适配。只有实体执行域内的同步调用会读取玩家。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 public final class FoliaDisplayTransport implements IFoliaBundledPackTransport {
     private static final EntityDataAccessor<Integer> DELAY = field(Display.class,
@@ -64,7 +75,7 @@ public final class FoliaDisplayTransport implements IFoliaBundledPackTransport {
             "DATA_ITEM_STACK_ID", EntityDataSerializers.ITEM_STACK);
 
     /** 原版元数据键为私有字段。仅在连接适配器装入时按名称和序列化器核实，不硬编码协议槽号。 */
-    private static <T> EntityDataAccessor<T> field(Class<?> type, String name, EntityDataSerializer<T> serializer) {
+    static <T> EntityDataAccessor<T> field(Class<?> type, String name, EntityDataSerializer<T> serializer) {
         try {
             var lookup = MethodHandles.privateLookupIn(type, MethodHandles.lookup());
             var getter = lookup.findStaticGetter(type, name, EntityDataAccessor.class);
@@ -109,26 +120,79 @@ public final class FoliaDisplayTransport implements IFoliaBundledPackTransport {
             throw new IllegalStateException("玩家连接缺少方块渲染观察器。");
         }
         var detach = channel.bind(handle.level().dimension().identifier().toString(), pack, digest, observer);
-        return new Link(socket, detach);
+        return new Link(socket, detach, channel.mannequins);
+    }
+
+    /**
+     * 在观察者实体域准备投递副本。固定朝向的 ItemDisplay 在 NONE 下会绕 Y 轴转半圈，
+     * 正前为 −Z 的模型因此直接沿用 Bukkit 朝向。缩放只作用于模型，裁剪尺寸已是世界单位。
+     */
+    static List<Packet<? super ClientGamePacketListener>> npcPackets(
+            int id, @Nullable FoliaNpcFrame old, FoliaNpcFrame frame) {
+        var packets = new ArrayList<Packet<? super ClientGamePacketListener>>(2);
+        var values = new ArrayList<DataValue<?>>(6);
+        if (old == null) {
+            packets.add(new ClientboundAddEntityPacket(id, UUID.randomUUID(), frame.x(), frame.y(), frame.z(),
+                    0, frame.yaw(), EntityTypes.ITEM_DISPLAY, 0, Vec3.ZERO, frame.yaw()));
+            values.add(DataValue.create(Display.DATA_POS_ROT_INTERPOLATION_DURATION_ID, 1));
+            values.add(DataValue.create(RANGE, 2.0f));
+        } else if (old.x() != frame.x() || old.y() != frame.y() || old.z() != frame.z() || old.yaw() != frame.yaw()) {
+            var root = new PositionMoveRotation(new Vec3(frame.x(), frame.y(), frame.z()), Vec3.ZERO, frame.yaw(), 0);
+            packets.add(ClientboundTeleportEntityPacket.teleport(id, root, Set.of(), true));
+        }
+        if (old == null || old.scale() != frame.scale()) {
+            values.add(DataValue.create(SCALE, new Vector3f(frame.scale())));
+        }
+        if (old == null || old.width() != frame.width() || old.height() != frame.height()) {
+            values.add(DataValue.create(WIDTH, frame.width()));
+            values.add(DataValue.create(HEIGHT, frame.height()));
+        }
+        if (old == null || !old.itemModel().equals(frame.itemModel())) {
+            var item = new net.minecraft.world.item.ItemStack(Items.PAPER);
+            item.set(DataComponents.ITEM_MODEL, Identifier.parse(frame.itemModel()));
+            values.add(DataValue.create(STACK, item));
+        }
+        if (!values.isEmpty()) {
+            packets.add(new ClientboundSetEntityDataPacket(id, List.copyOf(values)));
+        }
+        return List.copyOf(packets);
     }
 
     /**
      * 停服和换世界可能晚于最后一次实体调度。弱引用只用于解绑时向同一个通道撤销已有编号。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/27
      * @since MC-1.3.2
-     * @version MC-1.8.0
+     * @version MC-1.10.0
      */
-    private static final class Link implements IFoliaScaledDisplayConnection {
+    private static final class Link implements IFoliaNpcConnection {
         private final WeakReference<Channel> channel;
         private final IntOpenHashSet ids = new IntOpenHashSet();
         private final Runnable detach;
+        private final FoliaMannequins mannequins;
         private boolean closed;
 
-        private Link(Channel channel, Runnable detach) {
+        private Link(Channel channel, Runnable detach, FoliaMannequins mannequins) {
             this.channel = new WeakReference<>(channel);
             this.detach = detach;
+            this.mannequins = mannequins;
+        }
+
+        /** 编号只交给本次原生跟踪，不能被网格切换的批量移除回收。 */
+        @Override
+        public synchronized int project(Player player, FoliaNpcTrack track, int displayId,
+                                        @Nullable FoliaNpcFrame previous, @Nullable FoliaNpcFrame frame) {
+            if (closed) {
+                throw new CancellationException("人形展示连接已关闭。");
+            }
+            if (frame == null) {
+                mannequins.project(track, displayId, List.of());
+                return 0;
+            }
+            int id = previous == null ? ((CraftPlayer) player).getHandle().level().getNextEntityId() : displayId;
+            mannequins.project(track, id, npcPackets(id, previous, frame));
+            return id;
         }
 
         /** 原有展示沿用原版的单位缩放。 */

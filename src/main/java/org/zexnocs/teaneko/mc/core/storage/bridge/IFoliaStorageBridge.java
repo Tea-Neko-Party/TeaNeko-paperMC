@@ -14,9 +14,9 @@ import java.util.function.Supplier;
  * 插件和 #31 独立引导的同版契约。现场操作仅在拥有域同步调用，后续任务只持有原生快照。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 public interface IFoliaStorageBridge extends IFoliaStorageView {
     /**
@@ -78,6 +78,15 @@ public interface IFoliaStorageBridge extends IFoliaStorageView {
 
     /** @return 位置正在取证或等待终态，普通元数据写入应顺延 */
     boolean held(UUID world, int x, int y, int z);
+
+    /**
+     * 只读检查玩家背包的交付占用，不签发写入权，也不替代原生写槽保护。
+     *
+     * @param player 本次登录在其实体执行域内的玩家标识
+     * @return 该玩家的实物正在取证或等待终态，普通原槽修改应停止
+     * @throws IllegalStateException 玩家已退出或当前不在其实体执行域
+     */
+    boolean held(UUID player);
 
     /**
      * 在所属 Region 同步接管区块，返回阶段后由调用方在成功或失败时归还原票。

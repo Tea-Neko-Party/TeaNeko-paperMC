@@ -14,9 +14,9 @@ import java.util.ServiceLoader;
  * 只在同批独立引导已安装真实交互与放置能力时开放副手放置。缺失时依赖此服务的工具跳过启动。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 @TeaNekoInitializer
 public final class FoliaPlacementService implements ITeaNekoInitializer {
@@ -30,7 +30,8 @@ public final class FoliaPlacementService implements ITeaNekoInitializer {
             try {
                 var candidates = ServiceLoader.load(IFoliaBlockPlacement.class, loader).iterator();
                 if (IFoliaBlockPlacement.class.getClassLoader() != loader
-                        || FoliaPlacementUse.class.getClassLoader() != loader || !candidates.hasNext()) {
+                        || FoliaPlacementUse.class.getClassLoader() != loader
+                        || FoliaPlacementUse.Rejection.class.getClassLoader() != loader || !candidates.hasNext()) {
                     throw new IllegalStateException("未安装同版 Folia 放置引导，无法启用副手批量放置。");
                 }
                 var provider = candidates.next();

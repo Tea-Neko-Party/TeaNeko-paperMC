@@ -1,7 +1,10 @@
 package org.zexnocs.teaneko.mc.core.render;
 
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Particle;
 import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -16,6 +19,8 @@ import org.bukkit.plugin.messaging.Messenger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
@@ -35,12 +40,12 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /**
- * 通过真实消息编解码验证预览能力、玩家连接隔离、去重与关闭。夹具不加载、读取或修改目标格实物。
+ * 核验单连接虚影帧和原版粒子的实际输出、轮转、额度与关闭，不加载、读取或修改目标格实物。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 class FoliaBlockPreviewTest {
     private static final NamespacedKey TOOL = new NamespacedKey("test", "tool");
@@ -120,6 +125,112 @@ class FoliaBlockPreviewTest {
     }
 
     @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void disablingClientChannelKeepsPrivateParticlesAndRotatesFromFirstUnsentTarget() {
+        preview.close();
+        var old = System.setProperty("teaneko.render.client", "false");
+        try {
+            preview.initialize(plugin);
+        } finally {
+            if (old == null) {
+                System.clearProperty("teaneko.render.client");
+            } else {
+                System.setProperty("teaneko.render.client", old);
+            }
+        }
+        assertFalse(preview.available(player));
+        assertTrue(preview.tryParticleProbe());
+        var targets = new LinkedHashMap<Block, BlockData>();
+        for (int z = 21; z <= 45; z++) {
+            targets.put(block(-16, z), state);
+        }
+        var points = new ArrayList<Double>();
+        doAnswer(call -> {
+            points.add(call.getArgument(3));
+            return null;
+        }).when(player).spawnParticle(eq(Particle.DUST),
+                eq(-15.5), eq(-57.5), anyDouble(), eq(1), eq(0.0), eq(0.0), eq(0.0), eq(0.0),
+                any(Particle.DustOptions.class), eq(false));
+        when(player.getEyeLocation()).thenReturn(new Location(world, -14, -56, 21));
+        when(world.getMinHeight()).thenReturn(-64);
+        when(world.getMaxHeight()).thenReturn(320);
+        when(world.isChunkLoaded(anyInt(), anyInt())).thenReturn(true);
+        try (var ownership = mockStatic(Bukkit.class)) {
+            ownership.when(() -> Bukkit.isOwnedByCurrentRegion(player)).thenReturn(true);
+            ownership.when(() -> Bukkit.isOwnedByCurrentRegion(eq(world), anyInt(), anyInt())).thenReturn(true);
+            long start = System.nanoTime();
+            int cursor = 0;
+            for (int round = 0; round < 12; round++) {
+                int before = points.size();
+                cursor = preview.particles(player, anchor, BlockFace.EAST, targets, cursor);
+                assertTrue(points.size() - before <= 24);
+            }
+            // 从首次申请起计算实际经过的窗口，调试暂停或慢速环境跨窗也不要求丢弃新额度。
+            long windows = 1 + (System.nanoTime() - start) / 50_000_000L;
+            int sent = points.size();
+            assertTrue(sent >= 192 && sent <= windows * 192);
+            assertEquals(21.5, points.getFirst());
+            assertEquals(44.5, points.get(23));
+            assertEquals(45.5, points.get(24));
+            assertEquals(21.5, points.get(25));
+            assertEquals(sent % targets.size(), cursor);
+            preview.close();
+            assertFalse(preview.tryParticleProbe());
+            preview.particles(player, anchor, BlockFace.EAST, targets, 0);
+            assertEquals(sent, points.size());
+        }
+        verifyNoInteractions(state);
+        assertTrue(frames.isEmpty());
+    }
+
+    @Test
+    void skipsForeignUnloadedAndDistantTargetsAndMarksTheExposedMergeFace() {
+        when(player.getListeningPluginChannels()).thenReturn(Set.of());
+        when(player.getEyeLocation()).thenReturn(new Location(world, -17, -55, 21));
+        when(world.getMinHeight()).thenReturn(-64);
+        when(world.getMaxHeight()).thenReturn(320);
+        when(world.isChunkLoaded(anyInt(), anyInt())).thenReturn(true);
+        when(world.isChunkLoaded(-2, 2)).thenReturn(false);
+        var targets = new LinkedHashMap<Block, BlockData>();
+        targets.put(anchor, state);
+        targets.put(target, state);
+        targets.put(block(-17, 32), state);
+        targets.put(block(-17, 64), state);
+        var otherWorld = block(-18, 21);
+        var foreign = mock(World.class);
+        when(otherWorld.getWorld()).thenReturn(foreign);
+        targets.put(otherWorld, state);
+        try (var ownership = mockStatic(Bukkit.class)) {
+            ownership.when(() -> Bukkit.isOwnedByCurrentRegion(player)).thenReturn(true);
+            ownership.when(() -> Bukkit.isOwnedByCurrentRegion(eq(world), eq(-2), anyInt())).thenReturn(true);
+            preview.particles(player, anchor, BlockFace.UP, targets, 0);
+        }
+        verify(player).spawnParticle(eq(Particle.DUST), eq(-16.5), eq(-56.96), eq(21.5),
+                eq(1), eq(0.0), eq(0.0), eq(0.0), eq(0.0), any(Particle.DustOptions.class), eq(false));
+        verify(player).spawnParticle(any(), anyDouble(), anyDouble(), anyDouble(), anyInt(),
+                anyDouble(), anyDouble(), anyDouble(), anyDouble(), any(), anyBoolean());
+        verify(world, never()).isChunkLoaded(-1, 1);
+        verify(world, never()).getBlockAt(anyInt(), anyInt(), anyInt());
+    }
+
+    @Test
+    void boundsBurstBeforeRayTracingAndDropsBudgetOnClose() {
+        int probes = 0;
+        long start = System.nanoTime();
+        for (int i = 0; i < 24; i++) {
+            if (preview.tryParticleProbe()) {
+                probes++;
+            }
+        }
+        long windows = 1 + (System.nanoTime() - start) / 50_000_000L;
+        assertTrue(probes >= 12 && probes <= windows * 12);
+        preview.close();
+        assertFalse(preview.tryParticleProbe());
+        preview.initialize(plugin);
+        assertTrue(preview.tryParticleProbe());
+    }
+
+    @Test
     void publishesDesiredStatesInOrderWithoutReadingWorldOrRetainingInputs() {
         var second = block(-16, 20);
         var rotated = mock(BlockData.class);
@@ -180,7 +291,7 @@ class FoliaBlockPreviewTest {
     @Test
     void mergesIdenticalFramesButRefreshesChangesHeartbeatAndClearImmediately() {
         var plan = Map.of(target, state);
-        when(player.getTicksLived()).thenReturn(80, 89, 90, 91, 92);
+        when(player.getTicksLived()).thenReturn(80, 83, 84, 85, 86);
         preview.show(player, anchor, BlockFace.EAST, TOOL, plan);
         preview.show(player, anchor, BlockFace.EAST, TOOL, plan);
         assertEquals(1, frames.size());

@@ -68,7 +68,7 @@ TeaNekoMC 默认使用 `prod`。在插件数据目录配置数据库，或在启
 
 客户端由[独立公开仓库](https://github.com/Tea-Neko-Party/TeaNeko-MC-Render)的 GitHub Releases 分发。每个发布页都有中文安装说明、JAR 和 SHA-256。[玩家安装表](../../client-mod/README.md#给玩家)列出配套 Fabric API。资源包按上节独立分发。客户端仓库只分发选装 Mod、校验文件和安装说明。
 
-下表对应 [MC-1.9.0](../../docs/changelog/MC-1.9.0.md)。本批插件内置的推荐链接仍指向上一版。请在外置配置中分别设置 `render.clients.777` 和 `render.clients.776` 的 `install-url` 与 `download-url`，分别使用下表的安装页和 JAR 直链。保留其余设置，重启后生效。
+下表对应 [MC-1.9.0](../../docs/changelog/MC-1.9.0.md)。该发布包的内置推荐仍指向上一版。后续源码的默认值已同步到下表两版，已有外置配置继续优先。请在外置配置中分别设置 `render.clients.777` 和 `render.clients.776` 的 `install-url` 与 `download-url`，分别使用下表的安装页和 JAR 直链。保留其余设置，重启后生效。
 
 | 客户端 | 协议号 | 安装指南 | 下载文件 |
 | --- | --- | --- | --- |

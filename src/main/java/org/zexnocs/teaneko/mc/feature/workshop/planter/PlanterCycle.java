@@ -22,9 +22,9 @@ import java.util.concurrent.ThreadLocalRandom;
  * 装入物品与还原母种需要物品所属域。时间推进、控制和实际取货只依赖持久值及只读育种声明。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 @Component
 public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.State> {
@@ -75,15 +75,15 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
      * 单槽可选的一级插件和对应耗材。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/28
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.11.0
      */
     public enum Module {
         NONE(null), FERTILIZER("teaneko:nitrophosphate"), GLEANER(null),
         WEEDER(PlanterContent.HERBICIDE.asString()), COUNTER(null);
 
-        private static final Map<NamespacedKey, Module> PLUGINS = Map.of(
+        static final Map<NamespacedKey, Module> PLUGINS = Map.of(
                 PlanterContent.FERTILIZER, FERTILIZER, PlanterContent.GLEANER, GLEANER,
                 PlanterContent.WEEDER, WEEDER, PlanterContent.COUNTER, COUNTER);
         private final @Nullable String material;
@@ -94,16 +94,16 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
     }
 
     /**
-     * 立即取种和放弃救治分别由面板在再次确认后提交。
+     * PUT_SEED 保留旧凭据和装种试算语义。实投使用 PUT_SEED_AUTO，原袋续养另行确认。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/28
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.11.0
      */
     public enum Action {
-        PUT_SEED, PUT_PLUGIN, PUT_SUPPLY, TAKE_SEED, ABORT_SEED, TAKE_PLUGIN, TAKE_SUPPLY, TAKE_PRODUCT,
-        START, STOP, ABANDON, TOGGLE_FERTILIZER, TOGGLE_BATCH, PLUS_ONE, MINUS_ONE, PLUS_EIGHT, MINUS_EIGHT
+        PUT_SEED, PUT_SEED_AUTO, PUT_PLUGIN, PUT_SUPPLY, TAKE_SEED, ABORT_SEED, TAKE_PLUGIN, TAKE_SUPPLY, TAKE_PRODUCT,
+        RESUME, STOP, ABANDON, TOGGLE_FERTILIZER, TOGGLE_BATCH, PLUS_ONE, MINUS_ONE, PLUS_EIGHT, MINUS_EIGHT
     }
 
     /**
@@ -227,9 +227,9 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
      * @param random 下轮随机输入，独立于墙钟和访问次数
      * @param remaining 未完成的定量轮数，零表示尚未开始或已经完成
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/28
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.11.0
      */
     public record State(int version, long at, long random, long rounds, Status status, @Nullable Mother mother,
                         @Nullable Round round, boolean stopAfterRound, Module module, @Nullable StackSample plugin,
@@ -283,7 +283,7 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
                     Module.NONE, null, false, false, 1, 0, null, 0, null, 0);
         }
 
-        /** @return 是否已停机，允许换装或主动重开 */
+        /** @return 是否已停机，定量完成或退化后需要取种重投 */
         public boolean stopped() {
             return status.stopped();
         }
@@ -340,14 +340,22 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
     }
 
     /**
-     * 在实物所属区域、开放生产和取货之前核对旧库存。取种后留盆的产品也必须单独验真。
+     * 在实物所属区域、开放生产和取货之前核对旧库存。空盆可能仍有插件、耗材或收成，均须独立验真。
      *
      * @param state 待上线的原始快照
-     * @throws InvalidStateException 母种、产品或锁定的退化品系与本次登记不符
+     * @throws InvalidStateException 盆内实物、插件用料或锁定的退化品系与本次登记不符
      */
     @Override
     public void validateLoad(State state) {
         try {
+            if (state.plugin != null && items.keyOf(PlanterProduct.restore(state.plugin))
+                    .map(Module.PLUGINS::get).orElse(null) != state.module) {
+                throw new IllegalArgumentException("栽培盆已装插件与登记的功能不符。");
+            }
+            if (state.supply != null && items.keyOf(PlanterProduct.restore(state.supply))
+                    .filter(key -> key.asString().equals(state.module.material)).isEmpty()) {
+                throw new IllegalArgumentException("栽培盆耗材与已装插件不符。");
+            }
             var mother = state.mother;
             if (mother == null) {
                 if (state.product != null) {
@@ -361,7 +369,7 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
                 Mother.checkDamage(current, ICropSeedItem.decode(state.round.damage, current.species(), breeding));
             }
         } catch (IllegalArgumentException invalid) {
-            throw new InvalidStateException("栽培盆母种、轮次或产品与登记信息不符", invalid);
+            throw new InvalidStateException("栽培盆实物或轮次与登记信息不符", invalid);
         }
     }
 
@@ -481,7 +489,7 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
         var work = new Work(settled, items, breeding);
         work.at = Math.max(settled.at, now);
         int actual = switch (action) {
-            case PUT_SEED, PUT_PLUGIN, PUT_SUPPLY -> input == null ? 0 : work.put(action, input, amount);
+            case PUT_SEED, PUT_SEED_AUTO, PUT_PLUGIN, PUT_SUPPLY -> input == null ? 0 : work.put(action, input, amount);
             case TAKE_SEED, ABORT_SEED, TAKE_PLUGIN, TAKE_SUPPLY, TAKE_PRODUCT -> work.take(action, amount);
             default -> work.control(action) ? 1 : 0;
         };
@@ -492,9 +500,9 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
      * 单次操作的私有工作副本，只在完成整段状态转换后发布新的不可变快照。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/28
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.11.0
      */
     private static final class Work {
         private final IFoliaItemRegistry items;
@@ -623,16 +631,20 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
 
         /** 只接受注册身份。原版入口材料不经过田间起始种转换，损坏的输入仍留在原槽。 */
         private int put(Action action, StackSample input, int amount) {
-            if (action == Action.PUT_SEED) {
+            if (action == Action.PUT_SEED || action == Action.PUT_SEED_AUTO) {
                 if (mother != null || !status.stopped()) {
                     return 0;
                 }
                 try {
                     mother = Mother.admit(items, breeding, input, null, product);
-                    return 1;
                 } catch (IllegalArgumentException rejected) {
                     return 0;
                 }
+                if (action == Action.PUT_SEED_AUTO) {
+                    remaining = batch ? target : 0;
+                    start();
+                }
+                return 1;
             }
             var item = input.item(1);
             NamespacedKey key;
@@ -693,7 +705,7 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
                     return taken;
                 }
                 case TAKE_PLUGIN -> {
-                    if (!status.stopped() || plugin == null || supply != null) {
+                    if (!status.stopped() || status == Status.COMPLETED || plugin == null || supply != null) {
                         return 0;
                     }
                     module = Module.NONE;
@@ -702,9 +714,6 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
                     batch = false;
                     target = 1;
                     remaining = 0;
-                    if (status == Status.COMPLETED) {
-                        status = Status.IDLE;
-                    }
                 }
                 case TAKE_SEED, ABORT_SEED -> {
                     if (mother == null || status == Status.WAIT_HERBICIDE
@@ -725,8 +734,8 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
         /** 等待下一轮时可立即停机。正在生长时只预约停机，除非已明确确认放弃救治。 */
         private boolean control(Action action) {
             switch (action) {
-                case START -> {
-                    if (!status.stopped() || mother == null) {
+                case RESUME -> {
+                    if (status != Status.IDLE || mother == null) {
                         return false;
                     }
                     if (batch && remaining == 0) {
@@ -757,7 +766,7 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
                     waitFertilizer = !waitFertilizer;
                 }
                 default -> {
-                    if (!status.stopped() || module != Module.COUNTER) {
+                    if (!status.stopped() || status == Status.COMPLETED || module != Module.COUNTER) {
                         return false;
                     }
                     if (action == Action.TOGGLE_BATCH) {
@@ -777,9 +786,6 @@ public final class PlanterCycle implements IWorkshopProduction<PlanterCycle.Stat
                         target = adjusted;
                     }
                     remaining = 0;
-                    if (status == Status.COMPLETED) {
-                        status = Status.IDLE;
-                    }
                 }
             }
             return true;

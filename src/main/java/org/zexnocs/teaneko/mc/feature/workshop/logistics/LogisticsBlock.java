@@ -21,12 +21,12 @@ import static org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent.*;
 
 /**
- * 三台物流机器共用同一套属主入口和拆网确认。公开模型只依据实物状态，库存牌另走授权通道。
+ * 物流机器共用同一套属主入口和拆网确认。公开模型只依据实物状态，库存牌另走授权通道。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 abstract sealed class LogisticsBlock extends WorkshopMachine {
     private final LogisticsPanel panel;
@@ -89,6 +89,45 @@ abstract sealed class LogisticsBlock extends WorkshopMachine {
                         facing = target.x() > ref.position().x() ? RIGHT : LEFT;
                     } else {
                         facing = target.z() > ref.position().z() ? BACK : NONE;
+                    }
+                }
+            }
+            return new FoliaBlockView(instance.instanceId(), MODEL, facing, null, true);
+        }
+    }
+
+    /**
+     * 转运器原稿的送出端在东面，物品展示初始旋转半周。未绑定沿用旧机壳外观，暂停保留已选方向。
+     *
+     * @author zExNocs
+     * @date 2026/12/28
+     * @since MC-1.11.0
+     * @version MC-1.11.0
+     */
+    @Component
+    @FoliaViewModel(value = TRANSPORTER_MODEL, rotations = {NONE, RIGHT, BACK, LEFT})
+    static final class TransporterBlock extends LogisticsBlock {
+        private static final NamespacedKey MODEL = NamespacedKey.fromString(TRANSPORTER_MODEL);
+
+        TransporterBlock(IWorkshop workshop, LogisticsPanel panel, LogisticsSettings settings) {
+            super(workshop, TRANSPORTER, panel, settings);
+        }
+
+        /** {@inheritDoc} */
+        @Override
+        public FoliaBlockView view(Block block, FoliaBlockInstance instance) {
+            var ref = active(instance);
+            FoliaViewRotation facing = BACK;
+            if (ref != null) {
+                var permits = new NetworkRoutes(workshop, ref).supplies(ref);
+                if (permits.size() == 1) {
+                    var target = permits.getFirst().route().target().position();
+                    if (NetworkRoutes.touches(ref, target)) {
+                        if (target.x() != ref.position().x()) {
+                            facing = target.x() > ref.position().x() ? BACK : NONE;
+                        } else {
+                            facing = target.z() > ref.position().z() ? LEFT : RIGHT;
+                        }
                     }
                 }
             }

@@ -13,6 +13,8 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaNpcBody;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaNpcModel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaPrivateLabel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewSwing;
 import org.zexnocs.teaneko.mc.core.render.bridge.IFoliaDisplayTransport;
@@ -26,9 +28,9 @@ import java.util.UUID;
  * 区域内提交可见状态的入口。展示为可选能力，故障不能撤销实物、库存或存档操作。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 @TeaNekoInitializer(priority = 700, dependsOn = FoliaExecutionService.class)
 public final class FoliaRenderService implements ITeaNekoInitializer {
@@ -36,6 +38,7 @@ public final class FoliaRenderService implements ITeaNekoInitializer {
     private final FoliaPlayerDirectory players;
     private final ILogger logger;
     private volatile @Nullable FoliaPackResources resources;
+    private volatile @Nullable FoliaNpcScene npcs;
     private final RegistrationSlot<FoliaRenderScene> scenes =
             new RegistrationSlot<>("方块渲染", FoliaRenderScene::close);
 
@@ -89,6 +92,7 @@ public final class FoliaRenderService implements ITeaNekoInitializer {
             if (output instanceof FoliaVirtualDisplays virtual) {
                 virtual.open(plugin);
                 resources = virtual.resources();
+                npcs = virtual.npcs;
                 for (var name : players.onlinePlayerNames()) {
                     players.findOnline(name).ifPresent(reference ->
                             execution.runForPlayer(reference, virtual::connect).whenComplete((ignored, failure) -> {
@@ -181,6 +185,36 @@ public final class FoliaRenderService implements ITeaNekoInitializer {
         }
     }
 
+    /**
+     * 发布已激活真身的不可变姿势，无虚拟输出时保留原生外观。
+     *
+     * @param body 本次入世的真身身份
+     * @param revision 当前存档修订
+     * @param sequence 同代单调递增的发布序号
+     * @param model 已验证的姿势表，空值选用原生外观
+     * @param x 脚底横坐标
+     * @param y 脚底高度
+     * @param z 脚底纵坐标
+     * @param yaw Bukkit 水平朝向
+     * @param walking 真身本次确有行走位移
+     * @param greet 本次开始招手
+     */
+    public void showNpc(FoliaNpcBody body, long revision, long sequence, @Nullable FoliaNpcModel model,
+                        double x, double y, double z, float yaw, boolean walking, boolean greet) {
+        var current = npcs;
+        if (current != null) {
+            current.show(body, revision, sequence, model, x, y, z, yaw, walking, greet);
+        }
+    }
+
+    /** @param body 已退役的真身，仅撤回这一代 */
+    public void removeNpc(FoliaNpcBody body) {
+        var current = npcs;
+        if (current != null) {
+            current.remove(body);
+        }
+    }
+
     /** @return 当前虚拟输出的内置资源登记。普通实体输出、旧引导或关闭时没有登记 */
     public @Nullable FoliaPackResources resources() {
         return resources;
@@ -189,6 +223,7 @@ public final class FoliaRenderService implements ITeaNekoInitializer {
     /** 关闭先撤回可见场景，再解绑所有展示资源。 */
     @Override
     public void close() {
+        npcs = null;
         resources = null;
         scenes.close();
     }

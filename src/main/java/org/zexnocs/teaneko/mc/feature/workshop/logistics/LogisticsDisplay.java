@@ -14,7 +14,9 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
-import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterProduct;
+import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Quote;
+import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Route;
+import org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingProduct;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -28,9 +30,9 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  * 仅在玩家实体域构造按钮。装包时使用工坊图标，未装包时保留同样的物品名、状态和操作说明。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.11.0
  */
 class LogisticsDisplay {
     static final String L = "logistics.teaneko.";
@@ -40,13 +42,15 @@ class LogisticsDisplay {
     static final String P = "planter.teaneko.ship.";
     static final String NET = L + "network.";
     static final String ALL = L + "collection.";
+    static final String OUTPUT = C + "output.";
+    static final String SUPPLY = "transporter.teaneko.";
     /**
      * 同一组平台和业务服务供面板各页使用。只持有服务，不留存玩家、物品堆或某次菜单的页面状态。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/27
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.11.0
      */
     @Service
     static final class Services {
@@ -59,10 +63,11 @@ class LogisticsDisplay {
         final ContainerTarget containers;
         final FoliaExecutionService execution;
         final FoliaMenuService menus;
+        final HubCraft craft;
 
         Services(IWorkshop workshop, LogisticsSettings settings, LogisticsService service, LogisticsText labels,
-                       IFoliaItemRegistry items, SiloAccess storage, ContainerTarget containers,
-                       FoliaExecutionService execution, FoliaMenuService menus) {
+                 IFoliaItemRegistry items, SiloAccess storage, ContainerTarget containers,
+                 FoliaExecutionService execution, FoliaMenuService menus, HubCraft craft) {
             this.workshop = workshop;
             this.settings = settings;
             this.service = service;
@@ -72,6 +77,7 @@ class LogisticsDisplay {
             this.containers = containers;
             this.execution = execution;
             this.menus = menus;
+            this.craft = craft;
         }
     }
 
@@ -136,7 +142,17 @@ class LogisticsDisplay {
         if (sample == null) {
             return List.of(tr(S + "state.untyped"), tr(S + "kind.first"), tr(S + "kind.single"));
         }
-        var product = name(sample);
+        return typedStockLines(stock, name(sample));
+    }
+
+    /**
+     * 逐仓列表和仓详情共用定品仓的库存说明。列表直接使用分组时还原的品名。
+     *
+     * @param stock 当前仓的库存快照
+     * @param product 可合堆品样的显示名
+     * @return 实存、容量和余量或留品状态
+     */
+    List<Component> typedStockLines(SiloStock stock, Component product) {
         return List.of(tr(S + "stock", "product", product, "amount", stock.amount(), "limit", stock.limit()),
                 stock.amount() == 0 ? tr(S + "kind.empty", "product", product)
                         : tr(S + "free_room", "amount", stock.limit() - stock.amount()));
@@ -182,40 +198,77 @@ class LogisticsDisplay {
         };
     }
 
+    /**
+     * 旧品样可能已不能按原堆叠上限还原。只将加工口明确拒绝的品样画为占位，仍可按原许可减权。
+     *
+     * @param route 原许可或新候选绑定的实物路线
+     * @return 可供本格绘制的单件，失效时为空
+     */
+    @Nullable ItemStack outputSample(Route route) {
+        try {
+            return ProcessingProduct.matches(route.source().type(), route.sample()) ? route.sample().item(1) : null;
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    /** 三端均只从本机实际登记的许可进入，空口、暂停和卸载不隐藏管理入口。 */
+    FoliaMenuButton output(MachineRef entry) {
+        if (NetworkRoutes.processing(entry.type()) || entry.type().equals(LogisticsContent.SILO)) {
+            return icon("button_flow", Material.HOPPER, tr(SUPPLY + "logistics"), tr(SUPPLY + "controls").color(AQUA),
+                    tr(SUPPLY + "manage", "count", routes.supplies(entry).size()), tr(SUPPLY + "manual"));
+        }
+        int count = routes.collections(entry).size();
+        var hint = count == 0 ? tr(OUTPUT + "setup") : tr(OUTPUT + "manage", "count", count);
+        return icon("button_flow", Material.HOPPER, tr(OUTPUT + "title"), hint.color(AQUA), tr(OUTPUT + "manual"));
+    }
+
     /** 与实际汇收使用相同去向。当前实存优先，历史箱桶报价只用于提示，不参与本轮扣货。 */
-    FoliaMenuButton shipment(MachineRef planter) {
-        var offer = panel.workshop.offer(planter);
-        var product = offer == null ? null : PlanterProduct.identify(panel.items, offer.sample());
-        var path = routes.path(panel.workshop, planter, product, null);
+    FoliaMenuButton shipment(Quote quote) {
+        var path = quote.path();
         var hints = new ArrayList<Component>();
-        String problem = path.reason();
+        String problem = problem(quote);
         if (path.collector() == null) {
             hints.add(tr(P + "manual"));
         } else {
             hints.add(tr(P + "route", "collector", device(path.collector()), "destination", destination(path)));
-            if (problem == null && path.external() != null) {
-                problem = panel.containers.problem(path.external());
-            }
-            if (problem == null && offer != null) {
-                if (path.silo() != null) {
-                    var stock = panel.settings.stock(path.silo());
-                    if (stock.sample() == null) {
-                        problem = panel.service.problem(planter);
-                    } else if (stock.room(offer.sample(), false) == 0) {
-                        problem = stock.sample().similar(offer.sample()) ? "sink_full" : "mismatch";
-                    }
-                } else {
-                    problem = panel.service.problem(planter);
-                }
-            }
             if (problem != null) {
                 hints.add(tr(P + "blocked", "reason", reason(problem)).color(RED));
                 hints.add(tr(L + "help." + problem));
             }
         }
-        hints.add(productLine(offer));
+        hints.add(productLine(quote.offer()));
         hints.add(tr(P + "choose").color(AQUA));
         return button(WorkshopIcons.icon(symbol(problem), Material.HOPPER, textured), tr(P + "title"), hints);
+    }
+
+    /** 出货按钮和中枢清单先核对当前线路、容器及定品，再读取本路线最近的实际结果。 */
+    @Nullable String problem(Quote quote) {
+        var path = quote.path();
+        if (path.reason() != null) {
+            return path.reason();
+        }
+        if (path.external() != null) {
+            var issue = panel.containers.problem(path.external());
+            if (issue != null) {
+                return issue;
+            }
+        }
+        if (quote.offer() == null) {
+            return null;
+        }
+        if (path.silo() != null) {
+            var stock = panel.settings.stock(path.silo());
+            if (stock.sample() != null) {
+                var blocked = stock.intake(quote.offer()).reason();
+                if (blocked != null) {
+                    return blocked;
+                }
+                // 仓已定品，旧的混品、补扫和满仓提示失效，仍须提示这份报价的到期重核。
+                return "recheck".equals(panel.service.problem(quote)) ? "recheck" : null;
+            }
+        }
+        return panel.service.problem(quote);
     }
 
     Component productLine(Transfer.@Nullable Offer offer) {

@@ -47,9 +47,9 @@ import java.util.stream.Collectors;
  * 玩家可能放盆时仅预热伸手可达的已加载区块。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/27
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.10.0
  */
 @TeaNekoInitializer(dependsOn = {FoliaBlockService.class, FoliaSpatialService.class, FoliaStationService.class,
         IFoliaItemRegistry.class, FoliaMenuService.class, FoliaExecutionService.class, LogisticsService.class,
@@ -102,7 +102,7 @@ final class WorkshopLifecycle implements ITeaNekoInitializer, Listener {
             throw new IllegalStateException("停服期间不能重新打开工坊。");
         }
         try {
-            storage.registerDrain(workshop::drain, () ->
+            storage.registerDrain(WorkshopLifecycle.class, workshop::drain, () ->
                     logger.info("猫猫工坊", "停服排空完成，已受理的工坊写入已全部结束。"));
             events.start(observers);
             plugin.getServer().getPluginManager().registerEvents(this, plugin);

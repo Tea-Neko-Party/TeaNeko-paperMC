@@ -32,9 +32,9 @@ import static org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredientMatchers.mat
  * 暮铃手杖的物品、工具分类与工作台配方。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/27
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.10.0
  */
 @Service
 final class WandContent implements IFoliaContentModule {
@@ -96,16 +96,16 @@ final class WandContent implements IFoliaContentModule {
     }
 
     /**
-     * 使用木棍的原版堆叠上限，跨区域只共享物品名和说明组件。
+     * 成品使用可堆叠的回响碎片，避免客户端投影工具拦截普通木棍的右键。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/27
      * @since MC-1.9.0
-     * @version MC-1.9.0
+     * @version MC-1.10.0
      */
     @FoliaItemCategory(value = "tools", name = "i18n:wand:browser.teaneko.category.tools",
-            icon = Material.STICK, model = MODEL)
-    @FoliaItemModel(value = MODEL, category = "tools", recipeCategory = "tools", menuFallback = Material.STICK)
+            icon = Material.ECHO_SHARD, model = MODEL)
+    @FoliaItemModel(value = MODEL, category = "tools", recipeCategory = "tools", menuFallback = Material.ECHO_SHARD)
     private static final class DuskBellWand implements IFoliaItemDefinition {
         private final NamespacedKey key;
         private final Component name;
@@ -132,7 +132,7 @@ final class WandContent implements IFoliaContentModule {
         /** {@inheritDoc} */
         @Override
         public ItemStack createStack() {
-            var stack = ItemStack.of(Material.STICK);
+            var stack = ItemStack.of(Material.ECHO_SHARD);
             if (!stack.editMeta(meta -> {
                 meta.itemName(name);
                 meta.lore(lore);
