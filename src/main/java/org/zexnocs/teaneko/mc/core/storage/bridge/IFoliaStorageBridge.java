@@ -14,21 +14,21 @@ import java.util.function.Supplier;
  * 插件和 #31 独立引导的同版契约。现场操作仅在拥有域同步调用，后续任务只持有原生快照。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.10.0
+ * @version MC-1.14.0
  */
 public interface IFoliaStorageBridge extends IFoliaStorageView {
     /**
      * 只有确实完成全部注入并接管保存链时才发布相应能力。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/30
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.14.0
      */
     enum Capability {
-        STOP, PLAYER, CHUNK, REGION_FILE, INVENTORY
+        STOP, PLAYER, CHUNK, REGION_FILE, INVENTORY, PLAYER_EXCHANGE, HAND_DEBIT, COUNTED_EXCHANGE, HOPPER_INPUT
     }
 
     /** @return 当前实际就绪的能力 */
@@ -103,6 +103,17 @@ public interface IFoliaStorageBridge extends IFoliaStorageView {
      * @param request 本次检查点原请求
      */
     void releaseCheckpoint(FoliaChunkCheckpoint request);
+
+    /**
+     * 在原格所属区域清除拆除凭据后调用。原格仍为空气时，只为已加载且同区的上方和四侧流体安排原生更新。
+     *
+     * @param world 原格所在世界
+     * @param x 方块横坐标
+     * @param y 方块高度
+     * @param z 方块纵坐标
+     * @throws IllegalStateException 世界已卸载或当前线程不持有原格
+     */
+    void resumeFluids(UUID world, int x, int y, int z);
 
     /**
      * @param request 在所属域同步接管的前像请求

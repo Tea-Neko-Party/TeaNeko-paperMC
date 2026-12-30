@@ -3,6 +3,7 @@ package org.zexnocs.teaneko.mc.core.block;
 import org.bukkit.GameMode;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockState;
+import org.bukkit.entity.FallingBlock;
 import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -15,16 +16,18 @@ import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
-import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInteraction;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
 import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockGuard;
+import org.zexnocs.teaneko.mc.core.block.api.IFoliaPaidPlacement;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementEvents;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementCost;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse;
+import org.zexnocs.teaneko.mc.core.placement.bridge.IFoliaRemoval;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.lang.ref.WeakReference;
@@ -38,14 +41,17 @@ import java.util.function.Consumer;
 
 /**
  * 把已通过 Bukkit 取消与交互检查的事件分派到本次启用的方块运行实例。
- * 玩家破坏先准备独立掉落，事件确认后解除身份并交付，避免重复原版掉落。
+ * 普通方块预备独立掉落，受保护实物只在原生移块确实成功后同步交给扩展。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.0.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 final class FoliaBlockListener implements Listener, AutoCloseable {
+    // 旧引导可能已加载同名交互类，但没有新增的拆除桥。此时保留实物，不借用其他工具。
+    private static final boolean SAME_BRIDGE =
+            IFoliaRemoval.class.getClassLoader() == FoliaPlacementUse.class.getClassLoader();
     private final FoliaBlockRuntime blocks;
     private final IFoliaItemRegistry items;
     private final FoliaMessages messages;
@@ -63,8 +69,8 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
     public void validatePlacement(BlockPlaceEvent event) {
         try {
             if (event instanceof BlockMultiPlaceEvent multiple
-                    ? multiple.getReplacedBlockStates().stream().anyMatch(state -> guarded(state.getBlock()))
-                    : guarded(event.getBlockPlaced())) {
+                    ? multiple.getReplacedBlockStates().stream().anyMatch(state -> occupied(state.getBlock()))
+                    : occupied(event.getBlockPlaced())) {
                 event.setCancelled(true);
                 return;
             }
@@ -83,6 +89,28 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
             if (problem != null) {
                 event.setCancelled(true);
                 event.getPlayer().sendMessage(problem);
+            } else if (definition instanceof IFoliaPaidPlacement paid && event.getPlayer().getGameMode() != GameMode.CREATIVE) {
+                var unavailable = paid.paymentProblem();
+                if (unavailable != null) {
+                    event.setCancelled(true);
+                    event.getPlayer().sendMessage(unavailable);
+                    return;
+                }
+                if (event.getPlayer().getGameMode() != GameMode.SURVIVAL
+                        || !FoliaPlacementCost.reserve(event, slot -> {
+                    var block = event.getBlockPlaced();
+                    var stack = event.getPlayer().getInventory().getItem(slot);
+                    if (event.getPlayer().getGameMode() != GameMode.SURVIVAL || stack == null
+                            || !stack.equals(event.getItemInHand()) || occupied(block)
+                            || blocks.find(block).isPresent() || definition.placementProblem(block) != null) {
+                        return false;
+                    }
+                    blocks.attach(block, type, stack.clone(), event, slot);
+                    return true;
+                })) {
+                    event.setCancelled(true);
+                    event.getPlayer().sendMessage(messages.text("block.teaneko.interaction_failed"));
+                }
             } else if (definition instanceof IFoliaBlockGuard guard) {
                 var position = FoliaBlockPosition.capture(event.getBlockPlaced());
                 var ticket = UUID.randomUUID();
@@ -100,9 +128,23 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
         }
     }
 
+    /** 受保护实物拆下后身份已撤，正式取证及清标仍需要保留其原格。 */
+    private boolean occupied(Block block) {
+        return guarded(block) || blocks.refillPending(block);
+    }
+
     /** 最终取消检查通过后才写入身份，普通覆盖也会清理旧身份。 */
     @EventHandler(priority = EventPriority.MONITOR)
     public void placed(BlockPlaceEvent event) {
+        if (FoliaPlacementCost.requested(event)) {
+            return;
+        }
+        if (!event.isCancelled() && items.hasIdentity(event.getItemInHand())
+                && event.getPlayer().getGameMode() != GameMode.CREATIVE
+                && items.keyOf(event.getItemInHand()).map(blocks::definition).orElse(null) instanceof IFoliaPaidPlacement) {
+            event.setCancelled(true);
+            return;
+        }
         FoliaPlacementEvents.after(event, this::finishPlacement);
     }
 
@@ -151,7 +193,8 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
     @EventHandler(priority = EventPriority.HIGHEST)
     public void interacted(PlayerInteractEvent event) {
         if (event.getAction() != Action.RIGHT_CLICK_BLOCK || event.getHand() != EquipmentSlot.HAND
-                || event.useInteractedBlock() == Event.Result.DENY || event.getClickedBlock() == null
+                || event.getClickedBlock() == null
+                || event.useInteractedBlock() == Event.Result.DENY && !items.hasIdentity(event.getItem())
                 || FoliaPlacementUse.forTool(event.getItem()) != null) {
             return;
         }
@@ -173,15 +216,28 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
             if (instance == null) {
                 return;
             }
+            var definition = blocks.definition(instance.type());
+            var player = event.getPlayer();
+            if (definition instanceof IFoliaBlockGuard guard
+                    && items.keyOf(event.getItem()).filter(guard.breakTool()::equals).isPresent()) {
+                if (!SAME_BRIDGE || !FoliaPlacementUse.Interaction.deferRemoval(event,
+                        blocks.new Removal(block, instance, guard, player))) {
+                    event.setUseInteractedBlock(Event.Result.DENY);
+                    event.setUseItemInHand(Event.Result.DENY);
+                    guard.breakRejected(player, IFoliaBlockGuard.Rejection.BLOCKED);
+                }
+                return;
+            }
+            if (event.useInteractedBlock() == Event.Result.DENY) {
+                return;
+            }
             if (block.getType() != instance.carrier()) {
                 blocks.detach(block, FoliaBlockRemoval.REPLACED);
                 return;
             }
-            var definition = blocks.definition(instance.type());
             if (definition == null) {
                 return;
             }
-            var player = event.getPlayer();
             var input = new FoliaBlockInteraction(
                     new FoliaOnlinePlayerRef(player.getUniqueId(), player.getName()), player.isSneaking(),
                     event.useItemInHand() != Event.Result.DENY);
@@ -195,31 +251,39 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
         }
     }
 
-    /** 在可取消阶段验证身份和默认掉落，失败时保留方块。 */
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    /** 即使更早的监听器已取消，也要保留受保护实物的最终否决，防止之后反取消。 */
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void prepareBreak(BlockBreakEvent event) {
         Block block = event.getBlock();
-        IFoliaBlockGuard reserved = null;
-        FoliaBlockInstance instance = null;
         try {
-            instance = blocks.find(block).orElse(null);
+            var instance = blocks.find(block).orElse(null);
             if (instance == null) {
+                return;
+            }
+            var definition = blocks.definition(instance.type());
+            if (definition instanceof IFoliaBlockGuard guard) {
+                if (!SAME_BRIDGE || !FoliaPlacementUse.guardBreak(event, instance.instanceId())) {
+                    boolean explain = !event.isCancelled();
+                    event.setCancelled(true);
+                    if (explain) {
+                        guard.breakRejected(event.getPlayer(), IFoliaBlockGuard.Rejection.TOOL_REQUIRED);
+                    }
+                }
+                return;
+            }
+            if (blocks.refillPending(block)) {
+                event.setCancelled(true);
+                return;
+            }
+            if (event.isCancelled()) {
                 return;
             }
             if (block.getType() != instance.carrier()) {
                 blocks.detach(block, FoliaBlockRemoval.REPLACED);
                 return;
             }
-            var definition = blocks.definition(instance.type());
             if (definition == null) {
                 throw new IllegalStateException("方块定义暂时不可用。");
-            }
-            if (definition instanceof IFoliaBlockGuard guard) {
-                if (!guard.beginBreak(block, instance, event.getPlayer())) {
-                    event.setCancelled(true);
-                    return;
-                }
-                reserved = guard;
             }
             var type = instance.type();
             List<ItemStack> drops = new ArrayList<>();
@@ -240,19 +304,16 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
                 }
             }
             var position = FoliaBlockPosition.capture(block);
-            var plan = new BreakPlan(new WeakReference<>(event), instance, List.copyOf(drops), reserved);
+            var plan = new BreakPlan(new WeakReference<>(event), instance, List.copyOf(drops));
             if (breaks.putIfAbsent(position, plan) != null) {
                 event.setCancelled(true);
-                if (reserved != null) {
-                    reserved.abortBreak(position, instance);
-                }
                 return;
             }
             event.setDropItems(false);
         } catch (RuntimeException failure) {
             event.setCancelled(true);
-            if (reserved != null) {
-                reserved.abortBreak(FoliaBlockPosition.capture(block), instance);
+            if (SAME_BRIDGE) {
+                FoliaPlacementUse.guardBreak(event, null);
             }
             event.getPlayer().sendMessage(messages.text("block.teaneko.break_failed"));
             blocks.report("准备扩展方块破坏失败。", failure);
@@ -270,9 +331,6 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
         }
         try {
             if (event.isCancelled() || blocks.find(block).filter(plan.instance()::equals).isEmpty()) {
-                if (plan.guard() != null) {
-                    plan.guard().abortBreak(FoliaBlockPosition.capture(block), plan.instance());
-                }
                 return;
             }
             blocks.detach(block, FoliaBlockRemoval.PLAYER_BREAK);
@@ -328,7 +386,11 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void protectFromReplacement(EntityChangeBlockEvent event) {
-        if (event.getTo() != event.getBlock().getType() && guarded(event.getBlock())) {
+        // #31 取消落地事件会直接消除落沙。由原生拒绝写入，让原版按实际掉落规则收尾。
+        if (event.getEntity() instanceof FallingBlock && blocks.refillPending(event.getBlock())) {
+            return;
+        }
+        if (event.getTo() != event.getBlock().getType() && occupied(event.getBlock())) {
             event.setCancelled(true);
         }
     }
@@ -367,7 +429,7 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
     /** 实体移除或覆盖载体时结束旧实例。 */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void entityChanged(EntityChangeBlockEvent event) {
-        if (event.getTo() != event.getBlock().getType()) {
+        if (event.getTo() != event.getBlock().getType() && !blocks.refillPending(event.getBlock())) {
             removeAll(List.of(event.getBlock()), FoliaBlockRemoval.REPLACED);
         }
     }
@@ -411,7 +473,9 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
     private void removeAll(List<Block> affected, FoliaBlockRemoval reason) {
         for (var block : affected) {
             try {
-                blocks.detach(block, reason);
+                if (!blocks.refillPending(block)) {
+                    blocks.detach(block, reason);
+                }
             } catch (RuntimeException failure) {
                 blocks.report("清理已移除方块的持久身份失败。", failure);
             }
@@ -422,12 +486,12 @@ final class FoliaBlockListener implements Listener, AutoCloseable {
      * 仅在一次同步破坏事件分派期间持有的独立物品副本。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/28
      * @since MC-1.0.0
-     * @version MC-1.8.0
+     * @version MC-1.12.0
      */
     private record BreakPlan(WeakReference<BlockBreakEvent> event, FoliaBlockInstance instance,
-                             List<ItemStack> drops, @Nullable IFoliaBlockGuard guard) {
+                             List<ItemStack> drops) {
     }
 
     /**

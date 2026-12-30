@@ -15,7 +15,7 @@
 | `status` | 查询插件运行状态。 | [状态指令](status/command/TeaNekoStatusCommand.java) |
 | `performance` | 展示全局区域的 MSPT 和 TPS，随玩家存档保存显示选择。 | [性能条](performance/FoliaPerformanceBar.java)、[`/tpsbar`](performance/command/FoliaTpsBarCommand.java)、[统计口径与接入](../../../../../../../../docs/extension-foundations.md#全局性能与-bossbar) |
 | `home` | 维护已有 Home 位置、数量上限、指令与名称补全。 | [Home 模块](home/README.md) |
-| `rtp` | 读取随机传送半径和冷却，检查当前世界的落点。 | [随机传送服务](rtp/RtpService.java)、[指令](rtp/command/RtpCommand.java) |
+| `rtp` | 在玩家周围的方形区域内依次检查落点，管理搜索次数和传送冷却。 | [搜索范围](rtp/RtpArea.java)、[随机传送服务](rtp/RtpService.java)、[指令](rtp/command/RtpCommand.java) |
 | `tpa` | 管理在线玩家之间的传送请求，点击聊天按钮接受或拒绝指定请求。 | [传送请求服务](tpa/TpaService.java)、[指令](tpa/command/TpaCommand.java) |
 
 ## 组织方式

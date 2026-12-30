@@ -20,22 +20,22 @@ import java.util.UUID;
  * 两端共用的有界二进制编解码器。消息类型只描述数据和自身约束，不依赖传输实现。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.4.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 public final class ViewPacketCodec {
     private ViewPacketCodec() {
     }
 
     /**
-     * 每格的最低位表示沿用身份，次低位表示附带一次动作。模型序号加一编码以保留空位。
+     * 每格的低三位依次表示沿用身份、附带动作、携带附属件。无第三位时同时清空两侧。
      *
      * @param packet 已校验的消息
      * @return 只含本条消息的字段
      */
     public static byte[] encode(IViewPacket packet) {
-        int size = packet instanceof Layer layer ? 64 + 54 * layer.changes().size() : 64;
+        int size = packet instanceof Layer layer ? 64 + 58 * layer.changes().size() : 64;
         var out = ByteBuffer.allocate(size);
         out.put((byte) IViewPacket.VERSION).putLong(packet.token());
         switch (packet) {
@@ -52,9 +52,14 @@ public final class ViewPacketCodec {
                 out.putLong(layer.previous()).putShort((short) layer.changes().size());
                 layer.changes().forEach((index, cell) -> {
                     out.put(index.byteValue());
-                    int flags = (cell instanceof IViewChange.Update ? 1 : 0) | (cell.ticks() == 0 ? 0 : 2);
+                    boolean extras = cell.extraA() >= 0 || cell.extraB() >= 0;
+                    int flags = (cell instanceof IViewChange.Update ? 1 : 0) | (cell.ticks() == 0 ? 0 : 2)
+                            | (extras ? 4 : 0);
                     out.put((byte) flags).putLong(cell.revision()).putShort((short) (cell.base() + 1));
                     out.putShort((short) (cell.detail() + 1));
+                    if (extras) {
+                        out.putShort((short) (cell.extraA() + 1)).putShort((short) (cell.extraB() + 1));
+                    }
                     if (cell.ticks() != 0) {
                         out.putFloat(cell.radians()).putInt(cell.ticks());
                     }
@@ -142,12 +147,14 @@ public final class ViewPacketCodec {
         for (int i = 0; i < count; i++) {
             int index = Byte.toUnsignedInt(in.get());
             int flags = Byte.toUnsignedInt(in.get());
-            if (flags > 3 || cells.containsKey(index)) {
+            if (flags > 7 || cells.containsKey(index)) {
                 throw new IllegalArgumentException("区块外观标志无效或位置重复。");
             }
             long revision = in.getLong();
             int base = Short.toUnsignedInt(in.getShort()) - 1;
             int detail = Short.toUnsignedInt(in.getShort()) - 1;
+            int extraA = (flags & 4) != 0 ? Short.toUnsignedInt(in.getShort()) - 1 : -1;
+            int extraB = (flags & 4) != 0 ? Short.toUnsignedInt(in.getShort()) - 1 : -1;
             boolean moving = (flags & 2) != 0;
             float radians = moving ? in.getFloat() : 0;
             int ticks = moving ? in.getInt() : 0;
@@ -155,11 +162,11 @@ public final class ViewPacketCodec {
                 throw new IllegalArgumentException("摆动刻数必须为正数。");
             }
             if ((flags & 1) != 0) {
-                cells.put(index, new IViewChange.Update(revision, base, detail, radians, ticks));
+                cells.put(index, new IViewChange.Update(revision, base, detail, radians, ticks, extraA, extraB));
             } else {
                 var instance = readId(in);
                 var part = detail < 0 ? instance : readId(in);
-                cells.put(index, new ViewCell(instance, revision, base, detail, part, radians, ticks));
+                cells.put(index, new ViewCell(instance, revision, base, detail, part, radians, ticks, extraA, extraB));
             }
         }
         return new Layer(token, sequence, x, y, z, previous, cells);

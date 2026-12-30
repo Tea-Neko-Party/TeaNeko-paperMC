@@ -5,7 +5,10 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
 import org.joml.Matrix4f;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -20,14 +23,27 @@ import java.util.List;
  * @param ticks 插值帧数，零表示立即生效
  * @param slots 组合模型的槽位参数
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/30
  * @since MC-1.3.2
- * @version MC-1.4.0
+ * @version MC-1.14.0
  */
 record FoliaDisplayImage(NamespacedKey model, Material material, float lift, FoliaViewRotation rotation,
                          float angle, int ticks, List<String> slots) {
     FoliaDisplayImage {
         slots = List.copyOf(slots);
+    }
+
+    /** 无附属件时保留普通网格的两层长度。每次重建完整物品，缩短时旧槽位一并清除。 */
+    static FoliaDisplayImage grid(FoliaGridSize size, String[] slots) {
+        int length = size.slot(0, 0, 2);
+        for (int i = length; i < slots.length; i++) {
+            if (!slots[i].equals(FoliaGridModel.EMPTY)) {
+                length = slots.length;
+                break;
+            }
+        }
+        return new FoliaDisplayImage(size.item(), Material.PAPER, 0, FoliaViewRotation.NONE, 0, 0,
+                Arrays.asList(slots).subList(0, length));
     }
 
     /** 物品内容与展示变换可独立更新。 */

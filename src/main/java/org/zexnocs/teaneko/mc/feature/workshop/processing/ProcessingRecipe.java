@@ -19,15 +19,16 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingRecip
  * 图鉴、投料与结算共用的单份加工规则。枚举名随原料存档，成品均为普通原版物品。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 enum ProcessingRecipe implements IFoliaIngredientMatcher {
     COBBLESTONE(GRINDER, Material.COBBLESTONE, Material.GRAVEL),
     GRAVEL(GRINDER, Material.GRAVEL, Material.SAND),
     FIRE_EAR(GRINDER, "fire_ear", Material.GUNPOWDER, 1),
     BONE_TUFT(GRINDER, "bone_tuft", Material.BONE_MEAL, 1),
+    FOLDSTAR_BEAN(GRINDER, "foldstar_bean", Material.PURPLE_DYE, 1),
     DREAM_COCOON(EXTRACTOR, "dream_cocoon", Material.SPIDER_EYE, 1),
     BRINE_SUGAR(EXTRACTOR, "brine_sugar", Material.SUGAR, 3),
     CAT_TAIL_EAR(EXTRACTOR, "cat_tail_ear", Material.WHEAT, 1),
@@ -122,6 +123,8 @@ enum ProcessingRecipe implements IFoliaIngredientMatcher {
     static final class Machines {
         static final NamespacedKey GRINDER = new NamespacedKey("teaneko", "grinder");
         static final NamespacedKey EXTRACTOR = new NamespacedKey("teaneko", "extractor");
+        static final NamespacedKey SMELTER = new NamespacedKey("teaneko", "smelter");
+        static final NamespacedKey STORAGE_INTERFACE = new NamespacedKey("teaneko", "storage_interface");
 
         private Machines() {
         }

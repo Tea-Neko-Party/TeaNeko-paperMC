@@ -4,13 +4,17 @@ import org.bukkit.NamespacedKey;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopRecords;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Action;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Module;
+import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Rack;
+import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Socket;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.State;
 
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -24,9 +28,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Statu
  * 核对栽培盆生产存档与外部实际交付。只比较封存的两个时刻，不在恢复时推进生产或重抽收成。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.13.0
  */
 @Component
 final class PlanterRecords implements IWorkshopRecords {
@@ -34,14 +38,21 @@ final class PlanterRecords implements IWorkshopRecords {
     /** {@inheritDoc} */
     @Override
     public Set<NamespacedKey> machines() {
-        return Set.of(PlanterContent.PLANTER);
+        return PlanterTier.keys();
     }
 
     /** 空盆也在首次登记时持久化生产快照，缺失时无法证明原有库存为空。 */
     @Override
     public Map<String, Field<?>> fields(NamespacedKey type) {
-        return PlanterContent.PLANTER.equals(type)
-                ? Map.of(GROWTH, Field.inventory(State.class, State::empty, State::removable)) : Map.of();
+        return PlanterTier.isPlanter(type)
+                ? Map.of(GROWTH, Field.inventory(State.class, () -> State.empty(type), State::removable)) : Map.of();
+    }
+
+    @Override
+    public void validate(NamespacedKey type, String key, Object value) {
+        if (((State) value).rack().slots().size() != Objects.requireNonNull(PlanterTier.find(type)).slots()) {
+            throw new IllegalStateException("栽培盆槽数与实物档位不符：" + type);
+        }
     }
 
     /** 固定玩家确认的修订、原槽与取一意图。盆内可取量和背包可装量仅用于试算。 */
@@ -53,18 +64,45 @@ final class PlanterRecords implements IWorkshopRecords {
                 sample == null ? "" : sample.encoded(), sample == null ? "" : Integer.toString(sample.maxStackSize()));
     }
 
+    /** 旧票只涉及首槽。新槽号独立追加，原背包槽、按键与样品的顺序不变。 */
+    static WorkshopRequest request(UUID clickId, Action action, long revision, long rounds, String click,
+                                   int slot, int expectedCount, @Nullable StackSample sample, int socket) {
+        var request = request(clickId, action, revision, rounds, click, slot, expectedCount, sample);
+        if (socket == 0) {
+            return request;
+        }
+        var args = new ArrayList<>(request.arguments());
+        args.add(Integer.toString(socket));
+        return new WorkshopRequest(clickId, request.action(), args);
+    }
+
+    private static int socket(WorkshopRequest request) {
+        var args = request.arguments();
+        if (args.size() == 8) {
+            return 0;
+        }
+        if (args.size() != 9 || "logistics.container".equals(request.action())) {
+            return -1;
+        }
+        return switch (args.getLast()) {
+            case "1" -> 1;
+            case "2" -> 2;
+            default -> -1;
+        };
+    }
+
     /** 手工操作要求页面原修订。自动收集以生产推进后的实时报价为准，只固定供货盆。 */
     @Override
     public boolean matchesSource(UUID entry, UUID source, long revision, WorkshopRequest request) {
         var args = request.arguments();
-        return entry.equals(source) && args.size() == 8 && args.getFirst().equals(
+        return entry.equals(source) && socket(request) >= 0 && args.getFirst().equals(
                 "logistics.container".equals(request.action()) ? source.toString() : Long.toString(revision));
     }
 
     /** 自动收集只能向指定箱桶交付产品。玩家扣槽按原整叠核验，右键至多交付一件。 */
     private static boolean confirmed(WorkshopRequest request, Action action, State current, Transfer.Plan plan) {
         var args = request.arguments();
-        if (args.size() != 8) {
+        if (socket(request) < 0) {
             return false;
         }
         if (!plan.endpoint().startsWith("player:")) {
@@ -83,140 +121,151 @@ final class PlanterRecords implements IWorkshopRecords {
                 || !args.get(7).equals(Integer.toString(sample.maxStackSize()))) {
             return false;
         }
+        var target = current.rack().slots().get(socket(request));
         // 新旧菜单均按补入前的空位报价，立即用掉的肥药不增加本次可补数量。
         if (action == Action.PUT_SUPPLY && plan.amount() != Math.min(one ? 1 : slot.beforeCount(),
-                sample.maxStackSize() - current.supplyCount())) {
+                sample.maxStackSize() - target.count())) {
             return false;
         }
         // 补入已有用料时，实体域按原版同品验真，改槽计划沿用原库存编码。
-        return action == Action.PUT_SUPPLY && current.supply() != null || args.get(6).equals(sample.encoded());
+        return action == Action.PUT_SUPPLY && target.supply() != null || args.get(6).equals(sample.encoded());
     }
 
-    /** 一次只能转移一个槽的同品实物。箱桶只收产品，母种、插件和用料仅允许本人背包操作。 */
+    /** 自动收集只改产品。手工只允许改指定原槽，其余槽位和批次设置须逐项守恒。 */
     @Override
     public boolean matchesTransfer(String key, @Nullable Object before, Object after, Transfer.Plan plan,
                                    WorkshopRequest request) {
         if (!GROWTH.equals(key) || !(before instanceof State current) || !(after instanceof State next)
-                || next.at() < current.at() || next.at() >= current.nextAt()) {
+                || next.at() < current.at() || next.at() >= current.nextAt() || current.version() != next.version()) {
+            return false;
+        }
+        int index = socket(request);
+        var rack = current.rack();
+        if (index < 0 || index >= rack.slots().size() || next.rack().slots().size() != rack.slots().size()) {
             return false;
         }
         var slot = plan.slots().getFirst();
         boolean deposit = slot.beforeCount() > slot.afterCount();
         var sample = Objects.requireNonNull(deposit ? slot.before() : slot.after());
         boolean sameMother = Objects.equals(current.mother(), next.mother());
-        boolean samePlugin = current.module() == next.module() && Objects.equals(current.plugin(), next.plugin());
-        boolean sameSupply = current.supplyCount() == next.supplyCount()
-                && Objects.equals(current.supply(), next.supply());
-        // 拆下插件才会重置控制参数。取出母种可以终止在途轮次，其余交付不能改定量目标、余轮或停机意图。
-        boolean removePlugin = !samePlugin && !deposit;
-        if (removePlugin ? next.batch() || next.target() != 1 || next.waitFertilizer()
-                : current.batch() != next.batch() || current.target() != next.target()
-                || current.waitFertilizer() != next.waitFertilizer()) {
-            return false;
-        }
-        boolean sameProgress = current.rounds() == next.rounds() && current.random() == next.random();
         boolean sameStock = current.productCount() == next.productCount()
                 && Objects.equals(current.product(), next.product());
-        // 实投同笔开轮。旧 PUT_SEED 只能对应原样停机，不能把未开工的凭据解释为已扣肥。
-        if (deposit && !sameMother && confirmed(request, Action.PUT_SEED_AUTO, current, plan)) {
-            if (!samePlugin || !sameStock || plan.amount() != 1 || current.mother() != null
-                    || next.mother() == null || next.mother().changed() || !sample.equals(next.mother().original())
-                    || next.stopAfterRound() || next.remaining() != (current.batch() ? current.target() : 0)) {
+        boolean sameProgress = current.rounds() == next.rounds() && current.random() == next.random();
+        boolean sameSettings = current.batch() == next.batch() && current.target() == next.target()
+                && current.waitFertilizer() == next.waitFertilizer();
+        boolean sameControl = current.remaining() == next.remaining() && current.stopAfterRound() == next.stopAfterRound();
+        var old = rack.slots().get(index);
+        var updated = next.rack().slots().get(index);
+        if (!Objects.equals(old.plugin(), updated.plugin())) {
+            var action = deposit ? Action.PUT_PLUGIN : Action.TAKE_PLUGIN;
+            if (!confirmed(request, action, current, plan) || !current.stopped() || !sameProgress
+                    || !sameStock || !sameMother || plan.amount() != 1 || next.stopAfterRound()) {
                 return false;
             }
-            if (current.product() != null && current.productCount() == current.product().maxStackSize()) {
-                return next.status() == FULL && sameProgress && sameSupply;
+            if (deposit) {
+                return sameSettings && sameControl && current.status() == next.status()
+                        && old.plugin() == null && !rack.has(updated.module())
+                        && updated.supply() == null && sample.equals(updated.plugin())
+                        && rack.replace(index, updated).equals(next.rack());
             }
-            return opensRound(current, next, sameProgress, sameSupply);
+            if (!(current.version() == 1 ? rack.removable(index) : current.canRemovePlugin(index))
+                    || !sample.equals(old.plugin())
+                    || !rack.replace(index, Socket.EMPTY).equals(next.rack())) {
+                return false;
+            }
+            // 历史单槽回执允许定量完成后卸下计数件；新面板要求先取回母种。
+            boolean counter = old.module() == Module.COUNTER;
+            return next.status() == (counter && current.status() == COMPLETED ? IDLE : current.status())
+                    && next.waitFertilizer() == (old.module() != Module.FERTILIZER && current.waitFertilizer())
+                    && next.batch() == (!counter && current.batch())
+                    && next.target() == (counter ? 1 : current.target())
+                    && next.remaining() == (counter ? 0 : current.remaining());
         }
-        if (removePlugin || !sameMother && !deposit) {
-            if (next.remaining() != 0 || next.stopAfterRound()) {
+        if (!sameSettings) {
+            return false;
+        }
+        if (!sameMother) {
+            if (index != 0 || !sameStock || plan.amount() != 1 || next.stopAfterRound()) {
                 return false;
             }
-        } else if (current.remaining() != next.remaining() || current.stopAfterRound() != next.stopAfterRound()) {
+            if (deposit) {
+                if (!current.stopped() || current.mother() != null || next.mother() == null
+                        || next.mother().changed() || !sample.equals(next.mother().original())) {
+                    return false;
+                }
+                if (confirmed(request, Action.PUT_SEED_AUTO, current, plan)) {
+                    if (next.remaining() != (current.batch() ? current.target() : 0)) {
+                        return false;
+                    }
+                    if (current.product() != null && current.productCount() == current.product().maxStackSize()) {
+                        return next.status() == FULL && sameProgress && rack.equals(next.rack());
+                    }
+                    return opensRound(current, next, rack);
+                }
+                return confirmed(request, Action.PUT_SEED, current, plan) && sameControl && sameProgress
+                        && next.status() == current.status() && rack.equals(next.rack());
+            }
+            // 退化后按当时的真实品系还原母种，不能再要求旧说明与本次交付字节相同。
+            var mother = current.mother();
+            var action = current.status() == RUNNING ? Action.ABORT_SEED : Action.TAKE_SEED;
+            return mother != null && next.mother() == null && current.status() != WAIT_HERBICIDE
+                    && next.status() == IDLE && next.remaining() == 0 && sameProgress && rack.equals(next.rack())
+                    && confirmed(request, action, current, plan) && (mother.changed() || sample.equals(mother.original()));
+        }
+        if (!sameControl) {
             return false;
         }
         if (!sameStock) {
-            if (deposit || !sameMother || !samePlugin || !confirmed(request, Action.TAKE_PRODUCT, current, plan)
+            if (index != 0 || deposit || !confirmed(request, Action.TAKE_PRODUCT, current, plan)
                     || current.productCount() - next.productCount() != plan.amount()
                     || !sample.equals(current.product()) || next.product() != null && !sample.equals(next.product())) {
                 return false;
             }
-            if (current.status() != FULL) {
-                return sameSupply && sameProgress && current.status() == next.status()
-                        && Objects.equals(current.round(), next.round());
-            }
-            return opensRound(current, next, sameProgress, sameSupply);
-        }
-        if (!sameMother) {
-            if (!samePlugin || !sameSupply || !sameProgress || plan.amount() != 1) {
-                return false;
-            }
-            if (deposit) {
-                return confirmed(request, Action.PUT_SEED, current, plan)
-                        && current.stopped() && next.status() == current.status()
-                        && current.mother() == null && next.mother() != null
-                        && !next.mother().changed() && sample.equals(next.mother().original());
-            }
-            // 退化后的品系、模型和说明由实体域按原母种重建，不能把旧组件当作交付样品。
-            var mother = current.mother();
-            if (mother == null || next.mother() != null
-                    || current.status() == WAIT_HERBICIDE || next.status() != IDLE) {
-                return false;
-            }
-            var action = current.status() == RUNNING ? Action.ABORT_SEED : Action.TAKE_SEED;
-            return confirmed(request, action, current, plan) && (mother.changed() || sample.equals(mother.original()));
-        }
-        if (!samePlugin) {
-            var action = deposit ? Action.PUT_PLUGIN : Action.TAKE_PLUGIN;
-            var expected = removePlugin && current.status() == COMPLETED ? IDLE : current.status();
-            return confirmed(request, action, current, plan) && current.stopped() && next.status() == expected
-                    && sameProgress && sameSupply && current.supply() == null && plan.amount() == 1 && (deposit
-                    ? current.plugin() == null && sample.equals(next.plugin())
-                    : next.plugin() == null && sample.equals(current.plugin()));
+            return current.status() == FULL ? opensRound(current, next, rack)
+                    : sameRound(current, next) && rack.equals(next.rack());
         }
         var action = deposit ? Action.PUT_SUPPLY : Action.TAKE_SUPPLY;
-        return confirmed(request, action, current, plan)
-                && matchesSupply(current, next, sample, deposit ? plan.amount() : -plan.amount());
-    }
-
-    /** 投种或腾位后都先等肥，只有确实开轮才核销一份现肥。 */
-    private static boolean opensRound(State current, State next, boolean sameProgress, boolean sameSupply) {
-        if (current.waitFertilizer() && current.supplyCount() == 0) {
-            return sameSupply && sameProgress && next.status() == WAIT_FERTILIZER;
-        }
-        boolean fertilized = current.module() == Module.FERTILIZER && current.supplyCount() > 0;
-        return started(current, next, fertilized) && (fertilized
-                ? current.supplyCount() - next.supplyCount() == 1
-                && (next.supply() == null || next.supply().equals(current.supply()))
-                : sameSupply);
-    }
-
-    /** 等肥补一件可立即开轮；等药补齐后须一次扣足整剂，实存可能不增反减。 */
-    private static boolean matchesSupply(State current, State next, StackSample sample, int delta) {
-        long count = (long) current.supplyCount() + delta;
-        if (count < 0 || count > sample.maxStackSize()
-                || current.supply() != null && !sample.equals(current.supply())
-                || next.supply() != null && !sample.equals(next.supply())) {
+        if (!confirmed(request, action, current, plan) || old.supply() != null && !old.supply().equals(sample)) {
             return false;
         }
-        if (current.status() == WAIT_FERTILIZER) {
-            return started(current, next, true) && next.supplyCount() == count - 1;
+        if (!deposit) {
+            return old.count() >= plan.amount() && sameRound(current, next)
+                    && rack.replace(index, old.subtract(plan.amount())).equals(next.rack());
         }
-        if (current.status() == WAIT_HERBICIDE && count >= current.weedLevel()) {
-            var resumed = current.round().resumedAt(next.at());
-            return next.status() == RUNNING && resumed.equals(next.round()) && next.rounds() == current.rounds()
-                    && current.random() == next.random() && next.supplyCount() == count - current.weedLevel();
+        var purpose = rack.purpose(index);
+        if (purpose == null) {
+            purpose = next.rack().reserveFor();
         }
-        return current.status() == next.status() && current.rounds() == next.rounds()
-                && current.random() == next.random() && Objects.equals(current.round(), next.round())
-                && next.supplyCount() == count;
+        if (purpose != Module.FERTILIZER && purpose != Module.WEEDER || !rack.has(purpose)) {
+            return false;
+        }
+        var supplied = rack.refill(index, purpose, sample, plan.amount());
+        if (current.status() == WAIT_FERTILIZER && purpose == Module.FERTILIZER) {
+            return opensRound(current, next, supplied);
+        }
+        if (current.status() == WAIT_HERBICIDE && purpose == Module.WEEDER
+                && supplied.available(purpose) >= current.weedLevel()) {
+            return next.status() == RUNNING && sameProgress && current.round().resumedAt(next.at()).equals(next.round())
+                    && supplied.consume(purpose, current.weedLevel()).equals(next.rack());
+        }
+        return sameRound(current, next) && supplied.equals(next.rack());
     }
 
-    /** 本笔只能从操作时刻新开一轮。校验序列的下一项，不重抽已封存的草害和产量。 */
-    private static boolean started(State current, State next, boolean fertilized) {
+    private static boolean sameRound(State current, State next) {
+        return current.status() == next.status() && current.rounds() == next.rounds()
+                && current.random() == next.random() && Objects.equals(current.round(), next.round());
+    }
+
+    /** 只核销开轮所需的一份现肥。核验随机序列的下一项，不重抽已封存的产量或草害。 */
+    private static boolean opensRound(State current, State next, Rack rack) {
+        boolean fertilized = rack.available(Module.FERTILIZER) > 0;
+        if (current.waitFertilizer() && !fertilized) {
+            return next.status() == WAIT_FERTILIZER && current.rounds() == next.rounds()
+                    && current.random() == next.random() && rack.equals(next.rack());
+        }
         return next.status() == RUNNING && next.rounds() == current.rounds() + 1
                 && next.random() == new SplittableRandom(current.random()).nextLong()
-                && next.round().start() == next.at() && next.round().fertilized() == fertilized;
+                && next.round().start() == next.at() && next.round().fertilized() == fertilized
+                && (fertilized ? rack.consume(Module.FERTILIZER, 1) : rack).equals(next.rack());
     }
 }

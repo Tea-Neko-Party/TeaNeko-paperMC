@@ -22,6 +22,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 import org.zexnocs.teaneko.view.IViewChange.ViewCell;
+import org.zexnocs.teaneko.view.ViewCatalog;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -35,9 +36,9 @@ import java.util.function.Predicate;
  * 只为当前准星保留选中层，不跨订阅保存世界或实体。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 public final class SelectionOutline {
     private static final String MACHINES = "teaneko:machines/";
@@ -271,8 +272,10 @@ public final class SelectionOutline {
             selected = box(layer.model(), layer.height());
         } else {
             boolean machine = form.startsWith(MACHINES);
-            var detail = cell.detail() < 0 ? Shapes.empty() : models.apply(cell.detail());
-            boolean plant = cell.detail() >= 0 && state.model(cell.detail()).key().form().startsWith(PLANTER_PLANTS);
+            var part = cell.detail() < 0 ? null : state.model(cell.detail());
+            boolean selectable = part != null && part.role() == ViewCatalog.Role.NORMAL;
+            var detail = selectable ? models.apply(cell.detail()) : Shapes.empty();
+            boolean plant = selectable && part.key().form().startsWith(PLANTER_PLANTS);
             selected = machine ? machineBox(base, plant ? Shapes.empty() : detail) : base;
             if (!detail.isEmpty() && (!machine || plant)) {
                 // 不可见的整格载体会先于内缩的盆口命中。仍用真实机身遮挡盆内植株。

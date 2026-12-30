@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.client;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonParser;
 import mezz.jei.api.IModPlugin;
 import org.junit.jupiter.api.Test;
@@ -8,6 +9,7 @@ import org.zexnocs.teaneko.view.ViewCatalog;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.EnumSet;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -20,9 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 用本次编译实际选取的客户端核对加载条件和着色器接口，防止切换版本时混入另一版资源。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.6.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 class ClientResourcesTest {
     @Test
@@ -65,6 +67,26 @@ class ClientResourcesTest {
                 assertEquals(entry.getValue(), ViewCatalog.digest(input.readAllBytes()), entry.getKey());
             }
         }
+    }
+
+    @Test
+    void localCatalogProvidesAStaticItemForEveryDecoration() throws IOException {
+        var catalog = new Gson().fromJson(read("/" + ViewCatalog.FILE), ViewCatalog.class);
+        var roles = EnumSet.noneOf(ViewCatalog.Role.class);
+        for (var model : catalog.models()) {
+            roles.add(model.role());
+            if (model.role() == ViewCatalog.Role.NORMAL) {
+                continue;
+            }
+            var id = model.asset().split(":", 2);
+            var path = "/assets/" + id[0] + "/items/" + id[1] + ".json";
+            var entry = JsonParser.parseString(read(path)).getAsJsonObject().getAsJsonObject("model");
+            assertEquals("minecraft:model", entry.get("type").getAsString(), path);
+            assertFalse(entry.has("tints"), path);
+            var geometry = entry.get("model").getAsString().split(":", 2);
+            assertNotNull(getClass().getResource("/assets/" + geometry[0] + "/models/" + geometry[1] + ".json"), path);
+        }
+        assertEquals(EnumSet.allOf(ViewCatalog.Role.class), roles);
     }
 
     @Test

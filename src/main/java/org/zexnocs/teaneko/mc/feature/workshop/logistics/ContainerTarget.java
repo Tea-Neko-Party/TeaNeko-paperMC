@@ -19,6 +19,7 @@ import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageRequest;
 import org.zexnocs.teaneko.mc.core.storage.bridge.IFoliaStorageBridge;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Delivery;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IBowPorts.Seals;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEndpoint;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopSites;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
@@ -29,6 +30,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Cursor;
 import org.zexnocs.teaneko.mc.feature.workshop.transfer.NativeEndpoint;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -43,13 +45,13 @@ import java.util.function.Consumer;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.ContainerSeal.inventory;
 
 /**
- * 只在箭头所指的目标区域借用原版单箱或木桶。物流负责核对所属人、机器和路由，
+ * 只在目标区域借用原版单箱、木桶或顶部漏斗。物流负责核对所属人、机器和路由，
  * 此处复查现场身份、访问条件及实际库存；跨域只传递封签、槽位计划和执行结果。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 @TeaNekoInitializer(dependsOn = {FoliaExecutionService.class, FoliaStorageService.class})
 final class ContainerTarget implements ITeaNekoInitializer {
@@ -81,6 +83,11 @@ final class ContainerTarget implements ITeaNekoInitializer {
     @Override
     public void close() {
         events.close();
+    }
+
+    /** @return 只在物流服务运行期间可借用的本轮容器监听与签发入口 */
+    @Nullable ContainerEvents current() {
+        return events.current();
     }
 
     /** 同一收集器的重复通知替换订阅；不同收集器可以共用实际端点。 */
@@ -163,20 +170,63 @@ final class ContainerTarget implements ITeaNekoInitializer {
             if (plan == null) {
                 return new Result<>(null, "sink_full");
             }
-            var previous = ContainerSeal.receipt(container);
-            var next = ContainerSeal.next(previous, verified.instanceId(), opId, offer.ref());
-            if (next == null) {
-                throw new IllegalStateException("箱桶已有同号回执，必须先核对工坊原生证据。");
-            }
-            var bridge = storage.bridge();
-            var pos = verified.position();
-            var location = bridge.container(pos.worldId(), pos.x(), pos.y(), pos.z(),
-                    verified.type() == Material.CHEST ? "minecraft:chest" : "minecraft:barrel",
-                    ContainerSeal.ID.toString(), verified.instanceId().toString(), ContainerSeal.RECEIPT.toString());
-            var endpoint = new ContainerEndpoint(bridge, location, execution, logger, events, handler,
-                    collector, verified, plan, previous, next);
-            return new Result<>(new Quote(plan, endpoint), null);
+            return quote(handler, collector, verified, container, plan, opId, offer.ref(), null);
         });
+    }
+
+    /** 原斗只取首个非空槽的一把原弓。货物出机后只去该斗固定的原桶。 */
+    CompletionStage<@Nullable Quote> planBow(MachineRef machine, Seals seals, Ref ref,
+                                              @Nullable StackSample output, UUID opId) {
+        var handler = events.current();
+        if (handler == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return this.<Quote>visit(null, ref.position(), ref, (container, verified) -> {
+            var inventory = inventory(container);
+            if (!inventory.getViewers().isEmpty()) {
+                return new Result<>(null, "container_denied");
+            }
+            Transfer.Plan plan;
+            if (output == null) {
+                if (verified.type() != Material.HOPPER
+                        || !seals.equals(handler.inspect(machine, container.getWorld(), false, 0, 0))) {
+                    return new Result<>(null, "revoked");
+                }
+                plan = ContainerEndpoint.takeBow(inventory, verified);
+            } else {
+                if (verified.type() != Material.BARREL || output.item(1).getType() != Material.BOW) {
+                    return new Result<>(null, "revoked");
+                }
+                plan = ContainerEndpoint.pack(inventory, verified, output, 1);
+            }
+            if (plan == null || !handler.preparePort(machine, seals, verified, plan)) {
+                return new Result<>(null, "revoked");
+            }
+            return quote(handler, machine, verified, container, plan, opId, machine, seals);
+        }).thenApply(Result::value);
+    }
+
+    /** 从同一次实物读取固定封签、前后回执和槽位，原生保护以实际容器类型限定写入方向。 */
+    private Result<Quote> quote(ContainerEvents handler, MachineRef collector, Ref verified, Container container,
+                                Transfer.Plan plan, UUID opId, MachineRef source, @Nullable Seals seals) {
+        var previous = ContainerSeal.receipt(container);
+        var next = ContainerSeal.next(previous, verified.instanceId(), opId, source);
+        if (next == null) {
+            throw new IllegalStateException("容器已有同号回执，必须先核对工坊原生证据。");
+        }
+        var bridge = storage.bridge();
+        var pos = verified.position();
+        var type = switch (verified.type()) {
+            case CHEST -> "minecraft:chest";
+            case BARREL -> "minecraft:barrel";
+            case HOPPER -> "minecraft:hopper";
+            default -> throw new IllegalStateException("工坊未登记该原版容器。");
+        };
+        var location = bridge.container(pos.worldId(), pos.x(), pos.y(), pos.z(), type,
+                ContainerSeal.ID.toString(), verified.instanceId().toString(), ContainerSeal.RECEIPT.toString());
+        var endpoint = new ContainerEndpoint(bridge, location, execution, logger, events, handler,
+                collector, verified, plan, previous, next, seals);
+        return new Result<>(new Quote(plan, endpoint), null);
     }
 
     /**
@@ -191,12 +241,12 @@ final class ContainerTarget implements ITeaNekoInitializer {
     }
 
     /**
-     * 只在目标箱桶所在的原 Region 回调中访问真实库存。重绑同一位置也不能继承旧交付资格。
+     * 只在目标容器所在的原 Region 回调中访问真实库存。重绑同一位置也不能继承旧交付资格。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/30
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.14.0
      */
     private static final class ContainerEndpoint extends NativeEndpoint<Block> {
         private final FoliaExecutionService execution;
@@ -207,6 +257,7 @@ final class ContainerTarget implements ITeaNekoInitializer {
         private final Ref ref;
         private final Transfer.Plan plan;
         private final StackSample sample;
+        private final @Nullable Seals seals;
         private final ContainerSeal.@Nullable Receipt previous;
         private final ContainerSeal.Receipt next;
         private volatile boolean partial;
@@ -214,7 +265,8 @@ final class ContainerTarget implements ITeaNekoInitializer {
         private ContainerEndpoint(IFoliaStorageBridge bridge, FoliaStorageRequest.Target location,
                                   FoliaExecutionService execution, ILogger logger, RegistrationSlot<ContainerEvents> events,
                                   ContainerEvents handler, MachineRef collector, Ref ref, Transfer.Plan plan,
-                                  ContainerSeal.@Nullable Receipt previous, ContainerSeal.Receipt next) {
+                                  ContainerSeal.@Nullable Receipt previous, ContainerSeal.Receipt next,
+                                  @Nullable Seals seals) {
             super(bridge, next.operation(), plan, location, ContainerSeal.raw(previous), ContainerSeal.raw(next));
             this.execution = execution;
             this.logger = logger;
@@ -223,7 +275,9 @@ final class ContainerTarget implements ITeaNekoInitializer {
             this.collector = collector;
             this.ref = ref;
             this.plan = plan;
-            this.sample = Objects.requireNonNull(plan.slots().getFirst().after());
+            this.seals = seals;
+            var slot = plan.slots().getFirst();
+            this.sample = Objects.requireNonNull(ref.type() == Material.HOPPER ? slot.before() : slot.after());
             this.previous = previous;
             this.next = next;
         }
@@ -238,6 +292,10 @@ final class ContainerTarget implements ITeaNekoInitializer {
         private @Nullable Container current(Block block) {
             if (events.current() != handler || handler.isUnloaded(ref.position())
                     || handler.pending(collector, ref, plan, false) == null) {
+                return null;
+            }
+            if (ref.type() == Material.HOPPER && (seals == null
+                    || !seals.equals(handler.inspect(collector, block.getWorld(), false, 0, 0)))) {
                 return null;
             }
             handler.revokePending(ref.position(), block);
@@ -268,7 +326,9 @@ final class ContainerTarget implements ITeaNekoInitializer {
             if (box == null) {
                 return false;
             }
-            if (!plan.equals(pack(inventory(box), ref, sample, plan.amount()))) {
+            var current = ref.type() == Material.HOPPER ? takeBow(inventory(box), ref)
+                    : pack(inventory(box), ref, sample, plan.amount());
+            if (!plan.equals(current)) {
                 handler.changed(ref);
                 return false;
             }
@@ -283,11 +343,14 @@ final class ContainerTarget implements ITeaNekoInitializer {
                 return false;
             }
             var inventory = inventory(box);
+            if (seals != null && !matches(inventory, plan, sample, false)) {
+                return false;
+            }
             var changes = new FoliaInventoryChanges();
             for (var slot : plan.slots()) {
                 var before = inventory.getItem(slot.index());
                 changes.add(inventory, slot.index(), before == null ? null : before.clone(),
-                        sample.item(slot.afterCount()));
+                        slot.afterCount() == 0 ? null : sample.item(slot.afterCount()));
             }
             var claim = handler.pending(collector, ref, plan, true);
             if (claim == null || events.current() != handler || !permit.claim()) {
@@ -328,6 +391,25 @@ final class ContainerTarget implements ITeaNekoInitializer {
                     handler.full(ref, sample);
                 }
             }));
+        }
+
+        /** 首个非空槽遇到非弓就停。数量单记，不改原弓的损伤、名称、附魔或其他组件。 */
+        private static Transfer.@Nullable Plan takeBow(Inventory inventory, Ref ref) {
+            var contents = inventory.getStorageContents();
+            for (int index = 0; index < contents.length; index++) {
+                var item = contents[index];
+                if (item == null || item.isEmpty()) {
+                    continue;
+                }
+                if (item.getType() != Material.BOW || item.getAmount() > item.getMaxStackSize()) {
+                    return null;
+                }
+                var sample = StackSample.of(item);
+                int count = item.getAmount();
+                var slot = new Transfer.Slot(index, sample, count, count == 1 ? null : sample, count - 1);
+                return new Transfer.Plan("container:" + ref.instanceId(), List.of(slot), 1);
+            }
+            return null;
         }
 
         /** 仅保存会改变的槽。先补堆后填空，旧堆通过了完整同品判定，可使用报价样品记录前后像。 */

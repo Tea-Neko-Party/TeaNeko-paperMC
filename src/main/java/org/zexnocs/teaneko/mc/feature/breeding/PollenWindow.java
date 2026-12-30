@@ -6,6 +6,8 @@ import org.zexnocs.teaneko.mc.feature.breeding.genetics.HybridSnapshot;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.random.RandomGenerator;
 
 /**
@@ -15,11 +17,41 @@ import java.util.random.RandomGenerator;
  * @param parents 当前参与传粉的成熟亲本
  * @param next 下一段截止时间或第二株成熟时间，没有待办时为最大值
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.1.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 record PollenWindow(CropFieldState state, List<CropParent> parents, long next) {
+    /**
+     * 在原架合并自然与借粉的截止。只投递检测意向，实际验权和抽取归玩家域。
+     *
+     * @author zExNocs
+     * @date 2026/12/30
+     * @since MC-1.14.0
+     * @version MC-1.14.0
+     */
+    static final class Loan {
+        final UUID source;
+        volatile long due;
+        private final Runnable request;
+        final Consumer<Boolean> revoke;
+
+        Loan(UUID source, long due, Runnable request, Consumer<Boolean> revoke) {
+            this.source = source;
+            this.due = due;
+            this.request = request;
+            this.revoke = revoke;
+        }
+
+        long next(long now) {
+            if (now >= due) {
+                request.run();
+                return Long.MAX_VALUE;
+            }
+            return due;
+        }
+    }
+
     /**
      * 每次等待只在开始时计算绒长。检测时才选择亲本，新加入的一株可以被选中，却不能缩短当前等待。
      * 离田期间一次最多跨过八个成熟边界，首次成功后立即停止。所有分段共用外层结算的规则。
@@ -38,7 +70,8 @@ record PollenWindow(CropFieldState state, List<CropParent> parents, long next) {
         }
         long start = plot.pollenSince();
         long due = plot.pollenDue();
-        if (start < 0) {
+        // 邻田和空架可能来自不同次区块保存。不能让替补亲本参加它成熟以前的旧检测。
+        if (start < 0 || due < second) {
             start = Math.max(plot.emptySince(), second);
             due = start + interval(ordered, start, breeding);
         }
@@ -67,7 +100,7 @@ record PollenWindow(CropFieldState state, List<CropParent> parents, long next) {
     }
 
     /** 仅取等待开始时已经成熟的最强加速，单位毫秒。 */
-    private static long interval(List<CropParent> ordered, long start, CropBreeding breeding) {
+    static long interval(List<CropParent> ordered, long start, CropBreeding breeding) {
         int reduction = 0;
         for (var parent : ordered) {
             if (parent.matureAt() > start) {

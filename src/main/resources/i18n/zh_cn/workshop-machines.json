@@ -28,9 +28,11 @@
   "item.teaneko.energy_box.name": "蓄能箱",
   "item.teaneko.energy_box.story": "箱上那道小闪电，是铜匠一锤一锤敲出来的。",
   "item.teaneko.powered_planter.name": "进阶盆",
+  "item.teaneko.powered_planter.use": "2 个Ⅱ级插件槽，也能装Ⅰ级插件。",
   "item.teaneko.powered_planter.story": "拨轮和簧片都换了新的，穗刷还是老伙计。",
   "item.teaneko.auto_planter.name": "高级盆",
+  "item.teaneko.auto_planter.use": "3 个Ⅲ级插件槽，也能装Ⅰ、Ⅱ级插件。",
   "item.teaneko.auto_planter.story": "补剂瓶旁的控制板上，嵌着一小块石英。",
-  "item.teaneko.machine.unavailable": "可放置、拆回，功能暂未开放。",
-  "workshop.teaneko.machine.unavailable": "功能暂未开放，可拆回机器。"
+  "item.teaneko.machine.unavailable": "可放置，用扳手右键拆回。功能暂未开放。",
+  "workshop.teaneko.machine.unavailable": "功能暂未开放，可用扳手右键拆回。"
 }

@@ -2,6 +2,7 @@ package org.zexnocs.folia.storage;
 
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.Container;
@@ -12,6 +13,7 @@ import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.HopperBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -27,13 +29,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
 
 /**
- * 原版单箱与木桶的在途占用。仅在所属 Region 安装、写槽和续行，跨回调留存不可变位置、票和销毁参数。
+ * 原版单箱、木桶和下向漏斗的在途占用。仅在所属 Region 安装、写槽和续行，跨回调留存不可变位置、票和销毁参数。
  * 同区块的持有票由区块写者管理，实物占用只阻止本次容器的流转。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 public final class FoliaContainerGuard {
     private static final ConcurrentHashMap<Key, FoliaContainerGuard> HELD = new ConcurrentHashMap<>();
@@ -42,6 +44,7 @@ public final class FoliaContainerGuard {
     private final UUID token;
     private FoliaSlotMutation mutation;
     private IRemoval removal;
+    private boolean recheckPower;
 
     /**
      * 实物锁以世界 UUID 隔离，不能只按坐标或工作线程判断。
@@ -101,9 +104,12 @@ public final class FoliaContainerGuard {
             return false;
         }
         var state = box.getBlockState();
-        boolean type = "minecraft:chest".equals(point.type())
-                ? state.is(Blocks.CHEST) && state.getValue(ChestBlock.TYPE) == ChestType.SINGLE
-                : state.is(Blocks.BARREL);
+        boolean type = switch (point.type()) {
+            case "minecraft:chest" -> state.is(Blocks.CHEST) && state.getValue(ChestBlock.TYPE) == ChestType.SINGLE;
+            case "minecraft:barrel" -> state.is(Blocks.BARREL);
+            case "minecraft:hopper" -> state.is(Blocks.HOPPER) && state.getValue(HopperBlock.FACING) == Direction.DOWN;
+            default -> false;
+        };
         return type && point.seal().equals(box.persistentDataContainer.get(
                 NamespacedKey.fromString(point.sealKey()), PersistentDataType.STRING));
     }
@@ -115,10 +121,10 @@ public final class FoliaContainerGuard {
         if (!token.equals(expected) || HELD.get(key) != this || mutation != null) {
             throw new IllegalStateException("原生容器执行票已失效或重复进入。");
         }
-        if (removal != null || !current(level, pos)) {
+        if (removal != null || !current(level, pos) || recheckPower && level.hasNeighborSignal(pos)) {
             return false;
         }
-        mutation = new FoliaSlotMutation(slots, 27);
+        mutation = new FoliaSlotMutation(slots, "minecraft:hopper".equals(point.type()) ? 5 : 27);
         try {
             return mutation.execute(action);
         } finally {
@@ -136,8 +142,13 @@ public final class FoliaContainerGuard {
         if (mutation != null || !current(level, pos)) {
             throw new IllegalStateException("原生容器保护期间实物被替换或仍有写者。");
         }
-        if (HELD.remove(key, this) && removal != null) {
-            removal.resume(level, pos);
+        if (HELD.remove(key, this)) {
+            if (removal != null) {
+                removal.resume(level, pos);
+            } else if (recheckPower) {
+                // 期间可能反复切换电源。原漏斗在归票后只按此刻的邻居信号更新一次。
+                level.getBlockState(pos).handleNeighborChanged(level, pos, Blocks.HOPPER, null, false);
+            }
         }
     }
 
@@ -181,7 +192,7 @@ public final class FoliaContainerGuard {
             throw new IllegalStateException("原版箱桶正在保存，拒绝其他槽位写入。");
         }
         guard.mutation.claim(index);
-        // #31 的单箱和桶返回本体物品列表。回执更新统一标脏，在此之前不触发中间态比较器更新。
+        // #31 的单箱、桶和漏斗返回本体物品列表。回执更新统一标脏，在此之前不触发中间态比较器更新。
         container.getContents().set(index, CraftItemStack.asNMSCopy(item));
         return true;
     }
@@ -222,7 +233,7 @@ public final class FoliaContainerGuard {
         return true;
     }
 
-    /** 火焰传播及烧毁的原版事件已通过，延期实际替换。其他替换返回失败，原版可以重试。 */
+    /** 延期已批准的烧毁，漏斗仅记录需要复核的通电变化，不保存可能过时的开关状态。 */
     public static boolean blockChange(Level level, BlockPos pos, BlockState state, int flags, int depth) {
         var guard = find(level, pos);
         if (guard == null) {
@@ -230,6 +241,9 @@ public final class FoliaContainerGuard {
         }
         if (guard.removal == null && (state.isAir() || state.is(Blocks.FIRE) || state.is(Blocks.SOUL_FIRE))) {
             guard.removal = (world, target) -> world.setBlock(target, state, flags, depth);
+        } else if (guard.removal == null && "minecraft:hopper".equals(guard.point.type())
+                && state.is(Blocks.HOPPER) && level.getBlockState(pos) == state.cycle(HopperBlock.ENABLED)) {
+            guard.recheckPower = true;
         }
         return true;
     }

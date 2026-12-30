@@ -12,6 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.enchantment.EnchantmentEffectComponents;
 import net.minecraft.world.item.enchantment.EnchantmentTarget;
@@ -47,9 +48,9 @@ import java.util.function.Consumer;
  * 正式发布由单玩家有序写者完成。登录代次和改槽权不会交给下一次连接。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 public final class FoliaPlayerStorage {
     static final String GENERATION = "TeaNekoPlayerGeneration";
@@ -69,11 +70,11 @@ public final class FoliaPlayerStorage {
     }
 
     /**
-     * 图腾和受击触发的附魔可以原地消耗主手物品。只在该槽参与本次计划时拒绝认领，
-     * 让已有救命物品、其他槽和独立存档的副手及护甲继续按原版生效。
+     * 图腾和受击触发的附魔可以原地消耗手持物。逐手检查参与本次计划的装备，
+     * 让未涉及的救命物品和护甲继续按原版生效。双手扣件还须保持选中原主手。
      *
-     * @param player 即将捕获前像的原玩家
-     * @param slots 本次参与交付的储物槽
+     * @param player 即将捕获前像或执行改槽的原玩家
+     * @param slots 本次参与交付的槽位，双手扣件时副手在前
      * @return 能否在不干扰现有装备受击效果的前提下保护全部参与槽
      */
     public static boolean ready(ServerPlayer player, int[] slots) {
@@ -81,14 +82,21 @@ public final class FoliaPlayerStorage {
             return false;
         }
         var inventory = player.getInventory();
+        if (slots[0] == Inventory.SLOT_OFFHAND && slots.length == 2 && slots[1] != inventory.getSelectedSlot()) {
+            return false;
+        }
         for (int slot : slots) {
-            if (slot == inventory.getSelectedSlot()) {
-                var item = inventory.getSelectedItem();
-                return !item.has(DataComponents.DEATH_PROTECTION)
-                        && item.getEnchantments().keySet().stream().map(Holder::value)
-                        .filter(enchantment -> enchantment.matchingSlot(EquipmentSlot.MAINHAND))
-                        .flatMap(enchantment -> enchantment.getEffects(EnchantmentEffectComponents.POST_ATTACK).stream())
-                        .noneMatch(effect -> effect.enchanted() == EnchantmentTarget.VICTIM);
+            if (slot != Inventory.SLOT_OFFHAND && slot != inventory.getSelectedSlot()) {
+                continue;
+            }
+            var hand = slot == Inventory.SLOT_OFFHAND ? EquipmentSlot.OFFHAND : EquipmentSlot.MAINHAND;
+            var item = inventory.getItem(slot);
+            if (item.has(DataComponents.DEATH_PROTECTION)
+                    || item.getEnchantments().keySet().stream().map(Holder::value)
+                    .filter(enchantment -> enchantment.matchingSlot(hand))
+                    .flatMap(enchantment -> enchantment.getEffects(EnchantmentEffectComponents.POST_ATTACK).stream())
+                    .anyMatch(effect -> effect.enchanted() == EnchantmentTarget.VICTIM)) {
+                return false;
             }
         }
         return true;
@@ -113,9 +121,10 @@ public final class FoliaPlayerStorage {
      *
      * @param player 当前持有玩家的实体域
      * @param fact 桥接层核实的本次票据
+     * @param slots 本票实际写入顺序
      * @return 正式文件同步并精确复读后的完成阶段
      */
-    public static CompletionStage<Void> save(ServerPlayer player, FoliaStorageFact fact) {
+    public static CompletionStage<Void> save(ServerPlayer player, FoliaStorageFact fact, int[] slots) {
         // 领票改槽后的网络断开不得取消后像。文件、实体代和原票仍由写者复查。
         TickThread.ensureTickThread(player, "必须在玩家实体域捕获原生快照");
         if (fact.applied() ? SpigotConfig.disablePlayerDataSaving || !player.getBukkitEntity().isPersistent()
@@ -134,6 +143,7 @@ public final class FoliaPlayerStorage {
                 throw new IllegalStateException("玩家实际存储位置已经改变：" + id);
             }
             writer.reserve(player.getId(), fact);
+            writer.offhand = slots[0] == Inventory.SLOT_OFFHAND;
             var completion = capture(writer, player, fact);
             writer.mutated = false;
             return completion;
@@ -154,7 +164,7 @@ public final class FoliaPlayerStorage {
         if (writer == null) {
             throw new IllegalStateException("玩家未受保护");
         }
-        if (!ready(player)) {
+        if (!ready(player, slots)) {
             return false;
         }
         synchronized (writer) {
@@ -187,10 +197,16 @@ public final class FoliaPlayerStorage {
             }
             writer.mutation.claim(slot);
             var inventory = player.getInventory();
-            if (slot == inventory.getSelectedSlot() && inventory.getNonEquipmentItems().get(slot).isEmpty()) {
+            if (slot == inventory.getSelectedSlot() && item != null
+                    && !item.isSimilar(player.getBukkitEntity().getInventory().getItem(slot))) {
                 writer.hideSelected = true;
             }
-            inventory.getNonEquipmentItems().set(slot, CraftItemStack.asNMSCopy(item));
+            var stack = CraftItemStack.asNMSCopy(item);
+            if (slot == Inventory.SLOT_OFFHAND) {
+                inventory.equipment.set(EquipmentSlot.OFFHAND, stack);
+            } else {
+                inventory.getNonEquipmentItems().set(slot, stack);
+            }
             return true;
         }
     }
@@ -201,7 +217,13 @@ public final class FoliaPlayerStorage {
         return writer != null && writer.token != null;
     }
 
-    /** @return 原本空着的主手刚装入未结案的新物品，暂不能用作战斗装备 */
+    /** @return 本张未结案的票是否包含副手，其他票不干预装备更新 */
+    public static boolean holdsOffhand(Player player) {
+        var writer = WRITERS.get(player.getUUID());
+        return writer != null && writer.token != null && writer.offhand;
+    }
+
+    /** @return 主手填空或换品后尚未结案，新物品暂不能用作战斗装备 */
     public static boolean unpublishedHand(Player player) {
         var writer = WRITERS.get(player.getUUID());
         return writer != null && writer.token != null && writer.hideSelected;

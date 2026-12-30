@@ -18,9 +18,9 @@ import java.util.Optional;
  *
  * @param <T> 扩展字段的值类型
  * @author zExNocs
- * @date 2026/12/03
+ * @date 2026/12/30
  * @since MC-1.0.0
- * @version MC-1.0.0
+ * @version MC-1.13.0
  */
 public final class FoliaBlockState<T> {
     private final FoliaBlockService blocks;
@@ -80,8 +80,13 @@ public final class FoliaBlockState<T> {
         return field(instance).remove(block.getChunk(), FoliaBlockPosition.capture(block));
     }
 
-    /** 每个实例占用独立字段路径，原坐标字段和其他实例的字段保持隔离。 */
-    private FoliaBlockField<T> field(FoliaBlockInstance instance) {
+    /**
+     * 返回该实例独占的字段声明，供检查点核验正式文件。状态写入仍须由本类复核实例和载体。
+     *
+     * @param instance 本次核验的实例
+     * @return 不持有世界和区块的实例字段
+     */
+    public FoliaBlockField<T> field(FoliaBlockInstance instance) {
         Objects.requireNonNull(instance, "实例状态所属的身份不能为空。");
         var scoped = new NamespacedKey(key.getNamespace(), "instance/" + instance.instanceId() + "/" + key.getKey());
         return new FoliaBlockField<>(scoped, type);

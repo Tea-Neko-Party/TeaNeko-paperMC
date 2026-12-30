@@ -16,9 +16,9 @@ import org.zexnocs.folia.storage.FoliaContainerGuard;
  * 在原版漏斗、漏斗矿车和其他容器的转移源扣物之前检查实际两端。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 @Mixin(value = HopperBlockEntity.class, remap = false)
 abstract class FoliaHopperMixin {
@@ -26,7 +26,7 @@ abstract class FoliaHopperMixin {
     @Inject(method = "hopperPush", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private static void teaneko$push(Level level, Container target, Direction side, HopperBlockEntity hopper,
                                      CallbackInfoReturnable<Boolean> callback) {
-        if (FoliaContainerGuard.held(target)) {
+        if (FoliaContainerGuard.held(hopper) || FoliaContainerGuard.held(target)) {
             callback.setReturnValue(false);
         }
     }
@@ -35,7 +35,7 @@ abstract class FoliaHopperMixin {
     @Inject(method = "tryTakeInItemFromSlot", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private static void teaneko$pull(Hopper hopper, Container source, int slot, Direction direction, Level level,
                                      CallbackInfoReturnable<Boolean> callback) {
-        if (FoliaContainerGuard.held(source)) {
+        if (FoliaContainerGuard.held(hopper) || FoliaContainerGuard.held(source)) {
             callback.setReturnValue(false);
         }
     }

@@ -13,15 +13,16 @@ render:
     '776':
       version: "26.2"
       preview: true
-      install-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.4.0-beta.1"
-      download-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.4.0-beta.1/TeaNeko-Render-26.2-1.4.0-beta.1.jar"
+      install-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.6.0-beta.1"
+      download-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.6.0-beta.1/TeaNeko-Render-26.2-1.6.0-beta.1.jar"
     '777':
       version: "26.3"
-      install-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.4.0"
-      download-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.4.0/TeaNeko-Render-26.3-1.4.0.jar"
+      install-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/tag/v1.6.0"
+      download-url: "https://github.com/Tea-Neko-Party/TeaNeko-MC-Render/releases/download/v1.6.0/TeaNeko-Render-26.3-1.6.0.jar"
 
 rtp:
-  # 以玩家使用指令时的位置为圆心，水平搜索半径，单位为格，必须为正整数。
-  radius: 1000
+  # 以玩家触发时的位置为中心，正方形搜索区域的边长，单位为格，必须为正整数。
+  # 旧的 radius 不再生效。未设置 side-length 时默认使用 10000 格。
+  side-length: 10000
   # 每名玩家成功传送后独立计时，单位为秒，设为 0 关闭冷却。
   cooldown-seconds: 60

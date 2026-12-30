@@ -34,9 +34,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingStock
  * 从手投、自动补料到逐份结算和停写核账，验证新旧库存的授权、出口容量和实际交付。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 class ProcessingCycleTest {
     private static final StackSample SUGAR = new StackSample(1, "AQ==", 64);
@@ -110,7 +110,8 @@ class ProcessingCycleTest {
             var edit = mock(IWorkshopEdit.class);
             var stored = new ProcessingStock(1, 0, gravel, 6, null, 0, 0, 0, Long.MAX_VALUE);
             assertSame(stored, grinder.advanceTo(stored, 90000));
-            var unavailable = Map.of("blocked", prior, "busy", resumed,
+            var otherProduct = new ProcessingStock(2, 0, null, 0, prior.product(), 7, 0, 0, Long.MAX_VALUE);
+            var unavailable = Map.of("blocked", otherProduct, "busy", resumed,
                     "mismatch", EMPTY.accept(stone, 1, 0), "legacy_input", stored,
                     "recheck", new ProcessingStock(1, Long.MAX_VALUE - 1, null, 0, null, 0, 0, 0, Long.MAX_VALUE));
             for (var state : unavailable.entrySet()) {
@@ -118,6 +119,7 @@ class ProcessingCycleTest {
                 when(edit.read(target, FIELD, ProcessingStock.class, EMPTY)).thenReturn(state.getValue());
                 var quote = intake.inspect(target, gravel.sample());
                 assertEquals(state.getKey(), quote.problem());
+                assertEquals(state.getValue() == otherProduct ? 7 : 0, quote.clearance());
                 assertEquals(Material.SAND, quote.result().item(1).getType());
                 assertEquals(0, intake.receive(edit, target, gravel.sample(), quote.recipe(), 8, 3));
             }

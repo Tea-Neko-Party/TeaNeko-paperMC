@@ -6,7 +6,7 @@
 
 随包提供一个[独立物品定义](../src/main/java/org/zexnocs/teaneko/mc/feature/modeltest/MatchaKittenItem.java)，标识为 `teaneko:matcha_kitten`。物品和「模型测试」分类共用模型 `teaneko:icons/matcha_kitten` 和 [16×16 透明贴图](assets/teaneko/textures/item/icons/matcha_kitten.png)。载体是纸，无配方或饮用效果。
 
-1. 在服务端安装 `build/libs/TeaNeko-MC-1.11.0.jar`，客户端启用同一次构建的 `build/resourcepack/TeaNeko-MC-1.11.0.zip`。只在自己的客户端测试时，直接把 ZIP 放入游戏的 `resourcepacks` 目录并启用即可。
+1. 在服务端安装 `build/libs/TeaNeko-MC-1.14.0.jar`，客户端启用同一次构建的 `build/resourcepack/TeaNeko-MC-1.14.0.zip`。只在自己的客户端测试时，直接把 ZIP 放入游戏的 `resourcepacks` 目录并启用即可。
 2. 以 OP 身份执行 `/itembrowser`。选择「模型测试」或「全部物品」，把鼠标移到猫咪茶杯上，应能看到名称「猫猫抹茶」、描述「请勿搅拌，奶泡正在打呼噜。」和物品标识。
 3. 左键点击猫咪茶杯领取一件带插件身份的「猫猫抹茶」，手持查看贴图。需要 `teaneko.item.give`，默认授予 OP。用它替代普通纸合成书时应看不到结果，换回普通纸后应可正常合成。
 4. 在 `/recipes` 中找到同一物品，左右键分别查看合成方式和用途。样品尚未登记玩法配方，两个页面都会提示暂无记录，并可用指南针返回。
@@ -21,7 +21,7 @@
 
 ## 作物与形态
 
-[田间杂交扩种版](../docs/crop-breeding.md)的[作物原图目录](assets/teaneko/textures/item/crops)有 613 个 16×16 PNG 文件。29 种作物各备两种形态和八个阶段，共 464 个阶段位、58 枚种袋印记。另有 12 张插件产物图、3 张杂草图、70 张田间面板图（含 40 张特性图标），以及 6 张基肥、土面和架子原图。文件数包含复用同一图稿的路径。本批新增部分见[原图与成袋核对](../docs/review/MC-1.8.0/r3.md#资源与渲染)。
+[田间作物](../docs/crop-breeding.md)的[原图目录](assets/teaneko/textures/item/crops)包含 16×16 PNG 原图。各阶段外观和种袋按育种配置核对。
 
 构建任务根据原图派生土面、架子和[菜单数字图标](#菜单数字图标)。1×1、2×2、4×4、8×4、4×8、8×8 共用同一份外观声明和[尺寸与槽位规则](../docs/block-rendering.md#运行边界)，新增外观无需按尺寸另写模型。
 
@@ -33,7 +33,7 @@
 
 物品栏显示袋装种子，田里按实际品系使用阶段模型。小麦、火绒麦和浮囊麦使用四排双面麦苗，其余作物使用两片交叉的双面枝叶。全部植株以土面为起点，外观从 0 到 7 变化，不随玩家视角转动。
 
-下表保留 r2 的形态键。扩种版新增形态由[育种配置](../src/main/resources/breeding/hybrid.json)的 `model`、`binding.specialModel` 和 `binding.shape` 声明，按物种的模型路径在[作物原图目录](assets/teaneko/textures/item/crops/)查图。本批新株的特殊外观仅备图，未开放专属特性。
+下表保留 r2 的形态键。扩种版新增形态由[育种配置](../src/main/resources/breeding/hybrid.json)的 `model`、`binding.specialModel` 和 `binding.shape` 声明，按物种的模型路径在[作物原图目录](assets/teaneko/textures/item/crops/)查图。
 
 | 种子 | 初始样品模型 | 另一种外观 |
 | --- | --- | --- |
@@ -62,7 +62,7 @@
 
 ### 八机主窗
 
-MC-1.11.0 开发版沿用原版九列箱子，机器区最多六行。下表对应 [菜单底图](assets/teaneko/textures/gui/menu) 下同名 PNG，键用 `teaneko` 命名空间。格号和操作以[服务端投料与取货契约](../docs/workshop-development.md#同窗投料)为准。旧管理清单和出货详情仍可使用各自的六行底图。
+MC-1.14.0 沿用原版九列箱子，机器区最多六行。下表对应 [菜单底图](assets/teaneko/textures/gui/menu) 下同名 PNG，键用 `teaneko` 命名空间。格号和操作以[服务端投料与取货契约](../docs/workshop-development.md#同窗投料)为准。旧管理清单和出货详情仍可使用各自的六行底图。
 
 | 机器 | 底图名 | 行数与像素 | 动态内容 |
 | --- | --- | --- | --- |
@@ -235,9 +235,9 @@ final class MachineCategory {}
 | Gradle 任务 | 结果 |
 |---|---|
 | `generateResourcePack` | 编译生产类，校验模型绑定、图标底图、阶段模板、16×16 PNG 和立体几何，生成 `pack.mcmeta`、物品入口、几何、组合选择器、最终 PNG、服务端模型表和共享外观目录。 |
-| `resourcePackZip` | 只从生成目录取成品，生成 `build/resourcepack/TeaNeko-MC-1.11.0.zip`。 |
-| `verifyHybridRules` | [核对育种登记](../docs/breeding-rules.md#构建和验收)，将原版播种材料写入 `build/resourcepack/TeaNeko-MC-1.11.0.zip.starters`。 |
-| `resourcePack` | 同时生成 ZIP 和播种材料清单，计算最终 ZIP 的 SHA-1，写入同目录的 `TeaNeko-MC-1.11.0.zip.sha1`。 |
+| `resourcePackZip` | 只从生成目录取成品，生成 `build/resourcepack/TeaNeko-MC-1.14.0.zip`。 |
+| `verifyHybridRules` | [核对育种登记](../docs/breeding-rules.md#构建和验收)，将原版播种材料写入 `build/resourcepack/TeaNeko-MC-1.14.0.zip.starters`。 |
+| `resourcePack` | 同时生成 ZIP 和播种材料清单，计算最终 ZIP 的 SHA-1，写入同目录的 `TeaNeko-MC-1.14.0.zip.sha1`。 |
 
 `.zip.starters` 随 ZIP 和 `.zip.sha1` 一起交给 [Render 构建](../client-mod/README.md#独立构建)。这份文件仅供构建和验包，不并入 ZIP、共享素材索引或插件，也不单独发布。
 
@@ -260,7 +260,7 @@ assets/teaneko/textures/item/icons/example.png
 
 本地验证可使用[猫猫抹茶](#猫猫抹茶)。测试其他贴图时，可在模型预览中领取已注册物品，或替换对照指令中的模型标识。物品身份与配方识别应使用注册表创建的物品验证。
 
-八机开发版的插件与资源包版本由 [version.properties](../version.properties) 指定为 MC-1.11.0。[Render 构建](../client-mod/README.md#独立构建)对应 26.3 的 `1.5.0` 和 26.2 的 `1.5.0-beta.1`，两端复用同一批 ZIP。上述为开发版本，八机新布局尚待联机验收。公开下载仍见[已发布的选装版本](../client-mod/README.md#给玩家)。使用 26.2 客户端时，服务器还需支持跨版本连接。教程里的合成示例使用游戏内工作台、物品图和数量。缺少正式模型时，配套 Mod 使用同一物品的原图。复核硝磷基肥、杂交架和栽培盆时，分别对照材料、数量、摆放位置和成品。
+插件与资源包版本由 [version.properties](../version.properties) 指定为 MC-1.14.0。[Render 构建](../client-mod/README.md#独立构建)对应 26.3 的 `1.8.0` 和 26.2 的 `1.8.0-beta.1`，两端复用同一批 ZIP。下载见[客户端选装表](../client-mod/README.md#给玩家)。使用 26.2 客户端时，服务器还需支持跨版本连接。教程里的合成示例使用游戏内工作台、物品图和数量。缺少正式模型时，配套 Mod 使用同一物品的原图。复核硝磷基肥、杂交架和栽培盆时，分别对照材料、数量、摆放位置和成品。
 
 验证田间面板时，先用原版客户端接受服务端下发的同版 ZIP。加载完成后重新潜行右键育种田。手动加载本地 ZIP 不会发送成功回执。拒收时检查原版替代图标，翻页选种和单株说明应保持可用。配套 Mod 的同版内置素材通过协商时可省去本服可选包，强制包仍按服务器要求下发。虚拟展示的其他启用条件见[运行模式](../docs/block-rendering.md#运行模式)。
 

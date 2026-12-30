@@ -46,9 +46,9 @@ import static org.mockito.Mockito.*;
  * 分开推进异步读盘、全局发布与发送者回复，核对规则和指令的生命周期。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 class HybridReloadServiceTest {
     private final ArrayDeque<Pending<HybridSnapshot>> async = new ArrayDeque<>();
@@ -169,6 +169,48 @@ class HybridReloadServiceTest {
         last.toCompletableFuture().get(1, TimeUnit.SECONDS);
         assertEquals(before.generation() + 2, breeding.snapshot().generation());
         assertEquals(1, changes.size());
+    }
+
+    /** 旧外置仍按原代解释。固定参考损坏时连同图鉴保旧，换入完整文件后只发布一次。 */
+    @Test
+    void existingDiversityFileSwitchesOnlyAfterCompleteExtensionValidation() throws Exception {
+        byte[] upgrade = Files.readAllBytes(file);
+        byte[] published = HybridBaseline.diversity35();
+        Files.write(file, published);
+        var directory = file.getParent().getParent();
+        try (var old = LegacyBreeding.openExisting(directory, List.of(new NekoCrops(new CropLabels(directory.toString()))))) {
+            assertEquals("teaneko.hybrid.numeric/2", old.snapshot().config().rules().formula().algorithm());
+            assertArrayEquals(published, Files.readAllBytes(file));
+        }
+        var previous = service.inspect(true);
+        async.remove().run();
+        global.remove().run();
+        assertTrue(previous.toCompletableFuture().get(1, TimeUnit.SECONDS).contains("teaneko.hybrid.numeric/2"));
+        var active = breeding.snapshot();
+        var changes = new ArrayList<HybridSnapshot>();
+        try (var subscription = breeding.watchRules(() -> changes.add(breeding.snapshot()))) {
+            candidate.withObject("rules").withObject("reference").withArray("1").remove(0);
+            Files.write(file, mapper.writeValueAsBytes(candidate));
+            var broken = service.inspect(true);
+            async.remove().run();
+            assertTrue(broken.toCompletableFuture().get(1, TimeUnit.SECONDS).contains("$.rules.reference.1"));
+            assertTrue(global.isEmpty());
+            assertSame(active, breeding.snapshot());
+            Files.write(file, upgrade);
+            var check = service.inspect(false);
+            async.remove().run();
+            global.remove().run();
+            assertTrue(check.toCompletableFuture().get(1, TimeUnit.SECONDS).contains(HybridFile.bundled().rulesSha256()));
+            assertSame(active, breeding.snapshot());
+            var reload = service.inspect(true);
+            async.remove().run();
+            assertSame(active, breeding.snapshot());
+            global.remove().run();
+            assertTrue(reload.toCompletableFuture().get(1, TimeUnit.SECONDS).contains("teaneko.hybrid.numeric/3"));
+            assertEquals(List.of(breeding.snapshot()), changes);
+            assertEquals(active.generation() + 1, breeding.snapshot().generation());
+            assertEquals(HybridFile.bundled().rulesSha256(), breeding.snapshot().config().rulesSha256());
+        }
     }
 
     @Test
@@ -359,7 +401,7 @@ class HybridReloadServiceTest {
         assertTrue(status.contains(before.config().rulesSha256()));
         assertTrue(status.contains(before.config().release()));
         assertTrue(status.contains(before.config().channel()));
-        assertTrue(status.contains("teaneko.hybrid.numeric/2"));
+        assertTrue(status.contains("teaneko.hybrid.numeric/3"));
         assertTrue(status.contains("第 " + before.generation() + " 代"));
         var extra = List.of("other.json");
         command.status(sender, extra).toCompletableFuture().get(1, TimeUnit.SECONDS);

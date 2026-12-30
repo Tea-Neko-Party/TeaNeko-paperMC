@@ -10,6 +10,7 @@ import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropForecast;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -24,9 +25,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropText.percent;
  * 一次接粉检测的面板快照。候选共用真实配对权重，排序与精度只影响显示。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/29
  * @since MC-1.3.1
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 final class CropPrediction {
     private static final int COLUMNS = 3;
@@ -103,6 +104,10 @@ final class CropPrediction {
             var details = candidate(entry);
             var name = details.removeFirst();
             boolean selected = selection.index == index;
+            var mutable = entry.odds().mutable();
+            if (selected && mutable != null) {
+                mutableDetails(details, mutable);
+            }
             if (candidates.size() > 1) {
                 details.add(text(labels.field(selected ? "candidate.selected" : "candidate.select"), labels.action));
             }
@@ -121,6 +126,25 @@ final class CropPrediction {
                 buttons.put(slot - 9, journal.button(Icon.GENES, title, levels.toArray(Component[]::new)));
             }
         }
+    }
+
+    /** 混合等级只列合并后的突变部分。先用原值判断是否封顶，舍入会掩盖增益时保留完整精度。 */
+    private void mutableDetails(List<Component> lines, CropForecast.Mutable mutable) {
+        if (mutable.level() > 0) {
+            lines.add(journal.line("mutable.limit", of("level", labels.field("mutable.level." + mutable.level()),
+                    "limit", NekoTraits.mutableLimit(mutable.limit()))));
+        }
+        if (mutable.ordinary() == mutable.actual()) {
+            lines.add(journal.line("mutable.capped"));
+            return;
+        }
+        String before = CropText.decimal(mutable.ordinary() * 100, 6);
+        String after = CropText.decimal(mutable.actual() * 100, 6);
+        if (before.equals("0") || before.equals(after)) {
+            before = BigDecimal.valueOf(mutable.ordinary()).movePointRight(2).stripTrailingZeros().toString();
+            after = BigDecimal.valueOf(mutable.actual()).movePointRight(2).stripTrailingZeros().toString();
+        }
+        lines.add(journal.line("mutable.actual", of("before", before, "after", after)));
     }
 
     /** 只有确实不能突破时才解释原因，不把小概率四舍五入成无机会。 */

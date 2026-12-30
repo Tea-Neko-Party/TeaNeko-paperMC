@@ -1,0 +1,8 @@
+{
+  "workshop.return.empty": "目前没有待领的机器。",
+  "workshop.return.busy": "暂时无法领取，请稍候。",
+  "workshop.return.verifying": "等机器原处的区块重新加载并核对无误后，你可输入 /nekoreturn 领取机器。",
+  "workshop.return.pending": "拆下的机器已暂存。请在生存模式下留好背包空间，输入 /nekoreturn 领取。",
+  "workshop.return.paid": "一台机器已放入背包。",
+  "workshop.return.uncertain": "无法确认机器是否到账，请联系管理员核对。"
+}

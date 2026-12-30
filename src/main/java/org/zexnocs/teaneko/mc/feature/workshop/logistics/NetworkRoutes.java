@@ -6,6 +6,7 @@ import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterProduct;
@@ -33,12 +34,11 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
  * 视图不授予扣货权，执行前须在主人串行队列内重新核对。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 final class NetworkRoutes {
-    static final NamespacedKey PLANTER = new NamespacedKey("teaneko", "planter");
     static final String KEY = "logistics";
     static final int GATHER = 12;
     static final int HEIGHT = 4;
@@ -48,7 +48,7 @@ final class NetworkRoutes {
             .thenComparingInt(FoliaBlockPosition::z).thenComparingInt(FoliaBlockPosition::y);
     static final Comparator<MachineRef> BY_POSITION = Comparator.comparing(MachineRef::position, ORDER);
     private final Map<UUID, MachineRef> devices = new HashMap<>();
-    private final Map<UUID, Binding> bindings = new HashMap<>();
+    private final Map<MachineRef, Binding> bindings = new HashMap<>();
     private final Map<UUID, Collector> collectors = new HashMap<>();
     private final Map<MachineRef, CollectionPermits> settings = new HashMap<>();
     private final Map<UUID, Set<MachineRef>> controllers = new HashMap<>();
@@ -59,6 +59,7 @@ final class NetworkRoutes {
     private final Map<MachineRef, List<SupplyPermit>> supplies = new HashMap<>();
     private final Map<MachineRef, Reserve> reserves = new HashMap<>();
     private final Set<UUID> repeatedPermits = new HashSet<>();
+    private final Set<UUID> wet = new HashSet<>();
     private final Map<UUID, Membership> silos = new HashMap<>();
     private final Map<UUID, Hub> hubs = new HashMap<>();
     private final Map<UUID, Long> routingRevisions = new HashMap<>();
@@ -441,8 +442,8 @@ final class NetworkRoutes {
             }
             UUID id = ref.instanceId();
             try {
-                if (ref.type().equals(PLANTER)) {
-                    bindings.put(id, workshop.read(ref, KEY, Binding.class, Binding.NEW));
+                if (PlanterTier.isPlanter(ref.type())) {
+                    bindings.put(ref, workshop.read(ref, KEY, Binding.class, Binding.NEW));
                 } else if (ref.type().equals(COLLECTOR)) {
                     routingRevisions.put(id, workshop.revision(ref));
                     collectors.put(id, workshop.read(ref, KEY, Collector.class, Collector.EMPTY));
@@ -462,6 +463,9 @@ final class NetworkRoutes {
                     hubs.put(id, workshop.read(ref, KEY, Hub.class, Hub.EMPTY));
                 } else if (!processing(ref.type())) {
                     continue;
+                } else if (ProcessingProduct.wet(workshop, ref)) {
+                    // 保留原许可供减权和撤销，普通线路不得再接入湿剥的原料口或成品口。
+                    wet.add(id);
                 }
             } catch (IllegalStateException removed) {
                 // 目录枚举与逐机取字段之间允许同主提交拆机。只跳过已退役的原实例，字段错误仍须上报。
@@ -528,7 +532,7 @@ final class NetworkRoutes {
     }
 
     Binding binding(MachineRef planter) {
-        return Objects.requireNonNull(bindings.get(planter.instanceId()), "栽培盆已不在该工坊。");
+        return Objects.requireNonNull(bindings.get(planter), "栽培盆已不在该工坊。");
     }
 
     Collector collector(MachineRef ref) {
@@ -577,12 +581,13 @@ final class NetworkRoutes {
                 && collections(source).equals(List.of(permit));
     }
 
-    /** 只核实同主目录、覆盖和原箭头，不从仓的入网关系推导其他去向。 */
+    /** 核实同主目录、普通工艺、覆盖和原箭头，不从仓的入网关系推导其他去向。 */
     boolean connected(Route route) {
         var source = route.source();
         var collector = route.collector();
         var silo = route.silo();
         return processing(source.type()) && COLLECTOR.equals(collector.type()) && SILO.equals(silo.type())
+                && !wet.contains(source.instanceId())
                 && source.equals(find(source.instanceId())) && collector.equals(find(collector.instanceId()))
                 && silo.equals(find(silo.instanceId())) && inRange(collector, source, GATHER, HEIGHT)
                 && silo.instanceId().equals(collector(collector).silo()) && touches(collector, silo.position());
@@ -646,6 +651,7 @@ final class NetworkRoutes {
     /** 摆法与授权参数都须有效。在线、实际工艺、品样和缺口仍由本笔补料重验。 */
     boolean connected(SupplyRoute route) {
         return aligned(route.source(), route.transporter(), route.target())
+                && !wet.contains(route.source().instanceId()) && !wet.contains(route.target().instanceId())
                 && route.fillTo() >= 1 && route.fillTo() <= 8 && route.reserve() >= 0
                 && route.reserve() <= (SILO.equals(route.source().type()) ? 0 : route.sample().maxStackSize());
     }
@@ -706,11 +712,17 @@ final class NetworkRoutes {
 
     List<MachineRef> sources(MachineRef collector) {
         return bindings.entrySet().stream().filter(e -> collector.instanceId().equals(e.getValue().collector()))
-                .map(e -> devices.get(e.getKey())).sorted(BY_POSITION).toList();
+                .map(Map.Entry::getKey).sorted(BY_POSITION).toList();
+    }
+
+    /** 收集器选盆同时列出各档，按实际实例与坐标排序，仍只查本地收集范围。 */
+    List<MachineRef> nearbyPlanters(MachineRef collector) {
+        return bindings.keySet().stream().filter(ref -> inRange(collector, ref, GATHER, HEIGHT))
+                .sorted(BY_POSITION).toList();
     }
 
     List<MachineRef> nearby(MachineRef center, NamespacedKey type) {
-        boolean local = type.equals(PLANTER) || center.type().equals(PLANTER)
+        boolean local = PlanterTier.isPlanter(type) || PlanterTier.isPlanter(center.type())
                 || processing(type) || processing(center.type());
         return devices.values().stream().filter(ref -> ref.type().equals(type))
                 .filter(ref -> inRange(center, ref, local ? GATHER : NETWORK, local ? HEIGHT : RISE))
@@ -780,7 +792,7 @@ final class NetworkRoutes {
      */
     Quote quote(IWorkshop workshop, IFoliaItemRegistry items, MachineRef planter, Transfer.@Nullable Offer offer,
                 @Nullable UUID manualHub) {
-        if (!PLANTER.equals(planter.type()) || !planter.equals(find(planter.instanceId()))
+        if (!bindings.containsKey(planter) || !planter.equals(find(planter.instanceId()))
                 || offer != null && !planter.equals(offer.ref())) {
             throw new IllegalArgumentException("栽培盆报价与当前物流来源不一致。");
         }

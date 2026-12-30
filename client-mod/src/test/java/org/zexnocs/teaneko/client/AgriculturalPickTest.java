@@ -45,9 +45,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * 只初始化方块注册表，不创建游戏客户端或服务端。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.8.1
- * @version MC-1.8.1
+ * @version MC-1.14.0
  */
 class AgriculturalPickTest implements BlockGetter {
     private final BlockPos front = new BlockPos(-1, -60, -1);
@@ -56,7 +56,9 @@ class AgriculturalPickTest implements BlockGetter {
     private final Map<BlockPos, BlockState> blocks = new HashMap<>();
     private final ViewState state = new ViewState(new ViewCatalog(ViewCatalog.FORMAT, List.of(
             model("teaneko:crops/breeding_field", false), model("teaneko:crops/wheat_seedling", true),
-            model("teaneko:machines/planter/block", false), model("teaneko:crops/rack_single", false))));
+            model("teaneko:machines/planter/block", false), model("teaneko:crops/rack_single", false),
+            decoration("test:center", ViewCatalog.Role.DECORATION), decoration("test:left", ViewCatalog.Role.EXTRA_A),
+            decoration("test:right", ViewCatalog.Role.EXTRA_B))));
     private final SelectionOutline selection = new SelectionOutline(state, List.of(
             Shapes.box(0, .9375, 0, 1, 1, 1),
             Shapes.box(.4, 1.58, .24, .61, 1.75, .28),
@@ -90,6 +92,26 @@ class AgriculturalPickTest implements BlockGetter {
         assertNull(shape.clip(eye, target.getLocation(), front));
         assertSame(vanilla, pick(vanilla, eye.add(.3, 0, 0)));
         assertNull(selection.correctedCell(target));
+    }
+
+    @Test
+    void decorationCannotRedirectTheVanillaHitOrCoverTheFieldAndRackOutlines() {
+        blocks.put(front, Blocks.FARMLAND.defaultBlockState());
+        subscribe(back, 0, -1);
+        var cell = new ViewCell(UUID.randomUUID(), ++sequence, 0, 4, UUID.randomUUID(), 0, 0, 5, 6);
+        assertFalse(state.apply(new IViewPacket.Layer(1, sequence, -1, front.getY(), -1, 0, Map.of(255, cell))));
+        var vanilla = cast(eye);
+        assertEquals(back, vanilla.getBlockPos());
+        assertSame(vanilla, pick(vanilla, eye));
+
+        var rack = UUID.randomUUID();
+        var mounted = new ViewCell(rack, ++sequence, 3, -1, rack, 0, 0);
+        assertFalse(state.apply(new IViewPacket.Layer(1, sequence, -1, front.getY() + 1, -1, 0, Map.of(255, mounted))));
+        var original = new BlockOutlineRenderState(front, false, false, getBlockState(front).getShape(this, front));
+        var target = Vec3.atLowerCornerOf(front).add(.5, .9375, .75);
+        var start = target.add(0, 2, 0);
+        assertEquals(1, selection.select(original, start, target, _ -> false).shape().bounds().maxY);
+        assertEquals(1.18, selection.select(original, start, target, front.above()::equals).shape().bounds().maxY, 1e-8);
     }
 
     @Test
@@ -224,6 +246,10 @@ class AgriculturalPickTest implements BlockGetter {
         assertSame(hit, pick(hit, eye));
         state.unload(-1, -1);
         assertSame(hit, pick(hit, eye));
+    }
+
+    private static ViewCatalog.Model decoration(String form, ViewCatalog.Role role) {
+        return new ViewCatalog.Model(new ViewCatalog.Key(form, -1, true, 0, 0), form, .9375f, ViewCatalog.ITEM, role);
     }
 
     private static ViewCatalog.Model model(String form, boolean detail) {

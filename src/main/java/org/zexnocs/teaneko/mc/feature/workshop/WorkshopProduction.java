@@ -17,9 +17,9 @@ import java.util.function.Function;
  * 在线生产规则按机型绑定到已核对的库存字段。离线核账只需要字段声明，不加载生产服务。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 @Component
 final class WorkshopProduction {
@@ -28,9 +28,10 @@ final class WorkshopProduction {
     WorkshopProduction(WorkshopStore store, List<IWorkshopProduction<?>> rules) {
         var entries = new HashMap<NamespacedKey, Function<MachineRecord, @Nullable Snapshot<?>>>();
         for (var rule : rules) {
-            var machine = rule.machine();
-            if (entries.putIfAbsent(machine, bind(store.codec(), machine, rule)) != null) {
-                throw new IllegalStateException("工坊机型重复声明生产规则：" + machine);
+            for (var machine : rule.machines()) {
+                if (entries.putIfAbsent(machine, bind(store.codec(), machine, rule)) != null) {
+                    throw new IllegalStateException("工坊机型重复声明生产规则：" + machine);
+                }
             }
         }
         sources = Map.copyOf(entries);

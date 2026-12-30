@@ -15,9 +15,9 @@ import java.util.concurrent.ConcurrentMap;
  * 同一高度首次修改时才复制，原版改组、插值或换取光点均不产生单格变更。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/30
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.14.0
  */
 final class FoliaViewLayers {
     private final ConcurrentMap<FoliaViewChunk, Map<Integer, Map<Integer, ViewCell>>> published =
@@ -26,16 +26,18 @@ final class FoliaViewLayers {
             new ConcurrentHashMap<>();
 
     /** 使用本轮目录下标，绝不向客户端下发物品、实物数据或原版组合编号。 */
-    void show(FoliaViewFrame frame, int base, int detail, @Nullable FoliaViewSwing swing) {
+    void show(FoliaViewFrame frame, int base, int detail, int extraA, int extraB, @Nullable FoliaViewSwing swing) {
         var view = frame.view();
         var position = frame.position();
         var part = view.detail() == null ? view.instance() : view.detail().instance();
         var cell = new ViewCell(view.instance(), frame.revision(), base, detail, part,
-                swing == null ? 0 : swing.radians(), swing == null ? 0 : swing.ticks());
+                swing == null ? 0 : swing.radians(), swing == null ? 0 : swing.ticks(), extraA, extraB);
         var layer = edit(position);
         int index = index(position);
         var old = layer.get(index);
-        if (old == null || old.revision() != cell.revision() || old.base() != base) {
+        if (old == null || old.revision() != cell.revision() || old.base() != base
+                || !old.instance().equals(cell.instance()) || !old.part().equals(part)
+                || old.detail() != detail || old.extraA() != extraA || old.extraB() != extraB) {
             layer.put(index, cell);
         }
     }
@@ -43,7 +45,8 @@ final class FoliaViewLayers {
     /** 仅更新邻接变体，保留在同一次区域提交中刚产生的动画。 */
     void border(FoliaBlockPosition position, int base) {
         edit(position).computeIfPresent(index(position), (slot, cell) -> new ViewCell(cell.instance(),
-                cell.revision(), base, cell.detail(), cell.part(), cell.radians(), cell.ticks()));
+                cell.revision(), base, cell.detail(), cell.part(), cell.radians(), cell.ticks(),
+                cell.extraA(), cell.extraB()));
     }
 
     void remove(FoliaBlockPosition position) {

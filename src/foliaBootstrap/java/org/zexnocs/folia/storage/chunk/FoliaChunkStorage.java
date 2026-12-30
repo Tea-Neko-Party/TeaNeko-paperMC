@@ -1,10 +1,13 @@
 package org.zexnocs.folia.storage.chunk;
 
+import ca.spottedleaf.moonrise.common.PlatformHooks;
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import ca.spottedleaf.moonrise.patches.chunk_system.io.ChunkSystemRegionFileStorage;
 import ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
 import ca.spottedleaf.moonrise.patches.chunk_system.ticket.ChunkSystemTicketType;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
@@ -19,12 +22,14 @@ import net.minecraft.world.level.chunk.storage.SerializableChunkData;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.folia.storage.FoliaNativeProof;
 import org.zexnocs.folia.storage.FoliaStorageFiles;
+import org.zexnocs.folia.storage.FoliaStorageRuntime;
 import org.zexnocs.folia.storage.region.FoliaRegionJournal;
 import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaChunkCheckpoint;
 import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageFact;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
@@ -44,9 +49,9 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
  * 原有的物理区域队列及文件缓存。普通保存可以合并，交付前后像和物理检查点各自独占一轮原生写入。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 public final class FoliaChunkStorage {
     private static final String GENERATION = "teaneko:chunk_generation";
@@ -73,9 +78,9 @@ public final class FoliaChunkStorage {
      * 已发布序号与证明由该位置的 Moonrise 文件队列修改。游戏线程不持有 I/O 锁。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/28
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.12.0
      */
     private static final class Unit {
         volatile long captured;
@@ -84,6 +89,10 @@ public final class FoliaChunkStorage {
         volatile @Nullable Pending ticket;
         volatile @Nullable Pending pending;
         final AtomicBoolean failed = new AtomicBoolean();
+        // 只互斥原生取像与移块，不与持有本单元监视器的文件写者争锁。
+        final AtomicBoolean exclusive = new AtomicBoolean();
+        volatile @Nullable UUID removal;
+        long position;
 
         /** 故障单元永久拒绝新写者。交付失败还须保留库存占用，直到故障停服。 */
         void fail(Throwable error) {
@@ -101,9 +110,9 @@ public final class FoliaChunkStorage {
      * 仅当前 holder 首次进入 saveChunk 时消耗准入。旧任务完成不能解除本票。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/30
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.14.0
      */
     private static final class Pending {
         final String unit;
@@ -137,12 +146,13 @@ public final class FoliaChunkStorage {
             }
             FoliaNativeProof.verifyInherited(root, previous);
             var expected = Objects.requireNonNull(checkpoint);
-            if (!expected.carrier().isEmpty()
-                    && !matchesBlock(root, expected.x(), expected.y(), expected.z(), expected.carrier())) {
-                throw new IOException("区块检查点的承载方块不匹配：" + unit);
-            }
             if (!(root.get("ChunkBukkitValues") instanceof CompoundTag fields)) {
                 throw new IOException("区块检查点缺少持久数据：" + unit);
+            }
+            verifyColumn(root, fields, expected.x(), expected.y(), expected.z(), expected.carrier(), expected.pair());
+            var second = expected.second();
+            if (second != null) {
+                verifyColumn(root, fields, second.x(), second.y(), second.z(), second.carrier(), second.pair());
             }
             for (var field : expected.fields().entrySet()) {
                 if (!StringTag.valueOf(field.getValue()).equals(fields.get(field.getKey()))) {
@@ -153,6 +163,24 @@ public final class FoliaChunkStorage {
                 if (fields.contains(key)) {
                     throw new IOException("区块检查点仍含应移除的字段：" + key);
                 }
+            }
+        }
+
+        /** 写前和正式回读各取同一根区块数据，联合检查点的两处载体与状态都须匹配。 */
+        private void verifyColumn(CompoundTag root, CompoundTag fields, int x, int y, int z, String carrier,
+                                  FoliaChunkCheckpoint.@Nullable Pair pair) throws IOException {
+            if (!carrier.isEmpty() && !matchesBlock(root, x, y, z, carrier)) {
+                throw new IOException("区块检查点的承载方块不匹配：" + unit);
+            }
+            if (pair == null) {
+                return;
+            }
+            if (!matchesBlock(root, x, y + 1, z, pair.upperCarrier())) {
+                throw new IOException("区块检查点的上格承载方块不匹配：" + unit);
+            }
+            if (!(fields.get(pair.stateKey()) instanceof ByteArrayTag bytes)
+                    || !pair.state().equals(ByteBuffer.wrap(bytes.getAsByteArray()))) {
+                throw new IOException("区块检查点的实例字节字段不符：" + pair.stateKey());
             }
         }
     }
@@ -169,6 +197,112 @@ public final class FoliaChunkStorage {
 
     private static FoliaChunkFile key(ChunkSystemRegionFileStorage storage, int x, int z) {
         return new FoliaChunkFile(((IFoliaChunkFolder) storage).teaneko$folder(), x, z);
+    }
+
+    /**
+     * 在实际移块之前锁住该区块的取像入口。只有已经发布过检查点的实物才能拆除。
+     * 卸载阶段不检查 saveChunk 的返回值，必须在仍完整加载时先保留区块。
+     *
+     * @param level 本次原生动作的世界
+     * @param pos 原格
+     * @return 已持票且当前没有其他取像或移块时为真，调用方随后必须交回结果
+     */
+    public static boolean beginRemoval(ServerLevel level, BlockPos pos) {
+        if (!TickThread.isTickThreadFor(level, pos) || level.noSave()) {
+            return false;
+        }
+        int x = pos.getX() >> 4;
+        int z = pos.getZ() >> 4;
+        var chunk = level.getChunkIfLoaded(x, z);
+        if (chunk == null || PlatformHooks.get().forceNoSave(chunk)) {
+            return false;
+        }
+        var holder = chunk.moonrise$getChunkHolder();
+        if (holder == null || holder.getCurrentChunk() != chunk || !holder.isFullChunkReady()
+                || holder.getTicketLevel() > ChunkLevel.FULL_CHUNK_LEVEL) {
+            return false;
+        }
+        var unit = UNITS.get(key(level.moonrise$getChunkDataController().getCache(), x, z));
+        if (unit == null || unit.published == 0 || unit.failed.get() || unit.ticket != null || unit.pending != null
+                || !FoliaStorageRuntime.permitsRemoval(level, pos)) {
+            return false;
+        }
+        var token = UUID.randomUUID();
+        if (!unit.exclusive.compareAndSet(false, true)) {
+            return false;
+        }
+        unit.position = pos.asLong();
+        unit.removal = token;
+        try {
+            var manager = holder.scheduler.chunkHolderManager;
+            if (!manager.addTicketAtLevel(Pin.TYPE, x, z, ChunkLevel.FULL_CHUNK_LEVEL, token)) {
+                unit.removal = null;
+                unit.exclusive.set(false);
+                return false;
+            }
+            return true;
+        } catch (RuntimeException | Error failure) {
+            unit.fail(failure);
+            throw failure;
+        }
+    }
+
+    /**
+     * 同一 Region 在原格、身份和标记已一致，或已确认未移块时同步归票。
+     * 结果不明时保留占用和区块票，连最终保存也不得捕获半成品。
+     *
+     * @param level 取得保护的原世界
+     * @param pos 原格
+     * @param uncertain 无法确认结果时的原始故障
+     * @throws IllegalStateException 原调用位置不符或保留票已丢失
+     */
+    public static void endRemoval(ServerLevel level, BlockPos pos, @Nullable Throwable uncertain) {
+        int x = pos.getX() >> 4;
+        int z = pos.getZ() >> 4;
+        TickThread.ensureTickThread(level, x, z, "必须在原区域交回移块结果。");
+        var unit = UNITS.get(key(level.moonrise$getChunkDataController().getCache(), x, z));
+        var token = unit == null ? null : unit.removal;
+        if (token == null || unit.position != pos.asLong()) {
+            var failure = new IllegalStateException("移块保护与原格不符：" + pos, uncertain);
+            FoliaStorageFiles.fail(failure);
+            throw failure;
+        }
+        if (uncertain != null) {
+            unit.fail(uncertain);
+            return;
+        }
+        try {
+            var chunk = level.getChunkIfLoaded(x, z);
+            if (chunk == null || unit.failed.get()) {
+                throw new IllegalStateException("受保护的区块已卸载或发生故障：" + pos);
+            }
+            chunk.markUnsaved();
+            if (!level.moonrise$getChunkTaskScheduler().chunkHolderManager
+                    .removeTicketAtLevel(Pin.TYPE, x, z, ChunkLevel.FULL_CHUNK_LEVEL, token)) {
+                throw new IllegalStateException("移块保护的区块票已丢失：" + pos);
+            }
+            unit.removal = null;
+            unit.exclusive.set(false);
+        } catch (RuntimeException | Error failure) {
+            unit.fail(failure);
+            throw failure;
+        }
+    }
+
+    /**
+     * @param level 箱桶所在世界
+     * @param x 区块 X
+     * @param z 区块 Z
+     * @return 原生箱桶尚未取得占用时，应避开正在移块或取像的区块
+     */
+    public static boolean busy(ServerLevel level, int x, int z) {
+        var unit = UNITS.get(key(level.moonrise$getChunkDataController().getCache(), x, z));
+        return unit != null && unit.exclusive.get();
+    }
+
+    /** @return 停服批准前是否仍有尚未交回结果的移块 */
+    public static boolean removing() {
+        return UNITS.values().stream().anyMatch(unit -> unit.removal != null);
     }
 
     /**
@@ -219,7 +353,7 @@ public final class FoliaChunkStorage {
         var fact = request.fact;
         var previous = unit.fact;
         boolean applied = fact != null && fact.applied();
-        if (unit.failed.get() || unit.pending != null || applied != (unit.ticket != null)
+        if (unit.failed.get() || unit.exclusive.get() || unit.pending != null || applied != (unit.ticket != null)
                 || previous != null && !previous.unit().equals(request.unit)) {
             throw new IllegalStateException("区块有其他在途保存、故障或存档身份不符。");
         }
@@ -319,11 +453,17 @@ public final class FoliaChunkStorage {
             return false;
         }
         var unit = UNITS.get(key(holder.world.moonrise$getChunkDataController().getCache(), holder.chunkX, holder.chunkZ));
-        if (unit == null || unit.ticket == null && !unit.failed.get()) {
+        if (unit == null) {
+            return false;
+        }
+        if (unit.exclusive.get() || unit.failed.get()) {
+            return true;
+        }
+        if (unit.ticket == null) {
             return false;
         }
         var pending = unit.pending;
-        if (!unit.failed.get() && pending != null && pending.requested) {
+        if (pending != null && pending.requested) {
             pending.requested = false;
             return false;
         }
@@ -412,12 +552,15 @@ public final class FoliaChunkStorage {
         if (unit == null) {
             return SerializableChunkData.copyOf(level, chunk);
         }
-        var pending = unit.pending;
-        var previous = unit.fact;
-        var fact = pending == null || pending.fact == null ? previous : pending.fact;
-        long generation = pending == null ? Math.incrementExact(unit.captured) : pending.generation;
-        unit.captured = generation;
+        if (!unit.exclusive.compareAndSet(false, true)) {
+            throw new IllegalStateException("移块或取像期间不能再次捕获同一区块：" + pos);
+        }
         try {
+            var pending = unit.pending;
+            var previous = unit.fact;
+            var fact = pending == null || pending.fact == null ? previous : pending.fact;
+            long generation = pending == null ? Math.incrementExact(unit.captured) : pending.generation;
+            unit.captured = generation;
             var snapshot = SerializableChunkData.copyOf(level, chunk);
             if (snapshot.blockEntities().size() != chunk.getBlockEntitiesPos().size()) {
                 throw new IllegalStateException("原版区块快照遗漏方块实体。");
@@ -445,6 +588,8 @@ public final class FoliaChunkStorage {
         } catch (RuntimeException | Error error) {
             unit.fail(error);
             throw error;
+        } finally {
+            unit.exclusive.set(false);
         }
     }
 
@@ -575,7 +720,7 @@ public final class FoliaChunkStorage {
     /** 由停服线程在最后一轮 Moonrise 排空后核账。任何丢失的最后一次普通保存也必须报告。 */
     public static void shutdown() {
         UNITS.forEach((file, unit) -> {
-            if (unit.pending != null || unit.ticket != null || unit.published != unit.captured) {
+            if (unit.exclusive.get() || unit.pending != null || unit.ticket != null || unit.published != unit.captured) {
                 unit.fail(new IllegalStateException("停服后区块仍有未完成的占用或保存：" + file));
             }
         });
@@ -748,6 +893,10 @@ public final class FoliaChunkStorage {
         }
         if (!type.equals(state.getStringOr("id", ""))) {
             return false;
+        }
+        if ("minecraft:hopper".equals(type)) {
+            return "down".equals(state.getCompoundOrEmpty("properties").getString("facing")
+                    .orElseThrow(() -> new IOException("缺少漏斗朝向。")));
         }
         if (!"minecraft:chest".equals(type)) {
             return true;

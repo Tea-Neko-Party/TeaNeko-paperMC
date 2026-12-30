@@ -41,9 +41,9 @@ import static org.mockito.Mockito.*;
  * 验证客户端版本与安装地址的匹配、旧配置兼容，以及首次加载、停用、重登与关闭时的连接隔离。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.5.0
- * @version MC-1.10.0
+ * @version MC-1.12.0
  */
 class FoliaClientNoticeTest {
     private static final String INSTALL = "https://github.com/example/downloads/tree/main/render";
@@ -188,8 +188,8 @@ class FoliaClientNoticeTest {
             }
             var delivered = ArgumentCaptor.forClass(Component.class);
             verify(player, times(2)).sendMessage(delivered.capture());
-            assertRelease(delivered.getAllValues().getFirst(), "26.2", "1.4.0-beta.1", true);
-            assertRelease(delivered.getAllValues().getLast(), "26.3", "1.4.0", false);
+            assertRelease(delivered.getAllValues().getFirst(), "26.2", "1.6.0-beta.1", true);
+            assertRelease(delivered.getAllValues().getLast(), "26.3", "1.6.0", false);
         }
     }
 
@@ -224,7 +224,7 @@ class FoliaClientNoticeTest {
             tasks.remove().run();
             var delivered = ArgumentCaptor.forClass(Component.class);
             verify(player).sendMessage(delivered.capture());
-            assertRelease(delivered.getValue(), "26.2", "1.4.0-beta.1", true);
+            assertRelease(delivered.getValue(), "26.2", "1.6.0-beta.1", true);
             notice.onJoin(join);
             notice.onLoaded(loaded);
             assertTrue(tasks.isEmpty());
@@ -256,7 +256,7 @@ class FoliaClientNoticeTest {
             tasks.remove().run();
             var delivered = ArgumentCaptor.forClass(Component.class);
             verify(player).sendMessage(delivered.capture());
-            assertRelease(delivered.getValue(), "26.2", "1.4.0-beta.1", true);
+            assertRelease(delivered.getValue(), "26.2", "1.6.0-beta.1", true);
         }
         config.set("render.download-url", "");
         var releases = FoliaClientRelease.load(config, logger);
@@ -273,7 +273,7 @@ class FoliaClientNoticeTest {
         var releases = FoliaClientRelease.load(config, logger);
         assertEquals(ClickEvent.openUrl(INSTALL), releases.get(776).guide());
         assertNull(releases.get(776).download());
-        assertEquals(ClickEvent.openUrl(RELEASES + "tag/v1.4.0"), releases.get(777).guide());
+        assertEquals(ClickEvent.openUrl(RELEASES + "tag/v1.6.0"), releases.get(777).guide());
         config.set("render.clients.776.install-url", "");
         assertEquals(Set.of(777), FoliaClientRelease.load(config, logger).keySet());
     }

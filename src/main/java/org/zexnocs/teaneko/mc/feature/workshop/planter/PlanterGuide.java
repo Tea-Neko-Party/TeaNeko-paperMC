@@ -15,21 +15,23 @@ import org.zexnocs.teaneko.mc.core.initializer.api.ITeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.recipe.station.FoliaStationService;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 
+import java.util.List;
 import java.util.Map;
 
 /**
- * 首次实际获得猫尾穗时，在玩家实体域提示竖排做盆、保留种子和配方查询入口。
+ * 首次实际获得猫尾穗时，在玩家实体域提示做盆和留种。获得机身时向原版配方书补充对应的升档与插件配方。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 @TeaNekoInitializer(dependsOn = {IFoliaItemRegistry.class, FoliaStationService.class})
 final class PlanterGuide implements ITeaNekoInitializer, Listener {
     private static final NamespacedKey SHOWN = new NamespacedKey("teaneko", "workshop/first_ear");
-    private final RegistrationSlot<Listener> listener = new RegistrationSlot<>("首次获穗引导", HandlerList::unregisterAll);
+    private final RegistrationSlot<Listener> listener = new RegistrationSlot<>("栽培盆配方引导", HandlerList::unregisterAll);
     private final IFoliaItemRegistry items;
     private final Component message;
 
@@ -69,30 +71,40 @@ final class PlanterGuide implements ITeaNekoInitializer, Listener {
         if (incoming.isEmpty() || !items.hasIdentity(incoming)) {
             return;
         }
-        var player = event.getPlayer();
-        var data = player.getPersistentDataContainer();
-        if (data.has(SHOWN)) {
+        NamespacedKey key;
+        try {
+            key = items.keyOf(incoming).orElse(null);
+        } catch (IllegalArgumentException damaged) {
+            // 身份损坏的物品不触发引导，旧育种物品由田间监听负责诊断。
             return;
         }
+        if (key == null || !PlanterContent.EAR.equals(key) && !PlanterTier.isPlanter(key)) {
+            return;
+        }
+        var player = event.getPlayer();
         var inventory = player.getInventory();
         int slot = event.getSlot();
         if (slot < 0 || slot >= inventory.getSize()) {
             return;
         }
         var stack = inventory.getItem(slot);
-        if (stack == null || stack.isEmpty()) {
+        if (stack == null || stack.isEmpty() || !incoming.isSimilar(stack)) {
             return;
         }
-        try {
-            if (items.keyOf(stack).filter(PlanterContent.EAR::equals).isEmpty()) {
-                return;
+        if (PlanterContent.EAR.equals(key)) {
+            var data = player.getPersistentDataContainer();
+            if (!data.has(SHOWN)) {
+                player.discoverRecipe(PlanterContent.PLANTER);
+                player.sendMessage(message);
+                data.set(SHOWN, PersistentDataType.BOOLEAN, true);
             }
-        } catch (IllegalArgumentException damaged) {
-            // 身份损坏的物品不触发引导，旧育种物品由田间监听负责诊断。
-            return;
+        } else if (PlanterContent.PLANTER.equals(key)) {
+            player.discoverRecipe(PlanterContent.POWERED);
+        } else {
+            if (PlanterContent.POWERED.equals(key)) {
+                player.discoverRecipe(PlanterContent.AUTO);
+            }
+            player.discoverRecipes(List.of(PlanterContent.JOINT, PlanterContent.RESERVE));
         }
-        player.discoverRecipe(PlanterContent.PLANTER);
-        player.sendMessage(message);
-        data.set(SHOWN, PersistentDataType.BOOLEAN, true);
     }
 }

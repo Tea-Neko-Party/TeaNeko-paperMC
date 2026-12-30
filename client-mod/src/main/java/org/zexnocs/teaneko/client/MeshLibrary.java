@@ -28,9 +28,9 @@ import java.util.Map;
  * 顶点格式、纹理坐标和法线均由原版烘焙，按语义读取位置和光照偏移。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.4.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 final class MeshLibrary {
     private final List<WorldMaterial> materials = new ArrayList<>();
@@ -147,7 +147,7 @@ final class MeshLibrary {
         instance.setLightCoords(0);
         instance.setOverlayCoords(OverlayTexture.NO_OVERLAY);
         var batches = new LinkedHashMap<RenderType, Batch>();
-        var geometry = new OutlineGeometry();
+        var geometry = new OutlineGeometry(model.role() == ViewCatalog.Role.NORMAL);
         var item = localMeshes && iris ? new WorldItemModel() : null;
         try {
             source.emit(client, model, pose, (transform, quad) -> {

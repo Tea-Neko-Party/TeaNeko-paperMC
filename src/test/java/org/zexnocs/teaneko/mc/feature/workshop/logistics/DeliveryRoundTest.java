@@ -15,6 +15,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.Delivery;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEndpoint;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
@@ -38,16 +39,15 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LocalCollection.Action.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent.*;
-import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.PLANTER;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.WorkshopFixture.await;
 
 /**
  * 两片田按策划坐标走手动、自动、玩家实收和异常路径，不通过界面数字推断已交货。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.13.0
  */
 class DeliveryRoundTest {
     private WorkshopFixture f;
@@ -67,9 +67,10 @@ class DeliveryRoundTest {
         silo = f.place(SILO, 0, 2);
         east = f.place(COLLECTOR, 16, 0);
         west = f.place(COLLECTOR, -16, 0);
-        var second = f.place(PLANTER, -28, 2);
-        var fourth = f.place(PLANTER, 28, 2);
-        plots = List.of(f.place(PLANTER, -28, -2), second, f.place(PLANTER, 28, -2), fourth);
+        var second = f.place(PlanterTier.POWERED.key(), -28, 2);
+        var fourth = f.place(PlanterTier.AUTO.key(), 28, 2);
+        plots = List.of(f.place(PlanterTier.BASIC.key(), -28, -2), second,
+                f.place(PlanterTier.BASIC.key(), 28, -2), fourth);
         enrollment = new Membership(hub.instanceId(), UUID.randomUUID());
         selected = new Selection(silo.instanceId(), enrollment.ticket());
         f.route(hub, new Hub(false, selected, Map.of()));
@@ -472,7 +473,7 @@ class DeliveryRoundTest {
     @Test
     void gathersAllEligibleKindsBeforeTypingButNeverSendsSingleMachineForManualRequest() throws Exception {
         var local = f.place(COLLECTOR, 0, 3);
-        var nearby = f.place(PLANTER, 1, 3);
+        var nearby = f.place(PlanterTier.POWERED.key(), 1, 3);
         f.route(local, new Collector(null, silo.instanceId(), null, false));
         f.route(nearby, new Binding(local));
         f.product(nearby, f.wheat, 3);
@@ -680,7 +681,7 @@ class DeliveryRoundTest {
             assertEquals("sink_full", service.problem(quote(plots.getFirst())));
             f.beforeSubmit = () -> {};
             clearInvocations(f.execution);
-            var unrelated = f.place(PLANTER, 70, 70);
+            var unrelated = f.place(PlanterTier.BASIC.key(), 70, 70);
             f.route(unrelated, Binding.MANUAL);
             service.changed(unrelated, IWorkshopObserver.Change.UPDATED);
             verify(f.execution, never()).runAtBlock(eq(silo.position()), any());
@@ -763,7 +764,7 @@ class DeliveryRoundTest {
                 UUID.randomUUID(), other));
         var second = new ContainerSeal.Ref(new FoliaBlockPosition(f.world, x, 65, 5),
                 Material.CHEST, UUID.randomUUID());
-        var source = f.register(new MachineRef(new FoliaBlockPosition(f.world, x, 65, 6), PLANTER,
+        var source = f.register(new MachineRef(new FoliaBlockPosition(f.world, x, 65, 6), PlanterTier.AUTO.key(),
                 UUID.randomUUID(), other));
         f.route(source, new Binding(collector));
         f.route(west, new Collector(null, null, first, false));

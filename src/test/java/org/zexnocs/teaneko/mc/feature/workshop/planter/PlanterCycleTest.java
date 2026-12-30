@@ -23,6 +23,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopProduction.InvalidSt
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Module;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Mother;
+import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Preview;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.State;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -41,12 +42,12 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Actio
 import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Status.*;
 
 /**
- * 用真实育种物品、身份服务和可恢复的物品副本核对基础盆的生命周期、结算与库存。
+ * 用真实育种物品、身份服务和可恢复的物品副本核对栽培盆配方与基础盆的生命周期、结算和库存。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 class PlanterCycleTest extends PlanterTestFixture {
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -59,18 +60,19 @@ class PlanterCycleTest extends PlanterTestFixture {
     }
 
     @Test
-    void sixWorkbenchRecipesPublishBothDirectionsAndProtectRegisteredIngredients() {
+    void workbenchRecipesPublishBothDirectionsAndProtectRegisteredIngredients() {
         var recipes = new FoliaRecipeService(() -> List.of(content::recipes), items);
         try {
             recipes.initialize(mock(JavaPlugin.class));
-            assertEquals(6, content.items().size());
-            assertEquals(6, recipes.entries().size());
             var categories = Map.of(PlanterContent.PLANTER, "machines", PlanterContent.HERBICIDE, "supplies",
+                    PlanterContent.POWERED, "machines", PlanterContent.AUTO, "machines",
                     PlanterContent.FERTILIZER, "modules", PlanterContent.GLEANER, "modules",
-                    PlanterContent.WEEDER, "modules", PlanterContent.COUNTER, "modules");
+                    PlanterContent.WEEDER, "modules", PlanterContent.COUNTER, "modules",
+                    PlanterContent.JOINT, "modules", PlanterContent.RESERVE, "modules");
+            assertEquals(categories.keySet(), recipes.entries().keySet());
             for (var item : content.items()) {
                 var product = new IFoliaRecipeItem.Registered(item.key());
-                var entries = recipes.producing(product);
+                var entries = recipes.browse(product).producing();
                 assertEquals(1, entries.size());
                 var recipe = assertInstanceOf(FoliaStationRecipe.class, entries.getFirst().recipe());
                 assertTrue(recipe.requiresWorkbench());
@@ -88,16 +90,79 @@ class PlanterCycleTest extends PlanterTestFixture {
             assertFalse(planter.matches(0, ItemStack.of(Material.PAPER)));
             assertTrue(planter.matches(1, ItemStack.of(Material.DIRT)));
             assertTrue(planter.matches(2, ItemStack.of(Material.COMPOSTER)));
-            var chips = recipes.using(new IFoliaRecipeItem.Registered(REED));
+            var reedUses = recipes.using(new IFoliaRecipeItem.Registered(REED));
             assertEquals(Set.of(PlanterContent.FERTILIZER, PlanterContent.GLEANER, PlanterContent.WEEDER,
-                    PlanterContent.COUNTER), Set.copyOf(chips.stream().map(entry -> entry.recipe().id()).toList()));
+                    PlanterContent.COUNTER, PlanterContent.POWERED, PlanterContent.AUTO,
+                    PlanterContent.JOINT, PlanterContent.RESERVE),
+                    Set.copyOf(reedUses.stream().map(entry -> entry.recipe().id()).toList()));
             var weeder = recipes.using(new IFoliaRecipeItem.Registered(PlanterContent.HERBICIDE)).getFirst();
             assertEquals(PlanterContent.WEEDER, weeder.recipe().id());
             var shears = ItemStack.of(Material.SHEARS);
             assertTrue(weeder.matches(1, shears));
+            var joint = recipes.entries().get(PlanterContent.JOINT);
+            assertTrue(joint.matches(3, shears));
             shears.editMeta(meta -> meta.displayName(Component.text("私人物品")));
             assertFalse(weeder.matches(1, shears));
+            assertFalse(joint.matches(3, shears));
             assertFalse(recipes.entries().get(PlanterContent.COUNTER).matches(3, items.create(TWIN, 1)));
+        } finally {
+            recipes.close();
+        }
+    }
+
+    @Test
+    void upgradesAndModulesKeepSeparateCoreChoicesAndConsumeTheRightParts() {
+        var recipes = new FoliaRecipeService(() -> List.of(content::recipes), items);
+        try {
+            recipes.initialize(mock(JavaPlugin.class));
+            var second = List.of("spruce_core", "jungle_core");
+            var third = List.of("oak_core", "birch_core", "cherry_core", "poplar_core");
+            var expected = Map.of(
+                    PlanterContent.POWERED, List.of("planter", "paddle_wheel", "reed", "spruce_core", "spruce_core",
+                            "air_bladder", "air_bladder"),
+                    PlanterContent.AUTO, List.of("powered_planter", "reed", "reed", "reed", "reed", "oak_core",
+                            "oak_core", "bud_amber", "bud_amber"),
+                    PlanterContent.JOINT, List.of("paddle_wheel", "reed", "piston", "shears", "spruce_core",
+                            "spruce_core", "bud_amber"),
+                    PlanterContent.RESERVE, List.of("reed", "hopper", "copper_ingot", "air_bladder", "air_bladder",
+                            "gel_bead", "bud_amber"));
+            var catalog = recipes.catalog();
+            for (var row : expected.entrySet()) {
+                var entry = recipes.entries().get(row.getKey());
+                var rule = catalog.rules().stream().filter(it -> it.id().equals(row.getKey().asString()))
+                        .findFirst().orElseThrow();
+                var recipe = assertInstanceOf(FoliaStationRecipe.class, entry.recipe());
+                assertEquals(FoliaStationRecipe.Station.SHAPELESS, recipe.station());
+                assertEquals(row.getValue().size(), rule.inputs().size());
+                for (int slot = 0; slot < rule.inputs().size(); slot++) {
+                    var example = entry.examples(slot).getFirst();
+                    var part = row.getValue().get(slot);
+                    assertEquals(part, items.keyOf(example).orElse(example.getType().getKey()).getKey());
+                    if (!part.endsWith("_core")) {
+                        continue;
+                    }
+                    var cores = row.getKey().equals(PlanterContent.AUTO) ? third : second;
+                    var options = rule.inputs().get(slot).alternatives().stream()
+                            .map(index -> catalog.items().get(index).key()).toList();
+                    assertEquals(cores.stream().map(id -> "teaneko:" + id).toList(), options);
+                    for (var core : cores) {
+                        var key = new NamespacedKey("teaneko", core);
+                        assertTrue(entry.matches(slot, items.create(key, 1)));
+                        assertTrue(recipes.browse(new IFoliaRecipeItem.Registered(key)).using().contains(entry));
+                    }
+                    assertFalse(entry.matches(slot, ItemStack.of(Material.PAPER)));
+                    assertFalse(entry.matches(slot, items.create(TWIN, 1)));
+                }
+            }
+            var powered = recipes.entries().get(PlanterContent.POWERED);
+            var auto = recipes.entries().get(PlanterContent.AUTO);
+            assertFalse(powered.matches(0, items.create(PlanterContent.AUTO, 1)));
+            assertFalse(auto.matches(0, items.create(PlanterContent.PLANTER, 1)));
+            assertFalse(powered.matches(3, sample("oak_core").item(1)));
+            assertFalse(powered.matches(3, ItemStack.of(Material.SPRUCE_LOG)));
+            assertFalse(auto.matches(5, ItemStack.of(Material.OAK_LOG)));
+            assertFalse(auto.matches(6, sample("spruce_core").item(1)));
+            assertFalse(auto.matches(8, sample("gel_bead").item(1)));
         } finally {
             recipes.close();
         }
@@ -126,6 +191,18 @@ class PlanterCycleTest extends PlanterTestFixture {
         new PlanterGuide(items, content).onSlotChange(event);
         verify(player).sendMessage(any(Component.class));
         verify(player).discoverRecipe(PlanterContent.PLANTER);
+        var basic = items.create(PlanterContent.PLANTER, 1);
+        var powered = items.create(PlanterContent.POWERED, 1);
+        when(event.getNewItemStack()).thenReturn(basic, powered, powered);
+        when(inventory.getItem(0)).thenReturn(basic, basic, powered);
+        guide.onSlotChange(event);
+        verify(player).discoverRecipe(PlanterContent.POWERED);
+        guide.onSlotChange(event);
+        verify(player, never()).discoverRecipe(PlanterContent.AUTO);
+        guide.onSlotChange(event);
+        verify(player).discoverRecipe(PlanterContent.AUTO);
+        verify(player).discoverRecipes(List.of(PlanterContent.JOINT, PlanterContent.RESERVE));
+        verify(player).sendMessage(any(Component.class));
     }
 
     @Test
@@ -133,6 +210,39 @@ class PlanterCycleTest extends PlanterTestFixture {
         var ready = seed(new CropStrain(TWIN, 21, 180, 100, 100, 200, Map.of("seedy", 1, "plump", 3)));
         assertEquals(198_000, cycle.duration(ready));
         assertEquals(0.42, cycle.extraYield(ready), 1e-9);
+    }
+
+    @Test
+    void seedPreviewUsesRealRoomButComparisonUsesEmptyStorageAndUnspentFertilizer() {
+        var wheat = new NamespacedKey("teaneko", "fire_wheat");
+        var current = seed(new CropStrain(wheat, 21, 200, 25, 15, 200, Map.of())).mother();
+        var candidate = seed(new CropStrain(wheat, 21, 200, 28, 14, 200, Map.of())).mother().original();
+        var joint = install(State.empty(PlanterContent.AUTO), "joint");
+        var feeder = cycle.apply(joint, PUT_PLUGIN, sample("planter_fertilizer"), 1, 0, 1).state();
+        var setup = cycle.apply(feeder, PUT_PLUGIN, sample("planter_reserve"), 1, 0, 2).state();
+        var full = new State(2, 0, 0, 0, IDLE, null, null, false, Module.NONE,
+                null, true, false, 1, 0, null, 0, current.product(), 64, setup.rack());
+        var quote = cycle.apply(full, PUT_SEED, current.original(), 1, 0).state();
+        assertEquals(new Preview(0, 0, 0), cycle.preview(quote));
+        var room = cycle.takeProduct(full, 1, 0);
+        var waiting = cycle.apply(room, PUT_SEED, current.original(), 1, 0).state();
+        assertEquals(new Preview(1, 352_000, 1), cycle.preview(waiting));
+
+        var fed = cycle.apply(room, PUT_SUPPLY, sample("nitrophosphate"), 1, 0, 2).state();
+        var offered = cycle.apply(fed, PUT_SEED, current.original(), 1, 0).state();
+        var running = cycle.apply(fed, PUT_SEED_AUTO, current.original(), 1, 0).state();
+        assertEquals(new Preview(running.round().shares(), running.round().duration(), 0), cycle.preview(offered));
+        var compared = cycle.compare(running, candidate);
+        assertEquals(new Preview(2, 352_000, 1), compared.current());
+        assertEquals(new Preview(1, 337_379, 1), compared.candidate());
+        assertFalse(compared.incompatible());
+        assertTrue(cycle.compare(running, sample("cat_tail")).incompatible());
+
+        var normal = act(waiting, TOGGLE_FERTILIZER, 0);
+        var faster = seed(new CropStrain(wheat, 21, 200, 28, 15, 200, Map.of())).mother().original();
+        var originalSpeed = cycle.compare(normal, faster);
+        assertEquals(new Preview(2, 440_000, 0), originalSpeed.current());
+        assertEquals(new Preview(2, 421_723, 0), originalSpeed.candidate());
     }
 
     @ParameterizedTest
@@ -322,6 +432,8 @@ class PlanterCycleTest extends PlanterTestFixture {
         assertEquals(0, cycle.apply(ready, PUT_SEED, sample("cat_tail"), 1, 0).amount());
         var stopped = act(act(ready, RESUME, 0), STOP, 1);
         var taken = act(stopped, TAKE_SEED, 556_475);
+        assertTrue(cycle.incompatible(taken.product(), sample("wheat_seedling")));
+        assertThrows(IllegalArgumentException.class, () -> cycle.incompatible(taken.product(), StackSample.of(invalid)));
         assertEquals(0, cycle.apply(taken, PUT_SEED, sample("wheat_seedling"), 1, taken.at()).amount());
         assertEquals(1, cycle.apply(taken, PUT_SEED, sample("cat_tail"), 1, taken.at()).amount());
     }
@@ -486,17 +598,29 @@ class PlanterCycleTest extends PlanterTestFixture {
         assertEquals(0, cycle.apply(ready, PUT_SUPPLY, fertilizer, 2, 0).amount());
         var installed = install(ready, "fertilizer");
         assertEquals(0, cycle.apply(installed, PUT_SUPPLY, sample("herbicide"), 2, 0).amount());
+        assertEquals(556_475, cycle.duration(installed));
+        var required = act(installed, TOGGLE_FERTILIZER, 0);
+        var waitingForFirstDose = act(required, RESUME, 0);
+        assertEquals(WAIT_FERTILIZER, waitingForFirstDose.status());
+        assertEquals(445_180, cycle.duration(required));
+        assertEquals(cycle.duration(required), cycle.duration(waitingForFirstDose));
+        var supplied = cycle.apply(waitingForFirstDose, PUT_SUPPLY, fertilizer, 1, 60_000).state();
+        assertEquals(cycle.duration(waitingForFirstDose), supplied.round().duration());
+        assertEquals(60_000, supplied.round().start());
+        assertEquals(445_180, cycle.duration(supplied));
         var stocked = cycle.apply(installed, PUT_SUPPLY, fertilizer, 1, 0).state();
         assertEquals(0, cycle.apply(stocked, TAKE_PLUGIN, null, 1, 0).amount());
         var fast = act(stocked, RESUME, 0);
         assertTrue(fast.round().fertilized());
         assertEquals(445_180, fast.round().duration());
+        assertEquals(556_475, cycle.duration(fast));
         assertNull(fast.supply());
         var slow = cycle.advanceTo(fast, 445_180);
         assertEquals(556_475, slow.round().duration());
         var refill = cycle.apply(slow, PUT_SUPPLY, fertilizer, 90, 445_181);
         assertEquals(64, refill.amount());
         assertEquals(slow.round(), refill.state().round());
+        assertEquals(445_180, cycle.duration(refill.state()));
         var next = cycle.advanceTo(refill.state(), 445_180 + 556_475);
         assertEquals(63, next.supplyCount());
         assertEquals(445_180, next.round().duration());
@@ -562,6 +686,7 @@ class PlanterCycleTest extends PlanterTestFixture {
         assertEquals(0, cycle.advanceTo(running, half - 1).weedLevel());
         var frozen = cycle.advanceTo(running, 3_600_000);
         assertEquals(WAIT_HERBICIDE, frozen.status());
+        assertThrows(IllegalArgumentException.class, () -> cycle.compare(frozen, sample("cat_tail")));
         assertEquals(2, frozen.weedLevel());
         assertEquals(50, frozen.percent(3_600_000));
         assertEquals(1, frozen.supplyCount());
@@ -596,6 +721,9 @@ class PlanterCycleTest extends PlanterTestFixture {
         assertEquals(7, strain.potential());
         assertEquals(171, strain.baseSeconds());
         assertEquals(60, strain.growth());
+        var compared = cycle.compare(damaged, ready.mother().original());
+        assertEquals(cycle.duration(damaged), compared.current().duration());
+        assertNotEquals(compared.current().duration(), compared.candidate().duration());
         var original = cycle.seed(ready).item(1);
         var result = cycle.seed(damaged).item(1);
         assertEquals(TWIN, items.keyOf(result).orElseThrow());

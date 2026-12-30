@@ -90,9 +90,9 @@ import static org.mockito.Mockito.*;
  * 通过 Spring 发现实际功能入口，验证玩家和管理员目录隔离、权限过滤、书页跳转与子菜单操作。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.1.0
- * @version MC-1.9.0
+ * @version MC-1.14.0
  */
 class FoliaMainMenuTest {
     private final Player player = mock(Player.class);
@@ -354,6 +354,7 @@ class FoliaMainMenuTest {
         assertTrue(recipePages.get(3).contains("猫尾穗、泥土、堆肥桶"));
         assertTrue(recipePages.get(4).contains("木桶或单箱"));
         assertTrue(recipePages.get(5).contains("全网收一次"));
+        assertTrue(recipePages.get(6).contains("用猫猫科技扳手\n右键机器，拆回背包。"));
         assertEquals(Component.text("随机传送"), opened.getAllValues().get(2).title());
         Book crop = opened.getValue();
         assertEquals(opened.getAllValues().get(1), crop);
@@ -361,11 +362,14 @@ class FoliaMainMenuTest {
         var pages = crop.pages();
         assertEquals(9, pages.size());
         assertTrue(text(pages.get(1)).contains("做两次，共得六份"));
-        assertTrue(text(pages.get(2)).replace("\n", "").contains("任意栅栏门加一份硝磷基肥，合成杂交架"));
-        assertTrue(text(pages.get(2)).contains("/recipes"));
-        assertTrue(text(pages.get(3)).contains("花  麦"));
-        assertTrue(text(pages.get(3)).contains("第二副架"));
-        assertTrue(text(pages.get(3)).contains("第三格放杂交架"));
+        var materials = text(pages.get(2)).replace("\n", "");
+        assertTrue(materials.contains("任意栅栏门加一份硝磷基肥，合成杂交架"));
+        assertTrue(materials.contains("余肥一份再开一块田，一份配另一扇门做架"));
+        assertTrue(materials.contains("/recipes"));
+        var layout = text(pages.get(3));
+        assertTrue(layout.contains("麦南先放一副杂交架"));
+        assertTrue(layout.contains("架  空　上北·双架\n花  麦　共四块田\n空  架　斜角供粉"));
+        assertTrue(layout.contains("花北再添架"));
         assertTrue(text(pages.get(4)).contains("50% 出苗"));
         assertTrue(text(pages.get(4)).contains("双尾麦占 20%"));
         assertTrue(text(pages.get(5)).contains("右键"));
@@ -401,7 +405,7 @@ class FoliaMainMenuTest {
                 .collect(Collectors.joining("\n"));
         assertTrue(previousEffects.contains("出苗率 ×0.85"));
         assertTrue(previousEffects.contains("出苗率 ×1.2\n新品种分配后 ×0.7"));
-        assertTrue(previousEffects.contains("按基础率增 30%"));
+        assertTrue(previousEffects.contains("最多提高 30%"));
         guide.open(data(), List.of("breeding")).toCompletableFuture().get(1, TimeUnit.SECONDS);
         var mapper = JsonMapper.builder().build();
         ObjectNode root;
@@ -411,7 +415,7 @@ class FoliaMainMenuTest {
         var formula = (ObjectNode) root.at("/rules/formula");
         formula.put("r0", 0.25);
         formula.set("U", mapper.readTree("""
-                ["/",["*",0.07,"E"],"N"]
+                ["*",0.07,"E"]
                 """));
         for (var row : root.required("species")) {
             if ("teaneko:cat_tail".equals(row.required("id").asString())) {
@@ -437,7 +441,7 @@ class FoliaMainMenuTest {
         verify(player, times(2)).openBook(books.capture());
         String traits = books.getValue().pages().stream().map(FoliaMainMenuTest::text)
                 .collect(Collectors.joining("\n"));
-        assertTrue(traits.contains("按基础率增 21%"), traits);
+        assertTrue(traits.contains("最多提高 21%"), traits);
         assertTrue(traits.contains("按基础率增 39%"), traits);
         assertFalse(traits.contains("血统"));
         assertFalse(traits.contains("teaneko:fire_wheat"));

@@ -8,9 +8,9 @@ import java.util.function.BooleanSupplier;
  * 玩家和容器各自在其拥有域建立独立窗口，窗口结束后不再允许任何槽位写入。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 public final class FoliaSlotMutation {
     private final Thread owner = Thread.currentThread();
@@ -22,7 +22,7 @@ public final class FoliaSlotMutation {
 
     /**
      * @param slots 正向提交的完整有序槽位
-     * @param size 真实储物槽数，玩家为 36，单箱和木桶为 27
+     * @param size 槽号上界，普通背包为 36，单箱和木桶为 27。仅已核实副手票的玩家写者传入 41
      * @throws IllegalArgumentException 槽表为空、重复或越界
      */
     public FoliaSlotMutation(int[] slots, int size) {

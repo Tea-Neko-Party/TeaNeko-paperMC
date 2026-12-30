@@ -1,9 +1,13 @@
 package org.zexnocs.teaneko.mc.core.render;
 
+import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
+import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
+import org.zexnocs.teaneko.view.ViewCatalog.Role;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
@@ -18,9 +22,9 @@ import java.util.TreeMap;
  * 启动时一次性装入随插件生成的模型表。单格、组合和临时展示均使用同一高度和朝向。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.3.2
- * @version MC-1.7.0
+ * @version MC-1.14.0
  */
 final class FoliaDisplayAtlas {
     private final Map<Key, Entry> entries;
@@ -39,14 +43,48 @@ final class FoliaDisplayAtlas {
     }
 
     /**
-     * 同一声明可用组合短码或完整的单格物品绘制。
+     * 同一声明提供原版短码和客户端目录下标，角色限制部件可以使用的槽位。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/30
      * @since MC-1.3.2
-     * @version MC-1.7.0
+     * @version MC-1.14.0
      */
-    record Entry(String code, FoliaDisplayImage image, int model) {
+    record Entry(String code, FoliaDisplayImage image, int model, Role role) {
+        /** @return 原版组合入口的短码，缺件时显式写入空槽 */
+        static String codeOf(@Nullable Entry entry) {
+            return entry == null ? FoliaGridModel.EMPTY : entry.code();
+        }
+
+        /** @return 客户端目录下标，缺件时为 −1 */
+        static int modelOf(@Nullable Entry entry) {
+            return entry == null ? -1 : entry.model();
+        }
+    }
+
+    /**
+     * 同一上层实例占用的三个位置。更新必须整体替换，避免沿用之前的附属件。
+     *
+     * @author zExNocs
+     * @date 2026/12/30
+     * @since MC-1.14.0
+     * @version MC-1.14.0
+     */
+    record Upper(@Nullable Entry detail, @Nullable Entry extraA, @Nullable Entry extraB) {
+        static final Upper EMPTY = new Upper(null, null, null);
+
+        /** 单格装饰共用一个上层物品，抬升已由各自的选择分支给出。 */
+        @Nullable FoliaDisplayImage image() {
+            if (detail == null) {
+                return null;
+            }
+            if (detail.role() == Role.NORMAL) {
+                return detail.image();
+            }
+            var codes = List.of(detail.code(), Entry.codeOf(extraA), Entry.codeOf(extraB));
+            return new FoliaDisplayImage(FoliaGridSize.DETAIL_ITEM, Material.PAPER, 0,
+                    FoliaViewRotation.NONE, 0, 0, codes);
+        }
     }
 
     /** 启动时校验构建产物，拒绝用不完整的选择表绘制世界。 */
@@ -68,7 +106,7 @@ final class FoliaDisplayAtlas {
                     throw new IllegalStateException("组合模型短码重复或无效：" + row.model());
                 }
                 // 两份表由同一轮构建顺序生成，下标独立于组合物品的短码格式。
-                var entry = new Entry(row.code(), image, codes.size() - 1);
+                var entry = new Entry(row.code(), image, codes.size() - 1, row.role());
                 if (row.links() == 0) {
                     if (!sourceKey.equals(model) || table.putIfAbsent(key, entry) != null) {
                         throw new IllegalStateException("组合模型重复或声明不一致：" + row.model());
@@ -121,6 +159,18 @@ final class FoliaDisplayAtlas {
         var entry = entries.get(new Key(model, detail, rotation));
         if (entry == null) {
             throw new IllegalArgumentException("未登记展示模型：" + model + "，上层=" + detail + "，旋转=" + rotation);
+        }
+        return entry;
+    }
+
+    /** 附属件只接受对应槽位的静态模型，不能借用普通上层或另一侧部件的短码。 */
+    @Nullable Entry extra(@Nullable NamespacedKey model, Role role) {
+        if (model == null) {
+            return null;
+        }
+        var entry = resolve(model, true, FoliaViewRotation.NONE);
+        if (entry.role() != role) {
+            throw new IllegalArgumentException("展示附属件与槽位不符：" + model + "，要求 " + role);
         }
         return entry;
     }

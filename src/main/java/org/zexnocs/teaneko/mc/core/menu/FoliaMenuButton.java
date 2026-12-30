@@ -26,9 +26,9 @@ import java.util.function.UnaryOperator;
  * 保存按钮图标的独立序列化快照与扩展动作。动作闭包只应持有服务和不可变业务数据。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 public final class FoliaMenuButton {
     private final byte[] icon;
@@ -191,6 +191,23 @@ public final class FoliaMenuButton {
     }
 
     /**
+     * 允许当前普通动作在只读菜单上栏接收 Shift 左右键，物品仍不可移动。
+     * 更换图标保留此声明，重新绑定动作后须单独开启。
+     *
+     * @return 保留图标和当前动作的按钮
+     * @throws IllegalStateException 按钮是静态图标或绑定了会话持有的动作
+     */
+    public FoliaMenuButton withShiftClicks() {
+        if (kind == Kind.SHIFT_ACTION) {
+            return this;
+        }
+        if (kind != Kind.ACTION) {
+            throw new IllegalStateException("只有已绑定普通动作的菜单按钮才能接收 Shift 点击。");
+        }
+        return new FoliaMenuButton(icon, action, Kind.SHIFT_ACTION);
+    }
+
+    /**
      * 将本次点击的工作交给会话管理。替换、关闭或离线时撤回尚未完成的工作。
      * 多人共享的操作应使用 {@link #withAction(Function)}。
      *
@@ -230,6 +247,11 @@ public final class FoliaMenuButton {
         return kind != Kind.STATIC;
     }
 
+    /** @return 当前动作是否显式接收 Shift 左右键 */
+    boolean acceptsShiftClicks() {
+        return kind == Kind.SHIFT_ACTION;
+    }
+
     /** 显示相同且都可操作时只替换服务端回调，切换为静态图标或重新启用时须同步高亮。 */
     boolean sameIcon(@Nullable FoliaMenuButton previous) {
         return previous != null && hasAction() == previous.hasAction() && Arrays.equals(icon, previous.icon);
@@ -255,14 +277,14 @@ public final class FoliaMenuButton {
     }
 
     /**
-     * 构造时显式区分静态图标、共享动作与会话持有的动作。图标变换保留原声明。
+     * 区分静态图标、普通动作、允许 Shift 的普通动作与会话持有的动作。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/30
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.14.0
      */
     private enum Kind {
-        STATIC, ACTION, OWNED_ACTION
+        STATIC, ACTION, SHIFT_ACTION, OWNED_ACTION
     }
 }

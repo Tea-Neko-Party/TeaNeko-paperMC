@@ -1,0 +1,97 @@
+{
+  "coordinates": "原点左上。像素框为 [x0,y0,x1,y1)，右下不计入。取框后保留在原位，位移只写明例外。先处理左件，再按 x → 宽度−1−x 取右件。",
+  "palette": "../ratios/palette.json",
+  "maskSource": "wind",
+  "dim": [
+    "#211b3f",
+    "#2f294e",
+    "#413965",
+    "#554874",
+    "#655888",
+    "#8575a1",
+    "#a596bb"
+  ],
+  "soft": [
+    "#114447",
+    "#145360",
+    "#176d71",
+    "#29b497",
+    "#39d8c3",
+    "#81ffe5",
+    "#d1fff0"
+  ],
+  "slotOrder": "左侧自上而下水、风、序，右侧自上而下火、土、变。点位框只用于复制亮点或熄灭同位。",
+  "sizes": {
+    "16": {
+      "stages": "../16/stages/",
+      "evolved": "../16/evolved.png",
+      "parts": "../ratios/16/",
+      "layers": "16/",
+      "stage5Heart": {
+        "clip": [7, 7, 9, 8],
+        "offset": [0, 2]
+      },
+      "stage6EraseLeft": [1, 6, 3, 8],
+      "evolvedSplitHeart": {
+        "left": [
+          [7, 6],
+          [8, 6]
+        ],
+        "right": [
+          [8, 5],
+          [9, 5]
+        ],
+        "exposeBase": [
+          [8, 7]
+        ]
+      },
+      "evolvedCrown": [0, 0, 16, 3],
+      "evolvedSideLeft": [0, 5, 3, 8],
+      "earlySlots": {
+        "water": [1, 3, 2, 4],
+        "wind": [0, 6, 2, 8],
+        "order": [2, 9, 3, 10],
+        "fire": [14, 3, 15, 4],
+        "earth": [14, 6, 16, 8],
+        "change": [13, 9, 14, 10]
+      },
+      "evolvedSlots": {
+        "water": [0, 3, 2, 5],
+        "wind": [0, 6, 2, 8],
+        "order": [1, 8, 3, 10],
+        "fire": [14, 3, 16, 5],
+        "earth": [14, 6, 16, 8],
+        "change": [13, 8, 15, 10]
+      }
+    },
+    "32": {
+      "stages": "../stages/",
+      "evolved": "../evolved.png",
+      "parts": "../ratios/32/",
+      "layers": "32/",
+      "stage5Heart": {
+        "clip": [15, 17, 17, 19],
+        "offset": [0, 0]
+      },
+      "stage6EraseLeft": [3, 11, 7, 18],
+      "evolvedCrown": [0, 0, 32, 7],
+      "evolvedSideLeft": [0, 10, 7, 17],
+      "earlySlots": {
+        "water": [3, 7, 7, 12],
+        "wind": [1, 12, 6, 15],
+        "order": [3, 17, 6, 20],
+        "fire": [25, 7, 29, 12],
+        "earth": [26, 12, 31, 15],
+        "change": [26, 17, 29, 20]
+      },
+      "evolvedSlots": {
+        "water": [0, 6, 4, 10],
+        "wind": [0, 12, 4, 16],
+        "order": [1, 18, 5, 22],
+        "fire": [28, 6, 32, 10],
+        "earth": [28, 12, 32, 16],
+        "change": [27, 18, 31, 22]
+      }
+    }
+  }
+}

@@ -39,9 +39,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopJournal.REGISTRY;
  * 不启动游戏、不触碰活玩家、不重新改槽，也不签发启动许可。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.12.0
  */
 public final class WorkshopRecovery {
     private final Path root;
@@ -108,11 +108,19 @@ public final class WorkshopRecovery {
                 return new WorkshopRecovery(root, binding, null).run(mode, expected);
             }
         }
-        try (var context = WorkshopOfflineDatabase.open(environment, mode.equals("inspect") || mode.equals("prepare"))) {
+        boolean readOnly = mode.equals("inspect") || mode.equals("prepare");
+        if (!readOnly) {
+            binding.requireWriteConfiguration();
+        }
+        try (var context = WorkshopOfflineDatabase.open(environment, readOnly)) {
             Database db = null;
-            if (WorkshopOfflineDatabase.initialized(context.getBean(DataSource.class))) {
+            var source = context.getBean(DataSource.class);
+            if (WorkshopOfflineDatabase.initialized(source)) {
                 var journal = new WorkshopJournal(context.getBean(IEasyDataService.class),
-                        context.getBean("virtualExecutor", Executor.class));
+                        context.getBean("virtualExecutor", Executor.class), source);
+                if (!readOnly) {
+                    journal.openWrites();
+                }
                 var codec = new WorkshopCodec(List.copyOf(context.getBeansOfType(IWorkshopRecords.class).values()));
                 db = new Database(journal, codec);
             }

@@ -36,9 +36,9 @@ import static org.mockito.Mockito.*;
  * 用独立机型验证生产报价、到期推进、扣减和整笔拒绝。以实际提交的写集核对同字段冲突和不同实例的隔离。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 class WorkshopProductionTest {
     private static final NamespacedKey OVEN = new NamespacedKey("teaneko", "test_oven");
@@ -81,7 +81,7 @@ class WorkshopProductionTest {
             return work.get();
         });
         when(store.finish(any(), any())).thenAnswer(call -> completedFuture(call.getArgument(1, Transfer.class)));
-        when(presence.inspect(anyMap())).thenReturn(completedFuture(true));
+        when(presence.inspect(any())).thenReturn(completedFuture(true));
         when(presence.admit(any(), anyMap(), any(), isNull())).thenReturn(true);
         when(presence.active()).thenReturn(true);
         when(presence.epoch(any())).thenReturn(1L);

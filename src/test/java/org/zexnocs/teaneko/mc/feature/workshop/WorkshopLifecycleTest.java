@@ -1,5 +1,7 @@
 package org.zexnocs.teaneko.mc.feature.workshop;
 
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.GameMode;
@@ -26,11 +28,15 @@ import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
 import org.zexnocs.teaneko.mc.core.block.interfaces.IFoliaBlockDeclarations;
 import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.spatial.FoliaSpatialService;
 import org.zexnocs.teaneko.mc.core.storage.FoliaStorageService;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
+import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopMachine;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 
@@ -45,6 +51,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -56,9 +63,9 @@ import static org.mockito.Mockito.*;
  * 控制补扫和观察者完成的时机，核对真实区块凭证、方块守卫与业务入口同时开放。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.10.0
+ * @version MC-1.13.0
  */
 class WorkshopLifecycleTest {
     private static final String OPEN = "工坊恢复就绪，区块补扫和观察者初始化完成，生产与物流已开放。";
@@ -99,11 +106,11 @@ class WorkshopLifecycleTest {
         try (var fixture = new FoliaChunkDataFixture(0, 0);
              var presence = new WorkshopPresence(tasks, blocks, store);
              var sites = new WorkshopSites(store, mock(), mock(), mock(), presence, blocks, mock(), tasks, logger,
-                     directory.toString())) {
+                     mock(), directory.toString())) {
             var block = fixture.block(15, 64, 3, Material.GLASS);
             var position = FoliaBlockPosition.capture(block);
             var area = WorkshopArea.at(position);
-            var instance = new FoliaBlockInstance(WorkshopPlots.PLANTER, UUID.randomUUID(), Material.GLASS);
+            var instance = new FoliaBlockInstance(PlanterTier.POWERED.key(), UUID.randomUUID(), Material.GLASS);
             var ref = new MachineRef(position, instance.type(), instance.instanceId(), UUID.randomUUID());
             when(blocks.find(block)).thenReturn(Optional.of(instance));
             when(blocks.findAll(fixture.chunk, instance.type())).thenReturn(Map.of(position, instance));
@@ -121,7 +128,7 @@ class WorkshopLifecycleTest {
             var neighbor = eastNeighbor(fixture, 96);
             sites.warm(WorkshopArea.at(FoliaBlockPosition.capture(neighbor)));
             var ticket = UUID.randomUUID();
-            assertEquals(counted, sites.reserve(neighbor, actor, instance.type(), ticket));
+            assertEquals(counted, sites.reserve(neighbor, actor, PlanterTier.BASIC.key(), ticket));
             if (counted) {
                 sites.abort(FoliaBlockPosition.capture(neighbor), ticket, false);
             }
@@ -138,7 +145,7 @@ class WorkshopLifecycleTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"异地重复实例", "身份无法解码"})
+    @ValueSource(strings = {"异地重复实例", "同址同号异档", "身份无法解码"})
     void uncertainPlanterIdentityCannotReleaseOldGrant(String problem, @TempDir Path directory) {
         var tasks = mock(FoliaExecutionService.class);
         var blocks = mock(FoliaBlockService.class);
@@ -148,15 +155,18 @@ class WorkshopLifecycleTest {
         try (var fixture = new FoliaChunkDataFixture(0, 0);
              var presence = new WorkshopPresence(tasks, blocks, store);
              var sites = new WorkshopSites(store, mock(), mock(), mock(), presence, blocks, mock(), tasks, logger,
-                     directory.toString())) {
+                     mock(), directory.toString())) {
             var block = fixture.block(15, 64, 3, Material.GLASS);
             var position = FoliaBlockPosition.capture(block);
             var area = WorkshopArea.at(position);
-            var instance = new FoliaBlockInstance(WorkshopPlots.PLANTER, UUID.randomUUID(), Material.GLASS);
+            var instance = new FoliaBlockInstance(PlanterTier.AUTO.key(), UUID.randomUUID(), Material.GLASS);
             var ref = new MachineRef(position, instance.type(), instance.instanceId(), UUID.randomUUID());
-            var other = new MachineRef(new FoliaBlockPosition(position.worldId(), 55, 64, 3),
-                    ref.type(), ref.instanceId(), ref.ownerId());
-            if ("异地重复实例".equals(problem)) {
+            boolean wrongTier = "同址同号异档".equals(problem);
+            var other = wrongTier
+                    ? new MachineRef(position, PlanterTier.POWERED.key(), ref.instanceId(), ref.ownerId())
+                    : new MachineRef(new FoliaBlockPosition(position.worldId(), 55, 64, 3),
+                            ref.type(), ref.instanceId(), ref.ownerId());
+            if (!"身份无法解码".equals(problem)) {
                 var anchor = new FoliaBlockField<>(new NamespacedKey("teaneko", "workshop/site"), PersistentDataType.STRING);
                 anchor.write(fixture.chunk, position, new WorkshopAnchor(ref, UUID.randomUUID(), 0).encode());
                 when(blocks.find(block)).thenReturn(Optional.of(instance));
@@ -169,14 +179,16 @@ class WorkshopLifecycleTest {
             assertTrue(presence.scanned());
             presence.activate();
             assertEquals(other, presence.find(instance.instanceId()));
-            assertNull(presence.at(position));
+            assertEquals(wrongTier ? other : null, presence.at(position));
             var adjacent = eastNeighbor(fixture, 90);
             var key = WorkshopArea.at(FoliaBlockPosition.capture(adjacent));
             when(store.grant(eq(key.key()), isNull(), anyString())).thenReturn(completedFuture(null));
             sites.warm(key);
             var actor = mock(Player.class);
             when(actor.getUniqueId()).thenReturn(ref.ownerId());
-            assertFalse(sites.reserve(adjacent, actor, instance.type(), UUID.randomUUID()));
+            assertFalse(sites.reserve(adjacent, actor, PlanterTier.BASIC.key(), UUID.randomUUID()));
+            var paused = FoliaMessages.bundled("workshop").text("workshop.teaneko.error.paused");
+            verify(actor).sendMessage(Component.text(paused, NamedTextColor.YELLOW));
             verify(store, never()).grant(eq(area.key()), any(), any());
             verify(store, never()).serial(any(), any());
         }
@@ -213,9 +225,10 @@ class WorkshopLifecycleTest {
         var events = new WorkshopEvents(tasks, blocks, presence, logger);
         var persistence = mock(FoliaBlockPersistence.class);
         var saved = new CompletableFuture<Boolean>();
-        when(persistence.checkpoint(any(), any(), any(), anyString())).thenReturn(saved);
+        when(persistence.checkpoint(any(), any(), any(), anyString(), isNull(), isNull())).thenReturn(saved);
+        var claims = mock(WorkshopClaims.class);
         var sites = new WorkshopSites(store, events, mock(), mock(), presence, blocks, persistence, tasks, logger,
-                directory.toString());
+                claims, directory.toString());
         var access = new WorkshopAccess(presence, store, mock(), mock(), sites, tasks, logger);
         var declarations = mock(IFoliaBlockDeclarations.class);
         var machine = mock(WorkshopMachine.class);
@@ -244,6 +257,17 @@ class WorkshopLifecycleTest {
             when(store.restore()).thenReturn(completedFuture(new WorkshopStore.Recovery(List.of(ref), Map.of())));
             when(store.current(ref)).thenReturn(new MachineRecord(ref, 1, Map.of(), "空机"));
             var viewer = mock(Player.class);
+        when(store.archive()).thenReturn(UUID.randomUUID());
+        when(viewer.getName()).thenReturn("拆机者");
+        when(claims.wrench(viewer)).thenReturn(true);
+        when(claims.sample(ref.type())).thenReturn(new StackSample(1, "AQ==", 64));
+        when(claims.fits(eq(viewer), any())).thenReturn(true);
+        var connection = new FoliaOnlinePlayerRef(ref.ownerId(), "拆机者", UUID.randomUUID());
+        when(tasks.visitOwnedPlayer(any(), any())).thenAnswer(call -> {
+            BiConsumer<FoliaOnlinePlayerRef, Player> action = call.getArgument(1);
+            action.accept(connection, viewer);
+            return true;
+        });
             var eye = new Location(block.getWorld(), 2.5, 65.5, 3.5);
             when(viewer.isOnline()).thenReturn(true);
             when(viewer.getGameMode()).thenReturn(GameMode.SURVIVAL);

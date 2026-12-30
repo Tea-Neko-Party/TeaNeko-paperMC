@@ -40,9 +40,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
  * 一台转运器只走正反两面的一条线。现场试送与持续补料共用同主事务和受料机验料，途中没有库存。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.11.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 final class LocalSupply {
     private final IWorkshop workshop;
@@ -63,31 +63,31 @@ final class LocalSupply {
     }
 
     /**
-     * 本人确认的方向、工艺和前像。试送数量只可能为一件，设置动作不表示交付。
+     * 本人确认的方向、工艺和前像。单份产量只用于展示，试送仍只交一件原料。
      *
      * @author zExNocs
-     * @date 2026/12/28
+     * @date 2026/12/30
      * @since MC-1.11.0
-     * @version MC-1.11.0
+     * @version MC-1.14.0
      */
     record Preview(UUID opId, MachineRef entry, SupplyRoute route, Action action, @Nullable UUID permit,
                    Map<MachineRef, Stamp> stamps, int sourceCount, int targetCount, int reserve,
-                   int amount, @Nullable StackSample result, @Nullable String problem, UUID session) {
+                   int amount, @Nullable StackSample result, int resultAmount, @Nullable String problem, UUID session) {
         Preview {
             stamps = Map.copyOf(stamps);
         }
     }
 
     /**
-     * 现场读数及原许可最近一次实送。重启后不据库存推断历史。
+     * 现场读数及原许可最近一次实送。出口缺口只解释本次受阻，不写入预览或许可。
      *
      * @author zExNocs
-     * @date 2026/12/28
+     * @date 2026/12/30
      * @since MC-1.11.0
-     * @version MC-1.11.0
+     * @version MC-1.14.0
      */
-    record Status(int sent, int sourceCount, int targetCount, int reserve, @Nullable StackSample result,
-                  @Nullable String problem) {
+    record Status(int sent, int sourceCount, int targetCount, int reserve, int clearance,
+                  @Nullable StackSample result, int resultAmount, @Nullable String problem) {
         /** 忙、堵或料不足时可以先核准等待，旧料和错误样品均不得授权。 */
         boolean canEnable() {
             return result != null && !"legacy_input".equals(problem) && !"recheck".equals(problem);
@@ -185,7 +185,7 @@ final class LocalSupply {
         boolean first = action == Action.TRY_ONE || action == Action.ENABLE;
         var permit = first || current == null ? null : current.id();
         var problem = authorization(routes, entry, route, action, permit);
-        var status = new Status(0, 0, 0, route.reserve(), null, problem);
+        var status = new Status(0, 0, 0, route.reserve(), 0, null, 0, problem);
         if (problem == null) {
             if (action == Action.PAUSE || action == Action.REVOKE) {
                 status = observe(route, stamps, 0, false);
@@ -196,7 +196,8 @@ final class LocalSupply {
         }
         return new Preview(UUID.randomUUID(), entry, route, action, permit, stamps,
                 status.sourceCount(), status.targetCount(), status.reserve(),
-                action == Action.TRY_ONE && problem == null ? 1 : 0, status.result(), problem, session);
+                action == Action.TRY_ONE && problem == null ? 1 : 0, status.result(), status.resultAmount(),
+                problem, session);
     }
 
     /** 每次重绘只展示本许可的实收，不将其他线路的回执或设置成功计入数量。 */
@@ -204,7 +205,7 @@ final class LocalSupply {
         var route = permit.route();
         var routes = new NetworkRoutes(workshop, route.transporter());
         if (closed || !routes.unique(permit)) {
-            return new Status(0, 0, 0, route.reserve(), null, "revoked");
+            return new Status(0, 0, 0, route.reserve(), 0, null, 0, "revoked");
         }
         var receipt = receipts.get(route.transporter());
         int sent = receipt != null && receipt.permit().equals(permit.id()) ? receipt.amount() : 0;
@@ -214,7 +215,7 @@ final class LocalSupply {
     /** 草稿只看原来的三台机器和样品，未点击动作时不生成操作号。 */
     Status candidate(NetworkRoutes routes, SupplyRoute route) {
         if (closed || !routes.free(route)) {
-            return new Status(0, 0, 0, route.reserve(), null, routes.connected(route) ? "assigned" : "revoked");
+            return new Status(0, 0, 0, route.reserve(), 0, null, 0, routes.connected(route) ? "assigned" : "revoked");
         }
         return observe(route, stamps(workshop, route), 0, true);
     }
@@ -233,7 +234,7 @@ final class LocalSupply {
                 problem = "mismatch";
             }
         }
-        return new Status(sent, 0, 0, route.reserve(), null, problem);
+        return new Status(sent, 0, 0, route.reserve(), 0, null, 0, problem);
     }
 
     /** 启用与恢复允许先等货或等批次结束，不能据异料、错误工艺或无效原件授权。 */
@@ -242,7 +243,7 @@ final class LocalSupply {
         var quote = input.inspect(route.target(), route.sample());
         String problem = null;
         if (!route.recipe().equals(quote.recipe()) || "mismatch".equals(quote.problem()) || !stock.matches(route)) {
-            return new Status(sent, 0, 0, stock.reserve(), null, "mismatch");
+            return new Status(sent, 0, 0, stock.reserve(), 0, null, 0, "mismatch");
         } else if ("legacy_input".equals(quote.problem()) || "recheck".equals(quote.problem())) {
             problem = quote.problem();
         } else if (moving) {
@@ -254,7 +255,9 @@ final class LocalSupply {
                 problem = stock.count() == 0 ? "empty" : "reserved";
             }
         }
-        return new Status(sent, stock.count(), quote.stored(), stock.reserve(), quote.result(), problem);
+        int clearance = "blocked".equals(problem) ? quote.clearance() : 0;
+        return new Status(sent, stock.count(), quote.stored(), stock.reserve(), clearance, quote.result(),
+                quote.resultAmount(), problem);
     }
 
     /** 试送和新授权只能在转运器前确认；原线任一端都可暂停、恢复或解除。 */

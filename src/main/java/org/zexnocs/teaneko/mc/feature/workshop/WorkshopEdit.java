@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.feature.workshop;
 
+import org.bukkit.block.Block;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
@@ -19,15 +20,16 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.Predicate;
 
 /**
  * 一次所属人队列内的读写集。预览与结算复核同一批原记录，只有回调结束后的提交者能落库。
  * 玩家或容器的实际改槽程序最多登记一次，报价阶段不触碰库存。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 final class WorkshopEdit implements IWorkshopEdit {
     private final WorkshopJournal.Identity identity;
@@ -44,6 +46,7 @@ final class WorkshopEdit implements IWorkshopEdit {
     private final Map<UUID, ProductionChange> productionChanges = new HashMap<>();
     private final Map<MachineRef, Long> epochs = new HashMap<>();
     private Set<String> permissions = Set.of();
+    private @Nullable Predicate<Block> site;
     private boolean valid = true;
     private boolean sealed;
     private boolean playerTransfer;
@@ -97,7 +100,8 @@ final class WorkshopEdit implements IWorkshopEdit {
         boolean blocked = !ref.equals(entry) && presence.pending(ref)
                 && !(identity.system() && "remove".equals(identity.request().action())
                 && presence.confirmedRemoval(ref));
-        if (row == null || blocked || previous != null && previous != row) {
+        if (row == null || blocked || previous != null && previous != row
+                || !ref.equals(entry) && store.codec().legacyShell(row)) {
             // 试算期间另一 Region 可以先取得拆机许可。已读取的快照仍能完成纯计算，但不能再结案。
             valid = false;
             return previous != null && previous.ref().equals(ref) ? previous : null;
@@ -132,6 +136,19 @@ final class WorkshopEdit implements IWorkshopEdit {
             }
         }
         return valid;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public void requireSite(Predicate<Block> check) {
+        if (sealed) {
+            throw new IllegalStateException("工坊操作回调已经结束。");
+        }
+        site = site == null ? Objects.requireNonNull(check) : site.and(check);
+    }
+
+    @Nullable Predicate<Block> site() {
+        return site;
     }
 
     /** {@inheritDoc} */

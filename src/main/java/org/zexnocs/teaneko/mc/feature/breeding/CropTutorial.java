@@ -25,9 +25,9 @@ import static java.util.Map.of;
  * 杂交选育的三册手册。图鉴从选育使用的物种和特性声明编排，新增作物会同时出现在两本图鉴中。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/29
  * @since MC-1.1.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 @FoliaMainMenuEntry(id = "breeding", slot = 21, icon = Material.WHEAT,
         title = "i18n:breeding-guide:guide.teaneko.entry",
@@ -146,6 +146,9 @@ public final class CropTutorial implements IFoliaGuideCollection {
         }
         boolean directed = snapshot.hasTraitTarget(trait.id());
         String prefix = "guide.teaneko.trait." + (directed ? "directed" : trait.id());
+        if (trait.id().equals("mutable") && snapshot.config().rules().formula().extension()) {
+            prefix += ".extension";
+        }
         var levels = new ArrayList<String>();
         for (int level = 1; level <= trait.max(); level++) {
             var parameters = trait.bonus() > 0 && !directed ? of("form", species.form().curled())

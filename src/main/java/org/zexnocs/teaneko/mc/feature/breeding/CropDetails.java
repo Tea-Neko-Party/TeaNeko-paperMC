@@ -21,12 +21,12 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropText.percent;
  * 已占用田格的只读说明。只用观察时可见的进度和概率，不提前展示变草、收获或退化抽取结果。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/29
  * @since MC-1.6.0
- * @version MC-1.11.0
+ * @version MC-1.13.0
  */
 record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding,
-                   Map<Integer, CropPlant> neighbors, long now) {
+                   Map<Integer, CropPlant> neighbors, long now, HybridSnapshot snapshot) {
     /** 根据真实收获规则估算上下界，三维与预计收成分别占格。 */
     String show(Map<Integer, FoliaMenuButton> buttons, CropSpecies type, CropPlant plant) {
         int grade = plant.weed(now);
@@ -54,12 +54,18 @@ record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding
             warning(buttons, plant, risk, seconds);
         }
         int slot = 22;
-        var snapshot = breeding.snapshot();
         for (var id : labels.traits(strain)) {
             var trait = type.traits().get(id);
-            var hint = trait == null ? journal.line("trait.inactive")
-                    : journal.line(snapshot.hasTraitTarget(id) ? "trait.conditional" : "trait." + id);
-            buttons.put(slot++, journal.button(Icon.trait(id), labels.trait(type, id, strain.level(id)), hint));
+            String hint = "trait." + id;
+            if (trait == null) {
+                hint = "trait.inactive";
+            } else if (snapshot.hasTraitTarget(id)) {
+                hint = "trait.conditional";
+            } else if (id.equals("mutable") && !snapshot.config().rules().formula().extension()) {
+                hint = "trait.mutable.legacy";
+            }
+            buttons.put(slot++, journal.button(Icon.trait(id), labels.trait(type, id, strain.level(id)),
+                    journal.line(hint)));
         }
         if (birth != null) {
             var base = birth.baseline();
@@ -71,7 +77,7 @@ record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding
                     journal.line("family.diff", of("growth", delta(strain.growth() - base.growth()),
                             "yield", delta(strain.yield() - base.yield()),
                             "resistance", delta(strain.resistance() - base.resistance()))),
-                    sample(birth, strain, snapshot, ripe)));
+                    sample(birth, strain, ripe)));
         }
         String key = ripe ? "title.ripe" : "title.growing";
         var values = of("species", type.name(), "progress", progress, "growth", strain.growth(),
@@ -86,7 +92,7 @@ record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding
      * 只认出苗时实际选中的双亲和本株物种，不按当前邻株或新规则重算出生概率。
      * 规则发布前已核验各物种的供粉和育出需求，单独登记的扩展物种可能没有对应数据。
      */
-    private Component sample(CropPedigree birth, CropStrain strain, HybridSnapshot snapshot, boolean ripe) {
+    private Component sample(CropPedigree birth, CropStrain strain, boolean ripe) {
         var first = birth.first().strain().species();
         var second = birth.second().strain().species();
         if (first.equals(second)) {
@@ -94,7 +100,8 @@ record CropDetails(CropJournal journal, CropLabels labels, CropBreeding breeding
         }
         var rules = snapshot.config().species();
         var child = rules.get(strain.species());
-        if (child == null || !rules.containsKey(first) || !rules.containsKey(second)) {
+        if (birth.first().slot() == birth.second().slot() || child == null
+                || !rules.containsKey(first) || !rules.containsKey(second)) {
             return journal.line("sample.unavailable");
         }
         if (child.tier() < 1) {

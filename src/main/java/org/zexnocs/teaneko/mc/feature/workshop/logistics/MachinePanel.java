@@ -24,9 +24,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
  * 物流设备的首页、接线选择和成员列表。加工机出货只进入本机线路，具体操作由各功能页复核。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.13.0
  */
 final class MachinePanel extends LogisticsDisplay {
     private static final List<Integer> PRODUCT_SLOTS = List.of(19, 21, 23, 25, 28, 30, 32, 34);
@@ -90,7 +90,7 @@ final class MachinePanel extends LogisticsDisplay {
                 var planter = pots.get(i);
                 var offer = panel.workshop.offer(planter);
                 var status = page.available(planter) ? productLine(offer) : page.online(planter);
-                var item = offer == null ? panel.items.create(PLANTER, 1)
+                var item = offer == null ? panel.items.create(planter.type(), 1)
                         : offer.sample().item(Math.min(offer.available(), offer.sample().maxStackSize()));
                 boolean focused = planter.equals(selected);
                 item.editMeta(meta -> meta.setEnchantmentGlintOverride(focused));
@@ -103,7 +103,7 @@ final class MachinePanel extends LogisticsDisplay {
                 var quote = routes.quote(panel.workshop, panel.items, planter, offer, null);
                 var path = quote.path();
                 var problem = problem(quote);
-                page.buttons.put(20, button(panel.items.create(PLANTER, 1), device(planter),
+                page.buttons.put(20, button(panel.items.create(planter.type(), 1), device(planter),
                         List.of(location(planter, page.world), status)));
                 if (path.silo() != null) {
                     var target = path.silo();

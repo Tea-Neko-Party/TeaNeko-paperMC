@@ -24,9 +24,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * 实物先于外观提交，渲染失败时下一次发布仍可使用现有快照恢复。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 final class FoliaRenderScene implements Listener, AutoCloseable {
     private final ConcurrentMap<FoliaViewChunk, Map<FoliaBlockPosition, FoliaViewFrame>> chunks =
@@ -39,24 +39,27 @@ final class FoliaRenderScene implements Listener, AutoCloseable {
         this.renderer = renderer;
     }
 
-    /** 只有真实变化取得新修订号。重复唤醒和恢复不会再次触发同一动画。 */
+    /** 先验全组，再登记身份。实际发布可能触发实体生成事件，重入时必须能看到已接受的修订。 */
     void show(Block block, FoliaBlockView view, @Nullable FoliaViewSwing swing) {
         if (closed) {
             return;
         }
         var position = FoliaBlockPosition.capture(block);
-        var cells = chunks.computeIfAbsent(FoliaViewChunk.of(position), ignored -> new HashMap<>());
-        var previous = cells.get(position);
+        var chunk = FoliaViewChunk.of(position);
+        var cells = chunks.get(chunk);
+        var previous = cells == null ? null : cells.get(position);
         if (previous != null && previous.view().equals(view)) {
             renderer.show(block, previous, null);
             return;
         }
+        var effect = view.detail() == null ? null : swing;
+        renderer.validate(view, effect);
         var frame = new FoliaViewFrame(position, revisions.incrementAndGet(), view);
         if (previous != null && !previous.view().instance().equals(view.instance())) {
             renderer.label(previous, null);
         }
-        cells.put(position, frame);
-        renderer.show(block, frame, view.detail() == null ? null : swing);
+        chunks.computeIfAbsent(chunk, ignored -> new HashMap<>()).put(position, frame);
+        renderer.show(block, frame, effect);
     }
 
     /** 私有信息不写入公开帧。已卸载、尚未显示或已替换的实例不能再发布标牌。 */

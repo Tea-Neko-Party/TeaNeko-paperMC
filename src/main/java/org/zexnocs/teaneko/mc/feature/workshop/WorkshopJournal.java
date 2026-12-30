@@ -1,6 +1,9 @@
 package org.zexnocs.teaneko.mc.feature.workshop;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.zexnocs.teaneko.core.actuator.task.exception.TaskExpirationException;
 import org.zexnocs.teaneko.core.database.easydata.api.IEasyDataDto;
 import org.zexnocs.teaneko.core.database.easydata.core.interfaces.IEasyDataService;
 import org.zexnocs.teaneko.core.database.easydata.general.GeneralEasyData;
@@ -8,6 +11,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.Delivery;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 
+import javax.sql.DataSource;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -18,6 +22,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 
@@ -28,21 +33,35 @@ import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopEncoding.JSON;
  * 本类只在受管数据线程上读写，不持有玩家、原版文件句柄和运行期目录。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 final class WorkshopJournal {
+    private static final String NAMESPACE = "teaneko.workshop";
     static final String REGISTRY = "registry";
     static final String SCHEMA = "durability";
+    static final String EXCHANGE = "workshop.exchange";
+    static final String DEBIT = "workshop.debit";
+    static final String INDUSTRY_START = "industry.start";
     private final IEasyDataService service;
     private final GeneralEasyData data;
     private final Executor executor;
+    private final DataSource source;
+    private volatile @Nullable WorkshopDurability durability;
 
-    WorkshopJournal(IEasyDataService service, Executor executor) {
+    WorkshopJournal(IEasyDataService service, Executor executor, DataSource source) {
         this.service = service;
-        this.data = new GeneralEasyData(service, "teaneko.workshop");
+        this.data = new GeneralEasyData(service, NAMESPACE);
         this.executor = executor;
+        this.source = source;
+    }
+
+    /** 启动时在数据线程验证实际同步能力。只读核账不调用此入口，也不能意外发起条件写。 */
+    synchronized void openWrites() {
+        if (durability == null) {
+            durability = new WorkshopDurability(source);
+        }
     }
 
     /** 停写时独立遍历命名空间，不能只依赖可能损坏的活动索引。 */
@@ -61,12 +80,20 @@ final class WorkshopJournal {
         var row = data.createUncached("operation/" + opId);
         String declared = row.get("claim");
         String outcome = row.get("outcome");
+        // 未缓存视图在首次取值时才查库。读完再检查，防止观察者在提交和同步之间拿到未确认的终态。
+        Objects.requireNonNull(durability, "工坊写入尚未开放。").requireVerified(opId);
         if (declared == null) {
             if (outcome == null) {
                 if (!row.keySet().isEmpty()) {
                     throw new IllegalStateException("操作号只有残缺明细：" + opId);
                 }
                 return null;
+            }
+            if (INDUSTRY_START.equals(identity.request().action())
+                    || WorkshopReturn.ACTION.equals(identity.request().action()) || identity.playerAction()
+                    || identity.system() && identity.request().action().equals("remove")
+                    && !identity.request().arguments().isEmpty()) {
+                throw new Conflict(opId);
             }
         } else {
             var claim = JSON.readValue(declared, Claim.class);
@@ -105,7 +132,7 @@ final class WorkshopJournal {
 
     /** 只在首次建立可信停写基线时写入，旧回执和旧机器原文全部保留。 */
     CompletionStage<Void> bind(Baseline baseline, Map<String, Map<String, String>> rows) {
-        var change = new Write(data, service, executor, "工坊存档世代登记");
+        var change = new Write(data, durability, executor, null, "工坊存档世代登记");
         change.check(REGISTRY, SCHEMA, null, JSON.writeValueAsString(baseline));
         rows.forEach((target, values) -> values.forEach((key, raw) -> change.check(target, key, raw, raw)));
         return change.commit();
@@ -113,7 +140,22 @@ final class WorkshopJournal {
 
     /** 无外部库存的变更沿用单事务。拒绝也登记请求，以免重新执行已拒绝的业务。 */
     CompletionStage<Void> internal(UUID archive, Changes changes, Transfer result) {
-        var write = new Write(data, service, executor, "工坊内部事务 " + result.opId());
+        var write = new Write(data, durability, executor, result.opId(), "工坊内部事务 " + result.opId());
+        var identity = changes.identity();
+        if (WorkshopReturn.ACTION.equals(identity.request().action()) || identity.playerAction()) {
+            throw new IllegalArgumentException("玩家交付必须经过原版保存单元。");
+        }
+        if (changes.removed() != null && !identity.request().arguments().isEmpty()) {
+            var receipt = WorkshopReturn.decode(identity.request().arguments().getFirst());
+            if (!archive.equals(receipt.archive()) || !identity.equals(retirement(receipt))
+                    || !changes.removed().equals(identity.entry().toString())
+                    || !changes.before().containsKey(changes.removed()) || changes.after().containsKey(changes.removed())
+                    || result.status() != Transfer.Status.COMMITTED || result.amount() != 1) {
+                throw new IllegalArgumentException("退役写集与实物拆除凭据不符。");
+            }
+            write.check(REGISTRY, "return/" + receipt.removal(), null,
+                    receipt.sample() == null ? null : receipt.encode());
+        }
         write.machines(changes, result.status() == Transfer.Status.COMMITTED);
         write.check(REGISTRY, "pending/" + result.opId(), null, null);
         write.result(archive, changes.identity(), result, null, null, null);
@@ -141,10 +183,17 @@ final class WorkshopJournal {
             generation = unit.generation();
         }
         var ticket = new Delivery.Ticket(archive, run, opId, UUID.randomUUID(), sequence, watermark, target, plan);
-        var intent = new Intent(2, Stage.PREPARED, changes, ticket, generation, null);
+        int version = switch (changes.identity().request().action()) {
+            case EXCHANGE -> 4;
+            case DEBIT -> 5;
+            case WorkshopReturn.ACTION -> 3;
+            default -> 2;
+        };
+        var intent = new Intent(version, Stage.PREPARED, changes, ticket, generation, null);
         var pending = Pending.create(intent);
-        var write = new Write(data, service, executor, "工坊预留 " + opId);
+        var write = new Write(data, durability, executor, opId, "工坊预留 " + opId);
         write.machines(changes, false);
+        entitlement(write, intent, null);
         write.check(REGISTRY, "pending/" + opId, null, pending.raw());
         write.check(key, "state", previous, pending.unit());
         String operation = "operation/" + opId;
@@ -161,11 +210,12 @@ final class WorkshopJournal {
         if (intent.stage() != Stage.PREPARED) {
             throw new IllegalStateException("不能重复授予改槽权。");
         }
-        var armed = Pending.create(new Intent(2, Stage.ARMED, intent.changes(), intent.ticket(),
+        var armed = Pending.create(new Intent(intent.version(), Stage.ARMED, intent.changes(), intent.ticket(),
                 intent.floor(), proof));
         var opId = intent.ticket().opId();
-        var write = new Write(data, service, executor, "工坊授权 " + opId);
+        var write = new Write(data, durability, executor, opId, "工坊授权 " + opId);
         write.machines(intent.changes(), false);
+        entitlement(write, armed.intent(), null);
         write.check(REGISTRY, "pending/" + opId, pending.raw(), armed.raw());
         write.check(unitKey(intent.ticket().target().unit()), "state", pending.unit(), armed.unit());
         write.check("operation/" + opId, "claim", pending.claim(), armed.claim());
@@ -193,8 +243,9 @@ final class WorkshopJournal {
         var state = new Unit(2, ticket.archive(), ticket.target().unit(), ticket.sequence(),
                 committed ? ticket.sequence() : ticket.previous(), known == null ? intent.floor() : known.generation(),
                 ticket.opId(), null);
-        var write = new Write(data, service, executor, "工坊外部结案 " + ticket.opId());
+        var write = new Write(data, durability, executor, ticket.opId(), "工坊外部结案 " + ticket.opId());
         write.machines(changes, committed);
+        entitlement(write, intent, result.status());
         write.check(REGISTRY, "pending/" + ticket.opId(), pending.raw(), null);
         write.check(unitKey(state.unit()), "state", pending.unit(), JSON.writeValueAsString(state));
         write.result(ticket.archive(), changes.identity(), result, pending.claim(), pending.raw(),
@@ -202,26 +253,72 @@ final class WorkshopJournal {
         return write.commit().thenApply(ignored -> result);
     }
 
+    /** 同一份退役依据用于首次提交、冷载核对和领取时的条件写，不能按机型猜测历史产物。 */
+    static Identity retirement(WorkshopReturn receipt) {
+        return new Identity(receipt.ref().ownerId(), null, receipt.ref().instanceId(), true,
+                WorkshopRequest.of(receipt.removal(), "remove", receipt.encode()));
+    }
+
+    /**
+     * 机器以外的来源在三个阶段都锁定业务号。拆机返还核实原退役，整笔交付以操作号指向封存的业务原文。
+     * 成交与水位、回执同一事务落库，只有明确拒绝才开放下一次尝试。
+     */
+    private static void entitlement(Write write, Intent intent, Transfer.@Nullable Status terminal) {
+        if (intent.version() == 2) {
+            return;
+        }
+        boolean acquiring = terminal == null && intent.stage() == Stage.PREPARED;
+        if (intent.version() == 4 || intent.version() == 5) {
+            String operation = intent.ticket().opId().toString();
+            String held = "held|" + operation;
+            String next = terminal == null ? held : terminal == Transfer.Status.COMMITTED ? operation : null;
+            write.check(REGISTRY, "exchange/" + intent.changes().identity().entry(), acquiring ? null : held, next);
+            return;
+        }
+        var receipt = WorkshopReturn.decode(intent.changes().identity().request().arguments().getFirst());
+        var identity = retirement(receipt);
+        var removal = receipt.removal();
+        String original = "operation/" + removal;
+        String instance = identity.entry().toString();
+        write.check(REGISTRY, "removed/" + instance, removal.toString(), removal.toString());
+        write.check(REGISTRY, "site/" + instance, null, null);
+        String claim = Claim.encode(receipt.archive(), identity, Transfer.Status.COMMITTED, 1, null, null);
+        String outcome = JSON.writeValueAsString(new Receipt(identity.owner(),
+                new Transfer(removal, 1, Transfer.Status.COMMITTED)));
+        write.check(original, "claim", claim, claim);
+        write.check(original, "outcome", outcome, outcome);
+        write.check(original, "detail", null, null);
+        write.check(original, "proof", null, null);
+        String available = receipt.encode();
+        String held = receipt.held(intent.ticket().opId());
+        String next = terminal == null ? held : terminal == Transfer.Status.REJECTED ? available : null;
+        write.check(REGISTRY, "return/" + removal, acquiring ? available : held, next);
+    }
+
     /**
      * 同一条件写集固定按首插、已有行、缺席断言的次序合并。插入前不锁定 InnoDB 缺行间隙。
-     * 提交回调失联时仅复读，绝不重新执行原业务或原版改槽。
+     * 订阅失联不代表事务退出。只有提交已知才同步主库并在新事务核对整笔后像，不重新写入或改槽。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/28
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.12.0
      */
-    private static final class Write {
+    private static final class Write implements TransactionSynchronization {
         private final GeneralEasyData data;
-        private final IEasyDataService service;
+        private final WorkshopDurability durability;
         private final Executor executor;
+        private final @Nullable UUID operation;
         private final String name;
         private final ArrayList<Row> rows = new ArrayList<>();
+        private volatile boolean rolledBack;
 
-        Write(GeneralEasyData data, IEasyDataService service, Executor executor, String name) {
+        Write(GeneralEasyData data, @Nullable WorkshopDurability durability, Executor executor,
+              @Nullable UUID operation, String name) {
             this.data = data;
-            this.service = service;
+            this.durability = Objects.requireNonNull(durability, "工坊写入尚未开放。");
             this.executor = executor;
+            this.operation = operation;
             this.name = name;
         }
 
@@ -260,29 +357,73 @@ final class WorkshopJournal {
             check(key, "proof", null, proof);
         }
 
+        /** 在提交前封住同号观察。同步或复读失败时保留封锁，由停写恢复重新核对。 */
         CompletionStage<Void> commit() {
             rows.sort(Comparator.comparingInt(Row::order).thenComparing(Row::target).thenComparing(Row::key));
             var targets = new HashMap<String, IEasyDataDto>();
+            var keys = new HashMap<String, Set<String>>();
             var primary = data.get(REGISTRY).getTaskConfig(name);
+            primary.addTransactionTask(() -> {
+                // 每次真实事务单独观察。只有事务管理器确认本次整笔回滚，才允许解除失败操作的同号保护。
+                rolledBack = false;
+                TransactionSynchronizationManager.registerSynchronization(this);
+            });
             for (var row : rows) {
                 var dto = targets.computeIfAbsent(row.target(), target -> REGISTRY.equals(target)
                         ? data.get(REGISTRY) : data.createUncached(target));
+                keys.computeIfAbsent(row.target(), ignored -> new HashSet<>()).add(row.key());
                 primary.merge(dto.getTaskConfig(name).replaceIfEqual(row.key(), row.expected(), row.value()));
             }
+            if (operation != null) {
+                durability.begin(operation);
+            }
             return primary.pushWithFuture().finishStage().handleAsync((ignored, failure) -> {
-                if (failure != null) {
-                    // 读取的是一次新事务视图。旧终态或部分写入均不足以发布本次目录。
-                    var actual = service.snapshot(data, targets.keySet());
-                    for (var row : rows) {
-                        var value = actual.getOrDefault(row.target(), Map.of()).get(row.key());
-                        if (!Objects.equals(value, row.value())) {
-                            throw new IllegalStateException(name + " 未确认，原号保留待核。", failure);
+                try {
+                    if (failure != null) {
+                        // 取消或超时可能早于 JDBC 退出。读到前像不能证明原任务以后不会提交。
+                        if (!matches(durability.readBack(NAMESPACE, keys, false))) {
+                            boolean confirmed = rolledBack;
+                            for (var cause = failure; cause != null && confirmed; cause = cause.getCause()) {
+                                if (cause instanceof CancellationException || cause instanceof TaskExpirationException) {
+                                    confirmed = false;
+                                }
+                            }
+                            if (confirmed && operation != null) {
+                                durability.verified(operation);
+                                throw new IllegalStateException(name + " 已确认整笔回滚。", failure);
+                            }
+                            throw new IllegalStateException(name + " 未见完整提交，原号保留待核。", failure);
                         }
                     }
+                    if (!matches(durability.readBack(NAMESPACE, keys, true))) {
+                        throw new IllegalStateException(name + " 持久复读不符，原号保留待核。");
+                    }
+                } catch (RuntimeException checkFailure) {
+                    if (failure != null && checkFailure.getCause() != failure) {
+                        checkFailure.addSuppressed(failure);
+                    }
+                    throw checkFailure;
+                }
+                if (failure != null) {
                     data.get(REGISTRY).refresh();
+                }
+                if (operation != null) {
+                    durability.verified(operation);
                 }
                 return null;
             }, executor);
+        }
+
+        /** 整笔对照包括所有目标行、原样断言与必须缺席的键。 */
+        private boolean matches(Map<String, Map<String, String>> actual) {
+            return rows.stream().allMatch(row ->
+                    Objects.equals(actual.get(row.target()).get(row.key()), row.value()));
+        }
+
+        /** 事务线程只发布最终回滚事实，状态未知或仅订阅异常时不能推断回滚。 */
+        @Override
+        public void afterCompletion(int status) {
+            rolledBack = status == STATUS_ROLLED_BACK;
         }
     }
 
@@ -290,9 +431,9 @@ final class WorkshopJournal {
      * 操作发起人和入口与本次连接解耦。系统写入、自动物流与真实玩家不能互相冒认。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/30
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.13.0
      */
     record Identity(UUID owner, @Nullable UUID actor, UUID entry, boolean system, WorkshopRequest request) {
         Identity {
@@ -303,15 +444,20 @@ final class WorkshopJournal {
                 throw new IllegalArgumentException("工坊操作的发起人与放置者不一致。");
             }
         }
+
+        /** 两类独立玩家交易共用同一业务号空间，不能以机器写集代替来源。 */
+        boolean playerAction() {
+            return EXCHANGE.equals(request.action()) || DEBIT.equals(request.action());
+        }
     }
 
     /**
-     * 所有参与机器的原文，包括只读前提。只封存真实变化的后像。
+     * 所有参与机器的原文，包括只读前提。按业务号整笔交付时机器写集必须为空。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/30
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.13.0
      */
     record Changes(Identity identity, Map<String, String> before, Map<String, String> after,
                    @Nullable String removed) {
@@ -319,6 +465,17 @@ final class WorkshopJournal {
             Objects.requireNonNull(identity);
             before = Collections.unmodifiableMap(new TreeMap<>(before));
             after = Collections.unmodifiableMap(new TreeMap<>(after));
+        }
+
+        /** 扣件和领取均占用原业务号，严禁附加机器写集、跨人改槽或套用旧版单品计划。 */
+        boolean matchesExchange(Transfer.Plan plan) {
+            var request = identity.request();
+            boolean bound = EXCHANGE.equals(request.action()) && plan.exchangeSlot() != null
+                    || DEBIT.equals(request.action()) && plan.debitSlot() != null;
+            return bound && request.arguments().size() == 1
+                    && !request.arguments().getFirst().isBlank() && !identity.system()
+                    && identity.owner().equals(identity.actor()) && plan.endpoint().equals("player:" + identity.actor())
+                    && removed == null && before.isEmpty() && after.isEmpty();
         }
     }
 
@@ -404,24 +561,54 @@ final class WorkshopJournal {
     }
 
     /**
-     * 仍受保护的操作。授权前不存在后像，授权后必须有本票的完整持久前像。
+     * 仍受保护的操作。第二版必须有机器写集，第三版只能消费本人拆机权利，第四版整笔交付，第五版只扣原手。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/30
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.13.0
      */
     record Intent(int version, Stage stage, Changes changes, Delivery.Ticket ticket, long floor,
                   Delivery.@Nullable Proof before) {
         Intent {
             var identity = changes.identity();
-            if (version != 2 || stage == null || floor < 0 || !ticket.opId().equals(identity.request().opId())
-                    || changes.removed() != null || !changes.before().containsKey(identity.entry().toString())
-                    || changes.after().size() != 1 || !changes.before().keySet().containsAll(changes.after().keySet())
+            if (stage == null || floor < 0 || !ticket.opId().equals(identity.request().opId())
+                    || changes.removed() != null
                     || (stage == Stage.ARMED) != (before != null)
                     || before != null && (!before.ticket().equals(ticket) || before.phase() != Delivery.Phase.BEFORE
                     || before.generation() <= floor)) {
                 throw new IllegalArgumentException("工坊预留的相位、机器或前像无效：" + ticket.opId());
+            }
+            if (version == 3 || version == 4 || version == 5) {
+                var target = ticket.target();
+                if (identity.actor() == null || !target.afterReceipt().equals(ticket.opId().toString())
+                        || !target.unit().startsWith("p1|" + identity.actor() + "|")
+                        || !target.identity().equals(target.unit() + "#teaneko:workshop/player_receipt")) {
+                    throw new IllegalArgumentException("交付票据与玩家存档或回执不符。");
+                }
+            }
+            if (version == 4 || version == 5) {
+                String action = version == 4 ? EXCHANGE : DEBIT;
+                if (!action.equals(identity.request().action()) || !changes.matchesExchange(ticket.plan())) {
+                    throw new IllegalArgumentException("整笔交付的业务号、玩家或计划不符。");
+                }
+            } else if (ticket.plan().exchangeSlot() != null || ticket.plan().debitSlot() != null
+                    || identity.playerAction()) {
+                throw new IllegalArgumentException("整笔交付不能沿用机器或拆机返还票据。");
+            } else if (version == 2 && !WorkshopReturn.ACTION.equals(identity.request().action())) {
+                if (!changes.before().containsKey(identity.entry().toString()) || changes.after().size() != 1
+                        || !changes.before().keySet().containsAll(changes.after().keySet())) {
+                    throw new IllegalArgumentException("工坊预留缺少原机器或唯一后像。");
+                }
+            } else if (version == 3 && !identity.system() && changes.before().isEmpty()
+                    && changes.after().isEmpty() && identity.request().arguments().size() == 1) {
+                var source = WorkshopReturn.decode(identity.request().arguments().getFirst());
+                if (!ticket.archive().equals(source.archive()) || !source.matches(identity.request(), identity.entry(),
+                        identity.actor(), ticket.plan())) {
+                    throw new IllegalArgumentException("返还凭据与本人或单件样品不符。");
+                }
+            } else {
+                throw new IllegalArgumentException("工坊预留版本与来源不匹配。");
             }
         }
 

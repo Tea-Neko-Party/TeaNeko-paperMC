@@ -4,6 +4,7 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.database.base.exception.DatabaseDeadlockException;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 
 import java.util.HashSet;
 import java.util.Map;
@@ -14,28 +15,31 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * 只给实际可能建盆的区块预写开放标记。异常退出后，相邻区块必须等该区块的实物核对完成。
  * 每个区块至多有一笔标记写入，关闭和再预热按最新意向衔接。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 final class WorkshopPermits implements AutoCloseable {
     private final WorkshopStore store;
     private final WorkshopPlots plots;
     private final ILogger logger;
+    private final Consumer<WorkshopArea> recovered;
     private final String run = UUID.randomUUID().toString();
     private final Map<WorkshopArea, Window> windows = new ConcurrentHashMap<>();
     private volatile boolean closed;
 
-    WorkshopPermits(WorkshopStore store, WorkshopPlots plots, ILogger logger) {
+    WorkshopPermits(WorkshopStore store, WorkshopPlots plots, ILogger logger, Consumer<WorkshopArea> recovered) {
         this.store = store;
         this.plots = plots;
         this.logger = logger;
+        this.recovered = recovered;
     }
 
     /** 目录初始化结束前调用，此时不能放置。 */
@@ -97,7 +101,7 @@ final class WorkshopPermits implements AutoCloseable {
     WorkshopPlots.Admission reserve(FoliaBlockPosition position, WorkshopPlots.Claim claim,
                                     WorkshopWriters.Lease writer) {
         var area = WorkshopArea.at(position);
-        if (!claim.type().equals(WorkshopPlots.PLANTER)) {
+        if (!PlanterTier.isPlanter(claim.type())) {
             return plots.reserve(position, claim);
         }
         var window = windows.get(area);
@@ -199,6 +203,7 @@ final class WorkshopPermits implements AutoCloseable {
     private void reconcile(WorkshopArea area, Window window, WorkshopWriters.Lease parent) {
         String old;
         String next;
+        boolean released;
         synchronized (window) {
             if (closed || windows.get(area) != window || window.failed || window.writing || !window.pending.isEmpty()
                     || window.recovery == Recovery.WAITING || window.recovery == Recovery.UNCOUNTED) {
@@ -206,19 +211,24 @@ final class WorkshopPermits implements AutoCloseable {
             }
             old = window.marker;
             // 旧许可先换成本轮标记。即使核对期间没有建盆需求，也不能让在途删除先抹掉重启证据。
-            if (window.recovery == Recovery.VERIFIED && run.equals(old)) {
+            released = window.recovery == Recovery.VERIFIED && run.equals(old);
+            if (released) {
                 window.recovery = Recovery.NONE;
                 plots.reconciled(area);
             }
             next = window.wanted || window.recovery == Recovery.VERIFIED ? run : null;
-            if (Objects.equals(old, next)) {
-                if (next == null) {
-                    // 玩家手持盆经过的区块不应在卸载后一直占用许可目录。
-                    windows.remove(area, window);
-                }
-                return;
+            window.writing = !Objects.equals(old, next);
+            if (!window.writing && next == null) {
+                // 玩家手持盆经过的区块不应在卸载后一直占用许可目录。
+                windows.remove(area, window);
             }
-            window.writing = true;
+        }
+        if (released) {
+            // 旧许可换代可能晚于启动补扫，在锁外通知附近仍待核限的旧壳。
+            recovered.accept(area);
+        }
+        if (Objects.equals(old, next)) {
+            return;
         }
         var writer = parent.child("区块许可 " + area.key(), area.world());
         CompletionStage<Void> write;

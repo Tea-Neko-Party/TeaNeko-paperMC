@@ -8,11 +8,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
+import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Membership;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.SupplyPermit;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.SupplyRoute;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.SupplySetting;
 import org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingInput;
+import org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingProduct;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -34,9 +36,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.WorkshopFixture.
  * 从转运器现场预览、本人确认到实际两端记账。用排队前的另一笔真实提交控制同主先后次序。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.11.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 class LocalSupplyTest {
     private static final NamespacedKey GRINDER = new NamespacedKey("teaneko", "grinder");
@@ -51,6 +53,68 @@ class LocalSupplyTest {
     void close() {
         lines.close();
         f.close();
+    }
+
+    /** 旧入线未停时禁止切换。改湿剥后保留原许可的撤权入口，但旧预览和恢复均不能启动送料。 */
+    @Test
+    void wetExtractorExcludesFeedUntilReturnToDryAndKeepsRevocation() throws Exception {
+        var silo = f.place(SILO, 0, 0);
+        var target = f.place(EXTRACTOR, 2, 0);
+        f.data.get(silo).put(SiloStock.KEY, new SiloStock(f.ear, 8, null));
+        var route = lines.choices(belt).getFirst();
+        var enable = lines.preview(belt, route, ENABLE);
+        assertEquals(1, await(lines.confirm(enable, f.actor)).amount());
+        f.offline.add(belt);
+        assertFalse(stopped(target));
+        f.offline.remove(belt);
+        assertEquals(1, await(lines.confirm(lines.preview(belt, route, PAUSE), f.actor)).amount());
+        assertTrue(stopped(target));
+        var resume = lines.preview(belt, route, RESUME);
+        try (var product = mockStatic(ProcessingProduct.class, CALLS_REAL_METHODS)) {
+            product.when(() -> ProcessingProduct.wet(f, target)).thenReturn(true);
+            assertEquals(0, await(lines.confirm(resume, f.actor)).amount());
+            assertNotNull(lines.preview(belt, route, RESUME).problem());
+            assertEquals(1, await(lines.confirm(lines.preview(belt, route, REVOKE), f.actor)).amount());
+            assertTrue(lines.choices(belt).isEmpty());
+            assertNotNull(lines.preview(belt, route, ENABLE).problem());
+            f.data.get(belt).put(SupplySetting.KEY, SupplySetting.of(new SupplyPermit(UUID.randomUUID(), route, true)));
+            await(lines.deliver(belt));
+            assertEquals(8, f.settings.stock(silo).amount());
+        }
+    }
+
+    /** 湿剥的双口不得复用普通收货或直送，已报价也须在同主提交内重看当前工艺。 */
+    @Test
+    void wetExtractorCannotAuthorizeOldCollectionOrDirectOutput() throws Exception {
+        var source = f.place(EXTRACTOR, 0, 0);
+        var collector = f.place(COLLECTOR, 0, 1);
+        var silo = f.place(SILO, 0, 2);
+        f.route(collector, new NetworkRoutes.Collector(null, silo.instanceId(), null, false));
+        f.product(source, f.wheat, 8);
+        var collection = new LocalCollection(f, f.execution, f.round);
+        var route = collection.choices(collector).getFirst();
+        var offer = collection.preview(collector, route, ENABLE);
+        assertNull(offer.problem());
+        var target = f.place(GRINDER, 2, 0);
+        var direct = new SupplyRoute(source, belt, target, f.wheat, new NamespacedKey("teaneko", "grinder/wheat"), 8, 0);
+        assertTrue(new NetworkRoutes(f, source).connected(direct));
+        try (var product = mockStatic(ProcessingProduct.class, CALLS_REAL_METHODS)) {
+            product.when(() -> ProcessingProduct.wet(f, source)).thenReturn(true);
+            assertFalse(new NetworkRoutes(f, source).connected(direct));
+            assertTrue(collection.choices(collector).isEmpty());
+            assertEquals(0, await(collection.confirm(offer, f.actor)).amount());
+        }
+        assertEquals(1, await(collection.confirm(collection.preview(collector, route, ENABLE), f.actor)).amount());
+        assertFalse(stopped(source));
+        assertEquals(1, await(collection.confirm(collection.preview(collector, route, PAUSE), f.actor)).amount());
+        assertTrue(stopped(source));
+    }
+
+    private boolean stopped(MachineRef machine) throws Exception {
+        var ports = new BowPorts(f, f.containers);
+        var request = WorkshopRequest.of(UUID.randomUUID(), "industry.mode");
+        return await(f.submit(machine, request, edit ->
+                CompletableFuture.completedFuture(ports.stopped(edit, machine) ? 1 : 0))).amount() == 1;
     }
 
     /** 旧档的启用位只授权备料。冷读仍占口，不能派送，解除和重新授权均从原号出发。 */

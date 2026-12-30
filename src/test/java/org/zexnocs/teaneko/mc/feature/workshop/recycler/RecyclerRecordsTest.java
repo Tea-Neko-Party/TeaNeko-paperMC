@@ -16,9 +16,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.recycler.RecyclerRecords.*
  * 验证全域边际收益、整数结转、满出口和离线交付凭据，核账过程不需要还原物品。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.14.0
  */
 class RecyclerRecordsTest {
     private final StackSample amber = new StackSample(1, "YW1iZXI=", 64);
@@ -69,6 +69,27 @@ class RecyclerRecordsTest {
         assertThrows(IllegalArgumentException.class, () -> new RecyclerStock(1, 1_000_000, null, 0));
         assertThrows(IllegalArgumentException.class, () -> new RecyclerStock(1, 0, null, 1));
         assertThrows(IllegalArgumentException.class, () -> new RecyclerStock(1, 0, amber, 65));
+    }
+
+    /** 就算请求、实扣和后像相互吻合，中间件数也只能是按原进度凑足一枚的产物。 */
+    @Test
+    void partialDebitMustReachTheNextAmberWithTheFewestProducts() {
+        var records = new RecyclerRecords();
+        var start = new RecyclerStock(1, 0, amber, 63);
+        var ear = new StackSample(1, "ZWFy", 64);
+        var value = new RecyclerValue(1, 0, 0, 0);
+        var player = "player:" + UUID.randomUUID();
+        assertEquals(100, start.amountToNext(new RecyclerValue(0, 0, 0, 0)), "甘蔗不能按一组 64 截断");
+        for (int amount : List.of(39, 40, 41)) {
+            var request = put(UUID.randomUUID(), 1, 5, 64, amount, ear, value, amber);
+            var plan = new Transfer.Plan(player, List.of(new Transfer.Slot(5, ear, 64, ear, 64 - amount)), amount);
+            plan.validateExternal();
+            assertEquals(amount == 40, records.matchesTransfer(FIELD, start, start.recycle(value, amount, amber),
+                    plan, request), "原槽扣 " + amount);
+        }
+        var seedRequest = put(UUID.randomUUID(), 1, 5, 64, 8, seed, high, amber);
+        var seeds = new Transfer.Plan(player, List.of(new Transfer.Slot(5, seed, 64, seed, 56)), 8);
+        assertFalse(records.matchesTransfer(FIELD, start, new RecyclerStock(1, 124_800, amber, 64), seeds, seedRequest));
     }
 
     @Test

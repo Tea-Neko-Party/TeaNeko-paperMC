@@ -19,9 +19,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * 协议边界和单层核对。使用实际编解码，覆盖整层满载、换株与撤销订阅。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/30
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.14.0
  */
 class ViewStateTest {
     private final UUID first = UUID.randomUUID();
@@ -31,7 +31,57 @@ class ViewStateTest {
     private final ViewCell removeA = new ViewCell(first, 1, -1, -1, first, 0, 0);
     private final ViewState state = new ViewState(new ViewCatalog(ViewCatalog.FORMAT, List.of(
             new ViewCatalog.Model(new ViewCatalog.Key("test:a", -1, false, 0, 0), "test:a", 0, ViewCatalog.ITEM),
-            new ViewCatalog.Model(new ViewCatalog.Key("test:b", 2, true, 1, 0), "test:b_2", 1, ViewCatalog.ITEM))));
+            new ViewCatalog.Model(new ViewCatalog.Key("test:b", 2, true, 1, 0), "test:b_2", 1, ViewCatalog.ITEM),
+            decoration("test:center", ViewCatalog.Role.DECORATION),
+            decoration("test:left", ViewCatalog.Role.EXTRA_A),
+            decoration("test:right", ViewCatalog.Role.EXTRA_B),
+            decoration("test:other", ViewCatalog.Role.EXTRA_A))));
+
+    private static ViewCatalog.Model decoration(String name, ViewCatalog.Role role) {
+        return new ViewCatalog.Model(new ViewCatalog.Key(name, -1, true, 0, 0), name, .9375f, ViewCatalog.ITEM, role);
+    }
+
+    @Test
+    void onePlantReplacesAndClearsItsSidesWithoutDirtyingNeighbors() {
+        var key = new ViewState.Key(-2, -60, 3);
+        var plant = new ViewCell(first, 2, 0, 2, second, 0, 0, 3, 4);
+        assertFalse(state.apply(new IViewPacket.Layer(20, 1, -2, -60, 3, 0, Map.of(254, a, 255, plant))));
+        state.drain();
+        var change = layer(2, 1, new IViewChange.Update(3, 0, 2, 0, 0, 5, -1));
+        assertFalse(state.apply((IViewPacket.Layer) ViewPacketCodec.decode(ViewPacketCodec.encode(change), false)));
+        assertEquals(new ViewCell(first, 3, 0, 2, second, 0, 0, 5, -1), state.row(key).cells().get(255));
+        assertArrayEquals(new int[]{255}, state.drain().get(key).stream().toArray());
+        var clear = layer(3, 2, new IViewChange.Update(4, 0, 2, 0, 0));
+        assertFalse(state.apply((IViewPacket.Layer) ViewPacketCodec.decode(ViewPacketCodec.encode(clear), false)));
+        assertEquals(Map.of(254, a, 255, new ViewCell(first, 4, 0, 2, second, 0, 0)), state.row(key).cells());
+        assertFalse(state.apply(layer(4, 3, new IViewChange.Update(5, 0, -1, 0, 0))));
+        assertEquals(new ViewCell(first, 5, 0, -1, first, 0, 0), state.row(key).cells().get(255));
+    }
+
+    @Test
+    void invalidCombinationsNeverPublishAPartialLayerAndConflictingSidesNeedRepair() {
+        var key = new ViewState.Key(-2, -60, 3);
+        var plant = new ViewCell(first, 2, 0, 2, second, 0, 0, 3, 4);
+        assertFalse(state.apply(layer(1, 0, plant)));
+        var initial = state.row(key);
+        state.drain();
+        long sequence = 1;
+        for (var invalid : List.of(
+                new IViewChange.Update(3, 0, 3, 0, 0),
+                new IViewChange.Update(3, 0, 1, 0, 0, 3, 4),
+                new IViewChange.Update(3, 0, 2, 0, 0, 4, 3),
+                new IViewChange.Update(3, 0, 2, 0, 0, -1, 65534),
+                new IViewChange.Update(3, 0, 2, .1f, 3))) {
+            var packet = new IViewPacket.Layer(20, ++sequence, -2, -60, 3, 1, Map.of(254, a, 255, invalid));
+            assertThrows(IllegalArgumentException.class, () -> state.apply(packet));
+        }
+        assertTrue(state.apply(layer(++sequence, 1, new IViewChange.Update(2, 0, 2, 0, 0, 5, 4))));
+        assertSame(initial, state.row(key));
+        assertTrue(state.drain().isEmpty());
+        state.forget(new IViewPacket.Forget(20, ++sequence, -2, 3));
+        assertFalse(state.apply(layer(++sequence, 0, plant)));
+        assertEquals(plant, state.row(key).cells().get(255));
+    }
 
     @Test
     void maxLayerAndControlsRoundTripWithStrictDirection() {

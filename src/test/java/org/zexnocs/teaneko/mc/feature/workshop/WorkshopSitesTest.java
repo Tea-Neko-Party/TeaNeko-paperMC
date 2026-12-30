@@ -1,5 +1,8 @@
 package org.zexnocs.teaneko.mc.feature.workshop;
 
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.Chunk;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -12,7 +15,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
+import org.springframework.context.support.GenericApplicationContext;
+import org.springframework.core.type.filter.AssignableTypeFilter;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockPersistence;
 import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
 import org.zexnocs.teaneko.mc.core.block.FoliaChunkDataFixture;
@@ -20,6 +27,8 @@ import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
 import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.WorkshopProductionTest.Batch;
 import org.zexnocs.teaneko.mc.feature.workshop.WorkshopProductionTest.Rule;
@@ -27,22 +36,26 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver.Change;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopProduction.InvalidStateException;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopRecords;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -53,9 +66,9 @@ import static org.mockito.Mockito.*;
  * 把同一方块事件的准入、平台终态、数据库回执和 Region 回调分别推进，验证排空等待真实写者。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 final class WorkshopSitesTest {
     private final WorkshopWriters writers = new WorkshopWriters();
@@ -67,6 +80,8 @@ final class WorkshopSitesTest {
     private final FoliaExecutionService execution = mock();
     private final WorkshopPresence presence = new WorkshopPresence(execution, blocks, store);
     private final Player actor = mock();
+    private final WorkshopClaims claims = mock();
+    private final UUID connection = UUID.randomUUID();
     private final UUID ticket = UUID.randomUUID();
     private final FoliaBlockInstance instance = new FoliaBlockInstance(
             new NamespacedKey("teaneko", "test_machine"), UUID.randomUUID(), Material.GLASS);
@@ -88,6 +103,16 @@ final class WorkshopSitesTest {
     @BeforeEach
     void start(@TempDir Path directory) {
         when(actor.isOnline()).thenReturn(true);
+        when(actor.getName()).thenReturn("拆机者");
+        when(store.archive()).thenReturn(UUID.randomUUID());
+        when(claims.wrench(actor)).thenReturn(true);
+        when(claims.sample(instance.type())).thenReturn(new StackSample(1, "AQ==", 64));
+        when(claims.fits(eq(actor), any())).thenReturn(true);
+        when(execution.visitOwnedPlayer(any(), any())).thenAnswer(call -> {
+            BiConsumer<FoliaOnlinePlayerRef, Player> action = call.getArgument(1);
+            action.accept(new FoliaOnlinePlayerRef(actor.getUniqueId(), actor.getName(), connection), actor);
+            return true;
+        });
         when(actor.getGameMode()).thenReturn(GameMode.SURVIVAL);
         when(actor.getUniqueId()).thenReturn(ref.ownerId());
         var eye = new Location(block.getWorld(), 3.5, 65, 7.5);
@@ -115,9 +140,12 @@ final class WorkshopSitesTest {
             visit = call.getArgument(1);
             return scheduled;
         });
-        when(persistence.checkpoint(any(), any(), any(), anyString())).thenReturn(CompletableFuture.completedFuture(true));
+        when(persistence.checkpoint(any(), any(), any(), anyString(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(true));
         sites = new WorkshopSites(store, events, transactions, production, presence, blocks, persistence,
-                execution, mock(), directory.toString());
+                execution, mock(), claims, directory.toString());
+        // 冷启动守卫已经装配，接下来的断言只观察本例动作引发的区块写入。
+        clearInvocations(persistence);
     }
 
     @AfterEach
@@ -139,6 +167,194 @@ final class WorkshopSitesTest {
         sites.restore(new WorkshopStore.Recovery(registered ? List.of(ref) : List.of(), Map.of()));
         assertTrue(presence.scanned());
         presence.activate();
+    }
+
+    /** 即使没有上一轮许可，孤立实物也要持续挡住新放置，直到现场修复后重新核清。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"缺锚", "坏锚", "坏身份"})
+    void uncountedShellWithoutPermitHoldsPlacementUntilRescan(String scenario) throws Exception {
+        restore(false);
+        var area = WorkshopArea.at(ref.position());
+        var type = PlanterTier.POWERED.key();
+        var shell = new MachineRef(ref.position(), type, ref.instanceId(), ref.ownerId());
+        var body = new FoliaBlockInstance(type, shell.instanceId(), Material.GLASS);
+        if (scenario.equals("坏身份")) {
+            anchors.write(fixture.chunk, shell.position(), new WorkshopAnchor(shell, ticket, 0).encode());
+            var invalid = new IllegalStateException("无法辨认平台身份");
+            when(blocks.find(block)).thenThrow(invalid);
+            when(blocks.findAll(fixture.chunk, type)).thenThrow(invalid);
+        } else {
+            if (scenario.equals("坏锚")) {
+                anchors.write(fixture.chunk, shell.position(), "1|缺少放置者");
+            }
+            when(blocks.findAll(fixture.chunk, type)).thenReturn(Map.of(shell.position(), body));
+        }
+        sites.scan(fixture.chunk);
+        assertNull(presence.at(shell.position()));
+        verifyNoInteractions(persistence);
+        var target = fixture.block(4, 65, 7, Material.GLASS);
+        when(store.grant(eq(area.key()), isNull(), anyString())).thenReturn(CompletableFuture.completedFuture(null));
+        sites.warm(area);
+        var operation = UUID.randomUUID();
+        assertFalse(sites.reserve(target, actor, PlanterTier.AUTO.key(), operation));
+
+        anchors.remove(fixture.chunk, shell.position());
+        doReturn(Map.of()).when(blocks).findAll(fixture.chunk, type);
+        sites.scan(fixture.chunk);
+        assertTrue(sites.reserve(target, actor, PlanterTier.AUTO.key(), operation));
+        sites.abort(FoliaBlockPosition.capture(target), operation, false);
+        writers.drain().toCompletableFuture().get(1, TimeUnit.SECONDS);
+    }
+
+    /** 现场和平台字段即使互相吻合，也不能把非玻璃方块当成可启用或可返还的盆。 */
+    @ParameterizedTest
+    @EnumSource(PlanterTier.class)
+    void planterRejectsMatchingButUndeclaredCarrier(PlanterTier tier) {
+        var machine = new MachineRef(ref.position(), tier.key(), ref.instanceId(), ref.ownerId());
+        var body = new FoliaBlockInstance(tier.key(), machine.instanceId(), Material.STONE);
+        when(block.getType()).thenReturn(Material.STONE);
+        when(blocks.find(block)).thenReturn(Optional.of(body));
+        when(blocks.findAll(fixture.chunk, tier.key())).thenReturn(Map.of(machine.position(), body));
+        anchors.write(fixture.chunk, machine.position(), new WorkshopAnchor(machine, ticket, 0).encode());
+        sites.restore(new WorkshopStore.Recovery(List.of(machine), Map.of()));
+        sites.scan(fixture.chunk);
+        verify(store).isolate(List.of(machine));
+        verifyNoInteractions(persistence);
+    }
+
+    /** 旧壳与仅留放置锚的原号都要先保留可拆资格，核清周边后同一原文只能启用一次。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"已登记", "仅有旧锚", "仅有新锚", "离线超额", "邻区未载", "核验中卸载", "核验中邻区复载"})
+    void upgradedShellNeedsACompleteNeighborhoodBeforeProduction(String scenario) throws Exception {
+        boolean missing = scenario.startsWith("仅有");
+        boolean modern = scenario.equals("仅有新锚");
+        var tier = missing ? PlanterTier.POWERED : PlanterTier.AUTO;
+        var shell = new MachineRef(ref.position(), tier.key(), ref.instanceId(), ref.ownerId());
+        var body = new FoliaBlockInstance(tier.key(), shell.instanceId(), Material.GLASS);
+        WorkshopCodec codec;
+        try (var context = new GenericApplicationContext()) {
+            var scanner = new ClassPathBeanDefinitionScanner(context, false);
+            scanner.addIncludeFilter(new AssignableTypeFilter(IWorkshopRecords.class));
+            scanner.scan(WorkshopCodec.class.getPackageName() + ".planter");
+            context.refresh();
+            codec = new WorkshopCodec(List.of(context.getBean(IWorkshopRecords.class)));
+        }
+        var original = codec.recoverShell(shell);
+        var current = new AtomicReference<>(missing ? null : original);
+        when(store.codec()).thenReturn(codec);
+        when(store.current(shell)).thenAnswer(call -> current.get());
+        when(store.snapshot(shell.ownerId())).thenAnswer(call -> Map.of(shell.instanceId(), current.get()));
+        when(store.workers()).thenReturn(Runnable::run);
+        when(store.finish(any(), any())).thenAnswer(call -> {
+            WorkshopStore.Batch batch = call.getArgument(0);
+            var after = batch.after().get(shell.instanceId());
+            if (batch.before().isEmpty()) {
+                assertEquals(ticket, batch.operation());
+                assertEquals(!modern, codec.legacyShell(after));
+            } else {
+                assertEquals(Map.of(shell.instanceId(), original), batch.before());
+                assertFalse(codec.legacyShell(after));
+            }
+            current.set(codec.decode(shell.instanceId().toString(), after.raw()));
+            return CompletableFuture.completedFuture(call.getArgument(1, Transfer.class));
+        });
+        when(claims.sample(tier.key())).thenReturn(stock.product());
+        when(blocks.find(block)).thenReturn(Optional.of(body));
+        when(blocks.findAll(fixture.chunk, tier.key())).thenReturn(Map.of(shell.position(), body));
+        var encoded = new WorkshopAnchor(shell, ticket, 0).encode();
+        assertTrue(encoded.startsWith("2|"));
+        var anchor = modern ? encoded : "1" + encoded.substring(1);
+        anchors.write(fixture.chunk, shell.position(), anchor);
+        var neighbor = mock(Block.class);
+        var neighborChunk = mock(Chunk.class);
+        when(neighbor.getChunk()).thenReturn(neighborChunk);
+        var unloaded = new AtomicBoolean(scenario.equals("邻区未载"));
+        boolean reloading = scenario.equals("核验中邻区复载");
+        var missed = new FoliaBlockPosition(fixture.worldId, -16, shell.position().y(), 0);
+        var pause = new CompletableFuture<Void>();
+        doAnswer(call -> {
+            FoliaBlockPosition at = call.getArgument(0);
+            Consumer<Block> action = call.getArgument(1);
+            if (at.equals(shell.position())) {
+                action.accept(block);
+            } else if (unloaded.get() || reloading && at.equals(missed) && !pause.isDone()) {
+                return CompletableFuture.failedFuture(new CancellationException());
+            } else {
+                action.accept(neighbor);
+                if (scenario.equals("核验中卸载") || reloading) {
+                    return pause;
+                }
+            }
+            return CompletableFuture.completedFuture(null);
+        }).when(execution).runAtBlock(any(), any());
+        var access = new WorkshopAccess(presence, store, transactions, production, sites, execution, mock());
+        var positions = new ArrayList<MachineRef>();
+        if (!missing) {
+            positions.add(shell);
+        }
+        if (scenario.equals("离线超额")) {
+            positions.add(new MachineRef(new FoliaBlockPosition(fixture.worldId, 16, 20, 7),
+                    PlanterTier.BASIC.key(), UUID.randomUUID(), UUID.randomUUID()));
+            positions.add(new MachineRef(new FoliaBlockPosition(fixture.worldId, 17, 100, 7),
+                    PlanterTier.POWERED.key(), UUID.randomUUID(), UUID.randomUUID()));
+        }
+        sites.restore(new WorkshopStore.Recovery(positions, Map.of()));
+        sites.scan(fixture.chunk);
+        sites.initialRegistrations().toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertTrue(presence.scanned());
+        presence.activate();
+        if (!modern) {
+            assertTrue(access.machines(shell.ownerId()).isEmpty());
+            assertTrue(access.pending(shell));
+            assertFalse(access.authorized(actor, shell));
+            assertThrows(ExecutionException.class, () -> access.submit(shell,
+                    WorkshopRequest.of(UUID.randomUUID(), "logistics.first_load"),
+                    edit -> fail("待核旧壳不能接入物流。")).toCompletableFuture().get(1, TimeUnit.SECONDS));
+        }
+        sites.activateShells(null);
+        if (reloading) {
+            // 一个邻区先取消，其余回调尚未交齐。期间同一邻区的多次通知只需补做一轮。
+            sites.activateShells(WorkshopArea.at(missed));
+            sites.activateShells(WorkshopArea.at(missed));
+            assertEquals(original, current.get());
+            pause.complete(null);
+            verify(execution, times(2)).runAtBlock(eq(missed), any());
+        }
+        if (scenario.equals("核验中卸载")) {
+            sites.unloaded(shell.position(), body);
+            pause.complete(null);
+            assertEquals(original, current.get());
+            sites.loaded(block, body);
+        }
+        if (scenario.equals("离线超额") || unloaded.get()) {
+            assertEquals(original, current.get());
+            assertTrue(access.pending(shell));
+            var owner = new FoliaOnlinePlayerRef(shell.ownerId(), actor.getName(), connection);
+            assertNull(sites.actor(shell, owner));
+            when(actor.getUniqueId()).thenReturn(UUID.randomUUID());
+            assertFalse(sites.beginBreak(block, body, actor, ignored -> true));
+            when(actor.getUniqueId()).thenReturn(shell.ownerId());
+            assertTrue(sites.beginBreak(block, body, actor, ignored -> true));
+            assertTrue(sites.verifyBreak(block, body, actor));
+            sites.abortBreak(body);
+            if (!unloaded.getAndSet(false)) {
+                verify(store, never()).finish(any(), any());
+                return;
+            }
+            sites.activateShells(WorkshopArea.at(shell.position()));
+        }
+        var activated = current.get();
+        assertEquals(shell, activated.ref());
+        assertEquals(modern ? 1 : 2, activated.revision());
+        assertTrue(activated.fields().containsKey("growth"));
+        assertTrue(codec.removable(activated));
+        assertTrue(access.authorized(actor, shell));
+        assertEquals(List.of(shell), access.machines(shell.ownerId()));
+        sites.unloaded(shell.position(), body);
+        sites.loaded(block, body);
+        assertEquals(activated, current.get());
+        verify(store, times(missing && !modern ? 2 : 1)).finish(any(), any());
+        writers.drain().toCompletableFuture().get(1, TimeUnit.SECONDS);
     }
 
     /** 恢复已有成品的生产机，停在正式区块回读完成、首次 Region 复访尚未执行的时刻。 */
@@ -183,7 +399,7 @@ final class WorkshopSitesTest {
         verify(rule).validateLoad(stock);
         verify(store).isolate(List.of(ref));
         verify(events, never()).changed(ref, Change.LOADED);
-        verify(persistence).checkpoint(eq(ref.position()), eq(instance), any(), anyString());
+        verify(persistence).checkpoint(eq(ref.position()), eq(instance), any(), anyString(), isNull(), isNull());
         assertEquals(new WorkshopAnchor(ref, ticket, 0).encode(),
                 anchors.read(fixture.chunk, ref.position()).orElseThrow());
         assertEquals(ref, presence.at(ref.position()));
@@ -303,7 +519,7 @@ final class WorkshopSitesTest {
         var confirmed = new CompletableFuture<Boolean>();
         var anchor = new WorkshopAnchor(ref, ticket, 0);
         when(blocks.find(block)).thenReturn(Optional.of(instance));
-        when(persistence.checkpoint(eq(ref.position()), eq(instance), any(), eq(anchor.encode())))
+        when(persistence.checkpoint(eq(ref.position()), eq(instance), any(), eq(anchor.encode()), isNull(), isNull()))
                 .thenReturn(confirmed);
         if (historical) {
             anchors.write(fixture.chunk, ref.position(), anchor.encode());
@@ -332,7 +548,7 @@ final class WorkshopSitesTest {
         assertFalse(presence.authorized(actor, ref));
         sites.loaded(block, instance);
         assertTrue(presence.authorized(actor, ref));
-        verify(persistence).checkpoint(eq(ref.position()), eq(instance), any(), eq(anchor.encode()));
+        verify(persistence).checkpoint(eq(ref.position()), eq(instance), any(), eq(anchor.encode()), isNull(), isNull());
         verify(events, times(2)).changed(ref, Change.LOADED);
         writers.drain().toCompletableFuture().get(1, TimeUnit.SECONDS);
     }
@@ -341,7 +557,7 @@ final class WorkshopSitesTest {
     void failedCheckpointBlocksTheDatabaseAndCannotProduceAHealthyStop() {
         restore(false);
         var pending = new CompletableFuture<Boolean>();
-        when(persistence.checkpoint(any(), any(), any(), anyString())).thenReturn(pending);
+        when(persistence.checkpoint(any(), any(), any(), anyString(), isNull(), isNull())).thenReturn(pending);
         assertTrue(sites.reserve(block, actor, instance.type(), ticket));
         sites.placed(block, instance);
         var drain = writers.drain().toCompletableFuture();
@@ -358,7 +574,7 @@ final class WorkshopSitesTest {
     void unloadBeforeCaptureResumesTheOriginalSiteAndOperation() throws Exception {
         restore(false);
         when(blocks.find(block)).thenReturn(Optional.of(instance));
-        when(persistence.checkpoint(any(), any(), any(), anyString()))
+        when(persistence.checkpoint(any(), any(), any(), anyString(), isNull(), isNull()))
                 .thenReturn(CompletableFuture.completedFuture(false))
                 .thenReturn(CompletableFuture.completedFuture(true));
         assertTrue(sites.reserve(block, actor, instance.type(), ticket));
@@ -375,21 +591,111 @@ final class WorkshopSitesTest {
         writers.drain().toCompletableFuture().get(1, TimeUnit.SECONDS);
     }
 
-    @Test
-    void retirementCannotWriteUntilTheOriginalIdentityIsAbsentFromDisk() throws Exception {
+    /** 从真实玩家拆机入口取得本次写下的原号。区块回读和同主回执由各例独立推进。 */
+    private WorkshopAnchor removeOnline() {
         restore(true);
-        var confirmed = new CompletableFuture<Boolean>();
-        when(persistence.checkpoint(eq(ref.position()), isNull(), any(), anyString())).thenReturn(confirmed);
         var edit = mock(WorkshopEdit.class);
         when(transactions.edit(any(), eq(row), isNull())).thenReturn(edit);
         when(transactions.settle(any(), any())).thenReturn(receipt);
         anchors.write(fixture.chunk, ref.position(), new WorkshopAnchor(ref, ticket, 0).encode());
         assertTrue(presence.load(ref));
         assertTrue(sites.beginBreak(block, instance, actor, ignored -> true));
+        when(blocks.find(block)).thenReturn(Optional.of(instance));
+        assertTrue(sites.verifyBreak(block, instance, actor));
+        when(blocks.find(block)).thenReturn(Optional.empty());
+        when(block.getType()).thenReturn(Material.AIR);
         sites.removed(block, instance, FoliaBlockRemoval.PLAYER_BREAK);
+        return WorkshopAnchor.decode(ref.position(), anchors.read(fixture.chunk, ref.position()).orElseThrow());
+    }
+
+    /** 拒绝和取消不消费原资格。原生事件链中的容量、手持或模式变化都必须在真正移块前挡住。 */
+    @Test
+    void removalChecksTheSamePlayerAndCapacityAgainBeforeMovingTheBlock() throws Exception {
+        restore(true);
+        var original = new WorkshopAnchor(ref, ticket, 0).encode();
+        anchors.write(fixture.chunk, ref.position(), original);
+        when(blocks.find(block)).thenReturn(Optional.of(instance));
+        assertTrue(presence.load(ref));
+        when(actor.getUniqueId()).thenReturn(UUID.randomUUID());
+        assertFalse(sites.beginBreak(block, instance, actor, ignored -> true));
+        when(actor.getUniqueId()).thenReturn(ref.ownerId());
+        when(claims.sample(instance.type())).thenThrow(new IllegalStateException("物品定义已变化。"))
+                .thenReturn(new StackSample(1, "AQ==", 64));
+        assertFalse(sites.beginBreak(block, instance, actor, ignored -> true));
+        assertTrue(writers.accepting());
+        when(claims.fits(eq(actor), any())).thenReturn(false);
+        assertFalse(sites.beginBreak(block, instance, actor, ignored -> true));
+        assertTrue(presence.authorized(actor, ref));
+        when(claims.fits(eq(actor), any())).thenReturn(true, false, true);
+        assertTrue(sites.beginBreak(block, instance, actor, ignored -> true));
+        assertFalse(sites.verifyBreak(block, instance, actor));
+        sites.abortBreak(instance);
+        assertTrue(sites.beginBreak(block, instance, actor, ignored -> true));
+        when(claims.wrench(actor)).thenReturn(false);
+        assertFalse(sites.verifyBreak(block, instance, actor));
+        sites.abortBreak(instance);
+        when(claims.wrench(actor)).thenReturn(true);
+        assertTrue(sites.beginBreak(block, instance, actor, ignored -> true));
+        when(actor.getGameMode()).thenReturn(GameMode.CREATIVE);
+        assertFalse(sites.verifyBreak(block, instance, actor));
+        sites.abortBreak(instance);
+        assertTrue(presence.authorized(actor, ref));
+        assertEquals(original, anchors.read(fixture.chunk, ref.position()).orElseThrow());
+        verifyNoInteractions(persistence);
+        verify(store, never()).serial(any(), any());
+        writers.drain().toCompletableFuture().get(1, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void creativeRetiresWithoutIssuingAnItemOrTakingABagSlot() throws Exception {
+        when(actor.getGameMode()).thenReturn(GameMode.CREATIVE);
+        var marker = removeOnline();
+        assertNotNull(marker.receipt());
+        assertNull(marker.receipt().sample());
+        when(store.retiredBy(ref.instanceId(), marker.operation())).thenReturn(true);
+        receipt.complete(new Transfer(marker.operation(), 1, Transfer.Status.COMMITTED));
+        visit.accept(block);
+        scheduled.complete(null);
+        writers.drain().toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertTrue(anchors.read(fixture.chunk, ref.position()).isEmpty());
+        verify(claims, never()).sample(any());
+        verify(claims, never()).fits(any(), any());
+        verify(claims, never()).claim(any(), any());
+    }
+
+    @Test
+    void unloadedRemovalKeepsTheExactSampleAndNotifiesOnlyTheOriginalConnection() throws Exception {
+        when(persistence.checkpoint(any(), any(), any(), anyString(), same(block), eq(Material.AIR)))
+                .thenReturn(CompletableFuture.completedFuture(false));
+        var marker = removeOnline();
+        assertNotNull(marker.receipt().sample());
+        verify(claims).verifying(new FoliaOnlinePlayerRef(ref.ownerId(), actor.getName(), connection));
+        verify(store, never()).serial(any(), any());
+        assertEquals(marker.encode(), anchors.read(fixture.chunk, ref.position()).orElseThrow());
         sites.scan(fixture.chunk);
-        var marker = WorkshopAnchor.decode(ref.position(), anchors.read(fixture.chunk, ref.position()).orElseThrow());
-        verify(persistence).checkpoint(eq(ref.position()), isNull(), any(), eq(marker.encode()));
+        verify(persistence).checkpoint(eq(ref.position()), isNull(), any(), eq(marker.encode()), isNull(), eq(Material.AIR));
+        when(store.retiredBy(ref.instanceId(), marker.operation())).thenReturn(true);
+        receipt.complete(new Transfer(marker.operation(), 1, Transfer.Status.COMMITTED));
+        visit.accept(block);
+        scheduled.complete(null);
+        writers.drain().toCompletableFuture().get(1, TimeUnit.SECONDS);
+        verify(claims, never()).claim(any(), any());
+        assertTrue(anchors.read(fixture.chunk, ref.position()).isEmpty());
+    }
+
+    @Test
+    void retirementCannotWriteUntilTheOriginalIdentityIsAbsentFromDisk() throws Exception {
+        var confirmed = new CompletableFuture<Boolean>();
+        when(persistence.checkpoint(eq(ref.position()), isNull(), any(), anyString(), same(block), eq(Material.AIR)))
+                .thenReturn(confirmed);
+        var marker = removeOnline();
+        sites.scan(fixture.chunk);
+        verify(persistence).checkpoint(eq(ref.position()), isNull(), any(), eq(marker.encode()), same(block), eq(Material.AIR));
+        verifyNoMoreInteractions(persistence);
+        assertFalse(sites.reserve(block, actor, instance.type(), UUID.randomUUID()));
+        var occupied = FoliaMessages.bundled("workshop").text("workshop.teaneko.error.occupied");
+        verify(actor).sendMessage(Component.text(occupied, NamedTextColor.YELLOW));
+        assertEquals(marker.encode(), anchors.read(fixture.chunk, ref.position()).orElseThrow());
         verify(store, never()).serial(any(), any());
         var drain = writers.drain().toCompletableFuture();
         assertFalse(drain.isDone());
@@ -398,6 +704,7 @@ final class WorkshopSitesTest {
         verify(transactions).settle(any(), eq(committed));
         when(store.retiredBy(ref.instanceId(), marker.operation())).thenReturn(true);
         receipt.complete(committed);
+        verify(execution).runAtBlock(eq(ref.position()), any());
         visit.accept(block);
         drain.get(1, TimeUnit.SECONDS);
         assertNull(presence.at(ref.position()));
@@ -502,6 +809,7 @@ final class WorkshopSitesTest {
         }
         assertTrue(sites.beginBreak(block, instance, actor, ignored -> true));
         assertFalse(sites.beginBreak(neighbor, next, actor, ignored -> true));
+        assertFalse(sites.beginBreak(other, independent, actor, ignored -> fail("不能拆除其他机主的机器。")));
         when(actor.getUniqueId()).thenReturn(second.ownerId());
         assertTrue(sites.beginBreak(other, independent, actor, ignored -> true));
         sites.abortBreak(instance);
@@ -510,26 +818,35 @@ final class WorkshopSitesTest {
         sites.abortBreak(next);
         sites.abortBreak(independent);
         verify(store, never()).serial(any(), any());
+        verifyNoInteractions(persistence);
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void recoveredMarkerWaitsForScanOrPendingPlayerDecisionBeforeCleaningRelations(boolean startup) {
+    @ValueSource(strings = {"启动扫描", "玩家取消", "邻机缺锚"})
+    void recoveredMarkerWaitsForScanOrPendingPlayerDecisionBeforeCleaningRelations(String outcome) {
         when(store.current(ref)).thenReturn(row);
         sites.restore(new WorkshopStore.Recovery(List.of(ref), Map.of()));
         var marker = new WorkshopAnchor(ref, ticket, row.revision());
         anchors.write(fixture.chunk, ref.position(), marker.encode());
         var other = new FoliaBlockInstance(instance.type(), UUID.randomUUID(), Material.GLASS);
-        if (!startup) {
+        var neighbor = fixture.block(4, 64, 7, Material.GLASS);
+        if (!"启动扫描".equals(outcome)) {
             assertTrue(presence.scanned());
             presence.activate();
-            var neighbor = fixture.block(4, 64, 7, Material.GLASS);
             var member = new MachineRef(FoliaBlockPosition.capture(neighbor), other.type(), other.instanceId(),
                     ref.ownerId());
             when(store.current(member)).thenReturn(new MachineRecord(member, 1, Map.of(), "空机"));
             assertTrue(presence.register(member));
             assertTrue(presence.load(member));
             assertTrue(sites.beginBreak(neighbor, other, actor, ignored -> true));
+            if ("邻机缺锚".equals(outcome)) {
+                anchors.write(fixture.chunk, member.position(), new WorkshopAnchor(member, UUID.randomUUID(), 0).encode());
+                when(blocks.find(neighbor)).thenReturn(Optional.of(other));
+                assertTrue(sites.verifyBreak(neighbor, other, actor));
+                anchors.remove(fixture.chunk, member.position());
+                when(blocks.find(neighbor)).thenReturn(Optional.empty());
+                when(neighbor.getType()).thenReturn(Material.AIR);
+            }
         }
         var edit = mock(WorkshopEdit.class);
         when(transactions.edit(any(), eq(row), isNull())).thenReturn(edit);
@@ -537,12 +854,23 @@ final class WorkshopSitesTest {
         sites.scan(fixture.chunk);
         assertTrue(presence.breaking(ref));
         verify(store, never()).serial(any(), any());
-        if (startup) {
+        verifyNoInteractions(persistence);
+        if ("启动扫描".equals(outcome)) {
             assertTrue(sites.initialRegistrations().toCompletableFuture().isDone());
             assertTrue(presence.scanned());
+        } else if ("邻机缺锚".equals(outcome)) {
+            assertThrows(IllegalStateException.class,
+                    () -> sites.removed(neighbor, other, FoliaBlockRemoval.PLAYER_BREAK));
+            var drain = writers.drain().toCompletableFuture();
+            assertThrows(ExecutionException.class, () -> drain.get(1, TimeUnit.SECONDS));
+            verifyNoInteractions(persistence);
+            verify(store, never()).serial(any(), any());
+            assertEquals(marker.encode(), anchors.read(fixture.chunk, ref.position()).orElseThrow());
+            return;
         } else {
             sites.abortBreak(other);
         }
+        verify(persistence).checkpoint(eq(ref.position()), isNull(), any(), eq(marker.encode()), isNull(), isNull());
         verify(events).removing(ref, edit);
         when(store.retiredBy(ref.instanceId(), ticket)).thenReturn(true);
         receipt.complete(new Transfer(ticket, 1, Transfer.Status.COMMITTED));
@@ -635,7 +963,7 @@ final class WorkshopSitesTest {
         when(store.grant(eq(area.key()), isNull(), anyString())).thenReturn(CompletableFuture.completedFuture(null));
         when(store.grant(eq(area.key()), anyString(), isNull())).thenReturn(released);
         sites.warm(area);
-        assertTrue(sites.reserve(block, actor, WorkshopPlots.PLANTER, ticket));
+        assertTrue(sites.reserve(block, actor, PlanterTier.AUTO.key(), ticket));
         sites.unloading(area);
         var drain = writers.drain().toCompletableFuture();
         verify(store, never()).grant(eq(area.key()), anyString(), isNull());
@@ -662,6 +990,10 @@ final class WorkshopSitesTest {
             anchors.write(fixture.chunk, ref.position(), new WorkshopAnchor(ref, ticket, 0).encode());
             assertTrue(presence.load(ref));
             assertTrue(sites.beginBreak(block, instance, actor, ignored -> true));
+            when(blocks.find(block)).thenReturn(Optional.of(instance));
+            assertTrue(sites.verifyBreak(block, instance, actor));
+            when(blocks.find(block)).thenReturn(Optional.empty());
+            when(block.getType()).thenReturn(Material.AIR);
             drain = writers.drain().toCompletableFuture();
             assertFalse(drain.isDone());
             sites.removed(block, instance, FoliaBlockRemoval.PLAYER_BREAK);
@@ -679,10 +1011,93 @@ final class WorkshopSitesTest {
         assertNull(presence.at(ref.position()));
         assertFalse(drain.isDone());
         assertEquals(marker.encode(), anchors.read(fixture.chunk, ref.position()).orElseThrow());
+        verify(persistence).checkpoint(eq(ref.position()), isNull(), any(), eq(marker.encode()),
+                resumed ? isNull() : same(block), resumed ? isNull() : eq(Material.AIR));
+        doAnswer(call -> {
+            assertTrue(anchors.read(fixture.chunk, ref.position()).isEmpty());
+            return null;
+        }).when(persistence).resumeFluids(block);
+        verify(execution).runAtBlock(eq(ref.position()), any());
+        when(blocks.find(block)).thenAnswer(call -> {
+            scheduled.cancel(false);
+            assertFalse(drain.isDone());
+            return Optional.empty();
+        });
         visit.accept(block);
-        scheduled.complete(null);
         drain.get(1, TimeUnit.SECONDS);
         assertTrue(anchors.read(fixture.chunk, ref.position()).isEmpty());
+        verify(persistence, times(resumed ? 0 : 1)).resumeFluids(block);
+        verify(events).changed(ref, Change.REMOVED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void failedReturnOrMismatchedRetirementKeepsTheOriginalMarker(boolean failedReturn) {
+        when(persistence.checkpoint(eq(ref.position()), isNull(), any(), anyString(), same(block), eq(Material.AIR)))
+                .thenReturn(failedReturn ? CompletableFuture.failedStage(new IllegalStateException("归票失败"))
+                        : CompletableFuture.completedFuture(true));
+        var marker = removeOnline();
+        if (failedReturn) {
+            verify(store, never()).serial(any(), any());
+        } else {
+            when(store.retiredBy(ref.instanceId(), ticket)).thenReturn(true);
+            receipt.complete(new Transfer(marker.operation(), 1, Transfer.Status.COMMITTED));
+            verify(store).retiredBy(ref.instanceId(), marker.operation());
+        }
+        verify(execution, never()).runAtBlock(any(), any());
+        verify(events, never()).changed(ref, Change.REMOVED);
+        assertEquals(marker.encode(), anchors.read(fixture.chunk, ref.position()).orElseThrow());
+        var drain = writers.drain().toCompletableFuture();
+        assertThrows(ExecutionException.class, () -> drain.get(1, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void ordinaryReplacementAfterRetirementKeepsTheBlockAndReleasesTheSite() throws Exception {
+        var marker = removeOnline();
+        when(store.retiredBy(ref.instanceId(), marker.operation())).thenReturn(true);
+        receipt.complete(new Transfer(marker.operation(), 1, Transfer.Status.COMMITTED));
+        when(block.getType()).thenReturn(Material.WATER);
+        visit.accept(block);
+        scheduled.complete(null);
+        assertTrue(anchors.read(fixture.chunk, ref.position()).isEmpty());
+        verify(block, never()).setType(any());
+        verify(block, never()).setType(any(), anyBoolean());
+        verify(claims).claim(any(), eq(marker.operation()));
+        writers.drain().toCompletableFuture().get(1, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void ordinaryReplacementWithoutRetirementProofCannotCreateAReturn() {
+        restore(true);
+        var marker = new WorkshopAnchor(new WorkshopReturn(store.archive(), ref, row.revision(), ticket,
+                ref.ownerId(), new StackSample(1, "AQ==", 64)));
+        anchors.write(fixture.chunk, ref.position(), marker.encode());
+        when(block.getType()).thenReturn(Material.STONE);
+        sites.scan(fixture.chunk);
+        verifyNoInteractions(persistence);
+        verify(store, never()).serial(any(), any());
+        verify(claims, never()).claim(any(), any());
+        assertEquals(marker.encode(), anchors.read(fixture.chunk, ref.position()).orElseThrow());
+    }
+
+    @Test
+    void lateRetirementCannotEraseTheNextMachineAfterRecovery() throws Exception {
+        var marker = removeOnline();
+        when(store.retiredBy(ref.instanceId(), marker.operation())).thenReturn(true);
+        var committed = new Transfer(marker.operation(), 1, Transfer.Status.COMMITTED);
+        when(store.previous(WorkshopJournal.retirement(marker.receipt()))).thenReturn(committed);
+        receipt.complete(committed);
+        var earlier = visit;
+        sites.scan(fixture.chunk);
+        visit.accept(block);
+        assertTrue(anchors.read(fixture.chunk, ref.position()).isEmpty());
+        var replacement = new MachineRef(ref.position(), ref.type(), UUID.randomUUID(), ref.ownerId());
+        var next = new WorkshopAnchor(replacement, UUID.randomUUID(), 0).encode();
+        anchors.write(fixture.chunk, ref.position(), next);
+        earlier.accept(block);
+        writers.drain().toCompletableFuture().get(1, TimeUnit.SECONDS);
+        assertEquals(next, anchors.read(fixture.chunk, ref.position()).orElseThrow());
+        verify(persistence).resumeFluids(block);
         verify(events).changed(ref, Change.REMOVED);
     }
 

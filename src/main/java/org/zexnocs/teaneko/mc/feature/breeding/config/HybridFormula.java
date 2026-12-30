@@ -14,13 +14,14 @@ import java.util.function.ToDoubleFunction;
  * 这里只定义阶段和运算语义，具体常数、曲线及门槛来自共享文件。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 public final class HybridFormula {
     private static final Set<String> FLAGS = Set.of("poor", "bloom", "higherGap");
     final boolean diversity;
+    private final boolean extension;
     private final Expression x;
     private final Expression initial;
     private final Expression sprout;
@@ -37,7 +38,8 @@ public final class HybridFormula {
     private final ConcurrentHashMap<Gap, Double> retentions = new ConcurrentHashMap<>();
 
     /** 只编译本版允许的分配阶段，所有版本共用相同的出苗、基础率和特性语义。 */
-    HybridFormula(HybridNode formulas, boolean diversity) {
+    HybridFormula(HybridNode formulas, boolean diversity, boolean extension) {
+        this.extension = extension;
         this.diversity = diversity;
         if (diversity) {
             formulas.fields("x", "r0", "r", "B", "U", "q", "h", "intro", "direct", "explore",
@@ -69,12 +71,31 @@ public final class HybridFormula {
         initial = compile(formulas.get("r0"), "x");
         sprout = compile(formulas.get("r"), "r0", "A", "poor", "bloom");
         base = compile(formulas.get("B"), "t");
-        mutable = compile(formulas.get("U"), "E", "N");
+        var gain = formulas.get("U");
         var strength = formulas.get("q");
-        weight = compile(strength, "H", "B", "D", "U", "F");
-        // 仅在准确识别此语法树时才允许教程解释为每级相加。自定义写法仍照常执行。
-        additiveWeight = strength.node().toString().equals("""
-                ["*",["+",["+","H",["*","B","D"]],["*","B","U"]],"F"]""");
+        // 新版普通需求不可引用易变，旧公式中的并列数也不能进入分组增益。
+        if (extension) {
+            mutable = compile(gain, "E");
+            double previous = mutable.probability(0);
+            if (previous != 0) {
+                throw gain.error("未携带易变时增益必须为零。");
+            }
+            for (int level = 1; level <= 3; level++) {
+                double next = mutable.probability(level);
+                if (next < previous) {
+                    throw gain.error("易变增益不能随等级降低。");
+                }
+                previous = next;
+            }
+            weight = compile(strength, "H", "B", "D", "F");
+            additiveWeight = strength.node().toString().equals("""
+                    ["*",["+","H",["*","B","D"]],"F"]""");
+        } else {
+            mutable = compile(gain, "E", "N");
+            weight = compile(strength, "H", "B", "D", "U", "F");
+            additiveWeight = strength.node().toString().equals("""
+                    ["*",["+",["+","H",["*","B","D"]],["*","B","U"]],"F"]""");
+        }
         var bloom = compile(formulas.get("h"), "bloom");
         plainRetention = bloom.probability(0);
         bloomRetention = bloom.probability(1);
@@ -82,7 +103,15 @@ public final class HybridFormula {
 
     /** @return 本次配置的数值算法标识，独立于发布名和原始字节摘要 */
     public String algorithm() {
+        if (extension) {
+            return "teaneko.hybrid.numeric/3";
+        }
         return diversity ? "teaneko.hybrid.numeric/2" : "teaneko.hybrid.numeric/1";
+    }
+
+    /** @return 是否按固定参考计算需求并在普通分配后共享易变 */
+    public boolean extension() {
+        return extension;
     }
 
     /** @return 从两株生效性状推导的每检出苗率，突破沿用独立算法 */
@@ -103,14 +132,15 @@ public final class HybridFormula {
                 key -> stage("F").probability(key.left, key.right));
     }
 
-    /** @return 最高层每个目标获得的易变相对加成 */
+    /** @return 新版的分组易变增幅上限，旧版为最高层每个目标的相对加成 */
     public double mutable(int level, int count) {
         return mutable.nonNegative(level, count);
     }
 
     /** @return 尚未参加组限与总限的原始分配权重 */
     public double weight(double hybrid, double rate, double boost, double bonus, double factor) {
-        return weight.nonNegative(hybrid, rate, boost, bonus, factor);
+        return extension ? weight.nonNegative(hybrid, rate, boost, factor)
+                : weight.nonNegative(hybrid, rate, boost, bonus, factor);
     }
 
     /** @return 计算阶差后保留的比例 */
@@ -230,7 +260,79 @@ public final class HybridFormula {
         return root;
     }
 
-    /** @return 是否能将定向和易变准确解释为基于基础率的两项加成 */
+    /**
+     * 仅以原始参考列求组内参考倍率。没有实际目标的阶不参与参考总额。
+     *
+     * @param tier 普通目标阶位
+     * @param scores 同阶参考分子，降序排列，已按不同亲本各扣除一次同需求向量
+     * @return 尚未折算默认基础率和亲本倍率的参考合计
+     */
+    public double referenceTotal(int tier, double[] scores) {
+        if (scores.length == 0) {
+            return 0;
+        }
+        double best = scores[0] / 20000;
+        double ratio = 1;
+        if (tier == 1) {
+            double sum = 0;
+            for (double score : scores) {
+                sum += stage("explore").nonNegative(score / 20000);
+            }
+            var reserve = stage("reserve");
+            ratio = Math.min(1, reserve.divide(sum, reserve.nonNegative(best)));
+        }
+        return stage("focus").nonNegative(best) + stage("search").nonNegative(best) * ratio;
+    }
+
+    /**
+     * 每种只用自己的分数替代参考首项，不改变其他候选的分母。无参考时探索以满分权重归一化。
+     *
+     * @param tier 目标阶位
+     * @param score 目标的整数吻合分子
+     * @param scores 同阶降序参考分子
+     * @return 目标在竞争前的普通分配倍率
+     */
+    public double referenceShare(int tier, double score, double[] scores) {
+        var direct = stage("direct");
+        var explore = stage("explore");
+        double highest = scores.length == 0 ? score : Math.max(score, scores[0]);
+        double best = highest / 20000;
+        double directed = stage("focus").nonNegative(best);
+        double explored = explore.product(stage("search").nonNegative(best), explore.nonNegative(score / 20000));
+        if (scores.length == 0) {
+            return directed + explore.divide(explored, explore.nonNegative(1));
+        }
+        double target = direct.nonNegative((highest - score) / 20000);
+        double[] weights = new double[scores.length];
+        double sumDirect = 0;
+        double sumExplore = 0;
+        for (int i = 0; i < scores.length; i++) {
+            double units = i == 0 ? highest : scores[i];
+            weights[i] = direct.nonNegative((highest - units) / 20000);
+            sumDirect += weights[i];
+            sumExplore += explore.nonNegative(units / 20000);
+        }
+        if (!Double.isFinite(sumDirect) || !Double.isFinite(sumExplore)) {
+            throw new HybridValidationException(HybridNode.RESOURCE, "$.rules.reference", "参考权重合计溢出。", null);
+        }
+        if (tier == 1) {
+            Arrays.sort(weights);
+            double portion = 0;
+            double last = 0;
+            for (int i = 0; i < weights.length; i++) {
+                double current = Math.min(target, weights[i]);
+                portion += (current - last) / (weights.length - i);
+                last = current;
+            }
+            directed = direct.product(directed, portion);
+            sumExplore = Math.max(sumExplore, stage("reserve").nonNegative(best));
+        } else {
+            directed = direct.divide(direct.product(directed, target), sumDirect);
+        }
+        return directed + explore.divide(explored, sumExplore);
+    }
+
+    /** @return 是否能按标准表达式向玩家说明定向加成 */
     public boolean additiveWeight() {
         return additiveWeight;
     }

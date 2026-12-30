@@ -54,9 +54,9 @@ import java.util.logging.Logger;
  * 同一窗口只保留当前页面的订阅，数据通知合并后在所属实体域更新展示和动作。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.0.0
- * @version MC-1.9.0
+ * @version MC-1.14.0
  */
 @TeaNekoInitializer(priority = 500, dependsOn = {FoliaExecutionService.class, IFoliaItemRegistry.class})
 public final class FoliaMenuService extends FoliaMenuListener {
@@ -785,7 +785,7 @@ public final class FoliaMenuService extends FoliaMenuListener {
     }
 
     /**
-     * 取消菜单视图中的全部物品移动，仅把未被其他扩展取消的普通左右键交给按钮。
+     * 取消全部物品移动并尊重已有拒绝。Shift 左右键只交给显式开启的只读上栏按钮。
      *
      * @param event 玩家库存点击
      */
@@ -806,7 +806,8 @@ public final class FoliaMenuService extends FoliaMenuListener {
             return;
         }
         ClickType click = event.getClick();
-        if (click != ClickType.LEFT && click != ClickType.RIGHT) {
+        boolean shift = click == ClickType.SHIFT_LEFT || click == ClickType.SHIFT_RIGHT;
+        if (!shift && click != ClickType.LEFT && click != ClickType.RIGHT) {
             return;
         }
         int slot = event.getRawSlot();
@@ -815,7 +816,14 @@ public final class FoliaMenuService extends FoliaMenuListener {
             return;
         }
         var deposit = page == null ? null : page.deposit;
-        if (deposit != null) {
+        if (shift) {
+            var top = event.getView().getTopInventory();
+            if (deposit != null || slot < 0 || slot >= top.getSize() || event.getClickedInventory() != top
+                    || event.getAction() != InventoryAction.MOVE_TO_OTHER_INVENTORY
+                    || !player.getItemOnCursor().isEmpty()) {
+                return;
+            }
+        } else if (deposit != null) {
             var view = event.getView();
             var expected = click == ClickType.LEFT ? InventoryAction.PICKUP_ALL : InventoryAction.PICKUP_HALF;
             if (event.getAction() != expected || !player.getItemOnCursor().isEmpty() || slot < 0) {
@@ -843,7 +851,7 @@ public final class FoliaMenuService extends FoliaMenuListener {
             }
         }
         var button = session.buttons.get(slot);
-        if (button == null || deposit != null && !button.hasAction()) {
+        if (button == null || shift && !button.acceptsShiftClicks() || deposit != null && !button.hasAction()) {
             return;
         }
         var request = new FoliaMenuClick(session.player, session.id, slot, click);

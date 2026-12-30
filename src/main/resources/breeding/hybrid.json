@@ -1,6 +1,6 @@
 {
-  "schema": "teaneko.hybrid/2",
-  "release": "MC-1.9.0-diversity-35",
+  "schema": "teaneko.hybrid/3",
+  "release": "MC-1.13.0-extension-35",
   "channel": "official",
   "components": [
     "GRAIN",
@@ -70,6 +70,31 @@
     "maxTierStep": 1,
     "shareCap": 0.3,
     "sameSpecies": 0.25,
+    "minReserve": 0.01,
+    "maxReserve": 0.10,
+    "reference": {
+      "1": [
+        {"GRAIN":50,"RED":50},
+        {"FLUFF":50,"RED":50},
+        {"FLUFF":50,"PULP":50},
+        {"SPORE":50,"GLOW":50},
+        {"TIDE":75,"NECTAR":25},
+        {"FLUFF":25,"NECTAR":25,"GLOW":50},
+        {"FLUFF":50,"NECTAR":25,"SHADE":25},
+        {"RED":40,"SPORE":30,"SHADE":30},
+        {"GRAIN":50,"TIDE":50}
+      ],
+      "2": [
+        {"GRAIN":35,"FLUFF":30,"RED":15,"PULP":20},
+        {"GRAIN":35,"RED":15,"TIDE":35,"NECTAR":15}
+      ],
+      "3": [
+        {"GRAIN":40,"WOOD":60},
+        {"FLUFF":40,"RED":20,"PULP":10,"WOOD":30},
+        {"GRAIN":20,"FLUFF":30,"RED":20,"WOOD":30},
+        {"GRAIN":20,"FLUFF":10,"PULP":10,"WOOD":60}
+      ]
+    },
     "pools": {
       "intro": 0.1,
       "first": 0.04,
@@ -92,8 +117,8 @@
       "r0": ["+",0.08,["/",0.42,["+",1,["*",20,["pow",["/","x",9],["/",["ln",13.6],["ln",3]]]]]]],
       "r": ["min",1,["*",["*",["*","r0",["+",1,["*",0.1,"A"]]],["if","poor",0.85,1]],["if","bloom",1.2,1]]],
       "B": ["if",["<=","t",1],0.08,["/",["*",0.096,["+","t",2]],["+",["-",["*",["*",7,"t"],"t"],["*",9,"t"]],14]]],
-      "U": ["/",["*",0.1,"E"],"N"],
-      "q": ["*",["+",["+","H",["*","B","D"]],["*","B","U"]],"F"],
+      "U": ["*",0.1,"E"],
+      "q": ["*",["+","H",["*","B","D"]],"F"],
       "h": ["if","bloom",0.7,1],
       "intro": ["+",0.001,["*",0.999,["pow","s",6]]],
       "direct": ["pow",["-",1,["min",1,["/","gap",0.2]]],2],

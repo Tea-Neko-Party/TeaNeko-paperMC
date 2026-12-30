@@ -25,6 +25,8 @@
   "browser.teaneko.guide.collect.body": "八支猫尾穗加一枚铜锭\n合成拨轮。再用拨轮、\n漏斗和木桶做收集器。\n\n在盆边放置收集器，\n同高紧贴木桶或单箱。\n将箭头对准箱桶，\n选好栽培盆后确认。",
   "browser.teaneko.guide.network.title": "在家取货",
   "browser.teaneko.guide.network.body": "放置工坊中枢。\n将单品仓接入中枢，\n设为默认仓。\n再接入收集器，\n点「全网收一次」。\n\n在中枢查看在线库存，\n选仓取货。盆中待收\n产品入仓后才能取出。",
+  "browser.teaneko.guide.wrench.title": "搬机器",
+  "browser.teaneko.guide.wrench.body": "先停机，取空物品。\n若面板列出拆除影响，\n请核对后确认。\n\n用猫猫科技扳手\n右键机器，拆回背包。\n背包装不下就不会拆。\n左键挖不下来。",
   "browser.teaneko.category.all": "全部物品",
   "browser.teaneko.category.other": "其他",
   "browser.teaneko.category.machines": "机器",
@@ -75,5 +77,6 @@
   "browser.teaneko.smithing": "锻造",
   "browser.teaneko.stonecutting": "切石",
   "browser.teaneko.cooking": "烧制 · {ticks} 刻 · {xp} 经验",
-  "browser.teaneko.machine": "机器加工 · {scope}"
+  "browser.teaneko.machine": "机器加工 · {scope}",
+  "browser.teaneko.machine.generic": "机器加工"
 }

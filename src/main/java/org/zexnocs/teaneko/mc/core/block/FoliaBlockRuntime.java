@@ -1,18 +1,26 @@
 package org.zexnocs.teaneko.mc.core.block;
 
 import org.bukkit.Chunk;
+import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.entity.Player;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
 import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
+import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockGuard;
+import org.zexnocs.teaneko.mc.core.block.api.IFoliaPaidPlacement;
 import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaRefillGuard;
+import org.zexnocs.teaneko.mc.core.placement.bridge.IFoliaRemoval;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.util.*;
@@ -25,9 +33,9 @@ import java.util.logging.Logger;
  * 关闭后到达的旧回调不能通过重新初始化的服务访问下一批定义。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 final class FoliaBlockRuntime implements AutoCloseable {
     private final IFoliaItemRegistry items;
@@ -54,7 +62,16 @@ final class FoliaBlockRuntime implements AutoCloseable {
 
     /** 登记前验证载体和物品，扩展拒绝放置时撤回持久身份和新建的运行记录。 */
     FoliaBlockInstance attach(Block block, NamespacedKey type, @Nullable ItemStack sourceItem) {
+        return attach(block, type, sourceItem, null, -1);
+    }
+
+    /** 扣件接管只借用本次真实事件，在同一个身份回滚边界内登记预留。 */
+    FoliaBlockInstance attach(Block block, NamespacedKey type, @Nullable ItemStack sourceItem,
+                              @Nullable BlockPlaceEvent event, int slot) {
         var position = FoliaBlockPosition.capture(block);
+        if (refillPending(block)) {
+            throw new IllegalStateException("原格的拆除凭据尚未清除：" + position);
+        }
         beginChange(position);
         try {
             var definition = registry().get(type);
@@ -81,7 +98,11 @@ final class FoliaBlockRuntime implements AutoCloseable {
                     ignored -> new ConcurrentHashMap<>());
             activated.put(position, instance);
             try {
-                definition.onPlaced(block, instance, placedItem);
+                if (event == null) {
+                    definition.onPlaced(block, instance, placedItem);
+                } else {
+                    ((IFoliaPaidPlacement) definition).reserve(event, instance, slot, Objects.requireNonNull(sourceItem));
+                }
             } catch (RuntimeException | Error failure) {
                 cancelWake(position);
                 activated.remove(position, instance);
@@ -93,7 +114,16 @@ final class FoliaBlockRuntime implements AutoCloseable {
                 restoreCarrier(block, original, failure);
                 throw failure;
             }
-            views.refresh(block, instance);
+            if (event == null) {
+                views.refresh(block, instance);
+            } else {
+                // 扣件已交给持久预留，渲染失败不能令原版回滚已经受理的真实放置。
+                try {
+                    views.refresh(block, instance);
+                } catch (RuntimeException failure) {
+                    report("预留方块的外观刷新失败 " + position, failure);
+                }
+            }
             return instance;
         } finally {
             changing.remove(position);
@@ -134,6 +164,18 @@ final class FoliaBlockRuntime implements AutoCloseable {
         }
     }
 
+    /** 同步移块中由当前变更持有原格，随后只认所属区块里的未清凭据，复载时不依赖补扫顺序。 */
+    boolean refillPending(Block block) {
+        if (!FoliaRefillGuard.registered()) {
+            return false;
+        }
+        if (!changing.isEmpty() && changing.contains(FoliaBlockPosition.capture(block))) {
+            return true;
+        }
+        return FoliaRefillGuard.protectedAt(block.getChunk().getPersistentDataContainer(),
+                block.getX(), block.getY(), block.getZ());
+    }
+
     /** 读取区域内的持久身份，解码失败时保留原数据。 */
     Optional<FoliaBlockInstance> find(Block block) {
         registry();
@@ -167,15 +209,13 @@ final class FoliaBlockRuntime implements AutoCloseable {
         }
         var position = FoliaBlockPosition.capture(block);
         var instance = found.get();
+        if (reason == FoliaBlockRemoval.REPLACED && block.getType() != instance.carrier() && refillPending(block)) {
+            // 异常复载不能把待核格位当作普通覆盖，连同原身份一起删掉。
+            throw new IllegalStateException("待核方块载体不符，保留原有身份：" + position);
+        }
         beginChange(position);
         try {
-            identities.remove(block.getChunk(), position);
-            cancelWake(position);
-            var activated = active.get(new ChunkKey(position.worldId(), position.chunkX(), position.chunkZ()));
-            if (activated != null) {
-                activated.remove(position, instance);
-            }
-            views.remove(block, instance);
+            forget(block, position, instance);
             var definition = registry().get(instance.type());
             if (definition != null) {
                 try {
@@ -187,6 +227,148 @@ final class FoliaBlockRuntime implements AutoCloseable {
             return found;
         } finally {
             changing.remove(position);
+        }
+    }
+
+    /** 持有位置变更权时清除实物身份、唤醒和展示，异常由所属操作决定如何收尾。 */
+    private void forget(Block block, FoliaBlockPosition position, FoliaBlockInstance instance) {
+        identities.remove(block.getChunk(), position);
+        cancelWake(position);
+        var activated = active.get(new ChunkKey(position.worldId(), position.chunkX(), position.chunkZ()));
+        if (activated != null) {
+            activated.remove(position, instance);
+        }
+        views.remove(block, instance);
+    }
+
+    /**
+     * 仅由本次主手原生调用栈持有。物理移块前锁住原格，撤除旧身份和扩展同步记账结束后才释放。
+     * 普通破坏的预备掉落和 MONITOR 清理不参与该路径。
+     *
+     * @author zExNocs
+     * @date 2026/12/28
+     * @since MC-1.12.0
+     * @version MC-1.12.0
+     */
+    final class Removal implements IFoliaRemoval {
+        private final Block block;
+        private final FoliaBlockPosition position;
+        private final FoliaBlockInstance instance;
+        private final IFoliaBlockGuard guard;
+        private final Player actor;
+        private final GameMode mode;
+        private final int slot;
+        private boolean started;
+        private boolean reserved;
+        private boolean locked;
+
+        Removal(Block block, FoliaBlockInstance instance, IFoliaBlockGuard guard, Player actor) {
+            this.block = block;
+            this.position = FoliaBlockPosition.capture(block);
+            this.instance = instance;
+            this.guard = guard;
+            this.actor = actor;
+            this.mode = actor.getGameMode();
+            this.slot = actor.getInventory().getHeldItemSlot();
+        }
+
+        /** 原生侧另核对原始命中和完整手栈。平台只认当前注册的实物和当前实例。 */
+        private boolean unchanged() {
+            return actor.isConnected() && actor.getWorld() == block.getWorld() && mode == actor.getGameMode()
+                    && actor.getInventory().getHeldItemSlot() == slot
+                    && items.keyOf(actor.getInventory().getItemInMainHand()).filter(guard.breakTool()::equals).isPresent()
+                    && definition(instance.type()) == guard && block.getType() == instance.carrier()
+                    && find(block).filter(instance::equals).isPresent();
+        }
+
+        @Override
+        public boolean begin() {
+            if (started) {
+                return false;
+            }
+            started = true;
+            if (!unchanged() || changing.contains(position)) {
+                denied(false);
+                return false;
+            }
+            reserved = guard.beginBreak(block, instance, actor);
+            return reserved;
+        }
+
+        @Override
+        public boolean owns(BlockBreakEvent event, UUID id) {
+            return reserved && !locked && actor == event.getPlayer() && instance.instanceId().equals(id)
+                    && event.getBlock().getWorld() == block.getWorld()
+                    && position.equals(FoliaBlockPosition.capture(event.getBlock()));
+        }
+
+        @Override
+        public boolean verify() {
+            if (!reserved || locked || !unchanged() || !changing.add(position)) {
+                denied(false);
+                return false;
+            }
+            locked = true;
+            return guard.verifyBreak(block, instance, actor);
+        }
+
+        /** 移块后的身份清理失败必须上抛，扩展一旦接手则由其负责停写，禁止二次终结。 */
+        @Override
+        public void removed() {
+            if (!reserved || !locked) {
+                throw new IllegalStateException("移块未持有原实例的拆除许可：" + position);
+            }
+            reserved = false;
+            try {
+                IFoliaBlockDefinition definition;
+                try {
+                    definition = definition(instance.type());
+                    if (definition != guard || block.getType() != Material.AIR
+                            || find(block).filter(instance::equals).isEmpty()) {
+                        throw new IllegalStateException("移块后实物或原身份不符：" + position);
+                    }
+                    forget(block, position, instance);
+                } catch (RuntimeException | Error failure) {
+                    guard.failBreak(instance, failure);
+                    throw failure;
+                }
+                definition.onRemoved(block, instance, FoliaBlockRemoval.PLAYER_BREAK);
+            } finally {
+                changing.remove(position);
+            }
+        }
+
+        @Override
+        public void abort() {
+            if (reserved) {
+                reserved = false;
+                if (locked) {
+                    changing.remove(position);
+                }
+                guard.abortBreak(position, instance);
+            }
+        }
+
+        @Override
+        public void failed(Throwable failure) {
+            if (reserved) {
+                reserved = false;
+                try {
+                    guard.failBreak(instance, failure);
+                } finally {
+                    if (locked) {
+                        changing.remove(position);
+                    }
+                }
+            }
+        }
+
+        @Override
+        public void denied(boolean permission) {
+            if (actor.isConnected()) {
+                guard.breakRejected(actor, permission ? IFoliaBlockGuard.Rejection.DENIED
+                        : IFoliaBlockGuard.Rejection.BLOCKED);
+            }
         }
     }
 

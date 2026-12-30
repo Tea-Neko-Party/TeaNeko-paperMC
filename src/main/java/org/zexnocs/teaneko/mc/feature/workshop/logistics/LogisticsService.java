@@ -22,6 +22,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEdit;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Binding;
 import org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingInput;
@@ -41,16 +42,15 @@ import java.util.function.Supplier;
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.KEY;
-import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.PLANTER;
 
 /**
  * 用已提交的机器变化驱动物流和菜单。工坊恢复前先安装本轮监听，关闭后不再接受旧回调。
  * 每个实际目标至多有一轮自动任务在途和一次待复查；手动请求单独入同一目标队列。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.13.0
  */
 @TeaNekoInitializer(dependsOn = {ContainerTarget.class, FoliaBlockService.class, IFoliaItemRegistry.class})
 public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObserver, Listener {
@@ -229,9 +229,9 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
      * 队列、订阅与上次受阻原因均按本轮启用隔离。实例目录是唯一可恢复的关系依据。
      *
      * @author zExNocs
-     * @date 2026/12/28
+     * @date 2026/12/29
      * @since MC-1.8.0
-     * @version MC-1.11.0
+     * @version MC-1.13.0
      */
     private static final class Run {
         private final RegistrationSlot<Run> lifecycle;
@@ -345,14 +345,15 @@ public final class LogisticsService implements ITeaNekoInitializer, IWorkshopObs
                 targets.add(ref);
                 return;
             }
-            if (!ref.type().equals(PLANTER) && !ref.type().equals(COLLECTOR) && !ref.type().equals(HUB)) {
+            boolean planter = PlanterTier.isPlanter(ref.type());
+            if (!planter && !ref.type().equals(COLLECTOR) && !ref.type().equals(HUB)) {
                 return;
             }
             var routes = snapshot == null ? new NetworkRoutes(workshop, ref) : snapshot;
             if (!ref.equals(routes.find(ref.instanceId()))) {
                 return;
             }
-            if (ref.type().equals(PLANTER)) {
+            if (planter) {
                 var binding = routes.binding(ref);
                 if (binding.firstLoad()) {
                     firstLoad(ref);

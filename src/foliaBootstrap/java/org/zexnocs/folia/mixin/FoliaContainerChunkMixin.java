@@ -9,22 +9,25 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.zexnocs.folia.placement.FoliaNativeRemoval;
 import org.zexnocs.folia.storage.FoliaContainerGuard;
 
 /**
  * 防止原生区块入口绕过 Level，移除或覆盖正在交付的方块实体。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 @Mixin(value = LevelChunk.class, remap = false)
 abstract class FoliaContainerChunkMixin {
-    /** 直接状态替换返回原生失败值。 */
+    /** 直接写区块也不能回填待取证原格，拒绝时返回原生失败值。 */
     @Inject(method = "setBlockState", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private void teaneko$state(BlockPos pos, BlockState state, int flags, CallbackInfoReturnable<BlockState> callback) {
-        if (FoliaContainerGuard.held(((LevelChunk) (Object) this).getLevel(), pos)) {
+        var chunk = (LevelChunk) (Object) this;
+        if (FoliaNativeRemoval.blocksChange(chunk.getLevel(), pos, chunk, state)
+                || FoliaContainerGuard.held(chunk.getLevel(), pos)) {
             callback.setReturnValue(null);
         }
     }

@@ -1,19 +1,27 @@
 package org.zexnocs.folia.placement;
 
+import ca.spottedleaf.moonrise.common.util.TickThread;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerPlayerGameMode;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.bukkit.block.Block;
@@ -22,6 +30,7 @@ import org.bukkit.craftbukkit.CraftWorld;
 import org.bukkit.craftbukkit.entity.CraftPlayer;
 import org.bukkit.event.Event.Result;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.PlayerInventory;
@@ -31,11 +40,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.zexnocs.folia.storage.FoliaTestRegistries;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementCost;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse.Interaction;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse.Rejection;
+import org.zexnocs.teaneko.mc.core.placement.bridge.IFoliaRemoval;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -54,9 +66,9 @@ import static org.mockito.Mockito.*;
  * 通过实际预测包和交互事件验证一次点击的生命周期。只替代联网玩家和原版游戏模式的事件分发。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.10.0
+ * @version MC-1.14.0
  */
 @Isolated
 final class FoliaPlacementSequenceTest {
@@ -97,6 +109,159 @@ final class FoliaPlacementSequenceTest {
         player.containerMenu = mock(AbstractContainerMenu.class);
     }
 
+    /** 一次真实命中只交接原栈的一件。监听器改槽、改栈或晚取消时不得运行预留。 */
+    @ParameterizedTest
+    @CsvSource({"MAIN_HAND,1,接管", "OFF_HAND,5,接管", "MAIN_HAND,3,取消", "OFF_HAND,1,撤权",
+            "MAIN_HAND,2,换槽", "MAIN_HAND,1,换槽取消", "OFF_HAND,4,换物", "OFF_HAND,2,拒绝", "MAIN_HAND,3,普通"})
+    void onlyTransfersAnApprovedOriginalStack(InteractionHand hand, int count, String action) {
+        var held = spy(new ItemStack(Items.GLASS, count));
+        when(player.getItemInHand(hand)).thenReturn(held);
+        when(player.gameMode()).thenReturn(GameType.SURVIVAL);
+        when(slots.getSelectedSlot()).thenReturn(4);
+        player.connection = mock(ServerGamePacketListenerImpl.class);
+        player.containerMenu = mock(InventoryMenu.class);
+        var target = hit.getBlockPos().above();
+        var block = mock(Block.class);
+        when(block.getX()).thenReturn(target.getX());
+        when(block.getY()).thenReturn(target.getY());
+        when(block.getZ()).thenReturn(target.getZ());
+        var world = (CraftWorld) actor.getWorld();
+        when(block.getWorld()).thenReturn(world);
+        when(level.getWorld()).thenReturn(world);
+        var event = mock(BlockPlaceEvent.class);
+        when(event.getPlayer()).thenReturn(actor);
+        when(event.getBlockPlaced()).thenReturn(block);
+        when(event.getHand()).thenReturn(hand == MAIN_HAND ? EquipmentSlot.HAND : EquipmentSlot.OFF_HAND);
+        when(event.canBuild()).thenReturn(true);
+        var reserved = new ArrayList<Integer>();
+        when(event.callEvent()).thenAnswer(call -> {
+            if (action.equals("普通")) {
+                return true;
+            }
+            assertTrue(FoliaPlacementCost.reserve(event, slot -> {
+                assertFalse(FoliaPlacementCost.reserve(event, ignored -> true));
+                reserved.add(slot);
+                return !action.equals("拒绝");
+            }));
+            assertTrue(FoliaPlacementCost.requested(event));
+            assertFalse(FoliaPlacementCost.reserve(mock(BlockPlaceEvent.class), ignored -> true));
+            assertTrue(reserved.isEmpty());
+            switch (action) {
+                case "取消" -> when(event.isCancelled()).thenReturn(true);
+                case "撤权" -> when(event.canBuild()).thenReturn(false);
+                case "换槽", "换槽取消" -> {
+                    when(slots.getSelectedSlot()).thenReturn(6);
+                    when(event.isCancelled()).thenReturn(action.equals("换槽取消"));
+                }
+                case "换物" -> doReturn(held.copy()).when(player).getItemInHand(hand);
+            }
+            return true;
+        });
+        doAnswer(call -> {
+            UseOnContext context = call.getArgument(0);
+            var success = InteractionResult.SUCCESS.configurePaper(c -> c.placedBlockAt(target));
+            FoliaPlacementSequence.expectCost(context, count - 1, held.getComponentsPatch(), success);
+            if (!FoliaBlockPlacement.dispatch(event)) {
+                return InteractionResult.FAIL;
+            }
+            FoliaPlacementSequence.commitCount(held, context, count - 1);
+            return success;
+        }).when(held).useOn(any());
+        doAnswer(call -> FoliaPlacementSequence.useStack(held, new UseOnContext(player, hand, hit), hit))
+                .when(mode).useItemOn(player, level, held, hand, hit);
+        var result = sequence.useItemOn(mode, player, level, held, hand, hit, 30);
+        verify(event).callEvent();
+        assertEquals(action.equals("接管") || action.equals("拒绝")
+                ? List.of(hand == MAIN_HAND ? 4 : 40) : List.of(), reserved);
+        assertEquals(action.equals("普通") ? count - 1 : count, held.getCount());
+        if (action.equals("接管")) {
+            assertInstanceOf(InteractionResult.Success.class, result);
+            verify(player.containerMenu).forceHeldSlot(hand);
+        } else if (!action.equals("普通")) {
+            assertSame(InteractionResult.FAIL, result);
+            verify(event).setCancelled(true);
+            if (action.startsWith("换槽")) {
+                verify(player.containerMenu).forceSlot(slots, 4);
+            }
+        }
+    }
+
+    /** 原生拒放未改服务器库存，仍需回正操作手。原命中和邻格由原版处理，附格从服务器重读。 */
+    @ParameterizedTest
+    @EnumSource(InteractionHand.class)
+    void refusedRefillCorrectsOnlyTheRealHandAndExtraBlockAfterVanillaReturns(InteractionHand hand) {
+        boolean door = hand == OFF_HAND;
+        var held = new ItemStack(door ? Items.OAK_DOOR : Items.STONE, 2);
+        when(player.getItemInHand(hand)).thenReturn(held);
+        player.connection = mock(ServerGamePacketListenerImpl.class);
+        var target = hit.getBlockPos().above();
+        var extra = target.above();
+        when(level.isLoadedAndInBounds(extra)).thenReturn(true);
+        when(level.getBlockState(extra)).thenReturn(Blocks.AIR.defaultBlockState());
+        doAnswer(call -> {
+            mode.firedInteract = true;
+            FoliaPlacementSequence.refusedRefill(new UseOnContext(player, hand, hit), target, door ? extra : null);
+            verifyNoInteractions(player.containerMenu, player.connection);
+            return InteractionResult.FAIL;
+        }).when(mode).useItemOn(player, level, held, hand, hit);
+        try (var threads = mockStatic(TickThread.class)) {
+            threads.when(() -> TickThread.isTickThreadFor(level, extra)).thenReturn(true);
+            assertSame(InteractionResult.FAIL, sequence.useItemOn(mode, player, level, held, hand, hit, 30));
+        }
+        verify(player.containerMenu).forceHeldSlot(hand);
+        if (door) {
+            verify(player.connection).send(argThat(packet -> packet instanceof ClientboundBlockUpdatePacket update
+                    && update.getPos().equals(extra) && update.getBlockState().is(Blocks.AIR)));
+        }
+        verifyNoMoreInteractions(player.containerMenu, player.connection);
+        assertTrue(mode.firedInteract);
+        assertEquals(2, held.getCount());
+        assertFalse(sequence.follows(player, new ServerboundUseItemOnPacket(OFF_HAND, hit, 31)));
+    }
+
+    /** 同步监听器换槽后要从原槽读当前实值，不能覆盖合法变更或把新手持槽当作预测槽。 */
+    @Test
+    void selectionChangeResendsTheOriginalSlotAndSkipsUnloadedDestinations() {
+        player.connection = mock(ServerGamePacketListenerImpl.class);
+        player.containerMenu = mock(InventoryMenu.class);
+        var shifted = hit.getBlockPos().east(3);
+        doAnswer(call -> {
+            when(slots.getSelectedSlot()).thenReturn(4);
+            FoliaPlacementSequence.refusedRefill(new UseOnContext(player, MAIN_HAND, hit), shifted, null);
+            return InteractionResult.FAIL;
+        }).when(mode).useItemOn(player, level, stack, MAIN_HAND, hit);
+        try (var threads = mockStatic(TickThread.class)) {
+            threads.when(() -> TickThread.isTickThreadFor(level, shifted)).thenReturn(true);
+            sequence.useItemOn(mode, player, level, stack, MAIN_HAND, hit, 10);
+        }
+        verify(player.containerMenu).forceSlot(slots, 0);
+        verifyNoMoreInteractions(player.containerMenu);
+        verifyNoInteractions(player.connection);
+        verify(level, never()).getBlockState(shifted);
+    }
+
+    /** 独立调用、同位置的嵌套使用和断开的旧连接均不得触发其他操作的库存同步。 */
+    @Test
+    void refusesOnlyThePacketThatOwnsThePrediction() {
+        player.connection = mock(ServerGamePacketListenerImpl.class);
+        var original = new UseOnContext(player, MAIN_HAND, hit);
+        var target = hit.getBlockPos().above();
+        FoliaPlacementSequence.refusedRefill(original, target, null);
+        doAnswer(call -> {
+            var nested = new BlockHitResult(new Vec3(1.25, 65, -1.5), Direction.UP, hit.getBlockPos(), false);
+            FoliaPlacementSequence.refusedRefill(new UseOnContext(player, MAIN_HAND, nested), target, null);
+            FoliaPlacementSequence.refusedRefill(new UseOnContext(player, OFF_HAND, hit), target, null);
+            return InteractionResult.FAIL;
+        }).doAnswer(call -> {
+            FoliaPlacementSequence.refusedRefill(original, target, null);
+            when(actor.isConnected()).thenReturn(false);
+            return InteractionResult.FAIL;
+        }).when(mode).useItemOn(player, level, stack, MAIN_HAND, hit);
+        sequence.useItemOn(mode, player, level, stack, MAIN_HAND, hit, 11);
+        sequence.useItemOn(mode, player, level, stack, MAIN_HAND, hit, 12);
+        verifyNoInteractions(player.containerMenu, player.connection);
+    }
+
     /** 沿用包入口先匹配后续动作、再在原游戏模式返回前核对保护决定的顺序。 */
     private PlayerInteractEvent click(int number, Result block, Result item) {
         return click(number, event -> {
@@ -106,6 +271,11 @@ final class FoliaPlacementSequenceTest {
     }
 
     private PlayerInteractEvent click(int number, Consumer<PlayerInteractEvent> listeners) {
+        return click(number, hit, listeners);
+    }
+
+    private PlayerInteractEvent click(int number, BlockHitResult hit, Consumer<PlayerInteractEvent> listeners) {
+        var held = player.getItemInHand(MAIN_HAND);
         var packet = new ServerboundUseItemOnPacket(MAIN_HAND, hit, number);
         assertFalse(sequence.follows(player, packet));
         var target = mock(Block.class);
@@ -114,17 +284,43 @@ final class FoliaPlacementSequenceTest {
         when(target.getX()).thenReturn(hit.getBlockPos().getX());
         when(target.getY()).thenReturn(hit.getBlockPos().getY());
         when(target.getZ()).thenReturn(hit.getBlockPos().getZ());
-        var event = new PlayerInteractEvent(actor, Action.RIGHT_CLICK_BLOCK, tool, target,
+        var event = new PlayerInteractEvent(actor, Action.RIGHT_CLICK_BLOCK, held.isEmpty() ? null : tool, target,
                 BlockFace.UP, EquipmentSlot.HAND);
         doAnswer(call -> {
             listeners.accept(event);
-            FoliaPlacementSequence.afterInteraction(player, hit, event);
+            FoliaPlacementSequence.afterInteraction(player, hit, event, Blocks.GLASS.defaultBlockState(), false);
             mode.firedInteract = true;
             return InteractionResult.SUCCESS;
-        }).when(mode).useItemOn(player, level, stack, MAIN_HAND, hit);
-        assertSame(InteractionResult.SUCCESS, sequence.useItemOn(mode, player, level, stack, packet.hand(),
+        }).when(mode).useItemOn(player, level, held, MAIN_HAND, hit);
+        assertSame(InteractionResult.SUCCESS, sequence.useItemOn(mode, player, level, held, packet.hand(),
                 packet.hitResult(), packet.sequence()));
         return event;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"block", "item", "stack", "spectator"})
+    void refusedRemovalConsumesTheRealClickWithoutBeginningOrUsingTheOffhand(String change) {
+        var removal = mock(IFoliaRemoval.class);
+        var nested = mock(IFoliaRemoval.class);
+        var result = click(35, event -> {
+            assertTrue(Interaction.deferRemoval(event, removal));
+            assertTrue(Interaction.deferRemoval(new PlayerInteractEvent(actor, Action.RIGHT_CLICK_BLOCK, tool,
+                    event.getClickedBlock(), BlockFace.UP, EquipmentSlot.HAND), nested));
+            switch (change) {
+                case "block" -> event.setUseInteractedBlock(DENY);
+                case "item" -> event.setUseItemInHand(DENY);
+                case "stack" -> when(player.getItemInHand(MAIN_HAND)).thenReturn(stack.copy());
+                case "spectator" -> when(player.gameMode()).thenReturn(net.minecraft.world.level.GameType.SPECTATOR);
+            }
+        });
+        verify(removal).denied(change.equals("block") || change.equals("item"));
+        verifyNoMoreInteractions(removal, nested);
+        assertSame(DENY, result.useInteractedBlock());
+        assertSame(DENY, result.useItemInHand());
+        assertTrue(sequence.follows(player, new ServerboundUseItemPacket(MAIN_HAND, 36, 0, 0)));
+        assertTrue(sequence.follows(player, new ServerboundUseItemOnPacket(OFF_HAND, hit, 37)));
+        assertTrue(sequence.follows(player, new ServerboundUseItemPacket(OFF_HAND, 38, 0, 0)));
+        assertFalse(sequence.follows(player, new ServerboundUseItemOnPacket(OFF_HAND, hit, 39)));
     }
 
     @ParameterizedTest
@@ -241,6 +437,70 @@ final class FoliaPlacementSequenceTest {
             assertTrue(sequence.follows(player, new ServerboundUseItemOnPacket(OFF_HAND, hit, 25)));
             assertEquals(List.of(first, second, third, fourth), actions);
         }
+    }
+
+    @Test
+    void emptyMainHandCanClaimFourDistinctTargetsOnlyAfterApproval() {
+        when(player.getItemInHand(MAIN_HAND)).thenReturn(ItemStack.EMPTY);
+        var expected = new ArrayList<PlayerInteractEvent>();
+        for (int x = 0; x < 4; x++) {
+            var target = new BlockHitResult(new Vec3(x + 0.25, 65, -1.5), Direction.UP,
+                    new BlockPos(x, 64, -2), false);
+            int number = 80 + x * 2;
+            var result = click(number, target, event -> {
+                assertFalse(Interaction.dispatch(event, failure -> fail(failure), () ->
+                        Interaction.defer(actor, event.getClickedBlock(), () -> actions.add(event))));
+                assertEquals(expected, actions);
+            });
+            expected.add(result);
+            assertEquals(expected, actions);
+            assertSame(DENY, result.useInteractedBlock());
+            assertSame(DENY, result.useItemInHand());
+            assertFalse(mode.firedInteract);
+            assertTrue(sequence.follows(player, new ServerboundUseItemOnPacket(OFF_HAND, target, number + 1)));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ordinary", "block", "item", "slot", "stack", "stale"})
+    void emptyMainHandWithoutAClaimLeavesVanillaAndOffhandIntact(String change) {
+        when(player.getItemInHand(MAIN_HAND)).thenReturn(ItemStack.EMPTY);
+        var result = click(90, event -> {
+            if (change.equals("ordinary")) {
+                return;
+            }
+            assertFalse(Interaction.dispatch(event, failure -> fail(failure), () ->
+                    Interaction.defer(actor, event.getClickedBlock(),
+                            () -> !change.equals("stale") && actions.add(event))));
+            switch (change) {
+                case "block" -> event.setUseInteractedBlock(DENY);
+                case "item" -> event.setUseItemInHand(DENY);
+                case "slot" -> when(slots.getSelectedSlot()).thenReturn(1);
+                case "stack" -> when(player.getItemInHand(MAIN_HAND)).thenReturn(stack);
+            }
+        });
+        assertTrue(actions.isEmpty());
+        assertSame(change.equals("block") ? DENY : ALLOW, result.useInteractedBlock());
+        assertSame(change.equals("item") ? DENY : DEFAULT, result.useItemInHand());
+        assertTrue(mode.firedInteract);
+        assertFalse(sequence.follows(player, new ServerboundUseItemOnPacket(OFF_HAND, hit, 91)));
+        verifyNoInteractions(player.containerMenu);
+    }
+
+    @Test
+    void emptyOffhandPassesThroughWithoutRegisteringACandidate() {
+        var target = mock(Block.class);
+        var event = new PlayerInteractEvent(actor, Action.RIGHT_CLICK_BLOCK, null, target,
+                BlockFace.UP, EquipmentSlot.OFF_HAND);
+        doAnswer(call -> {
+            Interaction.dispatch(event, failure -> fail(failure), () -> {
+                assertFalse(Interaction.defer(actor, target, () -> actions.add(event)));
+                return false;
+            });
+            return InteractionResult.PASS;
+        }).when(mode).useItemOn(player, level, ItemStack.EMPTY, OFF_HAND, hit);
+        assertSame(InteractionResult.PASS, sequence.useItemOn(mode, player, level, ItemStack.EMPTY, OFF_HAND, hit, 92));
+        verifyNoInteractions(player.containerMenu, slots);
     }
 
     @Test

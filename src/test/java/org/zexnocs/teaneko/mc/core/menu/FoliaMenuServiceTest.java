@@ -89,9 +89,9 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * 通过菜单打开、库存事件与受控 Entity 回调验证会话隔离、按钮高亮同步和异步操作生命周期。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.0.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 class FoliaMenuServiceTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
@@ -534,6 +534,85 @@ class FoliaMenuServiceTest {
     }
 
     @Test
+    void shiftOnTheCurrentUpperActionKeepsItsDirectionAndStillCancelsMovement() throws Exception {
+        var clicks = new ArrayList<ClickType>();
+        var adjust = new FoliaMenuButton(icon, click -> {
+            clicks.add(click.click());
+            return CompletableFuture.completedFuture(null);
+        }).withShiftClicks().withIcon(ignored -> icon);
+        var cursor = mock(ItemStack.class);
+        when(cursor.isEmpty()).thenReturn(true);
+        when(player.getItemOnCursor()).thenReturn(cursor);
+        var opened = menus.openSession(reference, new FoliaMenu(Component.text("调量"), 1, Map.of(0, adjust)));
+        drain();
+        var session = opened.toCompletableFuture().get(1, TimeUnit.SECONDS);
+        var top = displayed.get();
+        var left = shiftClick(top, ClickType.SHIFT_LEFT, 0);
+        menus.onClick(left);
+        verify(left).setCancelled(true);
+        verify(left, never()).setCancelled(false);
+        assertTrue(clicks.isEmpty());
+        drain();
+        assertEquals(List.of(ClickType.SHIFT_LEFT), clicks);
+
+        when(player.hasPermission("test.adjust")).thenReturn(true);
+        var watched = adjust.withPlayerAction((click, viewer) -> clicks.add(click.click())).withShiftClicks();
+        menus.watchForViewer(reference, session.id(), "test.adjust", signal -> () -> {}, viewer -> Map.of(0, watched));
+        menus.onClick(shiftClick(top, ClickType.SHIFT_RIGHT, 0));
+        drain();
+        assertEquals(List.of(ClickType.SHIFT_LEFT), clicks, "首帧前不能借用旧按钮");
+        var right = shiftClick(top, ClickType.SHIFT_RIGHT, 0);
+        menus.onClick(right);
+        verify(right).setCancelled(true);
+        verify(right, never()).setCancelled(false);
+        drain();
+        assertEquals(List.of(ClickType.SHIFT_LEFT, ClickType.SHIFT_RIGHT), clicks);
+        menus.onClick(shiftClick(top, ClickType.SHIFT_LEFT, 0));
+        when(player.hasPermission("test.adjust")).thenReturn(false);
+        drain();
+        assertEquals(2, clicks.size());
+        verify(player).closeInventory();
+        verify(player, never()).setItemOnCursor(any());
+    }
+
+    @Test
+    void shiftRejectsUnarmedButtonsAndMismatchedInventoryActionsBeforeDispatch() {
+        var clicks = new ArrayList<ClickType>();
+        var button = new FoliaMenuButton(icon);
+        var plain = button.withPlayerAction((click, viewer) -> clicks.add(click.click()));
+        var adjust = plain.withShiftClicks();
+        var rebound = adjust.withPlayerAction((click, viewer) -> clicks.add(click.click()));
+        var cursor = mock(ItemStack.class);
+        when(player.getItemOnCursor()).thenReturn(cursor);
+        when(cursor.isEmpty()).thenReturn(true);
+        var bottom = mock(PlayerInventory.class);
+        when(player.getInventory()).thenReturn(bottom);
+        menus.open(reference, new FoliaMenu(Component.text("调量"), 1,
+                Map.of(0, adjust, 1, plain, 2, button, 3, rebound)));
+        drain();
+        var top = displayed.get();
+        var foreign = shiftClick(top, ClickType.SHIFT_LEFT, 0);
+        when(foreign.getClickedInventory()).thenReturn(bottom);
+        var pickup = shiftClick(top, ClickType.SHIFT_RIGHT, 0);
+        when(pickup.getAction()).thenReturn(InventoryAction.PICKUP_HALF);
+        var denied = shiftClick(top, ClickType.SHIFT_LEFT, 0);
+        when(denied.isCancelled()).thenReturn(true);
+        for (var event : List.of(foreign, pickup, denied, shiftClick(top, ClickType.SHIFT_LEFT, 1),
+                shiftClick(top, ClickType.SHIFT_RIGHT, 2), shiftClick(top, ClickType.SHIFT_RIGHT, 3),
+                shiftClick(top, ClickType.SHIFT_LEFT, 9))) {
+            menus.onClick(event);
+            verify(event).setCancelled(true);
+            assertTrue(entityTasks.isEmpty());
+        }
+        when(player.getItemOnCursor()).thenReturn(icon);
+        var carrying = shiftClick(top, ClickType.SHIFT_LEFT, 0);
+        menus.onClick(carrying);
+        verify(carrying).setCancelled(true);
+        drain();
+        assertTrue(clicks.isEmpty());
+    }
+
+    @Test
     void firstClickAfterTheNewPageAppearsIsNotLost() throws Exception {
         var selected = new ArrayList<Integer>();
         var next = new FoliaMenuButton(icon).withPlayerAction((click, viewer) -> selected.add(click.slot()));
@@ -762,6 +841,15 @@ class FoliaMenuServiceTest {
         when(event.getWhoClicked()).thenReturn(player);
         when(event.getClick()).thenReturn(type);
         when(event.getRawSlot()).thenReturn(rawSlot);
+        return event;
+    }
+
+    /** 模拟原版从有物品的槽位向另一栏快速移动，保留原始按键和点击库存。 */
+    private InventoryClickEvent shiftClick(Inventory top, ClickType type, int rawSlot) {
+        var event = click(top, type, rawSlot);
+        var inventory = rawSlot < top.getSize() ? top : player.getInventory();
+        when(event.getClickedInventory()).thenReturn(inventory);
+        when(event.getAction()).thenReturn(InventoryAction.MOVE_TO_OTHER_INVENTORY);
         return event;
     }
 
@@ -1608,6 +1696,13 @@ class FoliaMenuServiceTest {
         var hidden = new NamespacedKey("example", "hidden");
         var items = recipeItems(List.of(machine));
         when(items.keys()).thenReturn(Set.of(machine, hidden));
+        when(items.recipeCategories()).thenReturn(Map.of(machine, "machines"));
+        when(items.recipeNames()).thenReturn(Map.of(machine, "碾磨机"));
+        var grinder = items.create(machine, 1);
+        grinder.editMeta(meta -> meta.setItemModel(new NamespacedKey("teaneko", "machines/grinder")));
+        when(items.create(machine, 1)).thenAnswer(call -> grinder.clone());
+        var fallback = NamespacedKey.minecraft("grindstone");
+        when(icons.menuFallback(any())).thenReturn(Optional.of(fallback));
         when(player.hasPermission(FoliaItemBrowser.RECIPE_PERMISSION)).thenReturn(true);
         var catalyst = new FoliaIngredient(FoliaIngredientMatchers.custom(hidden), 5, false);
         var secret = items.create(hidden, 1);
@@ -1638,9 +1733,14 @@ class FoliaMenuServiceTest {
             menus.onClick(click(window, ClickType.RIGHT, 0));
             drain();
             var uses = visible.get();
-            assertEquals(List.of(Component.text("机器加工 · example:processing", NamedTextColor.GOLD),
-                            Component.text("example:process", NamedTextColor.DARK_GRAY)),
-                    uses[22].getItemMeta().lore());
+            var station = uses[22].getItemMeta();
+            assertEquals(Component.text("机器加工 · 碾磨机", NamedTextColor.GOLD), station.itemName());
+            assertEquals(List.of(Component.text("example:process", NamedTextColor.DARK_GRAY)), station.lore());
+            assertEquals(fallback, station.getItemModel());
+            navigate(window, 22);
+            menus.onClick(click(window, ClickType.RIGHT, 22));
+            drain();
+            assertSame(uses, visible.get());
             assertNull(uses[53]);
             var unlisted = Component.text("图鉴未收录的物品", NamedTextColor.GRAY);
             assertEquals(unlisted, uses[19].getItemMeta().itemName());
@@ -1696,6 +1796,8 @@ class FoliaMenuServiceTest {
             navigate(window, 53);
             navigate(window, 44);
             var group = Component.text("用途 · 2 / 2 · 第 2 / 2 组", NamedTextColor.GOLD);
+            assertEquals(Material.PISTON, visible.get()[22].getType());
+            assertEquals(Component.text("机器加工", NamedTextColor.GOLD), visible.get()[22].getItemMeta().itemName());
             assertEquals(group, visible.get()[49].getItemMeta().itemName());
             var unlisted = Component.text("图鉴未收录的物品", NamedTextColor.GRAY);
             assertEquals(unlisted, visible.get()[16].getItemMeta().itemName());
@@ -2099,9 +2201,9 @@ class FoliaMenuServiceTest {
      * 从原始点击事件驱动投料，不用工坊类即可验证上下栏映射、会话隔离和提交边界。
      *
      * @author zExNocs
-     * @date 2026/12/27
+     * @date 2026/12/30
      * @since MC-1.9.0
-     * @version MC-1.9.0
+     * @version MC-1.14.0
      */
     @Nested
     class Deposit {
@@ -2140,7 +2242,7 @@ class FoliaMenuServiceTest {
                             assertEquals(19, action.slot());
                             committed.add(quote);
                             return receipt;
-                        }), 25, button.withPlayerAction((click, owner) -> {}));
+                        }).withShiftClicks(), 25, button.withPlayerAction((click, owner) -> {}));
             });
             menus.watchDepositForViewer(reference, session.id(), "test.deposit", signal -> {
                 changed = signal;
@@ -2205,6 +2307,21 @@ class FoliaMenuServiceTest {
             changed.run();
             drain();
             verify(player, times(1)).openInventory(any(Inventory.class));
+            verify(storage, never()).setItem(anyInt(), any());
+            verify(player, never()).setItemOnCursor(any());
+        }
+
+        @Test
+        void shiftCannotSelectOrSubmitEvenWhenTheDepositButtonOptsIn() {
+            drain();
+            press(shiftClick(window, ClickType.SHIFT_LEFT, 27));
+            assertTrue(selected.isEmpty());
+            press(event(27, ClickType.LEFT));
+            press(shiftClick(window, ClickType.SHIFT_RIGHT, 19));
+            assertTrue(committed.isEmpty());
+            press(event(19, ClickType.LEFT));
+            assertEquals(selected, committed);
+            assertEquals(1, committed.size());
             verify(storage, never()).setItem(anyInt(), any());
             verify(player, never()).setItemOnCursor(any());
         }

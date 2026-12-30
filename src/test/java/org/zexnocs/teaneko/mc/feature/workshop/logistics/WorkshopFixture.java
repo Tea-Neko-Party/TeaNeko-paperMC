@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static org.junit.jupiter.api.Assertions.*;
@@ -42,9 +43,9 @@ import static org.mockito.Mockito.*;
  * 用内存账本模拟同号重提、端点前后像和排空。物流主流程、匹配、路由、轮转和交付使用生产入口。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 final class WorkshopFixture implements IWorkshop, AutoCloseable {
     final UUID world = UUID.randomUUID();
@@ -232,6 +233,11 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
     }
 
     @Override
+    public CompletionStage<Optional<Transfer>> receipt(UUID owner, UUID machineId, WorkshopRequest request) {
+        throw new AssertionError("普通物流不应核销工业开批待办。");
+    }
+
+    @Override
     public CompletionStage<Transfer> submit(MachineRef entry, FoliaOnlinePlayerRef actor, WorkshopRequest request,
                                              Function<IWorkshopEdit, CompletionStage<Integer>> work) {
         if (!this.actor.equals(actor) || !authorized(player, entry)) {
@@ -301,9 +307,9 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
      * 隔离尚未提交的改动，以便模拟条件拒绝与不明回执。
      *
      * @author zExNocs
-     * @date 2026/12/27
+     * @date 2026/12/30
      * @since MC-1.8.0
-     * @version MC-1.11.0
+     * @version MC-1.14.0
      */
     private final class Edit implements IWorkshopEdit {
         final MachineRef entry;
@@ -348,6 +354,11 @@ final class WorkshopFixture implements IWorkshop, AutoCloseable {
                 invalid |= previous != null && previous != epoch;
             }
             return !invalid;
+        }
+
+        @Override
+        public void requireSite(Predicate<Block> check) {
+            throw new AssertionError("普通物流夹具未提供机身现场。");
         }
 
         @Override

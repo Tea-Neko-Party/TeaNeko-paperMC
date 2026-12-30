@@ -20,15 +20,16 @@ import static net.kyori.adventure.text.format.NamedTextColor.GOLD;
 import static net.kyori.adventure.text.format.NamedTextColor.GRAY;
 import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
 import static org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredientMatchers.*;
+import static org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIngredients.SECOND_CORE;
 import static org.zexnocs.teaneko.mc.feature.workshop.recycler.RecyclerRecords.*;
 
 /**
  * 芽珀是回收机独有的可堆叠产物。工作台只登记造机配方，三个可替换格分别保留自己的用途索引。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/29
  * @since MC-1.9.0
- * @version MC-1.11.0
+ * @version MC-1.13.0
  */
 @Component
 @FoliaItemModel(value = "teaneko:machines/parts/bud_amber", category = "neko_tech",
@@ -66,8 +67,7 @@ final class RecyclerContent implements IFoliaItemDefinition, IFoliaRecipeProvide
                 custom(new NamespacedKey("teaneko", "paddle_wheel")), custom(new NamespacedKey("teaneko", "reed")),
                 plain(Material.COMPOSTER), plain(Material.HOPPER),
                 custom(new NamespacedKey("teaneko", "fire_ear")), custom(new NamespacedKey("teaneko", "bone_tuft")),
-                anyOf(custom(new NamespacedKey("teaneko", "spruce_core")),
-                        custom(new NamespacedKey("teaneko", "jungle_core"))),
+                SECOND_CORE,
                 anyOf(custom(new NamespacedKey("teaneko", "air_bladder")),
                         custom(new NamespacedKey("teaneko", "dream_cocoon"))),
                 anyOf(custom(new NamespacedKey("teaneko", "brine_sugar")),

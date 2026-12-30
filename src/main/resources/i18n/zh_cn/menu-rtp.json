@@ -8,5 +8,5 @@
   "rtp.teaneko.guide.start.title": "出发前",
   "rtp.teaneko.guide.start.body": "在主菜单点随机传送，\n左键绿色图标确认，\n点箭头取消并返回。\n\n输入 /rtp 可直接出发。\n需要返回时，出发前\n先用 /home set 设家。",
   "rtp.teaneko.guide.range.title": "范围与冷却",
-  "rtp.teaneko.guide.range.body": "在当前世界查找落点，\n以当前位置为中心。\n默认半径 1000 格，\n成功后冷却 60 秒，\n失败不计冷却。\n\n服主可调整范围和冷却。"
+  "rtp.teaneko.guide.range.body": "以你发起传送时的位置\n为中心，默认范围是\n边长 10000 格的正方形。\n只在当前世界边界内\n随机寻找合适的陆地。\n\n最多试 8 个落点，\n找到合适的就传送。\n成功后默认冷却 60 秒，\n失败不计冷却。"
 }

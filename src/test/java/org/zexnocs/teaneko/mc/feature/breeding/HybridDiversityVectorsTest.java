@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.config.HybridConfig;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
+import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropForecast;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropParent;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.HybridSnapshot;
 import tools.jackson.databind.json.JsonMapper;
@@ -31,9 +32,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * 用定稿表逐对核对成熟起始亲本。报告只写田间预览和图鉴反查所得的每检原值。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/29
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 class HybridDiversityVectorsTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -64,6 +65,7 @@ class HybridDiversityVectorsTest {
             }
             assertEquals(16, targets.size());
             var seen = new HashSet<Set<NamespacedKey>>();
+            int increases = 0;
             int routes = 0;
             int positive = 0;
             for (var line : lines.subList(1, lines.size())) {
@@ -84,7 +86,10 @@ class HybridDiversityVectorsTest {
                     assertEquals(Double.parseDouble(cells[id.equals(a) ? 3 : 4]), chance, CSV_TOLERANCE, label);
                     back.put(id.asString(), chance);
                 }
+                var enhanced = withMutable(breeding, snapshot, first, second);
                 var mutations = row.putObject("new");
+                var maximum = row.putObject("enhanced");
+                double mutableTotal = 0;
                 var pools = new HashMap<String, Double>();
                 int count = 0;
                 double total = 0;
@@ -96,6 +101,13 @@ class HybridDiversityVectorsTest {
                     assertEquals(expected, value, expected == 0 ? 0 : CSV_TOLERANCE, label + " → " + child);
                     mutations.put(child.asString(), value);
                     if (value > 0) {
+                        double actual = enhanced.get(child).perCheck();
+                        assertTrue(actual >= value && actual <= Math.nextUp(value * 1.3), label + " → " + child);
+                        if (actual > value) {
+                            increases++;
+                        }
+                        maximum.put(child.asString(), actual);
+                        mutableTotal += actual;
                         count++;
                         total += value;
                         pools.merge(species.get(child).pool(), value, Double::sum);
@@ -111,11 +123,12 @@ class HybridDiversityVectorsTest {
                 assertEquals(Double.parseDouble(cells[6]), ordinary, CSV_TOLERANCE, label);
                 assertEquals(Double.parseDouble(cells[7]), pools.getOrDefault("upper", 0.0), CSV_TOLERANCE, label);
                 row.put("none", none).put("total", total).put("ordinary", ordinary)
-                        .put("mutable3", mutableChance(breeding, snapshot, parents, first, second)).put("count", count);
+                        .put("mutable3", mutableTotal).put("count", count);
             }
             assertEquals(630, seen.size());
             assertEquals(35, seen.stream().filter(pair -> pair.size() == 1).count());
             assertEquals(6810, routes);
+            assertEquals(6805, increases);
             assertEquals(8035, positive);
             verifyWoodBestRoutes(snapshot, targets.keySet(), report.putObject("reverse"));
         }
@@ -159,14 +172,12 @@ class HybridDiversityVectorsTest {
         }
     }
 
-    /** 只给第一株附加易变三级，合并所有非亲本结果。 */
-    private static double mutableChance(CropBreeding breeding, HybridSnapshot snapshot, Set<NamespacedKey> parents,
-                                        CropStrain first, CropParent second) {
+    /** 只给第一株附加易变三级，同一入口分别核对旧表合计与新版逐目标增益。 */
+    private static Map<NamespacedKey, CropForecast> withMutable(CropBreeding breeding, HybridSnapshot snapshot,
+                                                               CropStrain first, CropParent second) {
         var mutable = new CropStrain(first.species(), first.components().with(CropStrain.TRAITS,
                 new CropStrain.Traits(Map.of("mutable", 3))));
-        var enhanced = breeding.forecast(List.of(new CropParent(0, mutable, 0), second), snapshot);
-        return enhanced.entrySet().stream().filter(entry -> !parents.contains(entry.getKey()))
-                .mapToDouble(entry -> entry.getValue().perCheck()).sum();
+        return breeding.forecast(List.of(new CropParent(0, mutable, 0), second), snapshot);
     }
 
     /** 二十九种回放只检查当期亲本的结果，不写出正式报告。 */
@@ -251,7 +262,9 @@ class HybridDiversityVectorsTest {
                 }
                 int count = odds.size() - parents.size();
                 routes += count;
-                double mutable3 = mutableChance(breeding, snapshot, parents, first, second);
+                double mutable3 = withMutable(breeding, snapshot, first, second).entrySet().stream()
+                        .filter(entry -> !parents.contains(entry.getKey()))
+                        .mapToDouble(entry -> entry.getValue().perCheck()).sum();
                 assertEquals(percent(cells[2]), none, CSV_TOLERANCE, label);
                 assertEquals(percent(cells[5]), total, CSV_TOLERANCE, label);
                 assertEquals(percent(cells[6]), ordinary, CSV_TOLERANCE, label);

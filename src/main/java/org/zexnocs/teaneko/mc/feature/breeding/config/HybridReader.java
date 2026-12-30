@@ -18,9 +18,9 @@ import java.util.Set;
  * 一次读取的规则装配。按原字节计算摘要，在进入运行期之前校验关联、血统及实物声明。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 public final class HybridReader {
     private static final List<String> COMPONENTS = List.of("GRAIN", "FLUFF", "RED", "PULP",
@@ -62,7 +62,8 @@ public final class HybridReader {
     /** 物种、语言键和产品共用同一份身份校验。 */
     private static HybridConfig document(HybridNode root, String digest) {
         root.fields("schema", "release", "channel", "components", "labels", "rules", "relations", "species");
-        boolean diversity = root.get("schema").oneOf("teaneko.hybrid/1", "teaneko.hybrid/2").equals("teaneko.hybrid/2");
+        String schema = root.get("schema").oneOf("teaneko.hybrid/1", "teaneko.hybrid/2", "teaneko.hybrid/3");
+        boolean diversity = !schema.equals("teaneko.hybrid/1");
         String release = root.get("release").text();
         String channel = root.get("channel").oneOf("official", "proposal", "fixture");
         var names = root.get("components");
@@ -81,7 +82,7 @@ public final class HybridReader {
         for (int i = 0; i < components.size(); i++) {
             names.at(i).oneOf(components.get(i));
         }
-        var rules = rules(root.get("rules"), diversity, components);
+        var rules = rules(root.get("rules"), schema, components);
         var language = root.get("labels");
         language.fields("zh_cn");
         var labels = new LinkedHashMap<NamespacedKey, String>();
@@ -145,14 +146,42 @@ public final class HybridReader {
         return new HybridConfig(release, channel, digest, rules, labels, species, routes);
     }
 
-    /** 两版仅共用语义相同的字段，展开行沿用供需成分的整数校验。 */
-    private static HybridConfig.Rules rules(HybridNode root, boolean diversity, List<String> components) {
+    /** 固定参考与当前实物无关，不能从候选列表回填缺行或按旧算法推断新参数。 */
+    private static HybridConfig.Rules rules(HybridNode root, String schema, List<String> components) {
+        boolean diversity = !schema.equals("teaneko.hybrid/1");
+        boolean extension = schema.equals("teaneko.hybrid/3");
+        var reference = new LinkedHashMap<Integer, List<Map<String, Integer>>>();
+        double minReserve = 0;
+        double maxReserve = 0;
         var pools = root.get("pools");
         double threshold = 0;
         double sameSpecies = 1;
         var expansion = new LinkedHashMap<String, Map<String, Integer>>();
         if (diversity) {
-            root.fields("maxTierStep", "shareCap", "sameSpecies", "pools", "expansion", "formula");
+            if (extension) {
+                root.fields("maxTierStep", "shareCap", "sameSpecies", "pools", "expansion", "formula",
+                        "reference", "minReserve", "maxReserve");
+                minReserve = root.get("minReserve").probability();
+                maxReserve = root.get("maxReserve").probability();
+                if (minReserve > maxReserve) {
+                    throw root.get("minReserve").error("最低预留倍率不能高于最高预留倍率。");
+                }
+                var vectors = root.get("reference");
+                vectors.fields("1", "2", "3");
+                for (var entry : Map.of(1, 9, 2, 2, 3, 4).entrySet()) {
+                    var group = vectors.get(entry.getKey().toString());
+                    if (!group.node().isArray() || group.node().size() != entry.getValue()) {
+                        throw group.error("需要 " + entry.getValue() + " 行固定需求。");
+                    }
+                    var rows = new ArrayList<Map<String, Integer>>();
+                    for (int i = 0; i < entry.getValue(); i++) {
+                        rows.add(lineage(group.at(i), components));
+                    }
+                    reference.put(entry.getKey(), rows);
+                }
+            } else {
+                root.fields("maxTierStep", "shareCap", "sameSpecies", "pools", "expansion", "formula");
+            }
             sameSpecies = root.get("sameSpecies").probability();
             pools.fields("intro", "first", "upper");
             var table = root.get("expansion");
@@ -182,8 +211,9 @@ public final class HybridReader {
                 limits.put(name, value.probability());
             }
         }
-        var formula = new HybridFormula(root.get("formula"), diversity);
-        return new HybridConfig.Rules(step, threshold, shareCap, 0.5, names, limits, sameSpecies, expansion, formula);
+        var formula = new HybridFormula(root.get("formula"), diversity, extension);
+        return new HybridConfig.Rules(step, threshold, shareCap, 0.5, names, limits, sameSpecies, expansion,
+                formula, reference, minReserve, maxReserve);
     }
 
     /** 所有基础率在装配时求出，热更后不读旧物品声明中的数值。 */

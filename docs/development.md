@@ -8,12 +8,14 @@
 
 ```properties
 spring.datasource.driver-class-name=org.h2.Driver
-spring.datasource.url=jdbc:h2:file:./plugins/TeaNekoMC/data/local
+spring.datasource.url=jdbc:h2:file:./plugins/TeaNekoMC/data/local;WRITE_DELAY=0
 spring.datasource.username=sa
 spring.datasource.password=
 ```
 
 仅在明确指定 `-PspringProfile=dev` 时使用开发配置。已有外部配置优先，启动前检查 `run/plugins/TeaNekoMC/` 中的目标文件。配置、运行数据与凭据留在本地。
+
+MC-1.12.0 起，工坊所有可写入口要求文件型 H2 从首个连接起使用 `WRITE_DELAY=0`，数据库用户须能执行 `CHECKPOINT SYNC`。旧配置即使能通过只读核账，缺少该参数也会拒绝工坊写入。先在同代备份的独立副本按[升级步骤](../deploy/folia/guarded/README.md#停写核对与恢复)验证。只在原 URL 后加参数，保留数据库文件、原登记、表名大小写和认证选项。
 
 ## 本地运行与调试
 
@@ -165,15 +167,15 @@ public CompletionStage<Void> setNumber(
 本批本地构建使用以下路径。旧文件可能仍在同一目录，请按版本精确选取。
 
 ```text
-build/libs/TeaNeko-MC-1.10.0.jar
-build/resourcepack/TeaNeko-MC-1.10.0.zip
-build/resourcepack/TeaNeko-MC-1.10.0.zip.sha1
-build/resourcepack/TeaNeko-MC-1.10.0.zip.starters
+build/libs/TeaNeko-MC-1.14.0.jar
+build/resourcepack/TeaNeko-MC-1.14.0.zip
+build/resourcepack/TeaNeko-MC-1.14.0.zip.sha1
+build/resourcepack/TeaNeko-MC-1.14.0.zip.starters
 ```
 
 单独构建客户端资源包可执行 `.\gradlew.bat resourcePack`。添加贴图和绑定注解的步骤见[资源包指南](../resourcepack/README.md)。ZIP 和校验文件独立发布，只有插件 JAR 放入服务器的 `plugins/`。 `.zip.starters` 只供 [Render 构建和验包](../client-mod/README.md#独立构建)，无需单独发布或放入服务器。
 
-启用 NPC 模型、工坊、建筑手杖或[铲子快速还田](crop-breeding.md#铲子快速还田)时还需按[独立引导说明](block-rendering.md#独立引导)构建并验证 `build/distributions/TeaNeko-FoliaBootstrap-26.3-31-MC-1.10.0.zip`，解压到服务器根目录。外层 ZIP 带插件版本，包内仍是 `bootstrap/TeaNeko-FoliaBootstrap.jar` 和 `bootstrap/lib/`。普通客户端无需安装 Mod。可选的 [Fabric 客户端独立构建](../client-mod/README.md#独立构建)，仅由需要本地绘制的玩家安装到客户端 `mods/`。
+启用 NPC 模型、工坊、建筑手杖或[铲子快速还田](crop-breeding.md#铲子快速还田)时还需按[独立引导说明](block-rendering.md#独立引导)构建并验证 `build/distributions/TeaNeko-FoliaBootstrap-26.3-31-MC-1.14.0.zip`，解压到服务器根目录。外层 ZIP 带插件版本，包内仍是 `bootstrap/TeaNeko-FoliaBootstrap.jar` 和 `bootstrap/lib/`。普通客户端无需安装 Mod。可选的 [Fabric 客户端独立构建](../client-mod/README.md#独立构建)，仅由需要本地绘制的玩家安装到客户端 `mods/`。
 
 [暮铃手杖](building-wand.md#启动与配置)的每批上限取自 `plugins/TeaNekoMC/config.yml` 中的 `building-wand.limit`。未指定时为 24，允许 1～64 的整数，启动时读取。门和床按一次原生放置计一次。手杖每组 64 把，堆叠数与放置上限无关。未安装客户端 Mod 也能使用，配套 Mod 额外提供[方块预览](block-rendering.md#本人可见的方块虚影)。
 
@@ -195,10 +197,10 @@ build/resourcepack/TeaNeko-MC-1.10.0.zip.starters
 
 ### 发布前核对
 
-1. 先核对[当前服务端与已发布的两版 Render](changelog/MC-1.10.0.md)、[主仓上次发布](changelog/MC-1.9.0.md)和各仓库的远端标签、Release。按本批实际改动，在 [version.properties](../version.properties) 中只推进要交付的产品一次。兼容修复升补丁号，兼容的新功能升次版本号，不兼容变更升主版本号。重建不自动加号。插件用 `version=MC-X.Y.Z`，26.3 和 26.2 的 Render 分别用 `renderVersion.26.3=X.Y.Z` 和 `renderVersion.26.2=X.Y.Z-beta.N`。旧 `MC-1.8.0-r1` 至 `-r3` 已占用 `MC-1.8.0`。育种规则、协议和存档版本独立维护。
+1. 先核对[当前服务端与已发布的两版 Render](changelog/MC-1.14.0.md)、各仓库的远端标签和 Release。按本批实际改动，在 [version.properties](../version.properties) 中只推进要交付的产品一次。兼容修复升补丁号，兼容的新功能升次版本号，不兼容变更升主版本号。重建不自动加号。插件用 `version=MC-X.Y.Z`，26.3 和 26.2 的 Render 分别用 `renderVersion.26.3=X.Y.Z` 和 `renderVersion.26.2=X.Y.Z-beta.N`。旧 `MC-1.8.0-r1` 至 `-r3` 已占用 `MC-1.8.0`。育种规则、协议和存档版本独立维护。
 2. 在根目录运行 `.\gradlew.bat --offline verifyReleaseVersions`。本地校验使用插件 Git 标签与 `docs/changelog/MC-*.md` 中的 GitHub 发布链接，分产品按数字比较，拒绝重号、回退和追加修订后缀。仅发布部分产品时，两次检查都加同一个参数，例如 `"-PreleaseTargets=plugin"` 或 `"-PreleaseTargets=26.3,26.2"`。默认检查全部三条线。普通构建不读取 Git 标签。
 3. 按上文构建并测试所选产品。插件需另跑 [`foliaBootstrap`](block-rendering.md#独立引导)，Render 按[独立构建](../client-mod/README.md#独立构建)分别出包。若本批删除或更名了客户端或共享协议类，在对应客户端构建命令的 `test jar` 前追加 `cleanCompileJava cleanCompileTestJava`，避免旧类留在 JAR 中。再从根目录运行 `.\gradlew.bat --offline verifyRelease`。它重新检查候选号，只读核对现有产物、插件描述、资源包摘要和素材清单、引导及 Mod 元数据。只发 Mod 时也要备好同批 ZIP、`.zip.sha1` 和 `.zip.starters`。校验会逐字节对照所选 Mod 内的 `teaneko-starters.txt` 与 `.zip.starters`。
-4. 确认候选号、成品和校验值后，部署器再次核对远端标签和 Release。获得发布授权后才创建对应标签、填写正式发布链接。不得覆盖旧文件。插件直接以 `MC-X.Y.Z` 为标签。公开下载与 SHA-256 回读通过后再更新[安装推荐](../deploy/folia/README.md#选装下载页)。本地检查不会联网或发布。
+4. 确认候选号、成品和校验值后，再次核对远端标签和 Release。获得发布授权后才创建对应标签、填写正式发布链接。不得覆盖旧文件。插件直接以 `MC-X.Y.Z` 为标签。公开下载与 SHA-256 回读通过后再更新[安装推荐](../deploy/folia/README.md#选装下载页)。本地检查不会联网或发布。
 
 ## 延伸阅读
 

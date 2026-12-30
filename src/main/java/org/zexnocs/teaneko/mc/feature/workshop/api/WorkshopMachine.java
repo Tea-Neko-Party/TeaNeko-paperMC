@@ -21,11 +21,12 @@ import java.util.UUID;
  * 单格机器共同的实物准入。各机只提供交互、外观和能否拆除的业务条件。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.12.0
  */
 public abstract class WorkshopMachine implements IFoliaBlockDefinition, IFoliaBlockViewProvider, IFoliaBlockGuard {
+    public static final NamespacedKey WRENCH = new NamespacedKey("teaneko", "wrench");
     protected final IWorkshop workshop;
     private final NamespacedKey key;
 
@@ -70,8 +71,33 @@ public abstract class WorkshopMachine implements IFoliaBlockDefinition, IFoliaBl
     }
 
     @Override
+    public final NamespacedKey breakTool() {
+        return WRENCH;
+    }
+
+    /** 玩家左键挖掘时给出操作入口，保护否决和现场改变分开反馈。 */
+    @Override
+    public final void breakRejected(Player actor, Rejection reason) {
+        workshop.sites().report(actor, switch (reason) {
+            case TOOL_REQUIRED -> "wrench_required";
+            case DENIED -> "break_denied";
+            case BLOCKED -> "break_blocked";
+        });
+    }
+
+    @Override
     public final boolean beginBreak(Block block, FoliaBlockInstance instance, Player actor) {
         return workshop.sites().beginBreak(block, instance, actor, this::removable);
+    }
+
+    @Override
+    public final boolean verifyBreak(Block block, FoliaBlockInstance instance, Player actor) {
+        return workshop.sites().verifyBreak(block, instance, actor);
+    }
+
+    @Override
+    public final void failBreak(FoliaBlockInstance instance, Throwable failure) {
+        workshop.sites().failBreak(instance, failure);
     }
 
     @Override

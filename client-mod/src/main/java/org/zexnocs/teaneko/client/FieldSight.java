@@ -5,6 +5,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.view.IViewChange.ViewCell;
+import org.zexnocs.teaneko.view.ViewCatalog;
 
 import java.util.function.IntFunction;
 import java.util.function.Predicate;
@@ -14,9 +15,9 @@ import java.util.function.Predicate;
  * 先查真实曲面，矩形选框只在确定归属之后生成。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.8.1
- * @version MC-1.8.1
+ * @version MC-1.14.0
  */
 final class FieldSight {
     static final String FIELD = "teaneko:crops/breeding_field";
@@ -80,7 +81,7 @@ final class FieldSight {
         var hit = models.apply(model).clip(from, to, pos);
         double distance = hit == null ? Double.POSITIVE_INFINITY : eye.distanceToSqr(hit.getLocation());
         if (FIELD.equals(state.model(model).key().form())) {
-            if (cell.detail() >= 0) {
+            if (cell.detail() >= 0 && state.model(cell.detail()).role() == ViewCatalog.Role.NORMAL) {
                 var plant = models.apply(cell.detail()).clip(from, to, pos);
                 if (plant != null && eye.distanceToSqr(plant.getLocation()) < distance) {
                     hit = plant;

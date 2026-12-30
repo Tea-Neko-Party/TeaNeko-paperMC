@@ -8,7 +8,9 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.entity.Enderman;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.FallingBlock;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
 import org.bukkit.event.EventException;
@@ -18,8 +20,11 @@ import org.bukkit.event.block.*;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.world.ChunkLoadEvent;
+import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.PluginManager;
@@ -30,7 +35,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -46,6 +50,8 @@ import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementEvents;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse;
+import org.zexnocs.teaneko.mc.core.placement.bridge.IFoliaRemoval;
+import org.zexnocs.teaneko.mc.core.storage.FoliaStorageService;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.io.IOException;
@@ -69,9 +75,9 @@ import static org.mockito.Mockito.*;
  * 用实际注册的监听器和 Bukkit 取消分派规则验证放置、破坏与交互的权限边界。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/28
  * @since MC-1.0.0
- * @version MC-1.9.0
+ * @version MC-1.12.0
  */
 class FoliaBlockListenerTest {
     private static final NamespacedKey TYPE = new NamespacedKey("test", "component");
@@ -114,6 +120,7 @@ class FoliaBlockListenerTest {
         when(items.hasIdentity(item)).thenReturn(true);
         when(items.keyOf(item)).thenReturn(Optional.of(TYPE));
         when(protectedBlock.key()).thenReturn(GUARDED);
+        when(guard.breakTool()).thenReturn(TYPE);
         when(protectedBlock.carrier()).thenReturn(carrier);
         when(protectedBlock.drops(any(), any(), any())).thenCallRealMethod();
         machine = stack(1, 0);
@@ -356,73 +363,143 @@ class FoliaBlockListenerTest {
         assertEquals(item.getType(), dropped.getValue().getType());
     }
 
-    @Test
-    void nestedCancelledBreakAtTheSamePositionCannotDiscardTheOuterPlan() throws Exception {
-        var instance = service.attach(block, GUARDED, null);
-        when(guard.beginBreak(block, instance, player)).thenReturn(true);
-        var outer = new BlockBreakEvent(block, player);
-        dispatch("prepareBreak", outer);
-        var nested = new BlockBreakEvent(block, player);
-        nested.setCancelled(true);
-        dispatch("prepareBreak", nested);
-        dispatch("broken", nested);
-        assertEquals(instance, service.find(block).orElseThrow());
-        verify(guard, never()).abortBreak(any(), any());
-        dispatch("broken", outer);
-        verify(protectedBlock).onRemoved(block, instance, FoliaBlockRemoval.PLAYER_BREAK);
-        verify(fixture.world).dropItemNaturally(any(), any());
-        assertTrue(service.find(block).isEmpty());
-    }
-
-    /** 即使不掉落任何物品，仍必须先获得拆机许可。 */
+    /** 没有本次原生拆除票时，后置插件反取消也不能把左键或程序破坏变成拆机。 */
     @ParameterizedTest
-    @CsvSource({"SURVIVAL,true", "SURVIVAL,false", "CREATIVE,true", "ADVENTURE,true", "SPECTATOR,false"})
-    void guardPrecedesAnyDropDecisionAndSuccessfulRemovalOnlyRunsOnce(GameMode mode, boolean drop) throws Exception {
+    @ValueSource(booleans = {false, true})
+    void lateUncancelCannotAuthorizeOrdinaryMining(boolean cancelled) {
         var instance = service.attach(block, GUARDED, null);
-        when(player.getGameMode()).thenReturn(mode);
-        var denied = new BlockBreakEvent(block, player);
-        denied.setDropItems(drop);
-        dispatch("prepareBreak", denied);
-        dispatch("broken", denied);
-        assertTrue(denied.isCancelled());
-        assertEquals(instance, service.find(block).orElseThrow());
-        verify(guard).beginBreak(block, instance, player);
+        var event = spy(new BlockBreakEvent(block, player));
+        event.setCancelled(cancelled);
+        doAnswer(call -> {
+            dispatch("prepareBreak", event);
+            assertTrue(event.isCancelled());
+            event.setCancelled(false);
+            dispatch("broken", event);
+            return true;
+        }).when(event).callEvent();
+        assertFalse(FoliaPlacementUse.dispatchBreak(event, null));
+        assertTrue(event.isCancelled());
+        verify(guard, never()).beginBreak(any(), any(), any());
         verify(protectedBlock, never()).drops(any(), any(), any());
-        verify(guard, never()).abortBreak(any(), any());
-
-        when(guard.beginBreak(block, instance, player)).thenReturn(true);
-        var accepted = new BlockBreakEvent(block, player);
-        accepted.setDropItems(drop);
-        dispatch("prepareBreak", accepted);
-        assertFalse(accepted.isCancelled());
-        assertFalse(accepted.isDropItems());
+        verify(fixture.world, never()).dropItemNaturally(any(), any());
         assertEquals(instance, service.find(block).orElseThrow());
-        dispatch("broken", accepted);
-        dispatch("broken", accepted);
-        verify(guard, times(2)).beginBreak(block, instance, player);
-        verify(protectedBlock).onRemoved(block, instance, FoliaBlockRemoval.PLAYER_BREAK);
+    }
+
+    @Test
+    void onlyMainHandToolWithOriginalPacketCanRequestRemoval() throws Exception {
+        var instance = service.attach(block, GUARDED, null);
+        when(player.getInventory()).thenReturn(mock(PlayerInventory.class));
+        var input = new FoliaPlacementUse.Interaction();
+        var ordinary = new PlayerInteractEvent(player, Action.RIGHT_CLICK_BLOCK, machine, block,
+                BlockFace.UP, EquipmentSlot.HAND);
+        input.scope().call(() -> {
+            dispatch("interacted", ordinary);
+            var off = interaction(EquipmentSlot.OFF_HAND);
+            dispatch("interacted", off);
+            assertNull(input.takeRemoval(ordinary));
+            assertNull(input.takeRemoval(off));
+            return null;
+        });
+        var tool = interaction(EquipmentSlot.HAND);
+        dispatch("interacted", tool);
+        assertEquals(Event.Result.DENY, tool.useItemInHand());
+        assertEquals(Event.Result.DENY, tool.useInteractedBlock());
+        verify(guard).breakRejected(player, IFoliaBlockGuard.Rejection.BLOCKED);
+        verify(protectedBlock).onInteract(eq(block), eq(instance), any());
+        verify(guard, never()).beginBreak(any(), any(), any());
+    }
+
+    /** 复用真实主手分发与候选领取，另一事件和重复领取不能借用同一请求。 */
+    private IFoliaRemoval removal() throws EventException {
+        var inventory = mock(PlayerInventory.class);
+        when(player.getInventory()).thenReturn(inventory);
+        when(inventory.getItemInMainHand()).thenReturn(item);
+        when(player.isConnected()).thenReturn(true);
+        when(player.getWorld()).thenReturn(fixture.world);
+        var event = interaction(EquipmentSlot.HAND);
+        var input = new FoliaPlacementUse.Interaction();
+        return input.scope().call(() -> {
+            dispatch("interacted", event);
+            assertNull(input.takeRemoval(interaction(EquipmentSlot.HAND)));
+            var request = input.takeRemoval(event);
+            assertNotNull(request);
+            assertNull(input.takeRemoval(event));
+            assertTrue(input.claimed());
+            return request;
+        });
+    }
+
+    @Test
+    void onlyPhysicalRemovalFinishesAndNoNestedEventCanConsumeThePermit() throws Exception {
+        var instance = service.attach(block, GUARDED, null);
+        when(guard.beginBreak(block, instance, player)).thenReturn(true);
+        when(guard.verifyBreak(block, instance, player)).thenReturn(true);
+        var request = removal();
+        assertTrue(request.begin());
+        assertFalse(request.begin());
+        var event = spy(new BlockBreakEvent(block, player));
+        doAnswer(call -> {
+            var nested = new BlockBreakEvent(block, player);
+            dispatch("prepareBreak", nested);
+            dispatch("broken", nested);
+            assertTrue(nested.isCancelled());
+            dispatch("prepareBreak", event);
+            dispatch("broken", event);
+            return !event.isCancelled();
+        }).when(event).callEvent();
+        assertTrue(FoliaPlacementUse.dispatchBreak(event, request));
+        assertTrue(event.isDropItems());
+        assertEquals(instance, service.find(block).orElseThrow());
+        assertTrue(request.verify());
+        when(block.getType()).thenReturn(Material.AIR);
+        assertThrows(IllegalStateException.class, () -> service.detach(block, FoliaBlockRemoval.REPLACED));
+        request.removed();
+        request.abort();
         verify(guard, never()).abortBreak(any(), any());
-        int expected = drop && mode != GameMode.CREATIVE ? 1 : 0;
-        verify(protectedBlock, times(expected)).drops(eq(block), eq(instance), any());
-        verify(fixture.world, times(expected)).dropItemNaturally(any(), any());
+        verify(protectedBlock).onRemoved(block, instance, FoliaBlockRemoval.PLAYER_BREAK);
+        verify(fixture.world, never()).dropItemNaturally(any(), any());
         assertTrue(service.find(block).isEmpty());
     }
 
     @Test
-    void lateCancellationAndDropPreparationFailureBothReleaseTheOriginalBreak() throws Exception {
+    void finalVetoAndSlotChangesReleaseOnlyTheOriginalPermit() throws Exception {
         var instance = service.attach(block, GUARDED, null);
         when(guard.beginBreak(block, instance, player)).thenReturn(true);
-        var cancelled = new BlockBreakEvent(block, player);
-        dispatch("prepareBreak", cancelled);
-        cancelled.setCancelled(true);
-        dispatch("broken", cancelled);
-        verify(guard).abortBreak(FoliaBlockPosition.capture(block), instance);
-        doThrow(new IllegalArgumentException("掉落无效")).when(protectedBlock).drops(eq(block), eq(instance), any());
-        var failed = new BlockBreakEvent(block, player);
-        dispatch("prepareBreak", failed);
-        assertTrue(failed.isCancelled());
-        dispatch("broken", failed);
+        var request = removal();
+        assertTrue(request.begin());
+        var event = spy(new BlockBreakEvent(block, player));
+        doAnswer(call -> {
+            dispatch("prepareBreak", event);
+            dispatch("broken", event);
+            event.setCancelled(true);
+            return false;
+        }).when(event).callEvent();
+        assertFalse(FoliaPlacementUse.dispatchBreak(event, request));
+        request.abort();
+        request.abort();
+        var switched = removal();
+        assertTrue(switched.begin());
+        when(player.getInventory().getHeldItemSlot()).thenReturn(1);
+        assertFalse(switched.verify());
+        switched.abort();
         verify(guard, times(2)).abortBreak(FoliaBlockPosition.capture(block), instance);
+        verify(guard, never()).verifyBreak(any(), any(), any());
+        assertEquals(instance, service.find(block).orElseThrow());
+        verify(fixture.world, never()).dropItemNaturally(any(), any());
+    }
+
+    @Test
+    void failedHandoffPropagatesAndCannotReopenOrPayAnUncertainBreak() throws Exception {
+        var instance = service.attach(block, GUARDED, null);
+        when(guard.beginBreak(block, instance, player)).thenReturn(true);
+        when(guard.verifyBreak(block, instance, player)).thenReturn(true);
+        var request = removal();
+        assertTrue(request.begin());
+        assertTrue(request.verify());
+        var failure = assertThrows(IllegalStateException.class, request::removed);
+        request.abort();
+        verify(guard).failBreak(instance, failure);
+        verify(guard, never()).abortBreak(any(), any());
         verify(protectedBlock, never()).onRemoved(any(), any(), any());
         verify(fixture.world, never()).dropItemNaturally(any(), any());
         assertEquals(instance, service.find(block).orElseThrow());
@@ -432,11 +509,12 @@ class FoliaBlockListenerTest {
     void staleGuardedBreakReleasesOnlyTheOriginalInstance() throws Exception {
         var original = service.attach(block, GUARDED, null);
         when(guard.beginBreak(block, original, player)).thenReturn(true);
-        var event = new BlockBreakEvent(block, player);
-        dispatch("prepareBreak", event);
+        var request = removal();
+        assertTrue(request.begin());
         service.detach(block, FoliaBlockRemoval.REPLACED);
         var current = service.attach(block, GUARDED, null);
-        dispatch("broken", event);
+        assertFalse(request.verify());
+        request.abort();
         verify(guard).abortBreak(FoliaBlockPosition.capture(block), original);
         verify(guard, never()).abortBreak(any(), eq(current));
         assertEquals(current, service.find(block).orElseThrow());
@@ -708,6 +786,78 @@ class FoliaBlockListenerTest {
         assertEquals(neighborInstance, service.find(neighbor).orElseThrow());
         verify(protectedBlock, never()).onRemoved(any(), any(), any());
         verify(definition, never()).onRemoved(any(), any(), any());
+    }
+
+    /** 空气格没有身份时也必须保留原号。直接带标加载与在线移块使用同一个持久字段。 */
+    @Test
+    void pendingReceiptBlocksOrdinaryAndMultiPlacementAcrossReloadUntilErased() throws Exception {
+        var marker = new FoliaBlockField<>(new NamespacedKey("test", "retired"), PersistentDataType.STRING);
+        var position = FoliaBlockPosition.capture(block);
+        // 直接恢复已存的局部坐标键，不能靠本次运行写入时额外登记位置。
+        fixture.data.set(new NamespacedKey("test", "block/0000004012/retired"),
+                PersistentDataType.STRING, "撤除|原号");
+        try (var persistence = new FoliaBlockPersistence(service, mock(FoliaExecutionService.class),
+                mock(FoliaStorageService.class))) {
+            persistence.protectRemovals(marker, "撤除|");
+            var stone = placement(mock(ItemStack.class));
+            dispatch("validatePlacement", stone);
+            dispatch("placed", stone);
+            assertTrue(stone.isCancelled());
+            assertThrows(IllegalStateException.class, () -> service.attach(block, TYPE, null));
+            listener.unloaded(new ChunkUnloadEvent(fixture.chunk, true));
+            listener.loaded(new ChunkLoadEvent(fixture.chunk, false));
+            var dirt = mock(BlockData.class);
+            when(dirt.getMaterial()).thenReturn(Material.DIRT);
+            var carried = new EntityChangeBlockEvent(mock(Enderman.class), block, dirt);
+            dispatch("protectFromReplacement", carried);
+            assertTrue(carried.isCancelled());
+            var neighbor = fixture.block(1, 63, 2, carrier);
+            var lower = mock(BlockState.class);
+            var upper = mock(BlockState.class);
+            when(lower.getBlock()).thenReturn(neighbor);
+            when(upper.getBlock()).thenReturn(block);
+            var door = new BlockMultiPlaceEvent(List.of(lower, upper), neighbor, mock(ItemStack.class),
+                    player, true, EquipmentSlot.HAND);
+            dispatch("validatePlacement", door);
+            assertTrue(door.isCancelled());
+            assertEquals("撤除|原号", marker.read(fixture.chunk, position).orElseThrow());
+            var other = new BlockPlaceEvent(neighbor, lower, block, mock(ItemStack.class),
+                    player, true, EquipmentSlot.HAND);
+            dispatch("validatePlacement", other);
+            assertFalse(other.isCancelled());
+            assertTrue(marker.remove(fixture.chunk, position));
+            var reuse = placement(mock(ItemStack.class));
+            dispatch("validatePlacement", reuse);
+            assertFalse(reuse.isCancelled());
+            marker.write(fixture.chunk, position, "旧式|无需空气证明");
+            assertEquals(TYPE, service.attach(block, TYPE, null).type());
+        }
+    }
+
+    /** 同步移块中空气已出现，旧身份尚未撤。落沙应走原生写失败路径，取消落地事件会吞掉它。 */
+    @Test
+    void fallingBlockDuringRealRemovalCannotStealOldIdentityOrBeCancelled() throws Exception {
+        var instance = service.attach(block, GUARDED, null);
+        when(guard.beginBreak(block, instance, player)).thenReturn(true);
+        when(guard.verifyBreak(block, instance, player)).thenReturn(true);
+        try (var persistence = new FoliaBlockPersistence(service, mock(FoliaExecutionService.class),
+                mock(FoliaStorageService.class))) {
+            persistence.protectRemovals(new FoliaBlockField<>(new NamespacedKey("test", "retired"),
+                    PersistentDataType.STRING), "撤除|");
+            var request = removal();
+            assertTrue(request.begin());
+            assertTrue(request.verify());
+            when(block.getType()).thenReturn(Material.AIR);
+            var data = mock(BlockData.class);
+            when(data.getMaterial()).thenReturn(Material.SAND);
+            var landing = new EntityChangeBlockEvent(mock(FallingBlock.class), block, data);
+            dispatch("protectFromReplacement", landing);
+            dispatch("entityChanged", landing);
+            assertFalse(landing.isCancelled());
+            assertEquals(instance, service.find(block).orElseThrow());
+            request.removed();
+            verify(protectedBlock).onRemoved(block, instance, FoliaBlockRemoval.PLAYER_BREAK);
+        }
     }
 
     @Test

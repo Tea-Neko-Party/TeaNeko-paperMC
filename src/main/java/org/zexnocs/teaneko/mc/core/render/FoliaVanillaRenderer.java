@@ -6,18 +6,23 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
+import org.zexnocs.teaneko.mc.core.render.FoliaDisplayAtlas.Upper;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaBlockView;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaPrivateLabel;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewSwing;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
+import org.zexnocs.teaneko.view.ViewCatalog.Role;
+
+import static org.zexnocs.teaneko.mc.core.render.FoliaDisplayAtlas.Entry.modelOf;
 
 /**
  * 原版客户端的外观投影。区域负责计算模型，输出端负责世界或观看者生命周期。
  * 动画只临时借用当前单格，上层实例或修订变化时立即失效。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 final class FoliaVanillaRenderer implements IFoliaViewRenderer {
     private final FoliaDisplayAtlas atlas;
@@ -36,6 +41,32 @@ final class FoliaVanillaRenderer implements IFoliaViewRenderer {
         this.links = new FoliaTileLinks(grids, output, execution, logger);
     }
 
+    /** 场景登记前只查询当前构建的不可变模型表，不触发邻接、动画或输出。 */
+    @Override
+    public void validate(FoliaBlockView view, @Nullable FoliaViewSwing swing) {
+        atlas.resolve(view.base(), false, view.rotation());
+        upper(view.detail(), swing);
+    }
+
+    /** 普通上层保留阶段与摆动。装饰主体和附属件必须一起通过静态槽位检查。 */
+    private Upper upper(FoliaBlockView.@Nullable Detail part, @Nullable FoliaViewSwing swing) {
+        if (part == null) {
+            return Upper.EMPTY;
+        }
+        var model = part.stage() == null ? part.form() : FoliaItemModelUtils.stage(part.form(), part.stage());
+        var detail = atlas.resolve(model, true, part.rotation());
+        if (detail.role() == Role.NORMAL) {
+            if (part.extraA() != null || part.extraB() != null) {
+                throw new IllegalArgumentException("普通上层不能携带附属件：" + model);
+            }
+            return new Upper(detail, null, null);
+        }
+        if (detail.role() != Role.DECORATION || part.stage() != null || swing != null) {
+            throw new IllegalArgumentException("装饰主体必须使用静态模型且不能摆动：" + model);
+        }
+        return new Upper(detail, atlas.extra(part.extraA(), Role.EXTRA_A), atlas.extra(part.extraB(), Role.EXTRA_B));
+    }
+
     /** 把快照解析为独立部件或组合短码，重复快照不打断动画。 */
     @Override
     public void show(Block block, FoliaViewFrame frame, @Nullable FoliaViewSwing swing) {
@@ -44,20 +75,16 @@ final class FoliaVanillaRenderer implements IFoliaViewRenderer {
         }
         var position = frame.position();
         var view = frame.view();
+        var base = atlas.resolve(view.base(), false, view.rotation());
+        var upper = upper(view.detail(), swing);
+        var detail = upper.detail();
         if (!motions.interrupt(position, frame)) {
             return;
-        }
-        var base = atlas.resolve(view.base(), false, view.rotation());
-        var part = view.detail();
-        FoliaDisplayAtlas.Entry detail = null;
-        if (part != null) {
-            var model = part.stage() == null ? part.form() : FoliaItemModelUtils.stage(part.form(), part.stage());
-            detail = atlas.resolve(model, true, part.rotation());
         }
         base = links.update(block, position, base, atlas.connections(base));
         var layers = output.layers();
         if (layers != null) {
-            layers.show(frame, base.model(), detail == null ? -1 : detail.model(), swing);
+            layers.show(frame, base.model(), modelOf(detail), modelOf(upper.extraA()), modelOf(upper.extraB()), swing);
         }
         var glass = output.glass();
         boolean cover = glass != null && view.hideGlass() && block.getType() == Material.GLASS;
@@ -65,17 +92,18 @@ final class FoliaVanillaRenderer implements IFoliaViewRenderer {
             glass.withdraw(block, position);
         }
         if (grids != null) {
-            grids.update(block, position, frame.revision(), base, detail, swing != null, cover ? frame : null);
+            grids.update(block, position, frame.revision(), base, upper, swing != null, cover ? frame : null);
         } else {
             output.put(block, new FoliaDisplayKey(position, FoliaGridSize.ONE, false), base.image());
             if (glass != null && cover) {
                 glass.update(position, view.instance());
             }
             var top = new FoliaDisplayKey(position, FoliaGridSize.ONE, true);
-            if (detail == null) {
+            var image = upper.image();
+            if (image == null) {
                 output.remove(block, top);
             } else {
-                output.put(block, top, detail.image());
+                output.put(block, top, image);
             }
         }
         if (swing != null && detail != null) {
@@ -104,7 +132,7 @@ final class FoliaVanillaRenderer implements IFoliaViewRenderer {
             layers.remove(position);
         }
         if (grids != null) {
-            grids.update(block, position, revision, null, null, false, null);
+            grids.update(block, position, revision, null, Upper.EMPTY, false, null);
             return;
         }
         output.remove(block, new FoliaDisplayKey(position, FoliaGridSize.ONE, true));

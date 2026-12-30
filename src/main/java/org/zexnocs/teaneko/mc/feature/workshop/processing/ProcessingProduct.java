@@ -2,6 +2,8 @@ package org.zexnocs.teaneko.mc.feature.workshop.processing;
 
 import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
+import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 
 import java.io.IOException;
@@ -14,15 +16,24 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingRecip
  * 加工机装载与成品交付共用的出口规则。出口可能留有上批成品，只按机型和实存样品核验。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.11.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 public final class ProcessingProduct {
     /** 在工坊登记加工库存的机型。 */
     public static final Set<NamespacedKey> MACHINES = Set.of(GRINDER, EXTRACTOR);
 
     private ProcessingProduct() {
+    }
+
+    /**
+     * @param workshop 提供已提交工艺的目录
+     * @param ref 旧物流检查的机器
+     * @return 湿剥使用独立双口，普通提取的路线不能借用
+     */
+    public static boolean wet(IWorkshop workshop, MachineRef ref) {
+        return EXTRACTOR.equals(ref.type()) && IndustryRecords.read(workshop, ref).line() == IndustryStock.Line.SPRING;
     }
 
     /**

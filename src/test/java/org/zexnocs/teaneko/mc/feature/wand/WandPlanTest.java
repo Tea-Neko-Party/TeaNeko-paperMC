@@ -34,9 +34,14 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
+import org.zexnocs.teaneko.mc.core.block.api.IFoliaPaidPlacement;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
+import org.zexnocs.teaneko.mc.core.placement.FoliaPlacementBatch;
 import org.zexnocs.teaneko.mc.core.placement.FoliaPlacementService;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementUse;
 import org.zexnocs.teaneko.mc.core.placement.bridge.IFoliaBlockPlacement;
@@ -54,6 +59,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 
 import static org.bukkit.block.BlockFace.EAST;
 import static org.bukkit.block.BlockFace.UP;
@@ -64,9 +71,9 @@ import static org.mockito.Mockito.*;
  * 从同一次选面的预览和原生放置请求核对顺序、区域边界及两手结算。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.10.0
+ * @version MC-1.13.0
  */
 class WandPlanTest {
     private static final Vector HIT = new Vector(0.25, 1, 0.75);
@@ -176,7 +183,8 @@ class WandPlanTest {
         var rackKey = new NamespacedKey("test", "rack");
         when(rack.key()).thenReturn(rackKey);
         var logger = mock(ILogger.class);
-        var wands = new WandService(content, items, () -> List.of(machine, rack), nativeService, logger);
+        var wands = new WandService(content, items, () -> List.of(machine, rack), nativeService,
+                mock(FoliaPlayerDirectory.class), mock(FoliaExecutionService.class), logger);
         var anchor = stone(0, 0);
         var next = stone(1, 0);
         stone(2, 0);
@@ -230,7 +238,8 @@ class WandPlanTest {
         when(items.keyOf(same(main))).thenReturn(Optional.of(WandContent.DUSK_BELL_WAND));
         var nativeService = mock(FoliaPlacementService.class);
         when(nativeService.placement()).thenReturn(placement);
-        var wands = new WandService(content, items, List::of, nativeService, mock(ILogger.class));
+        var wands = new WandService(content, items, List::of, nativeService, mock(FoliaPlayerDirectory.class),
+                mock(FoliaExecutionService.class), mock(ILogger.class));
         var anchor = stone(0, 0);
         var interaction = new PlayerInteractEvent(player, Action.RIGHT_CLICK_BLOCK, main, anchor, UP,
                 EquipmentSlot.HAND, HIT.clone());
@@ -248,6 +257,88 @@ class WandPlanTest {
             wands.close();
             binding.dispatch(interaction);
             verify(player, times(1)).sendActionBar(any(Component.class));
+        } finally {
+            wands.close();
+        }
+    }
+
+    /** 首格受保护，第二格才合扣工具。余下原预算只在上一格正式激活后执行。 */
+    @ParameterizedTest
+    @CsvSource({"true,false,false", "false,false,false", "true,true,false", "true,false,true"})
+    void paidPlacementWaitsForActivationAndKeepsTheOriginalBudget(boolean success, boolean switched, boolean closed,
+                                                                 @TempDir Path directory) {
+        var anchor = stone(0, 0);
+        var second = stone(1, 0);
+        var third = stone(2, 0);
+        stone(3, 0);
+        var items = mock(IFoliaItemRegistry.class);
+        var rack = mock(IFoliaPaidPlacement.class);
+        var key = new NamespacedKey("test", "paid");
+        when(rack.key()).thenReturn(key);
+        when(items.keyOf(same(main))).thenReturn(Optional.of(WandContent.DUSK_BELL_WAND));
+        when(items.keyOf(same(offhand))).thenReturn(Optional.of(key));
+        var service = mock(FoliaPlacementService.class);
+        when(service.placement()).thenReturn(placement);
+        var players = mock(FoliaPlayerDirectory.class);
+        var actor = new FoliaOnlinePlayerRef(player.getUniqueId(), "tester", UUID.randomUUID());
+        when(players.referenceOf(player)).thenReturn(actor);
+        var execution = mock(FoliaExecutionService.class);
+        when(execution.supplyForPlayer(eq(actor), any())).thenAnswer(call -> {
+            Function<Player, ?> action = call.getArgument(1);
+            return CompletableFuture.completedFuture(action.apply(player));
+        });
+        var first = new CompletableFuture<Boolean>();
+        var last = new CompletableFuture<Boolean>();
+        var reserved = new ArrayList<FoliaPlacementBatch>();
+        doAnswer(call -> {
+            Block support = call.getArgument(1);
+            attempts.add(support);
+            var batch = FoliaPlacementBatch.current();
+            assertNotNull(batch);
+            assertEquals(0, batch.anchor().x());
+            assertEquals(support != third, batch.first());
+            assertEquals(support == third, batch.tool().isEmpty());
+            if (support == anchor) {
+                return false;
+            }
+            reserved.add(batch);
+            batch.defer(support == second ? first : last);
+            return true;
+        }).when(placement).place(eq(player), any(), eq(UP), eq(HIT), any(Prediction.class));
+        var logger = mock(ILogger.class);
+        var wands = new WandService(new WandContent(directory.toString()), items, () -> List.of(rack), service,
+                players, execution, logger);
+        var interaction = new PlayerInteractEvent(player, Action.RIGHT_CLICK_BLOCK, main, anchor, UP,
+                EquipmentSlot.HAND, HIT.clone());
+        try {
+            wands.initialize(mock(JavaPlugin.class, RETURNS_DEEP_STUBS));
+            var binding = FoliaPlacementUse.forTool(main);
+            assertNotNull(binding);
+            binding.dispatch(interaction);
+            binding.dispatch(interaction);
+            assertEquals(List.of(anchor, second), attempts);
+            assertNull(FoliaPlacementBatch.current());
+            assertEquals(1, main.getAmount());
+            assertEquals(3, offhand.getAmount());
+            assertTrue(reserved.getFirst().valid(player));
+            if (success) {
+                main = stacks.stack(Material.AIR, 0, new HashMap<>());
+                offhand.setAmount(2);
+            }
+            if (switched) {
+                when(inventory.getHeldItemSlot()).thenReturn(1);
+            }
+            if (closed) {
+                wands.close();
+            }
+            assertEquals(!switched && !closed, reserved.getFirst().valid(player));
+            first.complete(success);
+            assertEquals(success && !switched && !closed
+                    ? List.of(anchor, second, third) : List.of(anchor, second), attempts);
+            last.complete(true);
+            assertTrue(attempts.size() <= 3);
+            verify(inventory, never()).setItem(anyInt(), nullable(ItemStack.class));
+            verifyNoInteractions(logger);
         } finally {
             wands.close();
         }

@@ -15,9 +15,9 @@ import java.util.TreeSet;
  * 一次解析所得的完整育种输入。静态实物投影随构建固定，配对和数值由同一份输入编译。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 public record HybridConfig(String release, String channel, String rulesSha256, Rules rules,
                            Map<NamespacedKey, String> labels, Map<NamespacedKey, Species> species, List<Extra> extra) {
@@ -64,19 +64,23 @@ public record HybridConfig(String release, String channel, String rulesSha256, R
      * 与公式同代的准入规则和分配参数。旧版未设上限的组只进入组名集合。
      *
      * @author zExNocs
-     * @date 2026/12/27
+     * @date 2026/12/29
      * @since MC-1.8.0
-     * @version MC-1.9.0
+     * @version MC-1.13.0
      */
     public record Rules(int maxTierStep, double threshold, double shareCap, double firstShare,
                         Set<String> pools, Map<String, Double> limits, double sameSpecies,
-                        Map<String, Map<String, Integer>> expansion, HybridFormula formula) {
+                        Map<String, Map<String, Integer>> expansion, HybridFormula formula,
+                        Map<Integer, List<Map<String, Integer>>> reference, double minReserve, double maxReserve) {
         public Rules {
             pools = Set.copyOf(pools);
             limits = Map.copyOf(limits);
             var rows = new LinkedHashMap<String, Map<String, Integer>>();
             expansion.forEach((source, row) -> rows.put(source, Map.copyOf(row)));
             expansion = Map.copyOf(rows);
+            var vectors = new TreeMap<Integer, List<Map<String, Integer>>>();
+            reference.forEach((tier, group) -> vectors.put(tier, group.stream().map(Map::copyOf).toList()));
+            reference = Collections.unmodifiableMap(vectors);
         }
 
         /** @return 是否采用多目标分配和逐阶育种规则 */

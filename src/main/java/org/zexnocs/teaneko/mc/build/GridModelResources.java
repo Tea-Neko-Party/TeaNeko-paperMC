@@ -1,9 +1,11 @@
 package org.zexnocs.teaneko.mc.build;
 
 import org.bukkit.Material;
+import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
+import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
 import org.zexnocs.teaneko.view.ViewCatalog;
@@ -24,13 +26,14 @@ import java.util.TreeMap;
  * 从同一份校验结果编译原版选择器、服务端映射和客户端外观目录。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 final class GridModelResources {
     private final Map<String, Binding> bases = new TreeMap<>();
     private final Map<String, Binding> details = new TreeMap<>();
+    private final Map<String, ViewCatalog.Model> decorations = new TreeMap<>();
     private final Map<String, Binding> derivatives = new TreeMap<>();
 
     /**
@@ -104,6 +107,16 @@ final class GridModelResources {
         }
     }
 
+    /** 生成的装饰是静态物品，三种位置分别参与选择，不进入普通植株的阶段派生。 */
+    void decoration(NamespacedKey key, ViewCatalog.Role role, float lift) {
+        String name = key.asString();
+        var id = new ViewCatalog.Key(name, -1, true, 0, 0);
+        var model = new ViewCatalog.Model(id, name, lift, ViewCatalog.ITEM, role);
+        if (role == ViewCatalog.Role.NORMAL || decorations.putIfAbsent(name, model) != null) {
+            throw new IllegalArgumentException("装饰部件重复或位置无效：" + name);
+        }
+    }
+
     /** 同一次遍历展开两端的合法组合。原版分配短码，客户端只识别本次目录中的外观键。 */
     void addModels(Map<String, Object> documents) {
         deriveStages(documents);
@@ -127,7 +140,7 @@ final class GridModelResources {
                         int mask = names.getFirst();
                         var aliases = names.subList(1, names.size());
                         table.add(new FoliaGridModel(Integer.toString(table.size(), 36), model, detail, rotation,
-                                view.lift(), view.carrier(), key, mask, aliases));
+                                view.lift(), view.carrier(), key, mask, aliases, ViewCatalog.Role.NORMAL));
                         // 已发布的客户端只认识四边编号。八邻框架的不同几何各自作为静态物品登记。
                         var id = new ViewCatalog.Key(frame ? model : binding.form(), binding.stage(), detail,
                                 rotation.ordinal(), frame ? 0 : mask);
@@ -136,38 +149,79 @@ final class GridModelResources {
                 }
             });
         }
+        for (var entry : decorations.values()) {
+            String name = entry.asset();
+            var key = FoliaItemModelUtils.parse(name, "装饰部件");
+            String path = "assets/" + key.namespace() + "/";
+            if (details.containsKey(name) || bases.containsKey(name)
+                    || !documents.containsKey(path + "items/" + key.value() + ".json")
+                    || !documents.containsKey(path + "models/item/" + key.value() + ".json")) {
+                throw new IllegalArgumentException("装饰部件缺少原版入口、静态几何或与已有模型冲突：" + name);
+            }
+            table.add(new FoliaGridModel(Integer.toString(table.size(), 36), name, true, FoliaViewRotation.NONE,
+                    entry.lift(), Material.PAPER, name, 0, List.of(), entry.role()));
+            catalog.add(entry);
+        }
         documents.put(FoliaGridModel.FILE, table);
         documents.put(ViewCatalog.FILE, new ViewCatalog(ViewCatalog.FORMAT, catalog));
         if (table.isEmpty()) {
             return;
         }
-        var lower = choices(table, false);
-        var upper = choices(table, true);
+        // 常用高度平移只写在选择器上一次。避免大网格为每个候选模型重复写入相同矩阵。
+        float lift = decorations.isEmpty() ? 0 : decorations.values().iterator().next().lift();
+        int layers = decorations.isEmpty() ? 2 : FoliaGridSize.LAYERS;
+        var rows = new ArrayList<List<Map<String, Object>>>();
+        for (int layer = 0; layer < layers; layer++) {
+            rows.add(choices(table, layer, layer == 0 ? 0 : lift));
+        }
         for (var size : FoliaGridSize.values()) {
             var parts = new ArrayList<Map<String, Object>>();
-            for (boolean detail : List.of(false, true)) {
+            for (int layer = 0; layer < layers; layer++) {
                 for (int z = 0; z < size.depth(); z++) {
                     for (int x = 0; x < size.width(); x++) {
-                        int index = size.slot(x, z, detail);
+                        int index = size.slot(x, z, layer);
                         if (index != parts.size()) {
                             throw new IllegalStateException("展示槽位顺序不连续：" + index);
                         }
-                        // 固定朝向的 ItemDisplay 在绘制物品前绕 Y 旋转半圈，模型空间的水平偏移须取反。
+                        // ItemDisplay 在绘制前绕 Y 旋转半圈，水平偏移取反。
                         float dx = (size.width() - 1) * 0.5f - x;
                         float dz = (size.depth() - 1) * 0.5f - z;
-                        parts.add(Map.of("type", "minecraft:select", "property", "minecraft:custom_model_data",
-                                "index", index, "cases", detail ? upper : lower,
-                                "transformation", List.of(1, 0, 0, dx, 0, 1, 0, 0,
-                                        0, 0, 1, dz, 0, 0, 0, 1)));
+                        parts.add(selector(index, layer, rows.get(layer), dx, layer == 0 ? 0 : lift, dz));
                     }
                 }
             }
-            var item = size.item();
-            String path = "assets/" + item.namespace() + "/items/" + item.value() + ".json";
-            var body = Map.of("model", Map.of("type", "minecraft:composite", "models", parts));
-            if (documents.putIfAbsent(path, body) != null) {
-                throw new IllegalArgumentException("组合入口与已有模型冲突：" + item);
+            composite(documents, size.item(), parts);
+        }
+        if (!decorations.isEmpty()) {
+            var parts = new ArrayList<Map<String, Object>>();
+            for (int layer = 1; layer < layers; layer++) {
+                parts.add(selector(layer - 1, layer, rows.get(layer), 0, lift, 0));
             }
+            composite(documents, FoliaGridSize.DETAIL_ITEM, parts);
+        }
+    }
+
+    /** 普通网格只发前两层字符串，未携带的附属层应为空，避免切回普通作物后显示缺失模型。 */
+    private static Map<String, Object> selector(int index, int layer, List<Map<String, Object>> cases,
+                                                float x, float y, float z) {
+        var part = new LinkedHashMap<String, Object>();
+        part.put("type", "minecraft:select");
+        part.put("property", "minecraft:custom_model_data");
+        part.put("index", index);
+        part.put("cases", cases);
+        if (layer >= 2) {
+            part.put("fallback", Map.of("type", "minecraft:empty"));
+        }
+        part.put("transformation", List.of(1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1));
+        return part;
+    }
+
+    /** 单格上层与连片网格共用短码和原版组合语义。 */
+    private static void composite(Map<String, Object> documents, NamespacedKey item, List<Map<String, Object>> parts) {
+        String path = "assets/" + item.namespace() + "/items/" + item.value() + ".json";
+        var body = Map.of("model", Map.of("type", "minecraft:composite", "models", parts));
+        if (documents.putIfAbsent(path, body) != null) {
+            throw new IllegalArgumentException("组合入口与已有模型冲突：" + item);
         }
     }
 
@@ -226,22 +280,32 @@ final class GridModelResources {
         return List.copyOf(models);
     }
 
-    /** 只有空位短码可显示空模型。未知编号由客户端显示缺失模型，运行时写入前也会校验。 */
-    private static List<Map<String, Object>> choices(List<FoliaGridModel> table, boolean detail) {
+    /** 每格每层只包含可出现的模型，空码固定为空模型。 */
+    private static List<Map<String, Object>> choices(List<FoliaGridModel> table, int layer, float lift) {
         var cases = new ArrayList<Map<String, Object>>();
         cases.add(Map.of("when", FoliaGridModel.EMPTY, "model", Map.of("type", "minecraft:empty")));
         for (var model : table) {
-            if (model.detail() != detail) {
+            int slot = switch (model.role()) {
+                case NORMAL -> model.detail() ? 1 : 0;
+                case DECORATION -> 1;
+                case EXTRA_A -> 2;
+                case EXTRA_B -> 3;
+            };
+            if (slot != layer) {
                 continue;
             }
             String path = model.model().replace(":", ":item/");
+            if (lift != 0 && lift == model.lift() && model.rotation() == FoliaViewRotation.NONE) {
+                cases.add(Map.of("when", model.code(), "model", Map.of("type", "minecraft:model", "model", path)));
+                continue;
+            }
             int cos = model.rotation().cos();
             int sin = model.rotation().sin();
             // 物品子模型在 0～1 空间内变换。平移中心减去旋转后的中心，避免旋转后偏到邻格。
             double pivotX = (1 - cos - sin) * 0.5;
             double pivotZ = (1 - cos + sin) * 0.5;
             cases.add(Map.of("when", model.code(), "model", Map.of("type", "minecraft:model", "model", path,
-                    "transformation", List.of(cos, 0, sin, pivotX, 0, 1, 0, model.lift(),
+                    "transformation", List.of(cos, 0, sin, pivotX, 0, 1, 0, model.lift() - lift,
                             -sin, 0, cos, pivotZ, 0, 0, 0, 1))));
         }
         return cases;

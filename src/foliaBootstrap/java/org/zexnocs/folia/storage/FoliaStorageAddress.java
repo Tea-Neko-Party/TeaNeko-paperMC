@@ -21,9 +21,9 @@ import java.util.regex.Pattern;
  * @param chunkZ 区块纵坐标
  * @param relative 原生数据文件相对路径，以斜杠分隔
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 record FoliaStorageAddress(UUID id, String dimension, int chunkX, int chunkZ, String relative) {
     private static final Pattern KEY = Pattern.compile("[a-z0-9._-]+:[a-z0-9._/-]+");
@@ -130,9 +130,9 @@ record FoliaStorageAddress(UUID id, String dimension, int chunkX, int chunkZ, St
      * 单元内精确实物身份。位置与持久键由拥有域提供，离线核验不需要业务代码。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/30
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.14.0
      */
     record Point(FoliaStorageAddress address, int x, int y, int z, String type, String sealKey,
                  String seal, String receiptKey) {
@@ -145,11 +145,24 @@ record FoliaStorageAddress(UUID id, String dimension, int chunkX, int chunkZ, St
                     throw new IllegalArgumentException("玩家档不能携带方块位置或封签。");
                 }
             } else if (x >> 4 != address.chunkX || z >> 4 != address.chunkZ
-                    || !("minecraft:chest".equals(type) || "minecraft:barrel".equals(type))
+                    || !("minecraft:chest".equals(type) || "minecraft:barrel".equals(type)
+                    || "minecraft:hopper".equals(type))
                     || !KEY.matcher(sealKey).matches() || receiptKey.equals(sealKey)
                     || !UUID.fromString(seal).toString().equals(seal)) {
                 throw new IllegalArgumentException("原生容器的区块、材质或封签无效。");
             }
+        }
+
+        /** 漏斗只准从五格之一取一件，箱桶仍只准收货。玩家档走独立的手槽校验。 */
+        boolean accepts(FoliaStorageRequest request) {
+            if (address.player() || !request.endpoint().equals("container:" + seal) || request.sample().isEmpty()) {
+                return false;
+            }
+            if ("minecraft:hopper".equals(type)) {
+                var slot = request.slots().getFirst();
+                return request.slots().size() == 1 && slot.index() < 5 && slot.after() == slot.before() - 1;
+            }
+            return request.slots().stream().allMatch(slot -> slot.index() < 27 && slot.before() < slot.after());
         }
 
         FoliaStorageRequest.Target target() {

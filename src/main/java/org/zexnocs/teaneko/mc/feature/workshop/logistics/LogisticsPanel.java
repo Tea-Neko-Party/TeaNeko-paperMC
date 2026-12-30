@@ -8,6 +8,7 @@ import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IShipment;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 
 import java.util.concurrent.CancellationException;
 
@@ -17,9 +18,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
  * 物流窗口的实体域入口。加工机可查本机的出货与补料，原栽培盆仍按盆产和收集器给出报价。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.13.0
  */
 @Service
 final class LogisticsPanel implements IShipment {
@@ -38,7 +39,7 @@ final class LogisticsPanel implements IShipment {
             page.overview(page.reason("unsettled"), page.tr(LogisticsDisplay.L + "help.unsettled"));
             return;
         }
-        if (entry.type().equals(NetworkRoutes.PLANTER)) {
+        if (PlanterTier.isPlanter(entry.type())) {
             new RoutingPanel(page).shipment(0);
         } else if (NetworkRoutes.processing(entry.type()) || entry.type().equals(COLLECTOR)) {
             new OutputPanel(page).list(0);

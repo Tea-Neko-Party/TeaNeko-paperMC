@@ -1,0 +1,55 @@
+{
+  "reviewOnly": true,
+  "stage": 7,
+  "origin": "左上，原像素坐标，右件在整个构图中镜像。相同尺寸所有种阶共用底心。",
+  "layersBackToFront": [
+    "fan",
+    "high",
+    "low",
+    "main"
+  ],
+  "mirror": [
+    "high",
+    "low"
+  ],
+  "tiers": {
+    "0": [
+      "early"
+    ],
+    "1": [
+      "evolved"
+    ],
+    "2": [
+      "low",
+      "evolved"
+    ],
+    "3": [
+      "fan",
+      "high",
+      "low",
+      "evolved"
+    ]
+  },
+  "reviewScale": "0～7 整套同尺，不裁透明边自动放大。±45° 交叉面沿田格对角线排布。取景供审图，不指定游戏模型尺寸。",
+  "main": "沿用 growth/ 的同尺寸第 7 阶段已合成主花。双强取 ../anchors.json 的 evolvedSplitHeart。仅主花含元素。",
+  "sizes": {
+    "16": {
+      "canvas": [32, 24],
+      "root": [16, 24],
+      "main": [8, 8],
+      "fan": [8, 0],
+      "high": [0, 1],
+      "low": [0, 8],
+      "reviewPixelsPerBlock": 24
+    },
+    "32": {
+      "canvas": [64, 48],
+      "root": [32, 48],
+      "main": [16, 16],
+      "fan": [16, 0],
+      "high": [0, 2],
+      "low": [0, 16],
+      "reviewPixelsPerBlock": 48
+    }
+  }
+}

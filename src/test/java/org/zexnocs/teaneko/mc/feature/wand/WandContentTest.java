@@ -11,6 +11,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.zexnocs.teaneko.core.logger.ILogger;
+import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
+import org.zexnocs.teaneko.mc.core.execution.FoliaPlayerDirectory;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemService;
 import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
@@ -38,9 +40,9 @@ import static org.zexnocs.teaneko.mc.feature.wand.WandContent.DUSK_BELL_WAND;
  * 通过正式育种物品和配方索引核对暮铃手杖的做法、用途与同材质物品的身份边界。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.10.0
+ * @version MC-1.13.0
  */
 class WandContentTest {
     @Test
@@ -75,7 +77,8 @@ class WandContentTest {
         var recipes = new FoliaRecipeService(content, items);
         var placement = mock(FoliaPlacementService.class);
         doReturn(mock(IFoliaBlockPlacement.class)).when(placement).placement();
-        var tool = new WandService(wands, items, List::of, placement, mock(ILogger.class));
+        var tool = new WandService(wands, items, List::of, placement, mock(FoliaPlayerDirectory.class),
+                mock(FoliaExecutionService.class), mock(ILogger.class));
         var plugin = mock(JavaPlugin.class);
         when(plugin.namespace()).thenReturn("teanekomc");
         var stacks = new FoliaItemStackFixture();

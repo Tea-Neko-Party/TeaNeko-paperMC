@@ -24,9 +24,9 @@ import java.util.function.Supplier;
  * 从真实服务器类加载器发现存储能力。关闭只断开业务回调，原生保存与在途限制保留到原版停服末段。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.10.0
+ * @version MC-1.14.0
  */
 @TeaNekoInitializer(dependsOn = FoliaExecutionService.class)
 public final class FoliaStorageService implements ITeaNekoInitializer, IFoliaStorageView {
@@ -52,8 +52,12 @@ public final class FoliaStorageService implements ITeaNekoInitializer, IFoliaSto
                 return;
             }
             var candidate = providers.next();
+            var capabilities = candidate.capabilities();
+            // 枚举由引导加载，旧引导的 allOf 不含新增能力。按名字核对以免链接不存在的枚举字段。
             if (providers.hasNext() || IFoliaStorageBridge.class.getClassLoader() != loader
-                    || !candidate.capabilities().containsAll(EnumSet.allOf(IFoliaStorageBridge.Capability.class))) {
+                    || !capabilities.containsAll(EnumSet.allOf(IFoliaStorageBridge.Capability.class))
+                    || capabilities.stream().noneMatch(capability -> capability.name().equals("COUNTED_EXCHANGE"))
+                    || capabilities.stream().noneMatch(capability -> capability.name().equals("HOPPER_INPUT"))) {
                 throw new IllegalStateException("Folia 原生存储引导不唯一、版本不符或未完整接管保存链。");
             }
             bridge = candidate;

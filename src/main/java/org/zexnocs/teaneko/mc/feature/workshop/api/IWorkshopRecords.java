@@ -14,9 +14,9 @@ import java.util.function.Supplier;
  * 在线登记和离线核账共用的纯数据声明。每种实物只声明一次，其他模块可为它增补独立字段。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 @FunctionalInterface
 public interface IWorkshopRecords {
@@ -31,6 +31,17 @@ public interface IWorkshopRecords {
      */
     default Map<String, Field<?>> fields(NamespacedKey type) {
         return Map.of();
+    }
+
+    /**
+     * 写入和冷读共用的机型约束。多个机型使用同一数据类型时可按实物核对容量等不变量。
+     *
+     * @param type 实物类型
+     * @param key 本声明持有的字段
+     * @param value 已解码的完整字段
+     * @throws IllegalStateException 实物与记录不符
+     */
+    default void validate(NamespacedKey type, String key, Object value) {
     }
 
     /**

@@ -2,6 +2,7 @@ package org.zexnocs.teaneko.mc.build;
 
 import org.bukkit.NamespacedKey;
 import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
+import org.zexnocs.teaneko.mc.feature.breeding.ElementSeedAppearance;
 import org.zexnocs.teaneko.view.ViewAssets;
 import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
@@ -21,9 +22,9 @@ import java.util.TreeMap;
  * 生成客户端资源包的描述、模型、NPC 姿势目录与最终贴图。所有源素材都只读，Gradle 只打包生成目录。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.0.0
- * @version MC-1.10.0
+ * @version MC-1.14.0
  */
 public final class TeaNekoResourcePackGenerator {
     private static final JsonMapper JSON = JsonMapper.builder()
@@ -34,7 +35,7 @@ public final class TeaNekoResourcePackGenerator {
     }
 
     /**
-     * @param args 依次为源 assets 目录、生成目录、格式版本、可重复的 --npc=工程路径 和生产类目录
+     * @param args 依次为源 assets 目录、生成目录、格式版本、可重复的 --npc=工程路径、--element=原画目录和生产类目录
      * @throws IllegalArgumentException 资源包参数、贴图路径、物品声明或 NPC 源件无效
      * @throws IOException 无法读取资源或写入生成目录
      * @throws ClassNotFoundException 无法加载生产类
@@ -58,6 +59,10 @@ public final class TeaNekoResourcePackGenerator {
         while (firstClass < args.length && args[firstClass].startsWith("--npc=")) {
             projects.add(Path.of(args[firstClass++].substring("--npc=".length())));
         }
+        Path elementArt = null;
+        if (firstClass < args.length && args[firstClass].startsWith("--element=")) {
+            elementArt = Path.of(args[firstClass++].substring("--element=".length()));
+        }
         if (firstClass == args.length) {
             throw new IllegalArgumentException("生成资源包缺少生产类目录。");
         }
@@ -71,10 +76,16 @@ public final class TeaNekoResourcePackGenerator {
         documents.put("pack.mcmeta", Map.of("pack", Map.of(
                 "description", description, "min_format", format, "max_format", format)));
         models.addModels(JSON, documents, stages);
-        grids.addModels(documents);
         menuIcons.addModels(documents);
         var files = new TreeMap<String, byte[]>();
         models.addTextures(files, prints, stages);
+        if (elementArt != null) {
+            ElementSeedResources.generate(elementArt, documents, files);
+            for (var part : ElementSeedAppearance.parts()) {
+                grids.decoration(part.key(), part.role(), 15f / 16);
+            }
+        }
+        grids.addModels(documents);
         skins.generate(documents, files);
         NpcModelResources.generate(projects, documents, files);
         for (var entry : documents.entrySet()) {

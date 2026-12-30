@@ -12,6 +12,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 
+import javax.sql.DataSource;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -37,9 +38,9 @@ import static java.util.concurrent.CompletableFuture.completedFuture;
  * 保存完成后才一次替换该主人的快照。外部端点的执行许可与最终回执分开落库。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 @Service
 final class WorkshopStore implements AutoCloseable {
@@ -55,6 +56,10 @@ final class WorkshopStore implements AutoCloseable {
     private final KeyedStageQueue<UUID> queues = new KeyedStageQueue<>();
     private final Map<UUID, Map<UUID, MachineRecord>> owners = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> retired = new ConcurrentHashMap<>();
+    private final Map<UUID, TreeMap<UUID, WorkshopReturn>> returns = new HashMap<>();
+    private final Map<UUID, UUID> pendingExchanges = new HashMap<>();
+    private final Map<UUID, String> exchanges = new HashMap<>();
+    private final Set<UUID> quarantined = new HashSet<>();
     private final Set<UUID> uncertain = ConcurrentHashMap.newKeySet();
     private final Set<String> heldEndpoints = new HashSet<>();
     private final Map<String, Delivery.Target> receipts = new HashMap<>();
@@ -62,9 +67,9 @@ final class WorkshopStore implements AutoCloseable {
     private volatile boolean closed;
 
     WorkshopStore(IEasyDataService service, List<IWorkshopRecords> formats, FoliaStorageService storage,
-                  WorkshopBinding binding) {
+                  WorkshopBinding binding, DataSource source) {
         this.data = new GeneralEasyData(service, "teaneko.workshop");
-        this.journal = new WorkshopJournal(service, workers);
+        this.journal = new WorkshopJournal(service, workers, source);
         this.codec = new WorkshopCodec(formats);
         this.storage = storage;
         this.binding = binding;
@@ -96,6 +101,8 @@ final class WorkshopStore implements AutoCloseable {
             if (!storage.available()) {
                 throw new IllegalStateException("缺少同版存储保护，无法开放工坊。");
             }
+            binding.requireWriteConfiguration();
+            journal.openWrites();
             return journal.snapshot();
         }, workers).thenComposeAsync(rows -> {
             var state = binding.inspect(storage.archive(), rows);
@@ -127,6 +134,9 @@ final class WorkshopStore implements AutoCloseable {
                 }
                 groups.forEach((owner, records) -> owners.put(owner, Map.copyOf(records)));
                 retired.putAll(checked.retired());
+                exchanges.putAll(checked.exchanges());
+                checked.available().values().forEach(value -> returns.computeIfAbsent(value.actor(),
+                        ignored -> new TreeMap<>()).put(value.removal(), value));
                 receipts.putAll(checked.receipts());
             }
             return new Recovery(checked.machines().values().stream().map(MachineRecord::ref).toList(),
@@ -141,6 +151,57 @@ final class WorkshopStore implements AutoCloseable {
     @Nullable MachineRecord current(MachineRef ref) {
         var row = snapshot(ref.ownerId()).get(ref.instanceId());
         return row != null && row.ref().equals(ref) ? row : null;
+    }
+
+    /** 实物预留必须与原版存储保护使用同一存档世代。 */
+    UUID archive() {
+        return storage.archive();
+    }
+
+    /** 自动领取只查本次原号，手动领取在本人未兑现的权利中确定一笔。 */
+    synchronized @Nullable WorkshopReturn available(UUID actor, @Nullable UUID removal) {
+        var entries = returns.get(actor);
+        if (entries == null) {
+            return null;
+        }
+        return removal == null ? entries.firstEntry().getValue() : entries.get(removal);
+    }
+
+    /** 本轮无法解码的原件只退出可领取索引。保留原始账行，修复物品定义后重新核对。 */
+    synchronized void quarantine(WorkshopReturn value) {
+        var entries = returns.get(value.actor());
+        if (entries != null && entries.remove(value.removal(), value)) {
+            quarantined.add(value.actor());
+            if (entries.isEmpty()) {
+                returns.remove(value.actor());
+            }
+        }
+    }
+
+    synchronized boolean hasQuarantined(UUID actor) {
+        return quarantined.contains(actor);
+    }
+
+    /** 同一业务号可能同时来自不同玩家，必须在进入任一玩家的队列之前完成仲裁。 */
+    synchronized boolean reserveExchange(UUID key, UUID operation) {
+        return !closed && !exchanges.containsKey(key) && pendingExchanges.putIfAbsent(key, operation) == null;
+    }
+
+    synchronized boolean pendingExchange(UUID key) {
+        return pendingExchanges.containsKey(key);
+    }
+
+    synchronized boolean holdsExchange(UUID key, UUID operation) {
+        return operation.equals(pendingExchanges.get(key));
+    }
+
+    synchronized @Nullable String committedExchange(UUID key) {
+        return exchanges.get(key);
+    }
+
+    /** 只有明确拒绝才释放尝试。结案迟到不能解开后续操作的占用。 */
+    synchronized void cancelExchange(UUID key, UUID operation) {
+        pendingExchanges.remove(key, operation);
     }
 
     boolean retired(UUID instance) {
@@ -207,7 +268,21 @@ final class WorkshopStore implements AutoCloseable {
      */
     @Nullable CompletionStage<WorkshopJournal.Pending> prepare(Batch batch, Delivery.Target target, Transfer.Plan plan) {
         var changes = batch.changes();
-        if (!target.endpoint().equals(plan.endpoint()) || !codec.supports(changes, plan) || !reserve(target)) {
+        if (!target.endpoint().equals(plan.endpoint()) || !codec.supports(changes, plan)) {
+            return null;
+        }
+        if (batch.identity().playerAction()
+                && !holdsExchange(batch.identity().entry(), batch.operation())) {
+            return null;
+        }
+        if (WorkshopReturn.ACTION.equals(batch.identity().request().action())) {
+            var source = WorkshopReturn.decode(batch.identity().request().arguments().getFirst());
+            if (!source.archive().equals(storage.archive()) || !source.equals(available(batch.owner(), source.removal()))
+                    || !retiredBy(source.ref().instanceId(), source.removal())) {
+                return null;
+            }
+        }
+        if (!reserve(target)) {
             return null;
         }
         return journal.prepare(storage.archive(), storage.run(), changes, target, plan);
@@ -227,6 +302,13 @@ final class WorkshopStore implements AutoCloseable {
                 return completedFuture(replay);
             }
         }
+        if (batch.removed() != null && !batch.identity().request().arguments().isEmpty()) {
+            var source = WorkshopReturn.decode(batch.identity().request().arguments().getFirst());
+            var old = batch.before().get(batch.removed());
+            if (!source.ref().equals(old.ref()) || source.revision() != old.revision() || !codec.removable(old)) {
+                throw new IllegalStateException("退役前值与验空的原实例或修订不符。");
+            }
+        }
         return journal.internal(storage.archive(), batch.changes(), result)
                 .thenApply(ignored -> publish(batch, result));
     }
@@ -234,11 +316,35 @@ final class WorkshopStore implements AutoCloseable {
     /** 同主队列仍占有原顺序。数据库确认后一次发布，不依赖通知回调，也不覆盖更晚修订。 */
     synchronized Transfer publish(Batch batch, Transfer result) {
         if (result.status() == Transfer.Status.COMMITTED && !closed) {
+            if (batch.identity().playerAction()) {
+                var key = batch.identity().entry();
+                if (!pendingExchanges.remove(key, batch.operation())
+                        || exchanges.putIfAbsent(key, batch.identity().request().arguments().getFirst()) != null) {
+                    throw new IllegalStateException("玩家整笔交付的业务号占用与结案不符：" + batch.operation());
+                }
+                return result;
+            }
+            if (batch.identity().request().action().equals(WorkshopReturn.ACTION)) {
+                var receipt = WorkshopReturn.decode(batch.identity().request().arguments().getFirst());
+                var entries = returns.get(receipt.actor());
+                if (entries != null && entries.remove(receipt.removal(), receipt) && entries.isEmpty()) {
+                    returns.remove(receipt.actor());
+                }
+                return result;
+            }
             var next = new HashMap<>(snapshot(batch.owner()));
             next.putAll(batch.after());
             if (batch.removed() != null) {
                 next.remove(batch.removed());
                 retired.put(batch.removed(), batch.operation());
+                var parameters = batch.identity().request().arguments();
+                if (!parameters.isEmpty()) {
+                    var receipt = WorkshopReturn.decode(parameters.getFirst());
+                    if (receipt.sample() != null) {
+                        returns.computeIfAbsent(receipt.actor(), ignored -> new TreeMap<>())
+                                .put(batch.operation(), receipt);
+                    }
+                }
             }
             owners.put(batch.owner(), Map.copyOf(next));
         }
@@ -255,6 +361,10 @@ final class WorkshopStore implements AutoCloseable {
             closed = true;
             owners.clear();
             retired.clear();
+            returns.clear();
+            pendingExchanges.clear();
+            exchanges.clear();
+            quarantined.clear();
             uncertain.clear();
             heldEndpoints.clear();
             receipts.clear();

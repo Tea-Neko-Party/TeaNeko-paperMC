@@ -26,9 +26,9 @@ import java.util.UUID;
  * 与实际库存同档的不可变标记。普通保存只继承原检查点，每次取证重新核对原生内容，绝不持久化“已核验”布尔值。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 public final class FoliaNativeProof {
     private static final String MARK = "teaneko:storage";
@@ -39,8 +39,14 @@ public final class FoliaNativeProof {
 
     /** 所需两幅槽表在前像阶段一次确定，不从已改过的现场反推。 */
     static FoliaStorageFact before(FoliaStorageRequest ticket) throws IOException {
-        var sample = FoliaSlotImage.sample(ticket.sample());
         var target = ticket.target();
+        if (ticket.sample().isEmpty() || ticket.slots().getFirst().index() == 40) {
+            var address = FoliaStorageAddress.parse(target.unit());
+            if (!address.player() || !ticket.endpoint().equals("player:" + address.id())) {
+                throw new IOException("整批交付和副手扣件只能绑定本人原生玩家档。");
+            }
+        }
+        var sample = ticket.sample().isEmpty() ? null : FoliaSlotImage.sample(ticket.sample());
         return new FoliaStorageFact(ticket.archive(), ticket.run(), ticket.opId(), ticket.token(),
                 ticket.sequence(), ticket.previous(), target.unit(), ticket.endpoint(), target.identity(),
                 ticket.beforeReceipt(), ticket.afterReceipt(), false, Math.multiplyExact(ticket.sequence(), 2),

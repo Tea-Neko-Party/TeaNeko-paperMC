@@ -13,6 +13,7 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.Chest;
 import org.bukkit.block.Container;
+import org.bukkit.block.Hopper;
 import org.bukkit.block.data.type.Chest.Type;
 import org.bukkit.block.data.type.Piston;
 import org.bukkit.entity.Cat;
@@ -28,6 +29,7 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.event.world.ChunkUnloadEvent;
@@ -51,6 +53,8 @@ import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageFact;
 import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageRequest;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Delivery;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEdit;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEndpoint;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopSites;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
@@ -80,12 +84,12 @@ import static org.mockito.Mockito.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.api.Transfer.Status.*;
 
 /**
- * 通过实际的目标区域回调、箱桶订阅和槽位提交入口核对身份、容量、恢复及部分写入失败。
+ * 通过实际的目标区域回调、容器订阅和槽位提交入口核对分弓、身份、容量、恢复及部分写入失败。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.14.0
  */
 class ContainerTargetTest {
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
@@ -188,6 +192,161 @@ class ContainerTargetTest {
         if (stacks != null) {
             stacks.close();
         }
+    }
+
+    @Test
+    void hopperTakesOneBowAtATimeAndDeliversOriginalsOnlyToTheApprovedBarrels() throws Exception {
+        var machine = machine(16, "storage_interface", owner);
+        var workshop = mock(IWorkshop.class);
+        when(workshop.online(machine)).thenReturn(true);
+        var ports = new BowPorts(workshop, target);
+        var top = new ItemStack[5];
+        var west = new ItemStack[27];
+        var east = new ItemStack[27];
+        for (int slot = 0; slot < 23; slot++) {
+            east[slot] = stack(false, 64);
+        }
+        var hopper = port(16, 65, top);
+        port(15, 64, west);
+        var barrel = port(17, 64, east);
+        when(world.getMaxHeight()).thenReturn(320);
+        when(world.isChunkLoaded(anyInt(), anyInt())).thenReturn(true);
+        stacks.when(() -> ItemStack.deserializeBytes(any())).thenAnswer(call -> bow(call.getArgument(0, byte[].class)[0]));
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(() -> Bukkit.isOwnedByCurrentRegion(same(world), anyInt(), anyInt())).thenReturn(true);
+            var seals = ports.preview(machine, block);
+            assertNotNull(seals);
+            var wakes = new AtomicInteger();
+            var pickup = mock(InventoryPickupItemEvent.class);
+            doReturn(hopper.getInventory()).when(pickup).getInventory();
+            top[0] = stack(false, 1);
+            top[1] = bow(2);
+            ports.update(machine, seals, wakes::incrementAndGet);
+            events.pickedUp(pickup);
+            assertEquals(1, wakes.get());
+            var blocked = mock(IWorkshopEdit.class);
+            assertNull(await(ports.input(blocked, machine, seals)));
+            verify(blocked, never()).external(any(), any());
+            for (int batch = 0; batch < 2; batch++) {
+                var bows = new ArrayList<StackSample>();
+                for (int index = 0; index < 5; index++) {
+                    top[index] = bow(batch * 5 + index + 1);
+                }
+                for (int index = 0; index < 5; index++) {
+                    var edit = mock(IWorkshopEdit.class);
+                    when(edit.opId()).thenReturn(UUID.randomUUID());
+                    var sample = await(ports.input(edit, machine, seals));
+                    assertEquals(StackSample.of(top[index]), sample);
+                    assertEquals(COMMITTED, applyPort(edit));
+                    assertNull(top[index]);
+                    bows.add(sample);
+                }
+                int left = batch == 0 ? 4 : 1;
+                if (batch == 1) {
+                    assertFalse(ports.ready(machine, block, seals, 1, 4));
+                    east[22] = null;
+                    var closed = mock(InventoryCloseEvent.class);
+                    doReturn(barrel.getInventory()).when(closed).getInventory();
+                    int prior = wakes.get();
+                    events.closed(closed);
+                    assertTrue(wakes.get() > prior);
+                }
+                assertTrue(ports.ready(machine, block, seals, left, 5 - left));
+                for (int index = 0; index < bows.size(); index++) {
+                    var edit = mock(IWorkshopEdit.class);
+                    when(edit.opId()).thenReturn(UUID.randomUUID());
+                    assertTrue(ports.ready(machine, block, seals, index < left ? 1 : 0, index < left ? 0 : 1));
+                    assertTrue(await(ports.output(edit, machine, seals, index < left, bows.get(index))));
+                    assertEquals(COMMITTED, applyPort(edit));
+                }
+            }
+            assertEquals(List.of(1, 2, 3, 4, 6), numbers(west, 0, 5));
+            assertEquals(List.of(7, 5, 8, 9, 10), numbers(east, 22, 27));
+            var eastReplacement = new ItemStack[27];
+            port(17, 64, eastReplacement);
+            top[0] = bow(11);
+            assertFalse(ports.ready(machine, block, seals, 0, 0));
+            assertNull(await(ports.input(blocked, machine, seals)));
+            assertFalse(await(ports.output(blocked, machine, seals, false, StackSample.of(top[0]))));
+            assertNotNull(top[0]);
+            assertNull(eastReplacement[0]);
+            ports.update(machine, null, wakes::incrementAndGet);
+            int prior = wakes.get();
+            events.pickedUp(pickup);
+            assertEquals(prior, wakes.get());
+        }
+    }
+
+    private Transfer.Status applyPort(IWorkshopEdit edit) throws Exception {
+        var plan = ArgumentCaptor.forClass(Transfer.Plan.class);
+        var endpoint = ArgumentCaptor.forClass(IWorkshopEndpoint.class);
+        verify(edit).external(plan.capture(), endpoint.capture());
+        plan.getValue().validateExternal();
+        return await(storage.deliver(endpoint.getValue(), edit.opId(), plan.getValue()));
+    }
+
+    private static List<Integer> numbers(ItemStack[] items, int first, int end) {
+        var result = new ArrayList<Integer>();
+        for (int i = first; i < end; i++) {
+            result.add((int) items[i].serializeAsBytes()[0]);
+        }
+        return result;
+    }
+
+    /** 每把弓用不同编码代表全组件原件。原版损伤和名称的真实编码由原生交付测试核对。 */
+    private static ItemStack bow(int number) {
+        var stack = mock(ItemStack.class);
+        when(stack.getType()).thenReturn(Material.BOW);
+        when(stack.getAmount()).thenReturn(1);
+        when(stack.getMaxStackSize()).thenReturn(1);
+        when(stack.serializeAsBytes()).thenReturn(new byte[]{(byte) number});
+        when(stack.clone()).thenAnswer(call -> bow(number));
+        when(stack.asQuantity(1)).thenAnswer(call -> bow(number));
+        when(stack.isSimilar(any())).thenAnswer(call -> call.getArgument(0, ItemStack.class).serializeAsBytes()[0] == number);
+        return stack;
+    }
+
+    /** 三个位置持有各自的槽表和封签，模拟机身贴区块边界。 */
+    private Container port(int x, int y, ItemStack[] contents) {
+        var at = new FoliaBlockPosition(worldId, x, y, 3);
+        var actual = mock(Block.class);
+        when(actual.getWorld()).thenReturn(world);
+        when(actual.getX()).thenReturn(x);
+        when(actual.getY()).thenReturn(y);
+        when(actual.getZ()).thenReturn(3);
+        when(world.getBlockAt(x, y, 3)).thenReturn(actual);
+        var inventory = mock(Inventory.class);
+        Container container;
+        if (y == 65) {
+            container = mock(Hopper.class);
+            var data = mock(org.bukkit.block.data.type.Hopper.class);
+            when(data.getFacing()).thenReturn(BlockFace.DOWN);
+            when(data.isEnabled()).thenReturn(true);
+            when(actual.getBlockData()).thenReturn(data);
+            when(actual.getType()).thenReturn(Material.HOPPER);
+            when(inventory.getType()).thenReturn(InventoryType.HOPPER);
+        } else {
+            container = mock(Barrel.class);
+            when(actual.getType()).thenReturn(Material.BARREL);
+            when(inventory.getType()).thenReturn(InventoryType.BARREL);
+        }
+        install(actual, container, new HashMap<>());
+        when(container.getWorld()).thenReturn(world);
+        when(container.getInventory()).thenReturn(inventory);
+        when(inventory.getLocation()).thenReturn(new Location(world, x, y, 3));
+        when(inventory.getStorageContents()).thenAnswer(call -> contents.clone());
+        when(inventory.getItem(anyInt())).thenAnswer(call -> contents[call.getArgument(0, Integer.class)]);
+        when(inventory.getMaxStackSize()).thenReturn(64);
+        doAnswer(call -> {
+            contents[call.getArgument(0, Integer.class)] = call.getArgument(1);
+            return null;
+        }).when(inventory).setItem(anyInt(), any());
+        doAnswer(call -> {
+            Consumer<Block> callback = call.getArgument(1);
+            callback.accept(actual);
+            return CompletableFuture.completedFuture(null);
+        }).when(execution).runAtBlock(eq(at), any());
+        return container;
     }
 
     @Test
@@ -1346,6 +1505,10 @@ class ContainerTargetTest {
     }
 
     private void install(Container container) {
+        install(block, container, values);
+    }
+
+    private static void install(Block block, Container container, Map<NamespacedKey, Object> values) {
         var data = mock(PersistentDataContainer.class);
         when(data.has(any(NamespacedKey.class))).thenAnswer(call -> values.containsKey(call.getArgument(0)));
         when(data.get(any(), any())).thenAnswer(call -> values.get(call.getArgument(0)));

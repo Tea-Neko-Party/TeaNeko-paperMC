@@ -33,9 +33,9 @@ import java.util.random.RandomGenerator;
  * 计算只依赖传入的邻格快照，跨区域不共享随机数状态。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.1.0
- * @version MC-1.9.0
+ * @version MC-1.14.0
  */
 @Component
 public final class CropBreeding implements AutoCloseable {
@@ -189,11 +189,19 @@ public final class CropBreeding implements AutoCloseable {
                 continue;
             }
             all += pair.sprout();
+            var formula = snapshot.config.rules().formula();
+            int level = Math.max(pair.left().active().level("mutable"), pair.right().active().level("mutable"));
+            double limit = formula.extension() ? formula.mutable(level, 1) : 0;
             pair.outcomes().forEach((child, chance) -> {
                 double weight = chance * pair.sprout();
                 if (weight > 0) {
                     var selection = new CropSelection(species(child), pair.left().active(), pair.right().active());
-                    selection.forecast(totals.computeIfAbsent(child, key -> new CropForecast.Builder()), weight);
+                    var result = totals.computeIfAbsent(child, key -> new CropForecast.Builder());
+                    selection.forecast(result, weight);
+                    if (formula.extension() && pair.chances().targets().containsKey(child)) {
+                        double plain = pair.chances().ordinary().get(child);
+                        result.addMutation(plain * pair.sprout(), weight, level, limit);
+                    }
                 }
             });
         }
@@ -209,7 +217,13 @@ public final class CropBreeding implements AutoCloseable {
         var slots = new HashSet<Integer>();
         var parents = new ArrayList<Parent>(mature.size());
         var pairs = new ArrayList<Pair>();
+        if (mature.size() == 2) {
+            CropPedigree.validateParents(mature.getFirst(), mature.getLast());
+        }
         for (var parent : mature) {
+            if (parent.fieldId() != null && mature.size() != 2) {
+                throw new IllegalArgumentException("隔畦借粉仅允许指定的一对亲本。");
+            }
             if (!slots.add(parent.slot())) {
                 throw new IllegalArgumentException("同一邻格不能重复充当亲本。");
             }

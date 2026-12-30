@@ -30,9 +30,9 @@ import java.util.jar.JarFile;
  * 所有转换只发生在内存中，存档读写在已核验的保护层下运行。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.3.2
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 public final class FoliaBootstrap {
     // 能力清单独立于 Mixin 配置校验，漏列、改名或另一个构建均必须在游戏读取世界前失败。
@@ -48,6 +48,14 @@ public final class FoliaBootstrap {
             Map.entry("net.minecraft.server.network.ServerConfigurationPacketListenerImpl", "FoliaPackConfigurationMixin"),
             Map.entry("net.minecraft.server.level.ServerPlayerGameMode", "FoliaContainerBreakMixin"),
             Map.entry("net.minecraft.world.item.BlockItem", "FoliaBlockItemMixin"),
+            Map.entry("net.minecraft.world.item.BucketItem", "FoliaBucketRefillMixin"),
+            Map.entry("net.minecraft.world.item.FireChargeItem", "FoliaFireRefillMixin"),
+            Map.entry("net.minecraft.world.item.FlintAndSteelItem", "FoliaFireRefillMixin"),
+            Map.entry("net.minecraft.core.dispenser.FlintAndSteelDispenseItemBehavior", "FoliaFlintDispenserRefillMixin"),
+            Map.entry("net.minecraft.core.dispenser.DispenseItemBehavior$7", "FoliaGolemRefillMixin"),
+            Map.entry("net.minecraft.core.dispenser.DispenseItemBehavior$8", "FoliaGolemRefillMixin"),
+            Map.entry("net.minecraft.world.level.block.DragonEggBlock", "FoliaDragonEggRefillMixin"),
+            Map.entry("net.minecraft.world.level.block.piston.PistonBaseBlock", "FoliaPistonRefillMixin"),
             Map.entry("net.minecraft.world.item.ItemStack", "FoliaPlacementStackMixin"),
             Map.entry("net.minecraft.world.item.SolidBucketItem", "FoliaSolidBucketPlacementMixin"),
             Map.entry("org.bukkit.craftbukkit.event.CraftEventFactory", "FoliaPlacementEventMixin"),
@@ -67,6 +75,7 @@ public final class FoliaBootstrap {
             Map.entry("org.bukkit.craftbukkit.entity.CraftPlayer", "FoliaPlayerCraftMixin"),
             Map.entry("net.minecraft.server.commands.EnchantCommand", "FoliaPlayerEnchantMixin"),
             Map.entry("net.minecraft.server.level.ServerPlayer", "FoliaPlayerEntityMixin"),
+            Map.entry("net.minecraft.world.entity.EntityEquipment", "FoliaPlayerEquipmentMixin"),
             Map.entry("net.minecraft.world.entity.ExperienceOrb", "FoliaPlayerExperienceMixin"),
             Map.entry("net.minecraft.server.commands.GiveCommand", "FoliaPlayerGiveMixin"),
             Map.entry("net.minecraft.world.entity.player.Inventory", "FoliaPlayerInventoryMixin"),

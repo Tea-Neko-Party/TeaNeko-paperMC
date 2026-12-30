@@ -49,6 +49,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static net.kyori.adventure.text.Component.text;
@@ -62,9 +63,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingStock
  * 先核验权限并打开空窗口，机器、背包和物流订阅都就绪后才显示操作。收集与补料共用本机物流入口。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 @TeaNekoInitializer(dependsOn = {FoliaMenuService.class, IFoliaItemRegistry.class})
 final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, Listener {
@@ -79,9 +80,10 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
     private final FoliaExecutionService execution;
     private final FoliaMessages labels;
     private final ILogger logger;
+    private final IndustryPanel industry;
 
     ProcessingPanel(IWorkshop workshop, IShipment shipment, IFoliaItemRegistry items, FoliaMenuService menus,
-                    FoliaExecutionService execution, ProcessingContent content, ILogger logger) {
+                    FoliaExecutionService execution, ProcessingContent content, ILogger logger, IndustryPanel industry) {
         this.workshop = workshop;
         this.shipment = shipment;
         this.items = items;
@@ -89,6 +91,7 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
         this.execution = execution;
         labels = content.messages;
         this.logger = logger;
+        this.industry = industry;
     }
 
     /** {@inheritDoc} */
@@ -123,16 +126,30 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
 
     /** 首次打开由实物入口授权，实际渲染时再次核对连接、归属与距离。 */
     void open(MachineRef ref, FoliaOnlinePlayerRef player) {
+        show(ref, player, null).whenComplete((ignored, error) -> {
+            if (error != null && !(TaskFuture.unwrapException(error) instanceof CancellationException)) {
+                logger.error("猫猫工坊", "打开加工机面板失败：" + ref, TaskFuture.unwrapException(error));
+            }
+        });
+    }
+
+    /** 工艺切换时只替换发起操作的窗口，原菜单已关闭则不重新打开。 */
+    private CompletionStage<Void> show(MachineRef ref, FoliaOnlinePlayerRef player, @Nullable FoliaMenuClick source) {
+        if (!ProcessingProduct.MACHINES.contains(ref.type()) || ProcessingProduct.wet(workshop, ref)) {
+            return industry.open(ref, player, source, selectors, click -> show(ref, player, click));
+        }
         var view = new MainView(ref, player);
         var menu = new FoliaDepositMenu<Deposit>(Set.of(DEPOSIT),
-                (viewer, source) -> select(view, viewer, source),
+                (viewer, selection) -> select(view, viewer, selection),
                 (viewer, deposit) -> draw(view, viewer, deposit));
         var title = text(labels.text("item.teaneko." + ref.type().getKey() + ".name"));
         var skin = new FoliaMenuSkin(new NamespacedKey("teaneko", ref.type().getKey() + "_live"), 3);
-        menus.openSession(player, "", viewer -> {
+        Function<Player, FoliaMenu> layout = viewer -> {
             authorize(viewer, ref);
             return new FoliaMenu(skin.title(title, skin.rows(), menus.hasMenuResources(viewer)), skin.rows(), Map.of());
-        }).thenCompose(session -> menus.watchDepositForViewer(player, session.id(), null, signal -> {
+        };
+        var opened = source == null ? menus.openSession(player, "", layout) : menus.replaceForViewer(source, "", layout);
+        return opened.thenCompose(session -> menus.watchDepositForViewer(player, session.id(), null, signal -> {
             view.refresh = signal;
             try {
                 view.machine = changes.watch(ref.instanceId(), () -> {
@@ -151,11 +168,7 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
                 }
                 throw failure;
             }
-        }, menu)).whenComplete((ignored, error) -> {
-            if (error != null && !(TaskFuture.unwrapException(error) instanceof CancellationException)) {
-                logger.error("猫猫工坊", "打开加工机面板失败：" + ref, TaskFuture.unwrapException(error));
-            }
-        });
+        }, menu));
     }
 
     /** 失去权限时停止提供库存投影。 */
@@ -216,7 +229,7 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
         long now = System.currentTimeMillis();
         boolean stable = current == workshop.revision(ref) && notifications == view.notifications.get()
                 && loadEpoch >= 0 && loadEpoch == workshop.loadEpoch(ref);
-        if (!stable || !stock.editableAt(now)) {
+        if (!stable || !stock.editableAt(now) || ProcessingProduct.wet(workshop, ref)) {
             view.page = null;
             // 回拨后空闲或满仓的机器没有结算通知，单独预约到库存生效时再读一次。
             if (stable && now < stock.at()) {
@@ -247,6 +260,9 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
         } else {
             var player = view.player;
             buttons.put(22, shipment.button(ref, player, display.textured(), () -> open(ref, player)));
+            if (ref.type().equals(ProcessingRecipe.Machines.EXTRACTOR)) {
+                buttons.put(4, industry.mode(ref, current, loadEpoch, true, click -> show(ref, player, click)));
+            }
             if (feed == null) {
                 buttons.put(DEPOSIT, display.icon("ghost_" + machine, Material.HOPPER, "input.empty",
                         display.hint("deposit"), display.hint("preview_here")));
@@ -266,10 +282,12 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
                     stored(stock), display.hint("withdraw"))
                     .withAction(click -> submit(page, click, RETURN, null)));
         }
+        Component blockedHint = null;
         if (stock.remaining() > 0 || stock.blocked()) {
             buttons.put(13, display.progress(stock, now));
             if (stock.blocked()) {
-                buttons.put(15, display.icon("read_blocked", Material.BARRIER, "blocked", clearance(stock, feed)));
+                blockedHint = clearance(stock, feed);
+                buttons.put(15, display.icon("read_blocked", Material.BARRIER, "blocked", blockedHint));
             } else {
                 refreshAfter(view, (stock.nextAt() - now - 1) % 1000 + 1);
             }
@@ -280,10 +298,16 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
             buttons.put(13, display.icon(machine + "_0", Material.CLOCK, "idle",
                     selected ? display.recipe(deposit.feed.recipe(), 0) : display.hint("select"), time));
         }
-        buttons.put(16, stock.product() == null ? display.icon("stock", Material.CHEST, "output.empty")
-                : FoliaMenuButton.described(stock.product().item(stock.productCount()),
-                        display.hint("output.take"), display.hint("withdraw"))
-                        .withAction(click -> submit(page, click, TAKE, null)));
+        if (stock.product() == null) {
+            buttons.put(16, display.icon("stock", Material.CHEST, "output.empty"));
+        } else {
+            var take = display.hint("output.take");
+            var withdraw = display.hint("withdraw");
+            var hints = blockedHint == null
+                    ? new Component[]{take, withdraw} : new Component[]{take, withdraw, blockedHint};
+            buttons.put(16, FoliaMenuButton.described(stock.product().item(stock.productCount()), hints)
+                    .withAction(click -> submit(page, click, TAKE, null)));
+        }
         return buttons;
     }
 
@@ -438,7 +462,10 @@ final class ProcessingPanel implements IWorkshopObserver, ITeaNekoInitializer, L
             }
             var current = edit.read(ref, FIELD, ProcessingStock.class, EMPTY);
             long now = System.currentTimeMillis();
-            if (!stock.equals(current) || !current.editableAt(now)) {
+            if (!stock.equals(current) || !current.editableAt(now)
+                    || ref.type().equals(ProcessingRecipe.Machines.EXTRACTOR)
+                    && edit.read(ref, IndustryRecords.FIELD, IndustryStock.class,
+                    IndustryStock.initial(ref.type())).line() != IndustryStock.Line.DRY) {
                 return completedFuture(0);
             }
             int max;

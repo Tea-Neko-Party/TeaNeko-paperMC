@@ -1,17 +1,19 @@
 package org.zexnocs.teaneko.mc.feature.workshop.api;
 
+import org.bukkit.block.Block;
 import org.jspecify.annotations.Nullable;
 
 import java.util.UUID;
 import java.util.concurrent.CompletionStage;
+import java.util.function.Predicate;
 
 /**
  * 一笔按主人串行的操作。仅供本次异步回调逐步编排，不得缓存、并发使用或嵌套提交。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 public interface IWorkshopEdit {
     /** @return 本次请求的唯一编号 */
@@ -33,6 +35,14 @@ public interface IWorkshopEdit {
      * @return 当前是否允许继续，失败使整笔操作失效
      */
     boolean require(MachineRef ref, long revision, boolean online);
+
+    /**
+     * 登记入口机器在最终现场复验时必须满足的条件。多项条件须全部成立，机器修订仍由 require 绑定。
+     *
+     * @param check 在机身所在 Region 仅读现场，可重复执行，不得捕获或留存 Bukkit 活对象
+     * @throws IllegalStateException 本次操作回调已经结束
+     */
+    void requireSite(Predicate<Block> check);
 
     /**
      * 声明现场核验后仍须满足的玩家权限。所有节点均须通过，无原玩家连接时拒绝提交。

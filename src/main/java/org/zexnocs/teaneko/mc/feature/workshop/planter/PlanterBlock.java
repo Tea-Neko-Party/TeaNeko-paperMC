@@ -30,49 +30,56 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.GROWT
  * 阶段切换不改存档，经过半程或成熟点才请求生产结算。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
-@Component
 @FoliaViewModels({
         @FoliaViewModel(value = PlanterContent.PLANTER_MODEL, rotations = BACK),
+        @FoliaViewModel(value = PlanterContent.POWERED_MODEL, rotations = BACK),
+        @FoliaViewModel(value = PlanterContent.AUTO_MODEL, rotations = BACK),
         @FoliaViewModel(stageSource = PlanterBlock.SOURCE, stageTarget = PlanterBlock.TARGET,
                 stageScale = 0.86, detail = true, lift = 9f / 16)
 })
 final class PlanterBlock extends WorkshopMachine implements IWorkshopObserver {
     static final String SOURCE = "teaneko:crops";
     static final String TARGET = "teaneko:machines/planter/plants";
-    private static final NamespacedKey MODEL = NamespacedKey.fromString(PlanterContent.PLANTER_MODEL);
     private static final NamespacedKey CROPS = NamespacedKey.fromString(SOURCE);
     private static final NamespacedKey PLANTS = NamespacedKey.fromString(TARGET);
     private static final int STAGES = 8;
-    private final PlanterPanel panel;
-    private final PlanterCycle cycle;
-    private final CropBreeding breeding;
-    private final FoliaExecutionService execution;
-    private final FoliaBlockService blocks;
-    private final ILogger logger;
+    private final NamespacedKey body;
+    private final Assembly services;
 
-    PlanterBlock(IWorkshop workshop, PlanterPanel panel, PlanterCycle cycle, CropBreeding breeding,
-                 FoliaExecutionService execution, FoliaBlockService blocks, ILogger logger) {
-        super(workshop, PlanterContent.PLANTER);
-        this.panel = panel;
-        this.cycle = cycle;
-        this.breeding = breeding;
-        this.execution = execution;
-        this.blocks = blocks;
-        this.logger = logger;
+    /**
+     * 三档实物共用面板、植株和区块调度服务，各自仅处理本机型的事件。
+     *
+     * @author zExNocs
+     * @date 2026/12/29
+     * @since MC-1.13.0
+     * @version MC-1.13.0
+     */
+    @Component
+    record Assembly(IWorkshop workshop, PlanterPanel panel, PlanterCycle cycle, CropBreeding breeding,
+                    FoliaExecutionService execution, FoliaBlockService blocks, ILogger logger) {
     }
 
+    PlanterBlock(Assembly services, NamespacedKey key, String model) {
+        super(services.workshop, key);
+        this.services = services;
+        body = FoliaItemModelUtils.parse(model, key.asString());
+    }
+
+    /** {@inheritDoc} */
     @Override
     public void open(MachineRef ref, FoliaOnlinePlayerRef player, boolean sneaking) {
-        panel.open(ref, player);
+        services.panel.open(ref, player);
     }
 
+    /** 所有插件与用料都必须先从对应槽取回。 */
     @Override
     public boolean removable(MachineRef ref) {
-        return workshop.read(ref, GROWTH, PlanterCycle.State.class, PlanterCycle.State.empty()).removable();
+        return key().equals(ref.type()) && workshop.read(ref, GROWTH, PlanterCycle.State.class,
+                PlanterCycle.State.empty(ref.type())).removable();
     }
 
     /** 空盆、未核实或已失效的机器只显示机身，不把世界展示当作母种的来源。 */
@@ -80,20 +87,21 @@ final class PlanterBlock extends WorkshopMachine implements IWorkshopObserver {
     public FoliaBlockView view(Block block, FoliaBlockInstance instance) {
         var ref = workshop.find(instance.instanceId());
         FoliaBlockView.Detail plant = null;
-        if (ref != null && workshop.online(ref) && !workshop.pending(ref)) {
-            var state = workshop.read(ref, GROWTH, PlanterCycle.State.class, PlanterCycle.State.empty());
-            var strain = cycle.strain(state);
+        if (ref != null && key().equals(ref.type()) && workshop.online(ref) && !workshop.pending(ref)) {
+            var state = workshop.read(ref, GROWTH, PlanterCycle.State.class, PlanterCycle.State.empty(ref.type()));
+            var strain = services.cycle.strain(state);
             if (strain != null) {
-                var form = breeding.species(strain.species()).model(strain);
+                var form = services.breeding.species(strain.species()).model(strain);
                 var key = FoliaItemModelUtils.derived(form, CROPS, PLANTS);
                 var id = new UUID(instance.instanceId().getMostSignificantBits() ^ state.random(),
                         instance.instanceId().getLeastSignificantBits() ^ state.rounds());
                 plant = new FoliaBlockView.Detail(id, key, stage(state, System.currentTimeMillis()), NONE);
             }
         }
-        return new FoliaBlockView(instance.instanceId(), MODEL, BACK, plant, true);
+        return new FoliaBlockView(instance.instanceId(), body, BACK, plant, true);
     }
 
+    /** 待救草时保留半程外观，满仓或已完成时保留成熟阶段。 */
     private static int stage(PlanterCycle.State state, long now) {
         var round = state.round();
         if (round == null) {
@@ -114,9 +122,10 @@ final class PlanterBlock extends WorkshopMachine implements IWorkshopObserver {
                 || !workshop.online(ref)) {
             return;
         }
-        execution.runAtBlock(ref.position(), block -> {
-            var instance = blocks.find(block).orElse(null);
-            if (instance != null && instance.instanceId().equals(ref.instanceId()) && block.getType() == carrier()) {
+        services.execution.runAtBlock(ref.position(), block -> {
+            var instance = services.blocks.find(block).orElse(null);
+            if (instance != null && key().equals(instance.type()) && instance.instanceId().equals(ref.instanceId())
+                    && block.getType() == carrier()) {
                 schedule(block, instance, ref, false);
             }
         }).exceptionally(error -> {
@@ -125,21 +134,23 @@ final class PlanterBlock extends WorkshopMachine implements IWorkshopObserver {
         });
     }
 
+    /** 旧预约只允许唤醒仍为同档、同一实例的盆。 */
     @Override
     public void onWake(Block block, FoliaBlockInstance instance) {
         var ref = workshop.find(instance.instanceId());
-        if (ref != null) {
+        if (ref != null && key().equals(ref.type())) {
             schedule(block, instance, ref, true);
         }
     }
 
     /** 到期数据必须由同主队列推进，停机或等药期间完全无定时任务。 */
     private void schedule(Block block, FoliaBlockInstance instance, MachineRef ref, boolean refresh) {
+        var blocks = services.blocks;
         if (!workshop.online(ref) || workshop.pending(ref)) {
             blocks.cancelWake(block, instance);
             return;
         }
-        var state = workshop.read(ref, GROWTH, PlanterCycle.State.class, PlanterCycle.State.empty());
+        var state = workshop.read(ref, GROWTH, PlanterCycle.State.class, PlanterCycle.State.empty(ref.type()));
         var round = state.round();
         if (round == null || state.nextAt() == Long.MAX_VALUE) {
             blocks.cancelWake(block, instance);
@@ -161,9 +172,10 @@ final class PlanterBlock extends WorkshopMachine implements IWorkshopObserver {
         });
     }
 
+    /** 区块卸载或停服导致的正常撤销无需告警。 */
     private void report(Throwable error, MachineRef ref) {
         if (!(error instanceof CancellationException) && !(error.getCause() instanceof CancellationException)) {
-            logger.error("猫猫工坊", "更新盆内植株阶段失败：" + ref, error);
+            services.logger.error("猫猫工坊", "更新盆内植株阶段失败：" + ref, error);
         }
     }
 }

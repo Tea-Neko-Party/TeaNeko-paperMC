@@ -10,23 +10,27 @@ import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipe;
 import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaRecipeProvider;
+import org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredientMatchers;
+import org.zexnocs.teaneko.mc.core.recipe.api.IFoliaIngredientMatcher;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredientMatchers.custom;
+import static org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredientMatchers.anyOf;
 import static org.zexnocs.teaneko.mc.core.recipe.api.FoliaIngredientMatchers.plain;
 import static org.zexnocs.teaneko.mc.core.recipe.api.FoliaStationRecipe.shapeless;
 import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingRecipe.Machines.*;
 
 /**
- * 两台加工机共用的造机配方、加工范围及文案。机型沿用原实物键，各自绑定一条工坊生产规则。
+ * 加工机共用的工作台配方与文案。普通加工按份入图鉴，专线在机器内核对供株与现场。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.14.0
  */
 @Service
 final class ProcessingContent implements IFoliaRecipeProvider {
@@ -56,6 +60,12 @@ final class ProcessingContent implements IFoliaRecipeProvider {
         recipes.add(shapeless(EXTRACTOR, items.create(EXTRACTOR, 1), custom(new NamespacedKey("teaneko", "paddle_wheel")),
                 custom(new NamespacedKey("teaneko", "reed")), plain(Material.HOPPER), plain(Material.GLASS),
                 plain(Material.FLOWER_POT)).workbenchOnly());
+        recipes.add(shapeless(SMELTER, items.create(SMELTER, 1), custom(new NamespacedKey("teaneko", "paddle_wheel")),
+                plain(Material.FURNACE), plain(Material.GLASS), plain(Material.IRON_INGOT)).workbenchOnly());
+        var planks = Arrays.stream(Material.values()).filter(type -> type.name().endsWith("_PLANKS"))
+                .map(FoliaIngredientMatchers::plain).toArray(IFoliaIngredientMatcher[]::new);
+        recipes.add(shapeless(STORAGE_INTERFACE, items.create(STORAGE_INTERFACE, 1),
+                custom(new NamespacedKey("teaneko", "reed")), plain(Material.IRON_INGOT), anyOf(planks)).workbenchOnly());
         for (var recipe : ProcessingRecipe.values()) {
             recipes.add(recipe.declaration());
             if (recipe.handAmount > 0) {

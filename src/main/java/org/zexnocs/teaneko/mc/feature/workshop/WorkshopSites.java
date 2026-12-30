@@ -3,6 +3,8 @@ package org.zexnocs.teaneko.mc.feature.workshop;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Chunk;
+import org.bukkit.GameMode;
+import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
@@ -24,6 +26,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver.Change;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopProduction.InvalidStateException;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopSites;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 
@@ -32,12 +35,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -48,9 +53,9 @@ import java.util.function.Predicate;
  * 先验证正式区块文件再登记或退役，数据库确认后复核现场，实物仍一致才发布在线资格。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 @Service
 final class WorkshopSites implements IWorkshopSites, AutoCloseable {
@@ -59,15 +64,19 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
     private final WorkshopPlots plots = new WorkshopPlots();
     // 平台在同一事件的不同优先级之间转交执行权。只有实际到达的终态回调能取走该票。
     private final Map<UUID, WorkshopWriters.Lease> placements = new ConcurrentHashMap<>();
-    private final Map<UUID, WorkshopWriters.Lease> breaks = new ConcurrentHashMap<>();
+    private final Map<UUID, BreakPermit> breaks = new ConcurrentHashMap<>();
     // 每次启动首次加载时也接管历史机器。此后同一锚点的卸载、重载不再触发整块写入。
     private final Map<MachineRef, WorkshopAnchor> verified = new ConcurrentHashMap<>();
     // 同一坏修订可能先被补扫隔离，随后才轮到登记的 Region 回调。其他未决仍须按写入失败处理。
     private final Map<MachineRef, Long> invalidInventory = new ConcurrentHashMap<>();
+    // 仅跟踪已核对原位、正在等候核限的旧壳。按加载代次合并并发的复查请求。
+    private final Set<MachineRef> shells = ConcurrentHashMap.newKeySet();
+    private final Map<MachineRef, Activation> activating = new ConcurrentHashMap<>();
     private final WorkshopPermits permits;
     private final WorkshopStore store;
     private final WorkshopEvents events;
     private final WorkshopTransactions transactions;
+    private final WorkshopClaims claims;
     private final WorkshopProduction production;
     private final WorkshopPresence presence;
     private final FoliaBlockService blocks;
@@ -81,19 +90,21 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
 
     WorkshopSites(WorkshopStore store, WorkshopEvents events, WorkshopTransactions transactions,
                   WorkshopProduction production, WorkshopPresence presence, FoliaBlockService blocks,
-                  FoliaBlockPersistence persistence, FoliaExecutionService execution, ILogger logger,
+                  FoliaBlockPersistence persistence, FoliaExecutionService execution, ILogger logger, WorkshopClaims claims,
                   @Value("${teaneko.mc.data-directory}") String directory) {
         this.store = store;
         this.events = events;
         this.transactions = transactions;
+        this.claims = claims;
         this.production = production;
         this.presence = presence;
         this.blocks = blocks;
         this.persistence = persistence;
         this.execution = execution;
         this.logger = logger;
-        this.permits = new WorkshopPermits(store, plots, logger);
+        this.permits = new WorkshopPermits(store, plots, logger, this::activateShells);
         this.labels = FoliaMessages.load(Path.of(directory), "workshop");
+        persistence.protectRemovals(anchors, WorkshopReturn.PREFIX);
     }
 
     /** 先装入所有离线占位，再向区块事件发布目录。 */
@@ -126,18 +137,34 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
 
     /** 同一区块的补录、续办拆除和许可换代都在本次扫描退票前接管各自的任务。 */
     private void scan(Chunk chunk, WorkshopArea area, WorkshopWriters.Lease writer) {
+        plots.accounted(area, false);
         var scan = permits.beginScan(area);
         var found = anchors.positions(chunk);
         var removals = new ArrayList<WorkshopAnchor>();
+        boolean readable = true;
         for (var position : found) {
             var anchor = readAnchor(chunk, position);
             if (anchor == null) {
                 continue;
             }
             var block = chunk.getBlock(position.x() & 15, position.y(), position.z() & 15);
-            var instance = blocks.find(block).orElse(null);
-            if (anchor.removalRevision() > 0 && instance == null) {
-                if (resumeRemoval(chunk, anchor)) {
+            FoliaBlockInstance instance;
+            try {
+                instance = blocks.find(block).orElse(null);
+            } catch (IllegalArgumentException | IllegalStateException invalid) {
+                if (!PlanterTier.isPlanter(anchor.ref().type())) {
+                    throw invalid;
+                }
+                // 仅隔离本格读取失败。没有验明身份，尤其不能据此把拆机标记下的原格当成空格。
+                readable = false;
+                conflict(position, "栽培盆持久身份无法读取，" + invalid.getMessage());
+                continue;
+            }
+            // 仅已结案的同号退役可在普通方块上复核原文并清标。尚需退役时仍要正式证明旧格为空。
+            if (anchor.removalRevision() > 0 && instance == null
+                    && (anchor.receipt() == null || anchor.receipt().archive().equals(store.archive())
+                    && (block.getType() == Material.AIR || store.retiredBy(anchor.ref().instanceId(), anchor.operation())))) {
+                if (resumeRemoval(chunk, anchor, writer)) {
                     removals.add(anchor);
                 }
             } else if (anchor.removalRevision() == 0 && instance != null && block.getType() == instance.carrier()) {
@@ -148,16 +175,19 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
         }
         // 同一区块可能有多份已验空的拆机标记。全部认领后再让第一笔解除成员关系。
         for (var marker : removals) {
-            persist(marker, null, writer);
+            persist(marker, null, writer, null, null);
         }
         for (var ref : presence.registered(area)) {
             if (!found.contains(ref.position()) && !presence.breaking(ref)) {
                 conflict(ref.position(), "已登记的机器缺少区块锚点");
             }
         }
+        boolean accounted = plantersAccountedFor(chunk, area) && readable;
+        plots.accounted(area, accounted);
         if (scan != null) {
-            permits.scanned(area, scan, plantersAccountedFor(chunk, area), writer);
+            permits.scanned(area, scan, accounted, writer);
         }
+        activateShells(area);
     }
 
     /**
@@ -165,24 +195,27 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
      * 现场预留使用操作号，恢复占位使用实例号，核对归属和登记实例时不能把两者混用。
      */
     private boolean plantersAccountedFor(Chunk chunk, WorkshopArea area) {
-        Map<FoliaBlockPosition, FoliaBlockInstance> planters;
-        try {
-            planters = blocks.findAll(chunk, WorkshopPlots.PLANTER);
-        } catch (IllegalStateException failure) {
-            logger.error("猫猫工坊", "无法确认区块内的栽培盆，保留旧放置许可：" + area, failure);
-            return false;
-        }
         boolean complete = true;
-        for (var entry : planters.entrySet()) {
-            var position = entry.getKey();
-            var ref = presence.at(position);
-            var claim = plots.claim(position);
-            if (ref == null || !WorkshopPlots.PLANTER.equals(ref.type())
-                    || !ref.instanceId().equals(entry.getValue().instanceId())
-                    || claim == null || !WorkshopPlots.PLANTER.equals(claim.type())
-                    || !claim.owner().equals(ref.ownerId())) {
-                logger.warn("猫猫工坊", "栽培盆尚未计入完整登记，保留旧放置许可：" + position);
-                complete = false;
+        for (var tier : PlanterTier.values()) {
+            Map<FoliaBlockPosition, FoliaBlockInstance> planters;
+            try {
+                planters = blocks.findAll(chunk, tier.key());
+            } catch (IllegalStateException failure) {
+                logger.error("猫猫工坊", "无法确认区块内的栽培盆，保留盆位保护：" + area, failure);
+                return false;
+            }
+            for (var entry : planters.entrySet()) {
+                var position = entry.getKey();
+                var ref = presence.at(position);
+                var claim = plots.claim(position);
+                var instance = entry.getValue();
+                if (ref == null || instance.carrier() != Material.GLASS || !instance.type().equals(ref.type())
+                        || !ref.instanceId().equals(instance.instanceId())
+                        || claim == null || !instance.type().equals(claim.type())
+                        || !claim.owner().equals(ref.ownerId())) {
+                    logger.warn("猫猫工坊", "栽培盆尚未计入完整登记，保留盆位保护：" + position);
+                    complete = false;
+                }
             }
         }
         return complete;
@@ -198,7 +231,8 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
         permits.demand(area, false);
     }
 
-    private void report(Player player, String error) {
+    @Override
+    public void report(Player player, String error) {
         player.sendMessage(Component.text(labels.text("workshop.teaneko.error." + error), NamedTextColor.YELLOW));
     }
 
@@ -214,7 +248,7 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
         boolean accepted = false;
         try {
             if (anchors.read(block.getChunk(), position).isPresent()) {
-                report(actor, "paused");
+                report(actor, "occupied");
                 return false;
             }
             var claim = new WorkshopPlots.Claim(ticket, actor.getUniqueId(), type);
@@ -227,7 +261,7 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
                 report(actor, "paused");
                 return false;
             }
-            if (admission == WorkshopPlots.Admission.RETRY && type.equals(WorkshopPlots.PLANTER)) {
+            if (admission == WorkshopPlots.Admission.RETRY && PlanterTier.isPlanter(type)) {
                 warm(WorkshopArea.at(position));
             }
             report(actor, admission == WorkshopPlots.Admission.LIMIT ? "limit" : "retry");
@@ -243,12 +277,11 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
     }
 
     /** 与强制停用互斥。正常排空仍保留已受理的事件，直到平台通知撤销或交付实物。 */
-    private synchronized boolean hold(Map<UUID, WorkshopWriters.Lease> waiting, UUID key,
-                                      WorkshopWriters.Lease writer) {
+    private synchronized <T> boolean hold(Map<UUID, T> waiting, UUID key, T ticket) {
         if (closed) {
             return false;
         }
-        if (waiting.putIfAbsent(key, writer) != null) {
+        if (waiting.putIfAbsent(key, ticket) != null) {
             throw new IllegalStateException("工坊现场事件重复登记：" + key);
         }
         return true;
@@ -303,6 +336,9 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
             }
             plots.release(position, ticket);
             permits.settled(WorkshopArea.at(position), ticket, writer);
+            if (PlanterTier.isPlanter(claim.type())) {
+                activateShells(WorkshopArea.at(position));
+            }
         });
     }
 
@@ -325,7 +361,7 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
                 writer.fail(new IllegalStateException("放置后无法登记机器：" + ref));
                 return;
             }
-            persist(anchor, instance, writer);
+            persist(anchor, instance, writer, null, null);
         });
     }
 
@@ -366,6 +402,11 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
             conflict(position, "实物身份与锚点不符或实例已回收");
             return;
         }
+        var current = store.current(ref);
+        if (!anchor.legacyShell() && current != null && store.codec().legacyShell(current)) {
+            conflict(position, "新版栽培盆放置凭证与旧空壳记录冲突");
+            return;
+        }
         if (!presence.matches(block, ref)) {
             conflict(position, "机器载体或位置已更换");
             return;
@@ -382,7 +423,7 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
         }
         var saved = verified.get(ref);
         if (saved == null) {
-            persist(anchor, instance, writer);
+            persist(anchor, instance, writer, null, null);
         } else if (!saved.equals(anchor)) {
             conflict(position, "机器已核验的放置凭证发生变化");
         } else {
@@ -431,11 +472,174 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
             if (invalid != null) {
                 reportConflict(ref.position(), ref,
                         "生产库存校验失败，修订 " + row.revision() + "，" + invalid.getMessage());
+            } else if (store.codec().legacyShell(row)) {
+                shells.add(ref);
+                activateShell(ref);
             } else {
                 events.changed(ref, Change.LOADED);
             }
             return;
         }
+    }
+
+    /**
+     * 首次补扫完成、邻块加载或盆位释放后，重看受影响的已加载旧壳。
+     *
+     * @param changed 发生变化的区块，启动完成时检查全部
+     */
+    void activateShells(@Nullable WorkshopArea changed) {
+        if (closed || shells.isEmpty() || !presence.active()) {
+            return;
+        }
+        var areas = changed == null ? null : changed.neighborhood();
+        for (var ref : shells) {
+            if (areas == null || areas.contains(WorkshopArea.at(ref.position()))) {
+                activateShell(ref);
+            }
+        }
+    }
+
+    /**
+     * 同一代次的在途核验合并邻区通知。只有本次未启用且期间有新通知时才再查一次。
+     *
+     * @author zExNocs
+     * @date 2026/12/29
+     * @since MC-1.13.0
+     * @version MC-1.13.0
+     */
+    private record Activation(long epoch, AtomicBoolean notified) {
+    }
+
+    /** 保留原主的扳手入口；同一代次仅有一笔核验，卸载重进后旧回调不能取得新代次。 */
+    private void activateShell(MachineRef ref) {
+        var epoch = presence.epoch(ref);
+        if (closed || epoch < 0 || presence.pending(ref) || !plots.fits(ref)) {
+            return;
+        }
+        var marker = verified.get(ref);
+        if (marker == null || !marker.legacyShell()) {
+            return;
+        }
+        var attempt = new Activation(epoch, new AtomicBoolean());
+        var active = activating.compute(ref, (ignored, running) -> {
+            if (running == null || running.epoch() < epoch) {
+                return attempt;
+            }
+            if (running.epoch() == epoch) {
+                running.notified().set(true);
+            }
+            return running;
+        });
+        if (active != attempt) {
+            return;
+        }
+        var operation = UUID.randomUUID();
+        var writer = store.writers().enter("旧栽培盆启用", operation);
+        if (writer == null) {
+            activating.remove(ref, attempt);
+            return;
+        }
+        CompletionStage<Boolean> write;
+        try {
+            write = store.serial(ref.ownerId(), () -> {
+                var row = store.current(ref);
+                if (row == null || !store.codec().legacyShell(row) || presence.epoch(ref) != epoch) {
+                    return CompletableFuture.completedFuture(false);
+                }
+                return inspectShell(marker, epoch).thenComposeAsync(confirmed -> {
+                    if (!confirmed || closed || !store.writers().accepting() || store.current(ref) != row
+                            || !marker.equals(verified.get(ref)) || !plots.fits(ref)) {
+                        return CompletableFuture.completedFuture(false);
+                    }
+                    return commitActivation(row, marker, epoch, operation);
+                }, store.workers());
+            });
+        } catch (RuntimeException | Error failure) {
+            write = CompletableFuture.failedStage(failure);
+        }
+        write.whenComplete((activated, failure) -> {
+            boolean current = activating.remove(ref, attempt);
+            if (failure != null) {
+                store.isolate(List.of(ref));
+                writer.fail(failure);
+                logger.error("猫猫工坊", "旧栽培盆启用失败，保留原位待核：" + ref, failure);
+                return;
+            }
+            try (writer) {
+                if (activated) {
+                    shells.remove(ref);
+                    if (presence.epoch(ref) >= 0) {
+                        events.changed(ref, Change.LOADED);
+                    }
+                } else if (current && attempt.notified().get() && presence.epoch(ref) == epoch) {
+                    activateShell(ref);
+                }
+            }
+        });
+    }
+
+    /** 同主队列内以原行作条件写。拆机与启用竞争同一在位代次，先认领的一方持有到事务结束。 */
+    private CompletionStage<Boolean> commitActivation(MachineRecord row, WorkshopAnchor marker, long epoch,
+                                                       UUID operation) {
+        var ref = row.ref();
+        var id = ref.instanceId();
+        var request = WorkshopRequest.of(operation, "activate_planter", marker.operation().toString());
+        var identity = new WorkshopJournal.Identity(ref.ownerId(), null, id, true, request);
+        var batch = new WorkshopStore.Batch(identity, Map.of(id, row),
+                Map.of(id, store.codec().activateShell(row)), null);
+        var involved = List.of(ref);
+        if (!presence.admit(involved, Map.of(ref, epoch), ref.ownerId(), null)) {
+            return CompletableFuture.completedFuture(false);
+        }
+        var expected = new Transfer(operation, 1, Transfer.Status.COMMITTED);
+        try {
+            return store.finish(batch, expected).whenComplete((result, error) -> presence.done(involved))
+                    .thenApply(result -> {
+                        if (!expected.equals(result)) {
+                            throw new IllegalStateException("旧栽培盆启用未确认：" + ref);
+                        }
+                        return true;
+                    });
+        } catch (RuntimeException | Error failure) {
+            presence.done(involved);
+            throw failure;
+        }
+    }
+
+    /**
+     * 旧壳没有区块开放标记，邻区块可能还有仅留放置锚、尚未入账的实物。
+     * 在各自 Region 反查所有可能相交的区块，任一区块未加载时只保留拆回资格。
+     */
+    private CompletionStage<Boolean> inspectShell(WorkshopAnchor marker, long epoch) {
+        var ref = marker.ref();
+        var pos = ref.position();
+        var checks = new ArrayList<CompletableFuture<Void>>();
+        var complete = new AtomicBoolean(true);
+        for (int x = (pos.x() - 15) >> 4; x <= (pos.x() + 15) >> 4; x++) {
+            for (int z = (pos.z() - 15) >> 4; z <= (pos.z() + 15) >> 4; z++) {
+                var area = new WorkshopArea(pos.worldId(), x, z);
+                boolean local = x == pos.chunkX() && z == pos.chunkZ();
+                var at = local ? pos : new FoliaBlockPosition(pos.worldId(), x << 4, pos.y(), z << 4);
+                checks.add(execution.runAtBlock(at, block -> {
+                    if (local && presence.epoch(ref) == epoch && (!presence.matches(block, ref)
+                            || anchors.read(block.getChunk(), pos).filter(marker.encode()::equals).isEmpty())) {
+                        conflict(pos, "旧栽培盆启用前实物或原锚点已改变");
+                        complete.set(false);
+                    } else if (!plantersAccountedFor(block.getChunk(), area)) {
+                        complete.set(false);
+                    }
+                }).toCompletableFuture());
+            }
+        }
+        return CompletableFuture.allOf(checks.toArray(CompletableFuture<?>[]::new)).handle((ignored, failure) -> {
+            if (failure == null) {
+                return complete.get();
+            }
+            if (failure instanceof CancellationException || failure.getCause() instanceof CancellationException) {
+                return false;
+            }
+            throw new IllegalStateException("旧栽培盆邻域核验失败：" + ref, failure);
+        });
     }
 
     private void conflict(FoliaBlockPosition position, String reason) {
@@ -449,6 +653,7 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
     /** 隔离已落定后才在锁外撤销在线代次、通知观察者并记录现场。 */
     private void reportConflict(FoliaBlockPosition position, @Nullable MachineRef ref, String reason) {
         if (ref != null) {
+            shells.remove(ref);
             presence.unload(ref);
             events.changed(ref, Change.UNLOADED);
         }
@@ -462,6 +667,7 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
         if (ref == null || !ref.position().equals(position)) {
             return;
         }
+        shells.remove(ref);
         var writer = store.writers().enter("实物卸载", instance.instanceId());
         if (writer == null) {
             presence.unload(ref);
@@ -478,24 +684,62 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
     public @Nullable FoliaOnlinePlayerRef actor(MachineRef ref, FoliaOnlinePlayerRef input) {
         var result = new AtomicReference<FoliaOnlinePlayerRef>();
         execution.visitOwnedPlayer(input, (connection, player) -> {
-            if (presence.authorized(player, ref)) {
-                result.set(connection);
-            } else {
+            if (!presence.authorized(player, ref)) {
                 report(player, ref.ownerId().equals(connection.uuid()) ? "busy" : "denied");
+                return;
+            }
+            var row = store.current(ref);
+            if (row != null && store.codec().legacyShell(row)) {
+                activateShell(ref);
+                report(player, "legacy_planter");
+                return;
+            }
+            result.set(connection);
+        });
+        return result.get();
+    }
+
+    /**
+     * 只保留本次事件的不可变依据、连接代次和受管写者。不能把玩家、手持物或世界带入异步阶段。
+     *
+     * @author zExNocs
+     * @date 2026/12/28
+     * @since MC-1.12.0
+     * @version MC-1.12.0
+     */
+    private record BreakPermit(WorkshopWriters.Lease writer, FoliaOnlinePlayerRef actor,
+                               WorkshopReturn receipt, long epoch, AtomicBoolean verified) {
+    }
+
+    /** 只接受当前持区上的真实玩家对象，旧连接不能借新登录的目录记录发起拆机。 */
+    private @Nullable FoliaOnlinePlayerRef connection(Player actor) {
+        var result = new AtomicReference<FoliaOnlinePlayerRef>();
+        var input = new FoliaOnlinePlayerRef(actor.getUniqueId(), actor.getName());
+        execution.visitOwnedPlayer(input, (reference, current) -> {
+            if (current == actor && reference.connectionId() != null) {
+                result.set(reference);
             }
         });
         return result.get();
     }
 
-    /** 准入和忙碌标记的变更必须发生在掉落前。拿到的修订在标记时再比对。 */
+    /** 真实右键裁定后先试装，不在尚未移块时写标记、改槽或取得持久返还权。 */
     @Override
     public boolean beginBreak(Block block, FoliaBlockInstance instance, Player actor, Predicate<MachineRef> removable) {
         var ref = presence.at(FoliaBlockPosition.capture(block));
-        if (ref == null || !ref.instanceId().equals(instance.instanceId()) || !presence.authorized(actor, ref)) {
+        if (ref == null || !ref.instanceId().equals(instance.instanceId()) || !ref.type().equals(instance.type())
+                || !presence.authorized(actor, ref)) {
             report(actor, ref == null || ref.ownerId().equals(actor.getUniqueId()) ? "busy" : "denied");
             return false;
         }
-        var writer = store.writers().enter("拆机预留", instance.instanceId());
+        var mode = actor.getGameMode();
+        var player = connection(actor);
+        if (player == null || !claims.wrench(actor) || mode != GameMode.SURVIVAL && mode != GameMode.CREATIVE) {
+            report(actor, "break_blocked");
+            return false;
+        }
+        var operation = UUID.randomUUID();
+        var writer = store.writers().enter("拆机预留", operation);
         if (writer == null) {
             report(actor, "busy");
             return false;
@@ -507,11 +751,33 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
                 report(actor, "remove");
                 return false;
             }
-            if (!presence.breaking(checked)) {
+            WorkshopReturn receipt;
+            try {
+                var sample = mode == GameMode.SURVIVAL ? claims.sample(ref.type()) : null;
+                receipt = new WorkshopReturn(store.archive(), ref, checked.revision(), operation, player.uuid(), sample);
+                if (!receipt.equals(WorkshopReturn.decode(receipt.encode()))) {
+                    throw new IllegalStateException("拆机凭据预编码不一致。");
+                }
+            } catch (IllegalArgumentException | IllegalStateException invalid) {
+                // 没有签出预留，也没有改动原机。样品异常只拒绝这次拆机，不应停掉无关仓库的写入。
+                logger.error("猫猫工坊", "拆机前无法生成有效的原物凭据，保留原机：" + ref, invalid);
+                report(actor, "break_blocked");
+                return false;
+            }
+            if (receipt.sample() != null && !claims.fits(actor, receipt.sample())) {
+                report(actor, "remove_full");
+                return false;
+            }
+            long epoch = presence.epoch(ref);
+            if (epoch < 0 || !presence.breaking(checked)) {
                 report(actor, "busy");
                 return false;
             }
-            accepted = hold(breaks, instance.instanceId(), writer);
+            accepted = hold(breaks, instance.instanceId(),
+                    new BreakPermit(writer, player, receipt, epoch, new AtomicBoolean()));
+            if (!accepted) {
+                presence.cancelBreak(ref);
+            }
             return accepted;
         } catch (RuntimeException | Error failure) {
             writer.fail(failure);
@@ -523,53 +789,106 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
         }
     }
 
-    /** 迟到的撤销不能解除已进入回收事务的实例锁。 */
+    /** 原生最终移块前复验本票。普通业务入口此时已经被预留关闭，不能重新申请第二张票。 */
     @Override
-    public void abortBreak(FoliaBlockInstance instance) {
-        var writer = breaks.remove(instance.instanceId());
-        if (writer == null) {
-            return;
+    public boolean verifyBreak(Block block, FoliaBlockInstance instance, Player actor) {
+        var permit = breaks.get(instance.instanceId());
+        if (permit == null || !store.writers().accepting() || !permit.actor().equals(connection(actor))
+                || !claims.wrench(actor)) {
+            report(actor, "break_blocked");
+            return false;
         }
-        finishEvent(writer, () -> {
-            var ref = presence.find(instance.instanceId());
-            if (ref != null && presence.cancelBreak(ref)) {
-                events.changed(ref, Change.UPDATED);
-            }
-        });
+        var receipt = permit.receipt();
+        var ref = receipt.ref();
+        var row = store.current(ref);
+        var sample = receipt.sample();
+        if (row == null || row.revision() != receipt.revision() || !presence.mayRemove(actor, ref, permit.epoch())
+                || !ref.position().equals(FoliaBlockPosition.capture(block)) || !ref.type().equals(instance.type())
+                || !presence.matches(block, ref)
+                || actor.getGameMode() != (sample == null ? GameMode.CREATIVE : GameMode.SURVIVAL)) {
+            report(actor, "break_blocked");
+            return false;
+        }
+        var anchor = readAnchor(block.getChunk(), ref.position());
+        if (anchor == null || !anchor.ref().equals(ref) || anchor.removalRevision() != 0) {
+            report(actor, "busy");
+            return false;
+        }
+        if (sample != null && !claims.fits(actor, sample)) {
+            report(actor, "remove_full");
+            return false;
+        }
+        return permit.verified().compareAndSet(false, true);
     }
 
-    /** 原版已决定是否掉落，数据库回调绝不再次掉落或补发物品。 */
+    /** 仅平台确认未移块的同步调用能够撤销本票。 */
     @Override
-    public void removed(Block block, FoliaBlockInstance instance, FoliaBlockRemoval reason) {
-        var writer = breaks.remove(instance.instanceId());
-        if (writer == null) {
-            conflict(FoliaBlockPosition.capture(block), "机器未经正常拆除而失效");
+    public void abortBreak(FoliaBlockInstance instance) {
+        var permit = breaks.remove(instance.instanceId());
+        if (permit != null) {
+            finishEvent(permit.writer(), () -> {
+                var ref = permit.receipt().ref();
+                if (presence.cancelBreak(ref)) {
+                    events.changed(ref, Change.UPDATED);
+                }
+            });
+        }
+    }
+
+    /** 结果不明时不允许再开机器，不允许排空成功。 */
+    @Override
+    public void failBreak(FoliaBlockInstance instance, Throwable failure) {
+        var permit = breaks.remove(instance.instanceId());
+        if (permit == null) {
+            store.writers().fault(instance.instanceId(), failure);
             return;
         }
-        var ref = presence.find(instance.instanceId());
+        var ref = permit.receipt().ref();
         try {
-            if (ref == null || reason != FoliaBlockRemoval.PLAYER_BREAK || !presence.breaking(ref)
-                    || !ref.position().equals(FoliaBlockPosition.capture(block))) {
+            presence.finishBreak(ref, failure);
+            conflict(ref.position(), "移块结果未确认，保留原记录");
+        } finally {
+            permit.writer().fail(failure);
+        }
+    }
+
+    /** 原生移块真且原身份已撤后，在同一受保护区块同步写标。后续只凭同号返包，不产生掉落。 */
+    @Override
+    public void removed(Block block, FoliaBlockInstance instance, FoliaBlockRemoval reason) {
+        var permit = breaks.remove(instance.instanceId());
+        if (permit == null) {
+            conflict(FoliaBlockPosition.capture(block), "机器未经正常拆除而失效");
+            if (reason == FoliaBlockRemoval.PLAYER_BREAK) {
+                var failure = new IllegalStateException("移块后缺少原预留：" + instance.instanceId());
+                store.writers().fault(instance.instanceId(), failure);
+                throw failure;
+            }
+            return;
+        }
+        var writer = permit.writer();
+        var receipt = permit.receipt();
+        var ref = receipt.ref();
+        try {
+            if (!permit.verified().get() || reason != FoliaBlockRemoval.PLAYER_BREAK || !presence.breaking(ref)
+                    || !ref.position().equals(FoliaBlockPosition.capture(block)) || !ref.type().equals(instance.type())
+                    || block.getType() != Material.AIR) {
                 throw new IllegalStateException("机器未经正常拆除而失效：" + instance.instanceId());
             }
             var previous = readAnchor(block.getChunk(), ref.position());
             var row = store.current(ref);
-            if (row == null || previous == null || !ref.equals(previous.ref()) || previous.removalRevision() != 0
-                    || blocks.find(block).isPresent()) {
+            if (row == null || row.revision() != receipt.revision() || previous == null || !ref.equals(previous.ref())
+                    || previous.removalRevision() != 0 || blocks.find(block).isPresent()) {
                 throw new IllegalStateException("已拆机器的登记或原锚点发生变化：" + ref);
             }
-            // 验空后留下原修订和唯一拆机号。即使写库中断，下次加载也只续办这一笔。
-            var marker = new WorkshopAnchor(ref, UUID.randomUUID(), row.revision());
+            var marker = new WorkshopAnchor(receipt);
             anchors.write(block.getChunk(), ref.position(), marker.encode());
             presence.unload(ref);
             presence.finishBreak(ref, null);
-            persist(marker, null, writer);
+            persist(marker, null, writer, block, permit.actor());
         } catch (RuntimeException | Error failure) {
             try {
-                if (ref != null) {
-                    presence.finishBreak(ref, failure);
-                }
-                conflict(FoliaBlockPosition.capture(block), "拆机未确认，保留原记录");
+                presence.finishBreak(ref, failure);
+                conflict(ref.position(), "拆机未确认，保留原记录");
             } finally {
                 writer.fail(failure);
             }
@@ -579,12 +898,37 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
     }
 
     /** 只续办已验空的同一修订。已结案但未及清标记时仅清标记，绝不再走掉落路径。 */
-    private boolean resumeRemoval(Chunk chunk, WorkshopAnchor marker) {
+    private boolean resumeRemoval(Chunk chunk, WorkshopAnchor marker, WorkshopWriters.Lease parent) {
         var ref = marker.ref();
         var position = ref.position();
         var registered = presence.at(position);
         if (registered == null && store.retiredBy(ref.instanceId(), marker.operation())) {
-            anchors.remove(chunk, position);
+            if (marker.receipt() == null) {
+                anchors.remove(chunk, position);
+                return false;
+            }
+            // 已退役且清标前中断。权利可能早已兑现，必须查原操作全文，不能从标记再次签发。
+            var receipt = marker.receipt();
+            var writer = parent.child("已退役原号复核", marker.operation());
+            try {
+                store.serial(ref.ownerId(), () -> {
+                    var result = store.previous(WorkshopJournal.retirement(receipt));
+                    if (!new Transfer(marker.operation(), 1, Transfer.Status.COMMITTED).equals(result)) {
+                        throw new IllegalStateException("现场退役凭据与原号结论不符：" + marker.operation());
+                    }
+                    return CompletableFuture.completedFuture(null);
+                }).thenCompose(ignored -> erase(marker)).whenComplete((ignored, error) -> {
+                    if (error == null) {
+                        writer.close();
+                    } else {
+                        writer.fail(error);
+                        logger.error("猫猫工坊", "已退役原号复核失败：" + marker.operation(), error);
+                    }
+                });
+            } catch (RuntimeException | Error failure) {
+                writer.fail(failure);
+                throw failure;
+            }
             return false;
         }
         var row = store.current(ref);
@@ -607,8 +951,11 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
      * @param marker 放置或退役的原始操作凭证
      * @param instance 现场平台身份，已拆除时为空
      * @param parent 接受本次事件的写者
+     * @param broken 仅正常玩家拆机时在当前 Region 借用原格，等待同主事件或加载续办都不再借用
+     * @param actor 本次在线拆机者的原始连接，重启续办只保留本人领取权
      */
-    private void persist(WorkshopAnchor marker, @Nullable FoliaBlockInstance instance, WorkshopWriters.Lease parent) {
+    private void persist(WorkshopAnchor marker, @Nullable FoliaBlockInstance instance, WorkshopWriters.Lease parent,
+                         @Nullable Block broken, @Nullable FoliaOnlinePlayerRef actor) {
         var ref = marker.ref();
         var active = presence.beginCheck(marker);
         if (active != null) {
@@ -626,10 +973,14 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
                 permits.restoring(WorkshopArea.at(ref.position()), operation);
             }
             var ready = placing ? CompletableFuture.<Void>completedFuture(null) : presence.removalReady(ref);
-            write = ready.thenCompose(ignored ->
-                    persistence.checkpoint(ref.position(), instance, anchors, marker.encode()))
-                    .thenCompose(saved -> finishCheckpoint(marker, saved));
-        } catch (RuntimeException failure) {
+            var removedCarrier = marker.receipt() == null ? null : Material.AIR;
+            // 只在原破坏栈内借格登记延时任务。即使等待的事件随后在同一线程完成，也不能带回原格。
+            var checkpoint = broken != null && ready.toCompletableFuture().state() == Future.State.SUCCESS
+                    ? persistence.checkpoint(ref.position(), instance, anchors, marker.encode(), broken, removedCarrier)
+                    : ready.thenCompose(ignored ->
+                            persistence.checkpoint(ref.position(), instance, anchors, marker.encode(), null, removedCarrier));
+            write = checkpoint.thenCompose(saved -> finishCheckpoint(marker, saved));
+        } catch (RuntimeException | Error failure) {
             write = CompletableFuture.failedStage(failure);
         }
         CompletionStage<Void> registration = write.whenComplete((saved, failure) -> {
@@ -640,9 +991,18 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
         }).thenCompose(saved -> {
             if (!saved) {
                 // 尚未接管就卸载，不能写库或释放放置许可。原标记留到下次区块加载。
+                if (actor != null && marker.receipt() != null && marker.receipt().sample() != null) {
+                    claims.verifying(actor);
+                }
                 return CompletableFuture.completedFuture(null);
             }
-            return publish(marker, writer);
+            var publishing = publish(marker, writer);
+            if (actor != null && marker.receipt() != null && marker.receipt().sample() != null
+                    && store.writers().accepting()) {
+                // 退役队尾已退出。返包另取写者，不反向等待同主队列，也不阻挡原格清标。
+                claims.claim(actor, operation);
+            }
+            return publishing;
         }).whenComplete((ignored, failure) -> {
             if (failure == null) {
                 writer.close();
@@ -735,19 +1095,33 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
         }
         var claim = Objects.requireNonNull(plots.claim(ref.position()), "回收机器缺少原占位。");
         verified.remove(ref);
+        shells.remove(ref);
         presence.forget(ref);
         plots.release(ref.position(), claim.ticket());
         events.changed(ref, Change.REMOVED);
+        if (PlanterTier.isPlanter(ref.type())) {
+            activateShells(WorkshopArea.at(ref.position()));
+        }
+        return erase(marker);
+    }
+
+    /** 重启或在线都只清除原号原文。不得触碰新一代实物或同格新锚点。 */
+    private CompletionStage<Void> erase(WorkshopAnchor marker) {
+        var ref = marker.ref();
         return revisit(ref, block -> {
             var chunk = block.getChunk();
             if (anchors.read(chunk, ref.position()).filter(marker.encode()::equals).isEmpty()) {
                 // 本次标记可能已经被重新加载的区块清除，不能删除该坐标上的新一代锚点。
                 return;
             }
+            // 两处调用均已核过退役原号。普通新占用不属于原机，保留其现状，仅清除匹配的工坊凭证。
             if (blocks.find(block).isPresent()) {
-                throw new IllegalStateException("拆除标记处仍有实物，保留现场：" + ref);
+                throw new IllegalStateException("拆除标记处出现平台实例，保留现场：" + ref);
             }
-            anchors.remove(chunk, ref.position());
+            if (anchors.remove(chunk, ref.position()) && marker.receipt() != null) {
+                // 持区解除同号保护后再唤醒相邻流体，避免因保护期间的一次拒流而永久悬空。
+                persistence.resumeFluids(block);
+            }
         });
     }
 
@@ -771,7 +1145,7 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
         var ref = marker.ref();
         var operation = marker.operation();
         if (marker.removalRevision() == 0) {
-            var row = store.codec().initial(ref);
+            var row = marker.legacyShell() ? store.codec().recoverShell(ref) : store.codec().initial(ref);
             var batch = new WorkshopStore.Batch(ref.ownerId(), operation, Map.of(),
                     Map.of(ref.instanceId(), row), null);
             return store.finish(batch, committed);
@@ -781,8 +1155,10 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
                 || store.uncertain(ref) || !presence.breaking(ref)) {
             throw new IllegalStateException("回收前机器状态发生变化。");
         }
-        var identity = new WorkshopJournal.Identity(ref.ownerId(), null, ref.instanceId(), true,
-                WorkshopRequest.of(operation, "remove"));
+        var identity = marker.receipt() == null
+                ? new WorkshopJournal.Identity(ref.ownerId(), null, ref.instanceId(), true,
+                        WorkshopRequest.of(operation, "remove"))
+                : WorkshopJournal.retirement(marker.receipt());
         var edit = transactions.edit(identity, row, null);
         events.removing(ref, edit);
         return transactions.settle(edit.seal(true), committed);
@@ -830,15 +1206,20 @@ final class WorkshopSites implements IWorkshopSites, AutoCloseable {
             closed = true;
             initial = null;
         }
-        for (var waiting : List.of(placements, breaks)) {
-            waiting.forEach((id, writer) -> {
-                if (waiting.remove(id, writer)) {
-                    writer.fail(new IllegalStateException("停用时工坊现场事件仍未确认：" + id));
-                }
-            });
-        }
+        placements.forEach((id, writer) -> {
+            if (placements.remove(id, writer)) {
+                writer.fail(new IllegalStateException("停用时工坊放置事件仍未确认：" + id));
+            }
+        });
+        breaks.forEach((id, permit) -> {
+            if (breaks.remove(id, permit)) {
+                permit.writer().fail(new IllegalStateException("停用时拆机结果仍未确认：" + permit.receipt().removal()));
+            }
+        });
         verified.clear();
         invalidInventory.clear();
+        shells.clear();
+        activating.clear();
         permits.close();
         plots.clear();
     }

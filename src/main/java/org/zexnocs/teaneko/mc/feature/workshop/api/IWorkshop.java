@@ -5,26 +5,47 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
+import java.io.Serial;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Function;
 
 /**
  * 机器目录、实存视图和单一业务提交入口。菜单、物流和生产读取同一份已提交状态。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 public interface IWorkshop {
+    /**
+     * 本次调用在取得执行权前被拒。只有调用者持有首次发起的独占新号，才能据此撤回自己的预留。
+     * 重提或查询被拒不说明原单的情况，任何普通执行器异常也不属于这种结果。
+     *
+     * @author zExNocs
+     * @date 2026/12/30
+     * @since MC-1.14.0
+     * @version MC-1.14.0
+     */
+    class NotAccepted extends RejectedExecutionException {
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        protected NotAccepted(String reason) {
+            super(reason);
+        }
+    }
+
     /** @return 仅供方块定义转发现场事件的生命周期入口 */
     IWorkshopSites sites();
 
     /**
      * @param owner 放置者
-     * @return 当前登记的该玩家机器，含离线实例
+     * @return 已启用的该玩家机器，含离线实例，不含仅可拆回的旧机壳
      */
     List<MachineRef> machines(UUID owner);
 
@@ -74,6 +95,17 @@ public interface IWorkshop {
 
     /** 在玩家实体域验证本人、实际入口和距离。 */
     boolean authorized(Player player, MachineRef entry);
+
+    /**
+     * 恢复自动开批待办时，等目录开放后按放置者串行复读主库。不得在同主提交回调内等待本查询。
+     *
+     * @param owner 原机器放置者
+     * @param machineId 原机器实例号，允许机器当前未加载
+     * @param request 原 industry.start 请求，含原操作号及全部原参数
+     * @return 仅确定无人执行且主库无记录时为空。身份冲突、查证失败或停写时异常结束，
+     *         与待核回执一样须保留原待办
+     */
+    CompletionStage<Optional<Transfer>> receipt(UUID owner, UUID machineId, WorkshopRequest request);
 
     /**
      * @param entry 自动操作的入口机器

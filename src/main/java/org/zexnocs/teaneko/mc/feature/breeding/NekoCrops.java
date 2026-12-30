@@ -47,9 +47,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.CropItemModels.PACKET;
  * 登记起步作物、专属特性、种袋、收成和配方。原版材料直接起种，夜苔和一阶作物用带品系的种袋复种。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.1.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 @Component
 @CropTraitScope(trait = "tillers", include = "teaneko:wheat_seedling")
@@ -395,7 +395,8 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
      * 初始化时展开栅栏门标签，让任意木种共用一个合成结果和同一份图鉴条目。
      *
      * @param items 已初始化的物品注册表
-     * @return 基肥与杂交架允许背包和样板合成，种袋与材料转化仅限工作台，每份原料独占一格
+     * @return 基肥与杂交架允许登记样板，蜘蛛种子、皮革与黏液球仅限工作台。
+     *         灯孢和日镜片的转化可在背包、工作台和合成器中完成，每份原料独占一格
      */
     @Override
     public List<FoliaStationRecipe> recipes(IFoliaItemRegistry items) {
@@ -408,6 +409,8 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
         Arrays.fill(leather, DEW_COST, leather.length, FoliaIngredientMatchers.material(Material.ROTTEN_FLESH));
         var slime = new IFoliaIngredientMatcher[BEAD_COST];
         Arrays.fill(slime, FoliaIngredientMatchers.custom(GEL_BEAD));
+        var spore = FoliaIngredientMatchers.custom(new NamespacedKey("teaneko", "lamp_spore"));
+        var mirror = FoliaIngredientMatchers.custom(new NamespacedKey("teaneko", "sun_mirror"));
         return List.of(
                 FoliaStationRecipe.shapeless(FERTILIZER, items.create(FERTILIZER, 3),
                         FoliaIngredientMatchers.material(Material.GUNPOWDER),
@@ -421,7 +424,13 @@ final class NekoCrops implements ICropFamily, IFoliaContentModule {
                 FoliaStationRecipe.shapeless(new NamespacedKey("teaneko", "night_dew_leather"),
                         ItemStack.of(Material.LEATHER, CRAFT_AMOUNT), leather).workbenchOnly(),
                 FoliaStationRecipe.shapeless(new NamespacedKey("teaneko", "gel_bead_slime_ball"),
-                        ItemStack.of(Material.SLIME_BALL, CRAFT_AMOUNT), slime).workbenchOnly());
+                        ItemStack.of(Material.SLIME_BALL, CRAFT_AMOUNT), slime).workbenchOnly(),
+                FoliaStationRecipe.shapeless(new NamespacedKey("teaneko", "lamp_spore_glow_ink_sac"),
+                        ItemStack.of(Material.GLOW_INK_SAC), spore, spore,
+                        FoliaIngredientMatchers.plain(Material.INK_SAC)),
+                FoliaStationRecipe.shapeless(new NamespacedKey("teaneko", "sun_mirror_tinted_glass"),
+                        ItemStack.of(Material.TINTED_GLASS), mirror, mirror,
+                        FoliaIngredientMatchers.plain(Material.GLASS)));
     }
 
     /**

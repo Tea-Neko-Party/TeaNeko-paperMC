@@ -10,6 +10,7 @@ import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 
 import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -21,14 +22,62 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /**
- * 通过实际的 Home 读取和登录预加载入口，验证旧服务关闭后的缓存及排队行为。
+ * 通过实际的家读写和登录预加载入口，验证数量上限、旧记录和服务关闭时的缓存行为。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 class HomeServiceLifecycleTest {
+    @Test
+    void tenthHomeFitsAndPersonalLimitsPreserveExistingHomes() throws Exception {
+        var owner = UUID.randomUUID();
+        var data = mock(IEasyDataDto.class);
+        var tasks = mock(IEasyDataDtoTaskConfig.class, RETURNS_SELF);
+        var execution = mock(FoliaExecutionService.class);
+        when(execution.supplyAsync(any())).thenAnswer(call -> {
+            Supplier<?> work = call.getArgument(0);
+            return CompletableFuture.completedFuture(work.get());
+        });
+        var values = new HashMap<String, Object>();
+        when(data.keySet()).thenReturn(values.keySet());
+        when(data.has(anyString())).thenAnswer(call -> values.containsKey(call.getArgument(0)));
+        when(data.get(anyString(), eq(Integer.class), anyInt()))
+                .thenAnswer(call -> values.getOrDefault(call.getArgument(0), call.getArgument(2)));
+        when(data.get(anyString(), eq(HomeService.HomeSnapshot.class)))
+                .thenAnswer(call -> values.get(call.getArgument(0)));
+        when(data.getTaskConfig(anyString())).thenReturn(tasks);
+        when(tasks.set(anyString(), any())).thenAnswer(call -> {
+            values.put(call.getArgument(0), call.getArgument(1));
+            return tasks;
+        });
+        var logger = mock(ILogger.class);
+        when(tasks.pushWithFuture()).thenAnswer(call ->
+                new TaskFuture<ITaskResult<Void>>(logger, "保存家", CompletableFuture.completedFuture(null)));
+        IEasyDataService storage = mock();
+        when(storage.getEasyData(any(), eq(owner.toString()))).thenReturn(data);
+        try (var service = new HomeService(execution, storage)) {
+            assertEquals(10, service.getHomeLimit(owner).toCompletableFuture().get(1, TimeUnit.SECONDS));
+            for (int i = 1; i <= 9; i++) {
+                values.put("home:旧家" + i, new HomeService.HomeSnapshot("旧家" + i, "世界", i, 70, 0, 0, 0));
+            }
+            var tenth = service.saveHome(owner, "村庄", "世界", 10, 70, 0, 0, 0);
+            assertEquals(HomeService.SaveStatus.CREATED, tenth.toCompletableFuture().get(1, TimeUnit.SECONDS).status());
+            var extra = service.saveHome(owner, "矿区", "世界", 11, 70, 0, 0, 0);
+            assertEquals(HomeService.SaveStatus.LIMIT_REACHED,
+                    extra.toCompletableFuture().get(1, TimeUnit.SECONDS).status());
+            var update = service.saveHome(owner, "旧家1", "世界", 42, 70, 0, 0, 0);
+            assertEquals(HomeService.SaveStatus.UPDATED, update.toCompletableFuture().get(1, TimeUnit.SECONDS).status());
+            service.setHomeLimit(owner, 3).toCompletableFuture().get(1, TimeUnit.SECONDS);
+            assertEquals(3, service.getHomeLimit(owner).toCompletableFuture().get(1, TimeUnit.SECONDS));
+            var homes = service.findAllHomes(owner).toCompletableFuture().get(1, TimeUnit.SECONDS);
+            assertEquals(10, homes.size());
+            assertEquals(42, homes.stream().filter(home -> home.homeName().equals("旧家1")).findFirst().orElseThrow().x());
+            assertTrue(homes.stream().noneMatch(home -> home.homeName().equals("矿区")));
+        }
+    }
+
     @Test
     void onlyCommittedChangesNotifyTheOwnersOpenDirectory() throws Exception {
         var owner = UUID.randomUUID();

@@ -8,6 +8,7 @@ import org.springframework.core.type.filter.AssignableTypeFilter;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopRecords;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 
 import java.util.List;
 import java.util.Map;
@@ -17,15 +18,14 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopPlots.Admission.ACCEPTED;
 import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopPlots.Admission.LIMIT;
-import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopPlots.PLANTER;
 
 /**
  * 从停服核对实际能扫描到的记录入口回读空机，验证无库存机器仍保留占位与归属。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/29
  * @since MC-1.9.0
- * @version MC-1.11.0
+ * @version MC-1.13.0
  */
 final class MachineShellRecoveryTest {
     /** 旧机壳的空记录须在新目录中唯一登记，恢复时不能凭空生成方向或许可。 */
@@ -81,7 +81,7 @@ final class MachineShellRecoveryTest {
                 assertThrows(IllegalStateException.class, () -> codec.encode(ref, 2, Map.of("stock", 1)));
             }
             for (int x = 4; x <= 6; x++) {
-                var claim = new WorkshopPlots.Claim(UUID.randomUUID(), owner, PLANTER);
+                var claim = new WorkshopPlots.Claim(UUID.randomUUID(), owner, PlanterTier.BASIC.key());
                 assertEquals(x == 6 ? LIMIT : ACCEPTED, plots.reserve(new FoliaBlockPosition(world, x, 64, 4), claim));
             }
         }

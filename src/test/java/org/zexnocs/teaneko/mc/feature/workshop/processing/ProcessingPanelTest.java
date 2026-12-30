@@ -58,9 +58,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingStock
  * 从加工机开窗入口核对同窗选料、按原槽交付、入料续作、取货和关窗释放。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 class ProcessingPanelTest {
     private final Player owner = mock();
@@ -123,7 +123,13 @@ class ProcessingPanelTest {
         var edit = mock(IWorkshopEdit.class);
         var records = new ProcessingRecords();
         content = new ProcessingContent(directory.toString());
-        panel = new ProcessingPanel(workshop, shipment, items, menus, execution, content, mock());
+        var industry = mock(IndustryPanel.class);
+        when(industry.mode(any(), anyLong(), anyLong(), anyBoolean(), any()))
+                .thenAnswer(call -> new FoliaMenuButton(ItemStack.of(Material.PAPER)));
+        panel = new ProcessingPanel(workshop, shipment, items, menus, execution, content, mock(), industry);
+        var dry = IndustryStock.initial(ref.type());
+        when(workshop.read(ref, IndustryRecords.FIELD, IndustryStock.class, dry)).thenReturn(dry);
+        when(edit.read(ref, IndustryRecords.FIELD, IndustryStock.class, dry)).thenReturn(dry);
         when(shipment.button(eq(ref), eq(player), anyBoolean(), any())).thenAnswer(call -> {
             Runnable returnToMachine = call.getArgument(3);
             var icon = call.getArgument(2, Boolean.class) ? Material.PAPER : Material.HOPPER;
@@ -427,17 +433,28 @@ class ProcessingPanelTest {
         panel.changed(ref, IWorkshopObserver.Change.UPDATED);
         assertEquals(1, actions.icon(buttons, 19).getAmount());
         assertTrue(buttons.containsKey(15));
+        var display = new ProcessingDisplay(content.messages, false);
+        var take = display.hint("output.take");
+        var withdraw = display.hint("withdraw");
+        var shortfall = "processing.teaneko.output.short";
+        var red = net.kyori.adventure.text.format.NamedTextColor.RED;
+        var needTwo = Component.text(content.messages.format(shortfall, Map.of("missing", 2)), red);
+        assertEquals(List.of(take, withdraw, needTwo), actions.icon(buttons, 16).getItemMeta().lore());
         menu.click(16, RIGHT);
         assertEquals(62, stock.productCount());
         assertTrue(stock.blocked());
         assertEquals(Long.MAX_VALUE, stock.nextAt());
+        var needOne = Component.text(content.messages.format(shortfall, Map.of("missing", 1)), red);
+        assertEquals(List.of(take, withdraw, needOne), actions.icon(buttons, 16).getItemMeta().lore());
         menu.click(16, RIGHT);
         assertEquals(61, stock.productCount());
         assertEquals(8000L, stock.nextAt() - stock.at());
         assertFalse(buttons.containsKey(19));
         assertFalse(buttons.containsKey(15));
+        assertEquals(List.of(take, withdraw), actions.icon(buttons, 16).getItemMeta().lore());
         assertEquals(64, cycle.advanceTo(stock, stock.nextAt()).productCount());
         assertEquals(2, storage[0].getAmount());
+        assertTrue(storage[0].isSimilar(ItemStack.of(Material.SUGAR)));
     }
 
     @Test

@@ -9,6 +9,7 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockSupport;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Waterlogged;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -43,9 +44,9 @@ import static org.mockito.Mockito.*;
  * 通过随机传送入口验证世界范围、净空、异步回执和按玩家独立的冷却。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.0.0
- * @version MC-1.9.0
+ * @version MC-1.14.0
  */
 class RtpServiceTest {
     private final JavaPlugin plugin = mock();
@@ -59,6 +60,7 @@ class RtpServiceTest {
     private final WorldBorder border = mock();
     private final Block ground = mock();
     private final Block feet = mock();
+    private final Block head = mock();
     private final Player entity = mock();
     private final List<FoliaLocationSnapshot> transfers = new ArrayList<>();
     private CompletableFuture<Boolean> result = CompletableFuture.completedFuture(true);
@@ -72,7 +74,7 @@ class RtpServiceTest {
         when(entity.hasPermission(RtpService.PERMISSION)).thenReturn(true);
         when(world.getName()).thenReturn(origin.worldName());
         when(world.getWorldBorder()).thenReturn(border);
-        when(border.getSize()).thenReturn(5000.0);
+        when(border.getSize()).thenReturn(20_000.0);
         when(border.getMaxSize()).thenReturn(59_999_968.0);
         when(border.getCenter()).thenReturn(new Location(world, 0, 0, 0));
         when(border.isInside(any())).thenReturn(true);
@@ -80,7 +82,6 @@ class RtpServiceTest {
         when(world.getMinHeight()).thenReturn(-64);
         when(world.getMaxHeight()).thenReturn(320);
         when(world.getHighestBlockYAt(anyInt(), anyInt(), eq(HeightMap.MOTION_BLOCKING_NO_LEAVES))).thenReturn(65);
-        Block head = mock();
         BlockData data = mock();
         when(ground.getType()).thenReturn(Material.STONE);
         when(ground.isSolid()).thenReturn(true);
@@ -91,9 +92,9 @@ class RtpServiceTest {
         when(world.getBlockAt(anyInt(), eq(65), anyInt())).thenReturn(ground);
         when(world.getBlockAt(anyInt(), eq(66), anyInt())).thenReturn(feet);
         when(world.getBlockAt(anyInt(), eq(67), anyInt())).thenReturn(head);
-        when(execution.<RtpArea>supplyAtRegion(eq(origin), any())).thenAnswer(call -> {
+        when(execution.<RtpArea>supplyAtRegion(any(), any())).thenAnswer(call -> {
             Function<Location, RtpArea> action = call.getArgument(1);
-            return CompletableFuture.completedFuture(action.apply(location(origin)));
+            return CompletableFuture.completedFuture(action.apply(location(call.getArgument(0))));
         });
         when(execution.<FoliaLocationSnapshot>supplyAtChunk(any(), any(), any())).thenAnswer(call -> {
             Location candidate = location(call.getArgument(0));
@@ -138,7 +139,8 @@ class RtpServiceTest {
         assertTrue(run(new FoliaOnlinePlayerRef(UUID.randomUUID(), "其他玩家")).contains("已随机传送"));
         assertEquals(2, transfers.size());
         for (var target : transfers) {
-            assertTrue(Math.hypot(target.x() - origin.x(), target.z() - origin.z()) <= 1000);
+            assertTrue(target.x() >= origin.x() - 5000 && target.x() < origin.x() + 5000);
+            assertTrue(target.z() >= origin.z() - 5000 && target.z() < origin.z() + 5000);
             assertEquals(66, target.y());
             assertEquals(origin.yaw(), target.yaw());
             assertEquals(origin.pitch(), target.pitch());
@@ -164,22 +166,53 @@ class RtpServiceTest {
         assertEquals(1, transfers.size());
     }
 
-    @Test
-    void customRadiusAndSmallWorldBorderRestrictEveryBlockCenter() throws Exception {
-        config.set("rtp.radius", 4);
+    @ParameterizedTest
+    @CsvSource({"0,-10,-4999.5,-5009.5", "0.5,-0.5,-4999.5,-5000.5", "-32.4,30.8,-5031.5,-4968.5"})
+    void legacyRadiusAllowsExactlyTenThousandColumnsIncludingAllFourCorners(
+            double x, double z, double firstX, double firstZ) throws Exception {
+        config.set("rtp.radius", 1000);
         config.set("rtp.cooldown-seconds", 0);
-        when(border.getCenter()).thenReturn(new Location(world, -34, 0, 31));
-        when(border.getSize()).thenReturn(6.0);
+        var start = new FoliaLocationSnapshot(origin.worldName(), x, 74, z, 0, 0);
+        // 边界只允许一个格心，四个角和四条边外的结果不依赖随机数。
+        when(border.getSize()).thenReturn(1.0);
         service.initialize(plugin);
-        for (int i = 0; i < 40; i++) {
-            assertTrue(run(user).contains("已随机传送"));
+        for (double cornerX : new double[]{firstX, firstX + 9999}) {
+            for (double cornerZ : new double[]{firstZ, firstZ + 9999}) {
+                when(border.getCenter()).thenReturn(new Location(world, cornerX, 0, cornerZ));
+                service.randomTeleport(user, start).toCompletableFuture().get(1, TimeUnit.SECONDS);
+                assertEquals(new FoliaLocationSnapshot(origin.worldName(), cornerX, 66, cornerZ, 0, 0),
+                        transfers.getLast());
+            }
         }
-        for (var target : transfers) {
-            assertTrue(Math.hypot(target.x() - origin.x(), target.z() - origin.z()) <= 4);
-            assertTrue(Math.abs(target.x() + 34) < 3 && Math.abs(target.z() - 31) < 3);
-            assertFalse(Math.floor(target.x()) == Math.floor(origin.x())
-                    && Math.floor(target.z()) == Math.floor(origin.z()));
+        for (var outside : List.of(new Location(world, firstX - 1, 0, firstZ),
+                new Location(world, firstX + 10_000, 0, firstZ), new Location(world, firstX, 0, firstZ - 1),
+                new Location(world, firstX, 0, firstZ + 10_000))) {
+            when(border.getCenter()).thenReturn(outside);
+            assertTrue(service.randomTeleport(user, start).toCompletableFuture().get(1, TimeUnit.SECONDS)
+                    .contains("未找到安全落点"));
         }
+        verify(execution, times(4)).supplyAtChunk(any(), any(), any());
+        assertEquals(4, transfers.size());
+    }
+
+    @Test
+    void customSideLengthClipsToBorderAndSkipsTheOriginalColumnBeforeChunkLoading() throws Exception {
+        config.set("rtp.side-length", 3);
+        config.set("rtp.radius", 1000);
+        when(border.getSize()).thenReturn(1.0);
+        when(border.getCenter()).thenReturn(new Location(world, -32.5, 0, 30.5));
+        service.initialize(plugin);
+        assertTrue(run(user).contains("未找到安全落点"));
+        when(border.getCenter()).thenReturn(new Location(world, -30.5, 0, 30.5));
+        assertTrue(run(user).contains("未找到安全落点"));
+        verify(execution, never()).supplyAtChunk(any(), any(), any());
+        // 边界内只剩起点与东侧相邻格，必须选到后者。
+        when(border.getSize()).thenReturn(2.0);
+        when(border.getCenter()).thenReturn(new Location(world, -32, 0, 30.5));
+        assertTrue(run(user).contains("已随机传送"));
+        assertEquals(-31.5, transfers.getFirst().x());
+        assertEquals(30.5, transfers.getFirst().z());
+        verify(execution).supplyAtChunk(any(), any(), any());
     }
 
     @Test
@@ -215,27 +248,65 @@ class RtpServiceTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Material.class, names = {"MAGMA_BLOCK", "CACTUS", "FROSTED_ICE", "POWDER_SNOW"})
+    @EnumSource(value = Material.class, names = {"MAGMA_BLOCK", "CACTUS", "ICE", "PACKED_ICE", "BLUE_ICE",
+            "FROSTED_ICE", "POWDER_SNOW", "OAK_LEAVES", "OAK_LOG", "WARPED_WART_BLOCK", "WATER", "LAVA"})
     void rejectsDangerousGroundWithBoundedAttempts(Material unsafe) throws Exception {
         service.initialize(plugin);
         when(ground.getType()).thenReturn(unsafe);
+        when(ground.isLiquid()).thenReturn(unsafe == Material.WATER || unsafe == Material.LAVA);
         assertTrue(run(user).contains("未找到安全落点"));
         verify(execution, times(8)).supplyAtChunk(any(), any(), any());
         assertTrue(transfers.isEmpty());
+        when(ground.isLiquid()).thenReturn(false);
         when(ground.getType()).thenReturn(Material.STONE);
         assertTrue(run(user).contains("已随机传送"));
     }
 
     @Test
-    void refusesLiquidFireVoidObstructionsAndBorderChanges() throws Exception {
+    void pendingChunkDoesNotStartMoreQueriesOrResetTheEightAttemptBudget() throws Exception {
+        var first = new CompletableFuture<Optional<FoliaLocationSnapshot>>();
+        doReturn(first, CompletableFuture.completedFuture(Optional.empty()))
+                .when(execution).supplyAtChunk(any(), any(), any());
         service.initialize(plugin);
-        when(ground.isLiquid()).thenReturn(true);
+        var waiting = service.randomTeleport(user, origin).toCompletableFuture();
+        assertFalse(waiting.isDone());
+        assertTrue(run(user).contains("正在"));
+        verify(execution).supplyAtChunk(any(), any(), any());
+        first.complete(Optional.empty());
+        assertTrue(waiting.get(1, TimeUnit.SECONDS).contains("未找到安全落点"));
+        verify(execution, times(8)).supplyAtChunk(any(), any(), any());
+        assertTrue(transfers.isEmpty());
+    }
+
+    @Test
+    void needsDryFullSupportAndTwoClearBlocks() throws Exception {
+        service.initialize(plugin);
+        Waterlogged slab = mock();
+        when(ground.getType()).thenReturn(Material.STONE_SLAB);
+        when(ground.getBlockData()).thenReturn(slab);
+        when(slab.isFaceSturdy(BlockFace.UP, BlockSupport.FULL)).thenReturn(true);
+        when(slab.isWaterlogged()).thenReturn(true);
         assertTrue(run(user).contains("未找到安全落点"));
-        when(ground.isLiquid()).thenReturn(false);
+        when(slab.isWaterlogged()).thenReturn(false);
+        when(slab.isFaceSturdy(BlockFace.UP, BlockSupport.FULL)).thenReturn(false);
+        assertTrue(run(user).contains("未找到安全落点"));
+        when(slab.isFaceSturdy(BlockFace.UP, BlockSupport.FULL)).thenReturn(true);
         when(feet.isEmpty()).thenReturn(false);
         when(feet.getType()).thenReturn(Material.FIRE);
         assertTrue(run(user).contains("未找到安全落点"));
-        when(feet.isEmpty()).thenReturn(true);
+        when(feet.getType()).thenReturn(Material.SHORT_GRASS);
+        when(head.isEmpty()).thenReturn(false);
+        when(head.getType()).thenReturn(Material.OAK_LEAVES);
+        assertTrue(run(user).contains("未找到安全落点"));
+        assertTrue(transfers.isEmpty());
+        when(head.isEmpty()).thenReturn(true);
+        assertTrue(run(user).contains("已随机传送"));
+    }
+
+    @Test
+    void refusesEndVoidHeightLimitAndBorderChanges() throws Exception {
+        service.initialize(plugin);
+        when(world.getEnvironment()).thenReturn(World.Environment.THE_END);
         when(world.getHighestBlockYAt(anyInt(), anyInt(), any())).thenReturn(-65);
         assertTrue(run(user).contains("未找到安全落点"));
         when(world.getHighestBlockYAt(anyInt(), anyInt(), any())).thenReturn(319);
@@ -243,6 +314,17 @@ class RtpServiceTest {
         when(world.getHighestBlockYAt(anyInt(), anyInt(), any())).thenReturn(65);
         when(border.isInside(any())).thenReturn(false);
         assertTrue(run(user).contains("未找到安全落点"));
+        assertTrue(transfers.isEmpty());
+    }
+
+    @Test
+    void shrinkingBorderCanExcludeThePlayerEvenWhenTheBlockIsStillInside() throws Exception {
+        // 方块 (0, 0) 仍在界内，但边界收缩后已容不下站在 (0.5, 0.5) 的玩家。
+        when(border.getCenter()).thenReturn(new Location(world, 0.25, 0, 0.25));
+        when(border.getSize()).thenReturn(1.5, 1.0);
+        service.initialize(plugin);
+        assertTrue(run(user).contains("未找到安全落点"));
+        verify(world, never()).getHighestBlockYAt(anyInt(), anyInt(), any());
         assertTrue(transfers.isEmpty());
     }
 
@@ -261,7 +343,7 @@ class RtpServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"rtp.radius,0", "rtp.radius,-1", "rtp.cooldown-seconds,-1"})
+    @CsvSource({"rtp.side-length,0", "rtp.side-length,-1", "rtp.cooldown-seconds,-1"})
     void rejectsInvalidConfigurationWithoutPartiallyEnabling(String path, int invalid) throws Exception {
         config.set(path, invalid);
         assertThrows(IllegalArgumentException.class, () -> service.initialize(plugin));

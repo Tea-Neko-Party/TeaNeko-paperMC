@@ -1,6 +1,5 @@
 package org.zexnocs.teaneko.mc.core.menu;
 
-import org.bukkit.GameMode;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
 import org.jspecify.annotations.Nullable;
@@ -12,9 +11,9 @@ import java.util.Map;
  * 投料页在玩家实体域独占的选择和报价。原槽不锁定，刷新和确认时逐次重验。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.14.0
  */
 final class DepositPage<T> {
     private final FoliaDepositMenu<T> menu;
@@ -31,7 +30,7 @@ final class DepositPage<T> {
         if (menu.targets().stream().anyMatch(slot -> slot >= size)) {
             throw new IllegalArgumentException("投料目标超出上栏范围。");
         }
-        if (source != null && !matches(player, source)) {
+        if (source != null && !source.matches(player)) {
             clear();
         }
         var buttons = menu.render().apply(player, quote);
@@ -55,7 +54,7 @@ final class DepositPage<T> {
     /** 事件域只记录已验证的储物格，避免实体回调误选已经换入的新物品。 */
     @Nullable Selection capture(Player player, int raw, int slot, ClickType click) {
         if (!ready || source != null || slot < 0 || slot >= 36
-                || click != ClickType.LEFT && click != ClickType.RIGHT || !eligible(player)) {
+                || click != ClickType.LEFT && click != ClickType.RIGHT || !Selection.eligible(player)) {
             return null;
         }
         var item = player.getInventory().getItem(slot);
@@ -67,7 +66,7 @@ final class DepositPage<T> {
 
     /** 复核事件到调度之间的原槽，只有业务接收的报价才进入待确认状态。 */
     void select(Player player, Selection selection) {
-        if (ready && source == null && matches(player, selection)) {
+        if (ready && source == null && selection.matches(player)) {
             quote = menu.select().apply(player, selection);
             if (quote != null) {
                 source = selection;
@@ -85,7 +84,7 @@ final class DepositPage<T> {
         if (target && (click != ClickType.LEFT || source == null)) {
             return false;
         }
-        boolean allowed = !target || matches(player, source);
+        boolean allowed = !target || source.matches(player);
         clear();
         ready = false;
         return allowed;
@@ -94,20 +93,5 @@ final class DepositPage<T> {
     private void clear() {
         quote = null;
         source = null;
-    }
-
-    private static boolean eligible(Player player) {
-        var mode = player.getGameMode();
-        return (mode == GameMode.SURVIVAL || mode == GameMode.ADVENTURE) && player.getItemOnCursor().isEmpty();
-    }
-
-    /** 不按材料或相邻位置猜测来源，改名、数量变化和组件变化均使旧报价失效。 */
-    private static boolean matches(Player player, Selection selected) {
-        if (!eligible(player)) {
-            return false;
-        }
-        var actual = player.getInventory().getItem(selected.slot());
-        return actual != null && !actual.isEmpty() && selected.count() == actual.getAmount()
-                && actual.getAmount() <= actual.getMaxStackSize() && actual.isSimilar(selected.stack());
     }
 }

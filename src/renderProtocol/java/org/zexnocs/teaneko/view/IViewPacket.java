@@ -8,15 +8,15 @@ import java.util.UUID;
  * 不接受实物状态或操作请求。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.4.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 public sealed interface IViewPacket {
     String CHANNEL = "teaneko:view";
-    int VERSION = 2;
+    int VERSION = 3;
     int MAX_REQUEST = 42;
-    int MAX_BYTES = 64 + 54 * 256;
+    int MAX_BYTES = 64 + 58 * 256;
 
     /** @return 客户端首次请求号或服务端签发的本轮连接号 */
     long token();

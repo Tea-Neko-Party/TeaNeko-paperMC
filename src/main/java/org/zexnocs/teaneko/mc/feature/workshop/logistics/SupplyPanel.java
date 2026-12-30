@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuClick;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.LocalCollection.Action;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.LocalSupply.Preview;
@@ -31,9 +32,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
  * 两端可按原许可管理，仓的共用留量只在仓前另行确认。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.11.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 final class SupplyPanel extends LogisticsDisplay {
     private final LogisticsPage page;
@@ -137,9 +138,9 @@ final class SupplyPanel extends LogisticsDisplay {
         }
         var status = permit == null ? supply.candidate(routes, route) : supply.status(permit);
         int sent = permit != null ? status.sent() : current.trialUntil() > 0 ? 1 : 0;
-        endpoints(route, status, sent);
+        endpoints(route, permit, status, sent);
         if (status.result() != null) {
-            var recipe = tr(SUPPLY + "recipe", "input", name(route.sample()), "output", name(status.result()));
+            var recipe = recipe(route.sample(), status.result(), status.resultAmount());
             if (permit == null && home) {
                 var next = new Draft(route, !current.selected(), view, current.trialUntil());
                 var sample = button(status.result().item(1), recipe.color(current.selected() ? GREEN : GOLD),
@@ -186,7 +187,7 @@ final class SupplyPanel extends LogisticsDisplay {
     }
 
     /** 空口只画端点，数量超出单堆可显示范围时在悬停显示整仓实数。 */
-    private void endpoints(SupplyRoute route, LocalSupply.Status status, int sent) {
+    private void endpoints(SupplyRoute route, @Nullable SupplyPermit permit, LocalSupply.Status status, int sent) {
         var from = path(route);
         var to = new ArrayList<Component>();
         var sample = route.sample();
@@ -214,10 +215,11 @@ final class SupplyPanel extends LogisticsDisplay {
         }
         if (status.problem() != null) {
             var problem = status.problem();
-            if (problem.equals("reserved") || problem.equals("empty") || !page.available(source)) {
-                from.add(problem(problem));
+            var detail = lineProblem(route, permit, status);
+            if (problem.equals("reserved") || problem.equals("empty") || !verified && !page.available(source)) {
+                from.add(detail);
             } else {
-                to.add(problem(problem));
+                to.add(detail);
                 if (problem.equals("blocked") || problem.equals("sink_full")) {
                     right = WorkshopIcons.icon("read_blocked", Material.BARRIER, textured);
                 }
@@ -283,13 +285,14 @@ final class SupplyPanel extends LogisticsDisplay {
         } else if (!source.type().equals(SILO) && routes.occupied(source)
                 || routes.supplies(target).stream().anyMatch(line -> line.route().target().equals(target))) {
             problem = tr(SUPPLY + "assigned");
-        } else if (source.type().equals(SILO) ? panel.settings.stock(source).sample() == null
-                : panel.workshop.offer(source) == null) {
-            problem = tr(SUPPLY + "empty");
+        } else if (source.type().equals(SILO) && panel.settings.stock(source).sample() == null) {
+            problem = tr(SUPPLY + "untyped");
+        } else if (!source.type().equals(SILO) && panel.workshop.offer(source) == null) {
+            problem = tr(OUTPUT + "outlet_empty").color(WHITE);
         } else {
             problem = tr(SUPPLY + "incompatible");
         }
-        page.buttons.put(slot, icon("denied", Material.BARRIER, title, problem.color(RED)));
+        page.buttons.put(slot, icon("denied", Material.BARRIER, title, problem.colorIfAbsent(RED)));
     }
 
 
@@ -326,14 +329,37 @@ final class SupplyPanel extends LogisticsDisplay {
         }
     }
 
+    /** 工艺格和确认说明都按加工一件主料的产量显示，试送件数和补到数量另计。 */
+    private Component recipe(StackSample input, StackSample output, int amount) {
+        return tr("processing.teaneko.recipe", "input", name(input), "output", name(output), "amount", amount);
+    }
+
     /** 无法核对工艺时不解码旧样品，也不把未知库存写成零。 */
     private @Nullable Quantities quantities(SupplyRoute route, LocalSupply.Status status) {
         var result = status.result();
         return result == null ? null : new Quantities(
-                tr(SUPPLY + "recipe", "input", name(route.sample()), "output", name(result)),
+                recipe(route.sample(), result, status.resultAmount()),
                 tr(SUPPLY + "stock", "source", status.sourceCount(), "target", status.targetCount()),
                 tr(SUPPLY + (SILO.equals(route.source().type()) ? "shared" : "reserve"), "amount", status.reserve()),
                 tr(SUPPLY + "fill", "amount", route.fillTo()));
+    }
+
+    /** 未授权的候选只说明眼前的空仓或空口，不推算获准后的首件缺口。 */
+    private Component lineProblem(SupplyRoute route, @Nullable SupplyPermit permit, LocalSupply.Status status) {
+        if (permit != null) {
+            var wait = supplyWait(permit, status, false);
+            if (wait != null) {
+                return wait;
+            }
+        } else if (status.result() != null && "empty".equals(status.problem())) {
+            if (!SILO.equals(route.source().type())) {
+                return tr(OUTPUT + "outlet_empty");
+            }
+            if (status.reserve() == 0) {
+                return tr(SUPPLY + "silo_empty");
+            }
+        }
+        return problem(status.problem());
     }
 
     /** 补料的空货和占用不借用收集器的盆产用语。 */
@@ -366,6 +392,7 @@ final class SupplyPanel extends LogisticsDisplay {
     private FoliaMenuButton summary(SupplyPermit permit, LocalSupply.Status status, boolean selectable) {
         var route = permit.route();
         var lines = path(route);
+        int afterTarget = lines.size();
         var amounts = quantities(route, status);
         if (amounts != null) {
             lines.addAll(amounts.details());
@@ -373,7 +400,7 @@ final class SupplyPanel extends LogisticsDisplay {
         lines.add(permission(permit));
         lines.add(status.sent() > 0 ? tr(OUTPUT + "sent", "amount", status.sent()) : tr(OUTPUT + "no_record"));
         if (status.problem() != null) {
-            lines.add(problem(status.problem()));
+            lines.add(status.clearance() > 0 ? afterTarget : lines.size(), lineProblem(route, permit, status));
         }
         if (selectable) {
             lines.add(tr(SUPPLY + "inspect").color(AQUA));
@@ -474,16 +501,17 @@ final class SupplyPanel extends LogisticsDisplay {
             return;
         }
         var lines = path(route);
+        int afterTarget = lines.size();
         // 减权时只刷新原许可的现场读数，远端已卸载或失效也能按原号暂停、解除。
         var status = reduction && permit != null ? supply.status(permit)
                 : new LocalSupply.Status(0, expected.sourceCount(), expected.targetCount(), expected.reserve(),
-                        expected.result(), null);
+                        0, expected.result(), expected.resultAmount(), null);
         var amounts = quantities(route, status);
         if (amounts != null) {
             lines.addAll(amounts.details());
         }
         if (status.problem() != null) {
-            lines.add(problem(status.problem()));
+            lines.add(status.clearance() > 0 ? afterTarget : lines.size(), lineProblem(route, permit, status));
         }
         // 试送和授权先列后果；普通恢复、暂停和解除仍沿用工艺图的完整说明。
         var execution = new ArrayList<Component>();
@@ -510,7 +538,7 @@ final class SupplyPanel extends LogisticsDisplay {
             appendStations(execution, route);
         }
         if (draft != null) {
-            endpoints(route, status, status.sent());
+            endpoints(route, permit, status, status.sent());
         }
         var item = status.result() == null ? ItemStack.of(Material.BARRIER) : status.result().item(1);
         page.buttons.put(draft == null ? 4 : 13, button(item, title, lines));

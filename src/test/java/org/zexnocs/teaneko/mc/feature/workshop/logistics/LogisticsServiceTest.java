@@ -6,6 +6,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Binding;
@@ -26,16 +27,15 @@ import static org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver.Chan
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LocalCollection.Action.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent.COLLECTOR;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent.SILO;
-import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.PLANTER;
 import static org.zexnocs.teaneko.mc.feature.workshop.logistics.WorkshopFixture.await;
 
 /**
  * 逐轮放行通知触发的异步工作，核对贴仓实收、撤权和停用后迟到的通知。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/29
  * @since MC-1.11.0
- * @version MC-1.11.0
+ * @version MC-1.13.0
  */
 class LogisticsServiceTest {
     private final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
@@ -44,7 +44,7 @@ class LogisticsServiceTest {
             f.settings, f.persistence, mock(), new ProcessingInput(f, f.items));
     private final MachineRef silo = f.place(SILO, 0, 0);
     private final MachineRef collector = f.place(COLLECTOR, 1, 0);
-    private final MachineRef planter = f.place(PLANTER, 2, 0);
+    private final MachineRef planter = f.place(PlanterTier.AUTO.key(), 2, 0);
 
     @BeforeEach
     void start() {

@@ -1,8 +1,14 @@
 {
   "workshop.teaneko.error.denied": "仅放置者可在机器旁操作。",
   "workshop.teaneko.error.retry": "正在核对附近的机器，物品已保留。",
-  "workshop.teaneko.error.paused": "栽培盆已保留，请联系管理员核对放置记录。",
+  "workshop.teaneko.error.occupied": "这格暂时不能放置，请稍后再试。",
+  "workshop.teaneko.error.paused": "栽培盆已保留，请联系管理员核对放置许可。",
+  "workshop.teaneko.error.legacy_planter": "旧盆还不能生产。可用扳手拆回，在符合数量限制的位置重新放置。",
   "workshop.teaneko.error.limit": "这片 16×16 范围已有两个栽培盆。上下层和其他玩家的盆也占名额。",
   "workshop.teaneko.error.busy": "正在核对机器或交付记录，请稍后再试。",
-  "workshop.teaneko.error.remove": "请先停机并取空物品。回收机如有剩余进度，请在面板处理。已连接其他设备时，需在面板确认拆除。"
+  "workshop.teaneko.error.wrench_required": "请用猫猫科技扳手右键拆机。",
+  "workshop.teaneko.error.remove_full": "背包装不下这台机器，请先腾出空间。",
+  "workshop.teaneko.error.break_denied": "你不能在这里破坏方块。",
+  "workshop.teaneko.error.break_blocked": "未能拆下这台机器。",
+  "workshop.teaneko.error.remove": "请先停机并取空物品。回收机如有剩余进度，请在面板处理。已连接其他设备时，请先在面板确认拆除影响。"
 }

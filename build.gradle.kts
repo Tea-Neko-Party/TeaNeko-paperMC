@@ -193,12 +193,26 @@ val generatePluginYml = tasks.register<JavaExec>("generatePluginYml") {
 val resourcePackAssets = layout.projectDirectory.dir("resourcepack/assets")
 // 每个角色只登记一个工程前缀，显式追踪配套导出件，不扫描同标识的历史稿和预览图。
 val npcProjects = listOf("docs/schema/sketches/npc/chachamao-small/chachamao")
+// 只追踪生产使用的 16 像素部件、色板和定位表，审图横排及 32 档原稿不参与构建。
+val elementArt = layout.projectDirectory.dir("docs/schema/sketches/element-seed")
+val elementInputs = elementArt.asFileTree.matching {
+    include("16/evolved.png", "growth/anchors.json", "growth/tiers/anchors.json", "ratios/palette.json")
+    for (stage in 0..6) include("16/stages/$stage.png")
+    for (name in listOf("calyx_4", "calyx_5", "calyx_6", "bud_heart", "point", "evolved_dim",
+            "evolved_heart", "evolved_tips", "evolved_vein")) include("growth/16/$name.png")
+    for (name in listOf("fan", "low", "high")) include("growth/tiers/16/$name.png")
+    for (name in listOf("base", "balanced", "heart", "vein")) include("ratios/16/$name.png")
+    for (element in listOf("wind", "water", "fire", "earth", "order", "change")) {
+        include("ratios/16/crown/$element.png", "ratios/16/side/$element.png")
+    }
+}
 val generatedPackDirectory = layout.buildDirectory.dir("generated/resourcepack")
 val packFormat: String = versionProperties.getProperty("resourcePackFormat")
 val generateResourcePack = tasks.register<JavaExec>("generateResourcePack") {
     configureFoliaGenerator("TeaNekoResourcePackGenerator", "render")
     description = "校验物品和 NPC 源件，生成资源包、姿势目录、物品模型与贴图。"
     inputs.files(resourcePackAssets.asFileTree).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(elementInputs).withPropertyName("elementArt").withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(npcProjects.flatMap { prefix ->
         listOf("bbmodel", "png", "geo.json", "animation.json").map { file("$prefix.$it") }
     }).withPropertyName("npcProjects").withPathSensitivity(PathSensitivity.RELATIVE)
@@ -209,7 +223,8 @@ val generateResourcePack = tasks.register<JavaExec>("generateResourcePack") {
         resourcePackAssets.asFile.absolutePath,
         generatedPackDirectory.get().asFile.absolutePath,
         packFormat
-    ) + npcProjects.map { "--npc=" + file("$it.bbmodel").absolutePath } + mainClasses.files.map { it.absolutePath })
+    ) + npcProjects.map { "--npc=" + file("$it.bbmodel").absolutePath }
+        + listOf("--element=" + elementArt.asFile.absolutePath) + mainClasses.files.map { it.absolutePath })
 }
 
 val resourcePackZip = tasks.register<Zip>("resourcePackZip") {
@@ -542,6 +557,7 @@ tasks.test {
     inputs.files(
         "docs/schema/crop-diversity/adopted-29.csv",
         "docs/schema/crop-diversity/boundaries.json",
+        "docs/schema/crop-diversity/extension-cases.json",
         "docs/schema/crop-diversity/wood-35.csv",
         "docs/schema/crop-diversity/wood-35-best.csv"
     )

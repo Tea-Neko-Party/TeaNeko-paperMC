@@ -6,6 +6,7 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsSettings.Preview;
@@ -29,9 +30,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
  * 出货方向、接管、分仓和断开的交互流程。只在确认页提交一次变更，翻页、取消不影响当前线路。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.13.0
  */
 final class RoutingPanel extends LogisticsDisplay {
     private static final List<Integer> PRODUCT_SLOTS = List.of(19, 21, 23, 25, 28, 30, 32, 34);
@@ -125,7 +126,7 @@ final class RoutingPanel extends LogisticsDisplay {
 
     /** 选盆翻页保留原有勾选和箱桶现场订阅。已由别人接管或明确要求手取的盆不会因转向被默认勾选。 */
     void choose(Request request, @Nullable Set<MachineRef> marked, int index) {
-        var candidates = routes.nearby(entry, PLANTER);
+        var candidates = routes.nearbyPlanters(entry);
         var choices = new HashSet<MachineRef>();
         var eligible = new HashSet<MachineRef>();
         for (var planter : candidates) {
@@ -358,7 +359,7 @@ final class RoutingPanel extends LogisticsDisplay {
     private FoliaMenuButton impact(MachineRef member, Preview preview) {
         var request = preview.request();
         var hints = new ArrayList<>(List.of(page.location(member, page.world), page.online(member)));
-        if (member.type().equals(PLANTER)) {
+        if (PlanterTier.isPlanter(member.type())) {
             var quote = routes.quote(panel.workshop, panel.items, member, panel.workshop.offer(member), null);
             var product = quote.product();
             var old = quote.path();

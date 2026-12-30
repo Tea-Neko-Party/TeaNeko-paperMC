@@ -21,9 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 通过独立引导的真实转换器检查第 31 构建的方法调用顺序。只读取转换后的类，不启动游戏或改动测试注册表。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 final class FoliaPlayerWeaveTest {
     private static final String PACKETS = "net.minecraft.server.network.ServerGamePacketListenerImpl";
@@ -32,6 +32,8 @@ final class FoliaPlayerWeaveTest {
     private static final String ARROW = "net.minecraft.world.entity.projectile.arrow.AbstractArrow";
     private static final String GIVE = "net.minecraft.server.commands.GiveCommand";
     private static final String INVENTORY = "net.minecraft.world.entity.player.Inventory";
+    private static final String EQUIPMENT = "net.minecraft.world.entity.EntityEquipment";
+    private static final String CRAFT = "org.bukkit.craftbukkit.inventory.CraftInventoryPlayer";
     private static final String REGION = "io.papermc.paper.threadedregions.RegionizedWorldData";
     private static final String CONNECTION = "net.minecraft.network.Connection";
     private static final Map<String, ClassNode> WOVEN = new HashMap<>();
@@ -42,12 +44,24 @@ final class FoliaPlayerWeaveTest {
         var targets = Map.of(PACKETS, "FoliaPlayerPacketMixin", PLAYER, "FoliaPlayerEntityMixin",
                 LIVING, "FoliaPlayerLivingMixin", ARROW, "FoliaPlayerArrowMixin", GIVE, "FoliaPlayerGiveMixin",
                 INVENTORY, "FoliaPlayerInventoryMixin", REGION, "FoliaPlayerRegionMixin",
-                CONNECTION, "FoliaConnectionMixin");
+                CONNECTION, "FoliaConnectionMixin", EQUIPMENT, "FoliaPlayerEquipmentMixin",
+                CRAFT, "FoliaPlayerCraftInventoryMixin");
         FoliaTestWeaver.transform(targets).forEach((name, bytes) -> {
             var node = new ClassNode();
             new ClassReader(bytes).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
             WOVEN.put(name, node);
         });
+    }
+
+    @Test
+    void guardsTheSeparateOffhandTickAndBothDirectEquipmentWriters() {
+        assertTrue(calls(EQUIPMENT, "tick").contains("teaneko$tickOffhand"));
+        ordered(calls(EQUIPMENT, "teaneko$tickOffhand"), "holdsOffhand", "inventoryTick");
+        assertTrue(calls(CRAFT, "setItemInOffHand").contains("teaneko$equipment"));
+        var slots = calls(CRAFT, "setItem");
+        assertTrue(slots.contains("teaneko$equipment"));
+        assertTrue(slots.contains("teaneko$setSlot"));
+        ordered(calls(CRAFT, "teaneko$equipment"), "holdsOffhand", "set");
     }
 
     @Test

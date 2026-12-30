@@ -11,6 +11,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Inventory;
@@ -30,17 +31,24 @@ import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
+import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.craftbukkit.CraftWorld;
 import org.bukkit.craftbukkit.block.CraftBlockState;
 import org.bukkit.craftbukkit.entity.CraftPlayer;
+import org.bukkit.craftbukkit.persistence.CraftPersistentDataTypeRegistry;
+import org.bukkit.craftbukkit.persistence.DirtyCraftPersistentDataContainer;
 import org.bukkit.event.block.BlockMultiPlaceEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,11 +56,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.zexnocs.folia.storage.FoliaTestRegistries;
 import org.zexnocs.folia.storage.FoliaTestWeaver;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementCost;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementEvents;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaRefillGuard;
 import org.zexnocs.teaneko.mc.core.placement.bridge.IFoliaBlockPlacement;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -66,6 +78,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -85,9 +98,9 @@ import static org.mockito.Mockito.when;
  * 从引导服务入口使用原版方块实现和命中上下文，替代在线世界与原生栈的最终使用。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 @Isolated
 final class FoliaBlockPlacementTest {
@@ -109,6 +122,90 @@ final class FoliaBlockPlacementTest {
                 "net.minecraft.world.item.ItemStack", "FoliaPlacementStackMixin",
                 "net.minecraft.world.item.SolidBucketItem", "FoliaSolidBucketPlacementMixin",
                 "org.bukkit.craftbukkit.event.CraftEventFactory", "FoliaPlacementEventMixin"));
+    }
+
+    /** 复载后仅依赖新容器读出的原标，清标即时解除。直接写区块时不经世界重新取块。 */
+    @Test
+    void refillProtectionFollowsTheLoadedChunkMarkerUntilErasure() throws IOException {
+        var chunk = mock(LevelChunk.class);
+        var data = new DirtyCraftPersistentDataContainer(new CraftPersistentDataTypeRegistry());
+        chunk.persistentDataContainer = data;
+        var field = new NamespacedKey("test", "site");
+        var key = FoliaRefillGuard.keyAt(field, base.getX(), base.getY(), base.getZ());
+        new FoliaRefillGuard(field, "retired|").register();
+        data.set(key, PersistentDataType.STRING, "retired|1");
+        try (var threads = mockStatic(TickThread.class)) {
+            threads.when(() -> TickThread.isTickThreadFor(level, base)).thenReturn(true);
+            threads.when(() -> TickThread.isTickThreadFor(level, target)).thenReturn(true);
+            assertTrue(FoliaNativeRemoval.protectedAt(level, base, chunk));
+            assertFalse(FoliaNativeRemoval.blocksChange(level, base, chunk, Blocks.AIR.defaultBlockState()));
+            verify(level, never()).getChunkIfLoadedImmediately(-1, 0);
+            var reloaded = mock(LevelChunk.class);
+            reloaded.persistentDataContainer = new DirtyCraftPersistentDataContainer(new CraftPersistentDataTypeRegistry());
+            reloaded.persistentDataContainer.readFromBytes(data.serializeToBytes(), true);
+            when(level.getChunkIfLoadedImmediately(-1, 0)).thenReturn(reloaded);
+            assertTrue(FoliaNativeRemoval.protectedAt(level, base, null));
+            assertFalse(FoliaNativeRemoval.protectedAt(level, target, null));
+            reloaded.persistentDataContainer.remove(key);
+            assertFalse(FoliaNativeRemoval.protectedAt(level, base, null));
+        }
+    }
+
+    /** 清空和恢复都须绑定同一待办。普通破坏、直接写区块和物理回调不能借用本次上格许可。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void pairedMarkerAllowsOnlyOneExactUpperWrite(boolean clearing) {
+        var chunk = mock(LevelChunk.class);
+        var data = new DirtyCraftPersistentDataContainer(new CraftPersistentDataTypeRegistry());
+        chunk.persistentDataContainer = data;
+        when(level.getChunkIfLoadedImmediately(-1, 0)).thenReturn(chunk);
+        var field = new NamespacedKey("test", "pair");
+        var key = FoliaRefillGuard.keyAt(field, base.getX(), base.getY(), base.getZ());
+        var guard = new FoliaRefillGuard(field, "pair|", true);
+        guard.register();
+        data.set(key, PersistentDataType.STRING, "pair|1");
+        var top = base.above();
+        var upper = mock(Block.class);
+        var exposed = mock(Chunk.class);
+        when(world.isChunkLoaded(-1, 0)).thenReturn(true);
+        when(upper.getWorld()).thenReturn(world);
+        when(upper.getX()).thenReturn(top.getX());
+        when(upper.getY()).thenReturn(top.getY());
+        when(upper.getZ()).thenReturn(top.getZ());
+        when(upper.getChunk()).thenReturn(exposed);
+        when(exposed.getPersistentDataContainer()).thenReturn(data);
+        var air = Blocks.AIR.defaultBlockState();
+        var light = Blocks.LIGHT.defaultBlockState();
+        var state = clearing ? air : light;
+        var expected = state.asBlockData();
+        when(upper.getBlockData()).thenReturn(expected);
+        doAnswer(call -> {
+            assertTrue(FoliaNativeRemoval.protectedAir(level, top));
+            assertTrue(FoliaNativeRemoval.blocksChange(level, base, null, state));
+            assertTrue(FoliaNativeRemoval.blocksChange(level, top, chunk, state));
+            assertTrue(FoliaNativeRemoval.blocksChange(level, top, null, clearing ? light : air));
+            assertFalse(FoliaNativeRemoval.blocksChange(level, top, null, state));
+            assertTrue(FoliaNativeRemoval.blocksChange(level, top, null, state));
+            assertFalse(FoliaNativeRemoval.blocksChange(level, top, chunk, state));
+            assertTrue(FoliaNativeRemoval.blocksChange(level, top, chunk, state));
+            return null;
+        }).when(upper).setBlockData(expected, false);
+        try (var threads = mockStatic(TickThread.class); var bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(() -> Bukkit.isOwnedByCurrentRegion(world, -1, 0)).thenReturn(true);
+            for (var pos : List.of(base, top, top.above())) {
+                threads.when(() -> TickThread.isTickThreadFor(level, pos)).thenReturn(true);
+            }
+            assertTrue(FoliaNativeRemoval.blocksChange(level, base, null, air));
+            assertTrue(FoliaNativeRemoval.blocksChange(level, top, chunk, light));
+            assertFalse(FoliaNativeRemoval.protectedAir(level, top.above()));
+            assertThrows(IllegalStateException.class, () -> guard.replaceUpper(upper, "pair|2", expected));
+            guard.replaceUpper(upper, "pair|1", expected);
+            verify(upper).setBlockData(expected, false);
+            assertTrue(FoliaNativeRemoval.blocksChange(level, top, null, state));
+            data.remove(key);
+            assertFalse(FoliaNativeRemoval.protectedAir(level, base));
+            assertFalse(FoliaNativeRemoval.blocksChange(level, top, chunk, state));
+        }
     }
 
     @BeforeEach
@@ -192,6 +289,59 @@ final class FoliaBlockPlacementTest {
         when(replaceable.canBeReplaced(any(BlockPlaceContext.class))).thenReturn(true);
         when(level.getBlockState(target)).thenReturn(replaceable);
         return region;
+    }
+
+    /** 原点击结束后独立续放的一格仍由真实副手事件移交扣件。 */
+    @Test
+    void deferredWandCellRetainsItsOriginalStackUntilPayment() {
+        var stack = spy(new ItemStack(Items.OAK_FENCE_GATE, 3));
+        prepareEdge(stack);
+        handle.connection = mock(ServerGamePacketListenerImpl.class);
+        when(handle.getBukkitEntity()).thenReturn(player);
+        when(handle.getDirection()).thenReturn(Direction.EAST);
+        when(level.getBlockState(target.north())).thenReturn(Blocks.AIR.defaultBlockState());
+        when(level.getBlockState(target.south())).thenReturn(Blocks.AIR.defaultBlockState());
+        when(level.checkEntityCollision(any(), eq(handle), any(CollisionContext.class), eq(target), eq(true)))
+                .thenReturn(true);
+        var event = mock(BlockPlaceEvent.class);
+        var old = mock(org.bukkit.block.BlockState.class);
+        var block = mock(Block.class);
+        when(block.getWorld()).thenReturn(world);
+        when(block.getY()).thenReturn(64);
+        when(old.getWorld()).thenReturn(world);
+        when(old.getY()).thenReturn(64);
+        when(event.getBlockPlaced()).thenReturn(block);
+        when(event.getBlockReplacedState()).thenReturn(old);
+        when(event.getHand()).thenReturn(EquipmentSlot.OFF_HAND);
+        when(event.getPlayer()).thenReturn(player);
+        when(event.canBuild()).thenReturn(true);
+        var slots = new ArrayList<Integer>();
+        when(event.callEvent()).thenAnswer(call -> {
+            assertTrue(FoliaPlacementCost.reserve(event, slots::add));
+            FoliaPlacementEvents.after(event, approved -> assertTrue(slots.isEmpty()));
+            return true;
+        });
+        doAnswer(invocation -> {
+            UseOnContext context = invocation.getArgument(0);
+            var success = InteractionResult.SUCCESS.configurePaper(c -> c.placedBlockAt(target));
+            FoliaBlockPlacement.expectEvent(context);
+            FoliaPlacementSequence.expectCost(context, 2, stack.getComponentsPatch(), success);
+            if (!FoliaBlockPlacement.dispatch(event)) {
+                return InteractionResult.FAIL;
+            }
+            FoliaPlacementSequence.commitCount(stack, context, 2);
+            return success;
+        }).when(stack).useOn(any());
+        try (var ticks = mockStatic(TickThread.class)) {
+            ticks.when(() -> TickThread.isTickThreadFor(handle)).thenReturn(true);
+            ticks.when(() -> TickThread.isTickThreadFor(level, -1, 0, 8)).thenReturn(true);
+            ticks.when(() -> TickThread.isTickThreadFor(level, 0, 0, 8)).thenReturn(true);
+            var expected = bridge.preview(player, support, BlockFace.EAST, hit);
+            assertNotNull(expected);
+            assertTrue(bridge.place(player, support, BlockFace.EAST, hit, expected));
+            assertEquals(List.of(40), slots);
+            assertEquals(3, stack.getCount());
+        }
     }
 
     @Test

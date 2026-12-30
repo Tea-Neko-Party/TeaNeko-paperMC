@@ -57,9 +57,9 @@ import static org.mockito.Mockito.*;
  * 验证浏览指令的权限与反馈，以及分类声明通过真实浏览器入口生成首屏时的按需渲染。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.0.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 class FoliaItemBrowserTest {
     private final IFoliaItemRegistry items = mock(IFoliaItemRegistry.class);
@@ -154,18 +154,20 @@ class FoliaItemBrowserTest {
                     .filter(model -> List.of(model.variants()).contains(model.value() + "/block"))
                     .map(FoliaItemModel::value).sorted().toList();
             var publicMachines = Set.of("planter", "collector", "silo", "workshop_hub", "grinder",
-                    "extractor", "recycler", "transporter");
+                    "extractor", "recycler", "transporter", "powered_planter", "auto_planter",
+                    "smelter", "storage_interface");
             var machines = new HashSet<>(publicMachines);
-            machines.addAll(List.of("seed_cabinet", "storage_interface", "relay_post",
-                    "power_furnace", "smelter", "energy_box", "stone_generator", "press", "order_desk",
-                    "assembler", "seedling_sorter", "powered_planter", "auto_planter"));
+            machines.addAll(List.of("seed_cabinet", "relay_post",
+                    "power_furnace", "energy_box", "stone_generator", "press", "order_desk",
+                    "assembler", "seedling_sorter"));
             assertEquals(machines.stream().map(id -> "teaneko:machines/" + id).sorted().toList(), previewMachines);
             assertEquals(publicMachines.stream().map(id -> "teaneko:machines/" + id).collect(Collectors.toSet()),
                     byCategory.get("machines"));
             var materials = Set.of("teaneko:machines/parts/paddle_wheel", "teaneko:machines/parts/reed",
                     "teaneko:machines/parts/bud_amber");
             assertEquals(materials, byCategory.get("materials"));
-            assertEquals(Set.of("teaneko:tools/dusk_bell_wand"), byCategory.get("tools"));
+            var tools = Set.of("teaneko:tools/dusk_bell_wand", "teaneko:tools/wrench");
+            assertEquals(tools, byCategory.get("tools"));
             var products = new HashSet<>(Set.of("teaneko:crops/cat_tail_ear", "teaneko:crops/night_dew",
                     "teaneko:crops/fire_ear", "teaneko:crops/bone_tuft", "teaneko:crops/gel_bead"));
             var seeds = new HashSet<>(Set.of("teaneko:crops/wheat_seedling", "teaneko:crops/dandelion_seedling",
@@ -201,15 +203,16 @@ class FoliaItemBrowserTest {
                 Supplier<? extends IFoliaInventoryMenu> layout = call.getArgument(2);
                 assertCategories(window, layout.get(),
                         List.of("全部物品", "机器", "材料", "模型测试", "栽培插件", "产物", "种子", "农用物资", "工具"),
-                        List.of(previews.size(), machines.size(), materials.size(), 1, 4, productCount, seedCount, 3, 1));
+                        List.of(previews.size(), machines.size(), materials.size(), 1, 6,
+                                productCount, seedCount, 3, tools.size()));
                 return CompletableFuture.completedFuture(null);
             });
             when(menus.openForViewer(eq(player), eq(FoliaItemBrowser.RECIPE_PERMISSION), any())).thenAnswer(call -> {
                 Function<Player, ? extends IFoliaInventoryMenu> layout = call.getArgument(2);
                 assertCategories(window, layout.apply(window.player()),
                         List.of("全部物品", "机器", "材料", "栽培插件", "产物", "种子", "农用物资", "工具"),
-                        List.of(published.size(), publicMachines.size(), materials.size(), 4,
-                                productCount, seedCount, 3, 1));
+                        List.of(published.size(), publicMachines.size(), materials.size(), 6,
+                                productCount, seedCount, 3, tools.size()));
                 return CompletableFuture.completedFuture(null);
             });
             var browser = new FoliaItemBrowser(items, scanner, menus, mock());

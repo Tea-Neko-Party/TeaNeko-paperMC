@@ -4,6 +4,7 @@ import io.papermc.paper.threadedregions.scheduler.AsyncScheduler;
 import io.papermc.paper.threadedregions.scheduler.GlobalRegionScheduler;
 import io.papermc.paper.threadedregions.scheduler.RegionScheduler;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import net.kyori.adventure.text.Component;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -12,6 +13,9 @@ import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.Nullable;
@@ -46,8 +50,13 @@ import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
 import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.execution.FoliaOnlinePlayerRef;
+import org.zexnocs.teaneko.mc.core.i18n.FoliaMessages;
+import org.zexnocs.teaneko.mc.core.inventory.IFoliaPlayerExchange.Outcome;
+import org.zexnocs.teaneko.mc.core.item.FoliaItemStackFixture;
+import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.storage.FoliaStorageService;
 import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageFact;
+import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageRequest;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.WorkshopProductionTest.Batch;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Delivery;
@@ -63,7 +72,9 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer.Status;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle;
 import org.zexnocs.teaneko.mc.feature.workshop.transfer.PlayerSlots;
+import org.zexnocs.teaneko.mc.feature.workshop.transfer.StorageFixture;
 
+import javax.sql.DataSource;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -80,6 +91,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -94,9 +106,9 @@ import static org.mockito.Mockito.*;
  * 按持久行、已发布库存、清空缓存后的恢复结果三方核对一次交付。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class WorkshopStoreTest {
@@ -141,6 +153,8 @@ class WorkshopStoreTest {
     private final RegionScheduler region = mock();
     private final FoliaBlockService blocks = mock();
     private final FoliaExecutionService execution = new FoliaExecutionService(mock());
+    private final Player breaker = mock();
+    private final FoliaExecutionService siteExecution = mock();
     private ConfigurableApplicationContext context;
     private JdbcTemplate jdbc;
     private WorkshopStore store;
@@ -163,7 +177,8 @@ class WorkshopStoreTest {
                         "--spring.main.lazy-initialization=true",
                         "--spring.config.location=classpath:/application.properties",
                         "--spring.datasource.driver-class-name=org.h2.Driver",
-                        "--spring.datasource.url=jdbc:h2:mem:" + UUID.randomUUID(),
+                        "--spring.datasource.url=jdbc:h2:file:" + directory.resolve("store").toString().replace('\\', '/')
+                                + ";WRITE_DELAY=0",
                         "--spring.jpa.hibernate.ddl-auto=create-drop",
                         "--teaneko.mc.data-directory=" + directory, "--teaneko.paper.data-directory=" + directory,
                         "--teaneko.plugin.version=MC-1.8.0");
@@ -229,7 +244,8 @@ class WorkshopStoreTest {
         when(storage.units()).thenAnswer(ignored -> Set.copyOf(facts.keySet()));
         when(storage.inspect(anyString())).thenAnswer(call -> Optional.ofNullable(facts.get(call.getArgument(0))));
         doAnswer(WorkshopArchiveFixture::publish).when(storage).publishOnce(any(), any());
-        store = new WorkshopStore(context.getBean(IEasyDataService.class), List.of(FORMAT), storage, binding);
+        store = new WorkshopStore(context.getBean(IEasyDataService.class), List.of(FORMAT), storage, binding,
+                context.getBean(DataSource.class));
         presence = new WorkshopPresence(execution, blocks, store);
         ILogger logger = mock();
         var production = new WorkshopProduction(store, List.of(new WorkshopProductionTest.Rule(TYPE, "batch")));
@@ -409,6 +425,54 @@ class WorkshopStoreTest {
         assertTrue(access.ready());
     }
 
+    /** 查账不能越过同主尚未落库的试算。现场条件只验证入口，未通过时按原号明确拒绝。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void automaticStartRechecksItsSiteAndRecoversOnlyTheOriginalRequest(boolean ready) throws Exception {
+        var operation = UUID.randomUUID();
+        var request = WorkshopRequest.of(operation, "industry.start", "本次开批");
+        var machine = source.instanceId();
+        assertTrue(await(access.receipt(owner, machine, request)).isEmpty());
+        var quoted = new CompletableFuture<Void>();
+        var gate = new CompletableFuture<Integer>();
+        var actual = access.submit(source, request, edit -> {
+            assertTrue(edit.require(target, 1, true));
+            edit.requireSite(block -> block.getX() == -17);
+            edit.requireSite(Block::isBlockPowered);
+            edit.write(source, "stock", 9);
+            quoted.complete(null);
+            return gate;
+        });
+        var body = world.getBlockAt(-17, 64, 0);
+        CompletionStage<Optional<Transfer>> lookup;
+        try {
+            await(quoted);
+            lookup = access.receipt(owner, machine, request);
+            assertFalse(lookup.toCompletableFuture().isDone());
+            when(body.getX()).thenReturn(-17);
+            when(body.isBlockPowered()).thenReturn(ready);
+        } finally {
+            gate.complete(1);
+        }
+        var expected = new Transfer(operation, ready ? 1 : 0, ready ? Status.COMMITTED : Status.REJECTED);
+        assertEquals(expected, await(actual));
+        assertEquals(Optional.of(expected), await(lookup));
+        verify(body).isBlockPowered();
+        assertStock(ready ? 9 : 10, 2);
+        await(access.drain());
+        stop();
+        restore();
+        var cold = access.receipt(owner, machine, request);
+        assertTrue(presence.scanned());
+        assertFalse(cold.toCompletableFuture().isDone());
+        presence.activate();
+        assertEquals(Optional.of(expected), await(cold));
+        var conflict = WorkshopRequest.of(operation, "industry.start", "另一批");
+        var error = assertThrows(ExecutionException.class, () -> await(access.receipt(owner, machine, conflict)));
+        assertInstanceOf(WorkshopJournal.Conflict.class, error.getCause());
+        assertTrue(access.ready());
+    }
+
     @Test
     void twoRegionsCommitOnceAndReplayAfterRestart() throws Exception {
         var operation = UUID.randomUUID();
@@ -576,9 +640,22 @@ class WorkshopStoreTest {
         var production = new WorkshopProduction(store, List.of());
         var transactions = new WorkshopTransactions(store, presence, events, execution, production, mock(), mock());
         var persistence = mock(FoliaBlockPersistence.class);
-        when(persistence.checkpoint(any(), any(), any(), anyString())).thenReturn(completedFuture(true));
+        when(persistence.checkpoint(any(), any(), any(), anyString(), any(), any())).thenReturn(completedFuture(true));
+        var claims = mock(WorkshopClaims.class);
+        when(claims.wrench(breaker)).thenReturn(true);
+        when(claims.sample(TYPE)).thenReturn(SAMPLE);
+        when(claims.fits(breaker, SAMPLE)).thenReturn(true);
+        when(breaker.getName()).thenReturn("拆机者");
+        var connection = new FoliaOnlinePlayerRef(owner, breaker.getName(), UUID.randomUUID());
+        doAnswer(call -> {
+            BiConsumer<FoliaOnlinePlayerRef, Player> action = call.getArgument(1);
+            action.accept(connection, breaker);
+            return true;
+        }).when(siteExecution).visitOwnedPlayer(any(), any());
+        doReturn(CompletableFuture.failedStage(new CancellationException("测试世界暂未加载。")))
+                .when(siteExecution).runAtBlock(any(), any());
         var sites = new WorkshopSites(store, events, transactions, production, presence, blocks, persistence,
-                execution, mock(), path.toString());
+                siteExecution, mock(), claims, path.toString());
         sites.restore(records);
         events.scanned();
         return sites;
@@ -639,7 +716,7 @@ class WorkshopStoreTest {
                 // 夹具世界独立于执行域，首次核验后的实物由下一次加载回调接回。
                 sites.loaded(left, one);
                 sites.loaded(right, two);
-                var actor = mock(Player.class);
+                var actor = breaker;
                 when(actor.isOnline()).thenReturn(true);
                 when(actor.getUniqueId()).thenReturn(owner);
                 when(actor.getGameMode()).thenReturn(GameMode.SURVIVAL);
@@ -649,6 +726,8 @@ class WorkshopStoreTest {
                 store.serial(owner, () -> gate);
                 try {
                     assertTrue(sites.beginBreak(left, one, actor, ignored -> true));
+                    assertTrue(sites.verifyBreak(left, one, actor));
+                    when(left.getType()).thenReturn(Material.AIR);
                     when(blocks.find(left)).thenReturn(Optional.empty());
                     sites.removed(left, one, FoliaBlockRemoval.PLAYER_BREAK);
                     assertFalse(sites.beginBreak(right, two, actor, ignored -> true));
@@ -660,6 +739,8 @@ class WorkshopStoreTest {
                 await(retired);
                 assertEquals(2, access.revision(second));
                 assertTrue(sites.beginBreak(right, two, actor, ignored -> true));
+                assertTrue(sites.verifyBreak(right, two, actor));
+                when(right.getType()).thenReturn(Material.AIR);
                 when(blocks.find(right)).thenReturn(Optional.empty());
                 sites.removed(right, two, FoliaBlockRemoval.PLAYER_BREAK);
                 await(access.drain());
@@ -690,7 +771,7 @@ class WorkshopStoreTest {
         };
         try (var fixture = new FoliaChunkDataFixture(2, 1)) {
             var block = fixture.block(34, 64, 19, Material.GLASS);
-            var actor = mock(Player.class);
+            var actor = breaker;
             when(actor.isOnline()).thenReturn(true);
             when(actor.getGameMode()).thenReturn(GameMode.SURVIVAL);
             when(actor.getUniqueId()).thenReturn(owner);
@@ -714,6 +795,8 @@ class WorkshopStoreTest {
                 await(entered);
                 assertTrue(sites.beginBreak(block, instance, actor,
                         machine -> store.current(machine).fields().isEmpty()));
+                assertTrue(sites.verifyBreak(block, instance, actor));
+                when(block.getType()).thenReturn(Material.AIR);
                 when(blocks.find(block)).thenReturn(Optional.empty());
                 sites.removed(block, instance, FoliaBlockRemoval.PLAYER_BREAK);
                 assertEquals(0, removals.get());
@@ -735,13 +818,28 @@ class WorkshopStoreTest {
                 assertEquals(10, access.read(source, "stock", Integer.class, -1));
             }
             try (var sites = restoreSites(directory, observer)) {
+                // 数据库已有正式退役凭证。断档时若旧标还在，复核同号后只清标，保留新出现的普通块。
+                when(block.getType()).thenReturn(Material.STONE);
+                // 数据库回读在工作线程完成，方块回访交给持有该区块的夹具线程。
+                var visit = new CompletableFuture<Consumer<Block>>();
+                var cleared = new CompletableFuture<Void>();
+                doAnswer(call -> {
+                    visit.complete(call.getArgument(1));
+                    return cleared;
+                }).when(siteExecution).runAtBlock(eq(ref.position()), any());
                 sites.scan(fixture.chunk);
+                await(visit).accept(block);
+                cleared.complete(null);
                 sites.scan(fixture.chunk);
                 assertTrue(fixture.chunk.getPersistentDataContainer().getKeys().isEmpty());
                 assertTrue(store.retired(ref.instanceId()));
+                assertEquals(Material.STONE, block.getType());
+                verify(block, never()).setType(any());
+                verify(block, never()).setType(any(), anyBoolean());
                 assertEquals(1, removals.get());
                 assertEquals(9, access.read(source, "link", Integer.class, -1));
                 assertEquals(10, access.read(source, "stock", Integer.class, -1));
+                when(block.getType()).thenReturn(Material.AIR);
                 var ticket = UUID.randomUUID();
                 assertTrue(sites.reserve(block, actor, TYPE, ticket));
                 sites.abort(ref.position(), ticket, false);
@@ -815,7 +913,7 @@ class WorkshopStoreTest {
         var request = WorkshopRequest.of(UUID.randomUUID(), "first", "1");
         var identity = new WorkshopJournal.Identity(owner, null, source.instanceId(), false, request);
         var cycle = mock(PlanterCycle.class);
-        when(cycle.machine()).thenReturn(target.type());
+        when(cycle.machines()).thenReturn(Set.of(target.type()));
         when(cycle.field()).thenReturn("growth");
         when(cycle.type()).thenReturn(PlanterCycle.State.class);
         var codec = mock(WorkshopCodec.class);
@@ -836,6 +934,283 @@ class WorkshopStoreTest {
         when(world.getUID()).thenReturn(worldId);
         when(player.getEyeLocation()).thenReturn(new Location(world, -16.5, 65.5, 0.5));
         return player;
+    }
+
+    /** 两名玩家持有同一业务号，第一人已认领后关闸，排空必须等原票，重启只发布这一人的原文。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"领取", "双槽换物", "按量换物", "主手", "双手", "双手释放失败"})
+    void exchangeExcludesOtherPlayersAndSurvivesDrain(String action) throws Exception {
+        var player = ownerAtSource();
+        var actor = new FoliaOnlinePlayerRef(owner, "首次领取", UUID.randomUUID());
+        var other = mock(Player.class);
+        var visitor = new FoliaOnlinePlayerRef(UUID.randomUUID(), "重复领取", UUID.randomUUID());
+        when(other.isOnline()).thenReturn(true);
+        when(other.getUniqueId()).thenReturn(visitor.uuid());
+        var slots = mock(PlayerSlots.class);
+        var start = new CompletableFuture<Endpoint>();
+        var outputs = List.of(mock(ItemStack.class));
+        when(slots.exchange(any(), eq(-1), isNull(), eq(outputs))).thenAnswer(call ->
+                Transfer.Plan.exchange("player:" + call.getArgument(0, Player.class).getUniqueId(),
+                        List.of(new Transfer.Slot(0, null, 0, SAMPLE, 1)), 1, -1));
+        when(slots.endpoint(any(), any(), any(), any(), any())).thenAnswer(call -> {
+            var endpoint = new Endpoint(call.getArgument(2), call.getArgument(3));
+            start.complete(endpoint);
+            return endpoint;
+        });
+        var exchange = new WorkshopTransactions(store, presence, mock(), execution, mock(), slots, mock());
+        var key = UUID.randomUUID();
+        String payload = "业务依据|" + UUID.randomUUID();
+        var fake = WorkshopRequest.of(UUID.randomUUID(), action.equals("领取") || action.endsWith("换物")
+                ? WorkshopJournal.EXCHANGE : WorkshopJournal.DEBIT, payload);
+        assertNotAdmitted(access.submit(source, fake, ignored -> fail("机器请求冒用玩家业务号。")));
+        CompletionStage<Outcome> first;
+        if (action.equals("领取")) {
+            first = exchange.exchange(player, actor, key, payload, -1, null, outputs, Player::isOnline);
+        } else {
+            var items = new FoliaItemStackFixture();
+            var stack = items.stack(Material.OAK_FENCE_GATE, 9, Map.of(TYPE, "架"));
+            if (action.equals("双槽换物")) {
+                var hand = items.stack(Material.WHEAT_SEEDS, 1, Map.of(TYPE, "原件"));
+                var output = items.stack(Material.WHEAT_SEEDS, 1, Map.of(TYPE, "产物"));
+                var inventory = mock(PlayerInventory.class);
+                when(player.getInventory()).thenReturn(inventory);
+                when(inventory.getHeldItemSlot()).thenReturn(7);
+                when(inventory.getItem(7)).thenReturn(hand);
+                when(inventory.getItem(24)).thenReturn(stack);
+                when(slots.exchange(player, 7, hand, 24, stack, output)).thenCallRealMethod();
+                try (var factory = mockStatic(ItemStack.class)) {
+                    factory.when(() -> ItemStack.deserializeBytes(any())).thenAnswer(call ->
+                            items.restore(call.getArgument(0)));
+                    first = exchange.exchange(player, actor, key, payload, 7, hand, 24, stack, output, Player::isOnline);
+                }
+            } else if (action.equals("按量换物")) {
+                var output = items.stack(Material.WHEAT_SEEDS, 1, Map.of(TYPE, "产物"));
+                var contents = new ItemStack[36];
+                contents[5] = stack.asQuantity(2);
+                contents[35] = stack;
+                var inventory = mock(PlayerInventory.class);
+                when(player.getInventory()).thenReturn(inventory);
+                when(inventory.getStorageContents()).thenReturn(contents);
+                when(inventory.getMaxStackSize()).thenReturn(64);
+                when(inventory.getItem(5)).thenReturn(contents[5]);
+                when(inventory.getItem(35)).thenReturn(contents[35]);
+                when(slots.exchange(eq(player), any(), eq(3), eq(output))).thenCallRealMethod();
+                var costs = Map.of(35, stack.clone(), 5, contents[5].clone());
+                assertEquals(Outcome.REJECTED, await(exchange.exchange(player, actor, key, payload, costs,
+                        4, output, Player::isOnline)));
+                first = exchange.exchange(player, actor, key, payload, costs, 3, output, Player::isOnline);
+            } else if (action.startsWith("双手")) {
+                var tool = items.stack(Material.STICK, 1, Map.of(TYPE, "杖"));
+                when(slots.debit(eq(player), eq(40), any(), eq(9), eq(7), any(), eq(1))).thenAnswer(call -> {
+                    StackSample rack = call.getArgument(2);
+                    StackSample wand = call.getArgument(5);
+                    return Transfer.Plan.debit("player:" + owner,
+                            List.of(new Transfer.Slot(40, rack, 9, rack, 8), new Transfer.Slot(7, wand, 1, null, 0)));
+                });
+                first = exchange.debit(player, actor, key, payload, 40, stack, 7, tool, Player::isOnline);
+            } else {
+                when(slots.debit(eq(player), eq(7), any(), eq(9))).thenAnswer(call -> {
+                    StackSample rack = call.getArgument(2);
+                    return Transfer.Plan.debit("player:" + owner, List.of(new Transfer.Slot(7, rack, 9, rack, 8)));
+                });
+                first = exchange.debit(player, actor, key, payload, 7, stack, Player::isOnline);
+            }
+        }
+        var endpoint = await(start);
+        try {
+            var permit = await(endpoint.started);
+            assertTrue(permit.claim());
+            assertTrue(exchange.pending(key));
+            assertTrue(exchange.committed(key).isEmpty());
+            var duplicate = await(exchange.exchange(other, visitor, key, "另一依据", -1, null, outputs, Player::isOnline));
+            assertEquals(Outcome.REJECTED, duplicate);
+            var drain = access.drain().toCompletableFuture();
+            assertFalse(drain.isDone());
+            var released = new CompletableFuture<Void>();
+            endpoint.releaseExit = released;
+            endpoint.respond(permit, Status.COMMITTED);
+            assertEquals(Status.COMMITTED, await(endpoint.releaseStarted));
+            assertFalse(first.toCompletableFuture().isDone());
+            assertFalse(drain.isDone());
+            if (action.equals("双手释放失败")) {
+                released.completeExceptionally(new IOException("模拟成交后玩家保护未释放。"));
+                assertEquals(Outcome.UNCERTAIN, await(first));
+                assertThrows(ExecutionException.class, () -> await(drain));
+            } else {
+                released.complete(null);
+                assertEquals(Outcome.COMMITTED, await(first));
+                await(drain);
+            }
+        } finally {
+            endpoint.confirmation.cancel(false);
+        }
+        stop();
+        restore();
+        var restarted = new WorkshopTransactions(store, presence, mock(), execution, mock(), slots, mock());
+        var recovered = restarted.restored().thenApply(ignored -> {
+            assertTrue(restarted.ready(), "区块先加载时必须能在首次恢复回调中直接核销原票。");
+            return restarted.committed(key);
+        }).toCompletableFuture();
+        assertFalse(recovered.isDone());
+        assertTrue(presence.scanned());
+        assertFalse(recovered.isDone(), "机器关系尚未开放，不得提前唤醒玩家交付。");
+        presence.activate();
+        assertEquals(Optional.of(payload), await(recovered));
+        var repeated = await(restarted.exchange(other, visitor, key, "另一依据", -1, null, outputs, Player::isOnline));
+        assertEquals(Outcome.REJECTED, repeated);
+        assertStock(10, 2);
+        await(access.drain());
+    }
+
+    /** 在掉线后更新物品名称和说明，核对重试、争领和释放失败时背包收到的仍是原样一件。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void returnOneMachineToItsOwnerOnlyOnce(boolean releaseFailure, @TempDir Path directory) throws Exception {
+        var actor = new FoliaOnlinePlayerRef(owner, "拆机者", UUID.randomUUID());
+        var player = ownerAtSource();
+        var inventory = mock(PlayerInventory.class);
+        var data = mock(PersistentDataContainer.class);
+        var stored = new HashMap<NamespacedKey, String>();
+        var slots = new ItemStack[1];
+        when(player.getGameMode()).thenReturn(GameMode.SURVIVAL);
+        when(player.hasPermission(WorkshopClaims.PERMISSION)).thenReturn(true);
+        when(player.getInventory()).thenReturn(inventory);
+        when(player.getPersistentDataContainer()).thenReturn(data);
+        when(data.get(any(), eq(PersistentDataType.STRING))).thenAnswer(call -> stored.get(call.getArgument(0)));
+        doAnswer(call -> stored.put(call.getArgument(0), call.getArgument(2)))
+                .when(data).set(any(), eq(PersistentDataType.STRING), anyString());
+        when(inventory.getMaxStackSize()).thenReturn(64);
+        when(inventory.getStorageContents()).thenAnswer(call -> slots.clone());
+        when(inventory.getItem(0)).thenAnswer(call -> slots[0]);
+        doAnswer(call -> slots[0] = call.getArgument(1)).when(inventory).setItem(eq(0), any());
+
+        var stacks = new FoliaItemStackFixture();
+        var machine = stacks.stack(Material.GLASS, 1, Map.of(TYPE, "原组件"));
+        machine.editMeta(meta -> {
+            meta.itemName(Component.text("原机名"));
+            meta.lore(List.of(Component.text("原说明")));
+        });
+        var updated = machine.clone();
+        updated.editMeta(meta -> {
+            meta.itemName(Component.text("新机名"));
+            meta.lore(List.of(Component.text("新说明")));
+        });
+        var items = mock(IFoliaItemRegistry.class);
+        when(items.create(TYPE, 1)).thenReturn(machine);
+        when(items.keyOf(any())).thenAnswer(call -> {
+            if (call.getArgument(0, ItemStack.class).getType() != Material.GLASS) {
+                throw new IllegalArgumentException("原机型的物品材质已失效。");
+            }
+            return Optional.of(TYPE);
+        });
+        var tasks = mock(FoliaExecutionService.class);
+        doAnswer(call -> {
+            Function<Player, ?> action = call.getArgument(1);
+            try (var factory = mockStatic(ItemStack.class)) {
+                factory.when(() -> ItemStack.deserializeBytes(any())).thenAnswer(read -> {
+                    byte[] bytes = read.getArgument(0);
+                    if (bytes.length == 1 && bytes[0] == 0) {
+                        throw new RuntimeException(new IOException("旧样品压缩数据损坏。"));
+                    }
+                    return stacks.restore(bytes);
+                });
+                return completedFuture(action.apply(player));
+            }
+        }).when(tasks).supplyForPlayer(eq(actor), any());
+        doCallRealMethod().when(tasks).runForPlayer(eq(actor), any());
+        var disk = new StorageFixture();
+        var unit = "p1|" + owner + "|world/players/data/" + owner + ".dat";
+        doAnswer(call -> new FoliaStorageRequest.Target(unit, unit + "#" + call.getArgument(1)))
+                .when(disk.bridge).player(eq(owner), anyString());
+        doAnswer(call -> {
+            var before = StorageFixture.before(call.getArgument(0));
+            facts.put(unit, before);
+            if (before.sequence() == 1) {
+                slots[0] = machine.asQuantity(64);
+            }
+            return completedFuture(Optional.of(before));
+        }).when(disk.bridge).capture(any());
+        doAnswer(call -> {
+            BooleanSupplier apply = call.getArgument(1);
+            assertTrue(apply.getAsBoolean());
+            var after = StorageFixture.after(call.getArgument(0));
+            facts.put(unit, after);
+            return completedFuture(Optional.of(after));
+        }).when(disk.bridge).apply(any(), any());
+        var players = new PlayerSlots(mock(), tasks, disk.storage);
+        var transactions = new WorkshopTransactions(store, presence, mock(), tasks, mock(), players, mock());
+        var claims = new WorkshopClaims(store, presence, transactions, tasks, items, players, mock(), directory.toString());
+        var messages = FoliaMessages.bundled("workshop-return");
+        claims.verifying(actor);
+        verify(player).sendMessage(Component.text(messages.text("workshop.return.verifying")));
+        var old = register(35, 0, UUID.randomUUID());
+        WorkshopReturn receipt;
+        try (var factory = mockStatic(ItemStack.class)) {
+            factory.when(() -> ItemStack.deserializeBytes(any()))
+                    .thenAnswer(read -> stacks.restore(read.getArgument(0))).thenReturn(updated);
+            receipt = new WorkshopReturn(archive, old, 1, UUID.randomUUID(), owner, claims.sample(TYPE));
+            assertThrows(IllegalStateException.class, () -> claims.sample(TYPE));
+        }
+        var removal = new WorkshopStore.Batch(WorkshopJournal.retirement(receipt),
+                Map.of(old.instanceId(), store.current(old)), Map.of(), old.instanceId());
+        await(commit(removal, 1));
+        assertNotAdmitted(access.submit(source, receipt.request(UUID.randomUUID()), edit -> fail("扩展冒领机器。")));
+        var stranger = new FoliaOnlinePlayerRef(UUID.randomUUID(), "其他人", UUID.randomUUID());
+        assertEquals(messages.text("workshop.return.empty"), await(claims.claim(stranger)));
+        var disconnected = new FoliaOnlinePlayerRef(owner, "旧连接", UUID.randomUUID());
+        doReturn(CompletableFuture.failedStage(new CancellationException("旧连接已失效。")))
+                .when(tasks).supplyForPlayer(eq(disconnected), any());
+        assertEquals(messages.text("workshop.return.pending"), await(claims.claim(disconnected)));
+        when(items.create(TYPE, 1)).thenReturn(updated);
+        slots[0] = machine.asQuantity(64);
+        assertEquals(messages.text("workshop.return.pending"), await(claims.claim(actor)));
+        assertTrue(facts.isEmpty());
+        slots[0] = null;
+        assertEquals(messages.text("workshop.return.pending"), await(claims.claim(actor)));
+        assertFalse(facts.get(unit).applied());
+        assertEquals(receipt.encode(), persisted("registry", "return/" + receipt.removal()));
+        assertTrue(stored.isEmpty());
+
+        WorkshopReturn held = null;
+        if (releaseFailure) {
+            slots[0] = null;
+            doReturn(CompletableFuture.failedStage(new IOException("模拟原生端点释放失败。")))
+                    .when(disk.bridge).release(eq(unit), any());
+            assertEquals(messages.text("workshop.return.paid"), await(claims.claim(actor)));
+            assertThrows(ExecutionException.class, () -> await(access.drain()));
+        } else {
+            // 队首旧机型身份失效，同一次手动领取仍可选中后面的有效记录。
+            var incompatible = register(36, 0, UUID.randomUUID());
+            var outdated = stacks.stack(Material.IRON_BLOCK, 1, Map.of(TYPE, "原材质"));
+            held = new WorkshopReturn(archive, incompatible, 1, new UUID(Long.MIN_VALUE, 0), owner,
+                    StackSample.of(outdated));
+            await(commit(new WorkshopStore.Batch(WorkshopJournal.retirement(held),
+                    Map.of(incompatible.instanceId(), store.current(incompatible)), Map.of(),
+                    incompatible.instanceId()), 1));
+            var broken = register(37, 0, UUID.randomUUID());
+            var invalid = new WorkshopReturn(archive, broken, 1, new UUID(Long.MIN_VALUE, 1), owner,
+                    new StackSample(1, "AA==", 64));
+            await(commit(new WorkshopStore.Batch(WorkshopJournal.retirement(invalid),
+                    Map.of(broken.instanceId(), store.current(broken)), Map.of(), broken.instanceId()), 1));
+            assertEquals(messages.text("workshop.return.pending"), await(claims.claim(actor)));
+            assertEquals(held.encode(), persisted("registry", "return/" + held.removal()));
+            assertEquals(invalid.encode(), persisted("registry", "return/" + invalid.removal()));
+            slots[0] = machine.asQuantity(63);
+            claims.claim(actor, receipt.removal());
+            assertEquals(messages.text("workshop.return.uncertain"), await(claims.claim(actor)));
+            await(access.drain());
+        }
+        var paid = facts.get(unit);
+        assertTrue(paid.applied());
+        assertEquals(paid.opId().toString(), stored.get(new NamespacedKey("teaneko", "workshop/player_receipt")));
+        assertEquals(releaseFailure ? 1 : 64, slots[0].getAmount());
+        assertTrue(slots[0].isSimilar(machine));
+        assertNull(persisted("registry", "return/" + receipt.removal()));
+        stop();
+        open();
+        assertNull(store.available(owner, receipt.removal()));
+        assertTrue(store.retiredBy(old.instanceId(), receipt.removal()));
+        assertEquals(held, store.available(owner, null));
     }
 
     private WorkshopAccess playerAccess(FoliaExecutionService tasks, PlayerSlots players) {
@@ -1378,12 +1753,12 @@ class WorkshopStoreTest {
     }
 
     /**
-     * 单槽端点。前后像与数据库分开保留，模拟原生存档已写入但完成通知丢失的窗口。
+     * 端点前后像与数据库分开保留，模拟原生存档已写入但完成通知丢失的窗口。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/30
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.13.0
      */
     private final class Endpoint implements IWorkshopEndpoint {
         private final Delivery.Target target;
@@ -1393,6 +1768,13 @@ class WorkshopStoreTest {
         private CompletionStage<Void> releaseExit = completedFuture(null);
 
         Endpoint(UUID operation, Transfer.Plan plan) {
+            if (plan.exchangeSlot() != null || plan.debitSlot() != null) {
+                String player = plan.endpoint().substring("player:".length());
+                String file = "p1|" + player + "|world/players/data/" + player + ".dat";
+                target = new Delivery.Target(file, plan.endpoint(), file + "#teaneko:workshop/player_receipt",
+                        "", operation.toString());
+                return;
+            }
             var unit = plan.endpoint().startsWith("player:") ? plan.endpoint() : "chunk:" + worldId + "/1/0";
             target = new Delivery.Target(unit, plan.endpoint(), "实物/" + plan.endpoint(), "", operation.toString());
         }
@@ -1415,11 +1797,10 @@ class WorkshopStoreTest {
             if (!valid.getAsBoolean()) {
                 return completedFuture(Optional.empty());
             }
-            var slot = ticket.plan().slots().getFirst();
-            var before = WorkshopEncoding.JSON.writeValueAsString(
-                    new Object[]{slot.index(), slot.before(), slot.beforeCount()});
-            var after = WorkshopEncoding.JSON.writeValueAsString(
-                    new Object[]{slot.index(), slot.after(), slot.afterCount()});
+            var before = WorkshopEncoding.JSON.writeValueAsString(ticket.plan().slots().stream()
+                    .map(slot -> new Object[]{slot.index(), slot.before(), slot.beforeCount()}).toList());
+            var after = WorkshopEncoding.JSON.writeValueAsString(ticket.plan().slots().stream()
+                    .map(slot -> new Object[]{slot.index(), slot.after(), slot.afterCount()}).toList());
             var proof = new Delivery.Proof(ticket, Delivery.Phase.BEFORE, 1, before, after);
             save(proof);
             return completedFuture(Optional.of(proof));

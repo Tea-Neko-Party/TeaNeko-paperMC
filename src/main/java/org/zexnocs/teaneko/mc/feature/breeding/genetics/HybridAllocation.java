@@ -12,15 +12,16 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
- * 每对亲本独用的两级分配。新版先折算全部倍率，再按每检概率对三池及总和分别等比缩放。
- * 旧版仍分层消耗额度。两版都按分数降序、同分按完整标识升序累加。
+ * 每对亲本独用的组限与总限。固定参考版先算普通概率再按组共享易变。
+ * 保留早期的分层分配和整组等比缩放，按配置版本选择。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 final class HybridAllocation {
     private final double sprout;
@@ -28,11 +29,28 @@ final class HybridAllocation {
     private final double speciesMultiplier;
     private final List<Share> all = new ArrayList<>();
     private final Map<String, List<Share>> groups = new LinkedHashMap<>();
+    private final Map<Integer, Double> references = new TreeMap<>();
+    /**
+     * 预览和实算共用的出苗后份额。没有易变加成时，普通份额与最终份额相同。
+     *
+     * @author zExNocs
+     * @date 2026/12/29
+     * @since MC-1.13.0
+     * @version MC-1.13.0
+     */
+    record Distribution(Map<NamespacedKey, Double> targets, Map<NamespacedKey, Double> ordinary) {
+    }
 
     HybridAllocation(double sprout, HybridConfig.Rules rules, boolean sameSpecies) {
         this.sprout = sprout;
         this.rules = rules;
         speciesMultiplier = sameSpecies ? rules.sameSpecies() : 1;
+    }
+
+    /** 只有实际入选的普通阶才贡献一次默认需求。二阶及以上按阶位升序累加。 */
+    void reference(int tier, double total, double retain, double bloom) {
+        references.computeIfAbsent(tier,
+                key -> total * rules.formula().base(key) * retain * speciesMultiplier * bloom * sprout);
     }
 
     /** 无组限的目标也加入总限，不与其他组互借额度。 */
@@ -45,7 +63,7 @@ final class HybridAllocation {
     }
 
     /** 预览与抽取都使用最终的出苗后份额。分组只引用同一批对象，不能用旧权重再次计算总额。 */
-    Map<NamespacedKey, Double> distribute() {
+    Distribution distribute(int mutable) {
         if (!rules.diversity()) {
             groups.forEach((key, members) -> allocate(members, rules.limits().get(key), key));
             allocate(all, rules.shareCap(), null);
@@ -64,7 +82,10 @@ final class HybridAllocation {
             }
             entry.amount = chance;
         }
-        if (rules.diversity()) {
+        Map<NamespacedKey, Double> ordinary = Map.of();
+        if (rules.formula().extension()) {
+            ordinary = extended(mutable);
+        } else if (rules.diversity()) {
             groups.forEach((key, members) -> proportional(members, rules.limits().get(key)));
             proportional(all, rules.shareCap() * sprout);
         } else {
@@ -76,7 +97,130 @@ final class HybridAllocation {
                 result.put(entry.child, entry.amount);
             }
         }
-        return Collections.unmodifiableMap(result);
+        var targets = Collections.unmodifiableMap(result);
+        return new Distribution(targets, ordinary.isEmpty() ? targets : ordinary);
+    }
+
+    /**
+     * 按固定参考核定普通额度，普通概率与易变等级无关。候选一直保存出苗后份额，
+     * 与组限比较、计算剩余增幅时才乘本对出苗率，避免往返换算破坏并列。
+     */
+    private Map<NamespacedKey, Double> extended(int mutable) {
+        for (var group : groups.entrySet()) {
+            String pool = group.getKey();
+            var members = group.getValue();
+            double cap = rules.limits().get(pool);
+            if (pool.equals("intro") || cap == 0) {
+                proportional(members, cap);
+                continue;
+            }
+            double reference = 0;
+            for (var tier : references.entrySet()) {
+                if (pool.equals("first") == (tier.getKey() == 1)) {
+                    reference += tier.getValue();
+                }
+            }
+            if (!Double.isFinite(reference)) {
+                throw new IllegalArgumentException(HybridConfig.RESOURCE + " $.rules.reference 参考总额溢出。");
+            }
+            if (reference > cap) {
+                double scale = cap / reference;
+                for (var member : members) {
+                    member.scale(scale, sprout);
+                }
+            }
+            double demand = sum(members, 0, members.size(), 0, sprout, 1);
+            if (!Double.isFinite(demand)) {
+                throw new IllegalArgumentException(HybridConfig.RESOURCE + " $.rules.formula.q 普通需求总额溢出。");
+            }
+            double retained = Math.min(reference, cap);
+            double minimum = retained > 0 ? Math.min(rules.minReserve(), cap / retained - 1) : rules.minReserve();
+            double reserve = Math.min(rules.maxReserve(), Math.max(minimum, demand / cap - 1));
+            double limit = cap / (1 + reserve);
+            if (demand > limit) {
+                compete(members, demand, limit);
+                proportional(members, limit);
+            }
+        }
+        double cap = rules.shareCap() * sprout;
+        proportional(all, cap / (1 + rules.maxReserve()));
+        var formula = rules.formula();
+        double gain = formula.mutable(mutable, 1);
+        if (gain == 0) {
+            return Map.of();
+        }
+        // 仅在易变生效时保留同一次实际分配的普通值，预测无需去掉性状重跑扩展。
+        var plain = new LinkedHashMap<NamespacedKey, Double>();
+        for (var member : all) {
+            plain.put(member.child, member.amount);
+        }
+        double maximum = formula.mutable(3, 1);
+        double used = 0;
+        double extra = 0;
+        var increments = new LinkedHashMap<String, Double>();
+        for (var group : groups.entrySet()) {
+            var members = group.getValue();
+            double total = sum(members, 0, members.size(), 0, sprout, 1);
+            double delta = Math.min(maximum * total, Math.max(0, rules.limits().get(group.getKey()) - total));
+            used += total;
+            extra += delta;
+            increments.put(group.getKey(), delta);
+        }
+        if (extra == 0 || used >= cap) {
+            return Collections.unmodifiableMap(plain);
+        }
+        double fraction = gain / maximum * Math.min(1, (cap - used) / extra);
+        for (var group : groups.entrySet()) {
+            double delta = increments.get(group.getKey());
+            if (delta == 0) {
+                continue;
+            }
+            var members = group.getValue();
+            double total = sum(members, 0, members.size(), 0, sprout, 1);
+            double factor = 1 + fraction * delta / total;
+            for (var member : members) {
+                member.amount *= factor;
+            }
+            proportional(members, rules.limits().get(group.getKey()));
+        }
+        proportional(all, cap);
+        return Collections.unmodifiableMap(plain);
+    }
+
+    /** 高需求可完整保留时整档扣除，其余按 q(q+m) 分配。约去公共最大值，避免微小需求直接平方。 */
+    private void compete(List<Share> members, double demand, double left) {
+        var ranked = new ArrayList<>(members);
+        ranked.sort((a, b) -> Double.compare(b.amount * sprout, a.amount * sprout));
+        double maximum = ranked.getFirst().amount * sprout;
+        double mean = demand / ranked.size();
+        var factors = new double[ranked.size()];
+        for (int i = 0; i < ranked.size(); i++) {
+            factors[i] = ranked.get(i).amount * sprout / maximum + mean / maximum;
+        }
+        for (int i = 0; i < ranked.size();) {
+            double weight = 0;
+            for (int j = i; j < ranked.size(); j++) {
+                weight += ranked.get(j).amount * sprout * factors[j];
+            }
+            if (!Double.isFinite(weight)) {
+                throw new IllegalArgumentException(HybridConfig.RESOURCE + " $.rules.formula.q 竞争权重合计溢出。");
+            }
+            if (weight == 0) {
+                break;
+            }
+            double lambda = left / weight;
+            if (lambda * factors[i] >= 1) {
+                double amount = ranked.get(i).amount * sprout;
+                do {
+                    left -= amount;
+                    i++;
+                } while (i < ranked.size() && ranked.get(i).amount * sprout == amount);
+                continue;
+            }
+            for (; i < ranked.size(); i++) {
+                ranked.get(i).scale(lambda * factors[i], sprout);
+            }
+        }
     }
 
     /** 不按分数抢占额度。最后一位舍入越限时统一下调系数，保留每个正概率目标和并列关系。 */
@@ -240,9 +384,9 @@ final class HybridAllocation {
      * 仅在本次分配中可变，按组和全部候选引用同一条记录。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/29
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.13.0
      */
     private static final class Share {
         private final NamespacedKey child;
@@ -250,6 +394,15 @@ final class HybridAllocation {
         private final double retain;
         private final double bloom;
         private double amount;
+
+        /** 正额度内的竞争不能因下溢把可达目标变为零。 */
+        private void scale(double factor, double sprout) {
+            double reduced = amount * factor;
+            if (amount > 0 && (!(reduced * sprout > 0) || !Double.isFinite(reduced))) {
+                throw new IllegalArgumentException(HybridConfig.RESOURCE + " $.rules 目标 " + child + " 的需求缩放越界。");
+            }
+            amount = reduced;
+        }
 
         private Share(NamespacedKey child, double score, double weight, double retain, double bloom) {
             this.child = child;

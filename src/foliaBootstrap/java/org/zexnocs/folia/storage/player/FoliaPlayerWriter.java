@@ -1,6 +1,7 @@
 package org.zexnocs.folia.storage.player;
 
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.entity.player.Inventory;
 import org.jspecify.annotations.Nullable;
 import org.zexnocs.folia.storage.FoliaNativeProof;
 import org.zexnocs.folia.storage.FoliaSlotMutation;
@@ -20,9 +21,9 @@ import java.util.concurrent.Executor;
  * 任何写入失败都会截断后续发布，防止未验证的普通保存覆盖最后已知文件。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 final class FoliaPlayerWriter {
     final Path file;
@@ -37,6 +38,7 @@ final class FoliaPlayerWriter {
     volatile @Nullable UUID token;
     boolean capturing;
     boolean mutated;
+    boolean offhand;
     boolean hideSelected;
     private boolean attempted;
     @Nullable FoliaSlotMutation mutation;
@@ -116,7 +118,11 @@ final class FoliaPlayerWriter {
                 || tail.isCompletedExceptionally()) {
             throw new IllegalStateException("玩家改槽票无效或重复进入：" + id);
         }
-        mutation = new FoliaSlotMutation(slots, 36);
+        if (offhand && (slots.length < 1 || slots.length > 2 || slots[0] != Inventory.SLOT_OFFHAND
+                || slots.length == 2 && (slots[1] < 0 || slots[1] >= Inventory.SELECTION_SIZE))) {
+            throw new IllegalArgumentException("副手改槽窗口只能保护副手及可选的主手快捷槽。");
+        }
+        mutation = new FoliaSlotMutation(slots, offhand ? Inventory.SLOT_OFFHAND + 1 : Inventory.INVENTORY_SIZE);
         attempted = true;
     }
 

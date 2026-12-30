@@ -3,12 +3,12 @@ package org.zexnocs.teaneko.mc.core.render.model;
 import org.bukkit.NamespacedKey;
 
 /**
- * 组合模型的几何与寻址契约。构建和运行时共用相同的两层行序，方形保留原物品键。
+ * 组合模型的几何与寻址契约。底座、上层和两件装饰分别按行寻址，方形保留原物品键。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/30
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.14.0
  */
 public enum FoliaGridSize {
     ONE(1, 1),
@@ -17,6 +17,9 @@ public enum FoliaGridSize {
     WIDE(8, 4),
     DEEP(4, 8),
     EIGHT(8, 8);
+
+    public static final int LAYERS = 4;
+    public static final NamespacedKey DETAIL_ITEM = new NamespacedKey("teaneko", "render/detail");
 
     private final int width;
     private final int depth;
@@ -55,7 +58,17 @@ public enum FoliaGridSize {
      * @return 先基础层后上层，各层按行排列的组件下标
      */
     public int slot(int x, int z, boolean detail) {
-        return (detail ? area() : 0) + z * width + x;
+        return slot(x, z, detail ? 1 : 0);
+    }
+
+    /**
+     * @param x 距西边的格数
+     * @param z 距北边的格数
+     * @param layer 从零起的底座、上层、第一或第二附属层
+     * @return 当前尺寸下的字符串下标
+     */
+    public int slot(int x, int z, int layer) {
+        return layer * area() + z * width + x;
     }
 
     /**

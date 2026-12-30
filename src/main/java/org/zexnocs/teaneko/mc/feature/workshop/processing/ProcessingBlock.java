@@ -37,14 +37,17 @@ import static org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingRecor
  * 实物和物品共用机型身份。结算预约属于区块中的放置实例，独立于面板及玩家在线状态。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 abstract sealed class ProcessingBlock extends WorkshopMachine implements IFoliaItemDefinition, IWorkshopObserver {
     private static final String GRINDER_BODY = "teaneko:machines/grinder/block";
     private static final String EXTRACTOR_BODY = "teaneko:machines/extractor/block";
     private static final String WORKING = "teaneko:machines/extractor/working";
+    private static final String SMELTER_BODY = "teaneko:machines/smelter/block";
+    private static final String BURNING = "teaneko:machines/smelter/burning";
+    private static final String STORAGE_BODY = "teaneko:machines/storage_interface/block";
     private final Assembly services;
     private final NamespacedKey body;
     private final @Nullable NamespacedKey detail;
@@ -53,13 +56,13 @@ abstract sealed class ProcessingBlock extends WorkshopMachine implements IFoliaI
      * 实物共同使用的已装配服务，不持有玩家、世界或方块。
      *
      * @author zExNocs
-     * @date 2026/12/27
+     * @date 2026/12/30
      * @since MC-1.9.0
-     * @version MC-1.9.0
+     * @version MC-1.14.0
      */
     @Component
     record Assembly(IWorkshop workshop, ProcessingPanel panel, ProcessingContent content,
-                    FoliaExecutionService execution, FoliaBlockService blocks, ILogger logger) {
+                    FoliaExecutionService execution, FoliaBlockService blocks, ILogger logger, IndustryLine line) {
     }
 
     /**
@@ -101,6 +104,45 @@ abstract sealed class ProcessingBlock extends WorkshopMachine implements IFoliaI
         }
     }
 
+    /**
+     * 烧制炉按已接炉次显示炉火，断水只影响下一炉。
+     *
+     * @author zExNocs
+     * @date 2026/12/30
+     * @since MC-1.9.0
+     * @version MC-1.14.0
+     */
+    @Component
+    @FoliaItemModel(value = "teaneko:machines/smelter", variants = {SMELTER_BODY, BURNING},
+            category = "neko_tech", recipeCategory = "machines", menuFallback = Material.BLAST_FURNACE)
+    @FoliaViewModels({
+            @FoliaViewModel(value = SMELTER_BODY, rotations = BACK),
+            @FoliaViewModel(value = BURNING, rotations = BACK, detail = true)
+    })
+    static final class Smelter extends ProcessingBlock {
+        Smelter(Assembly services) {
+            super(services, SMELTER, SMELTER_BODY, BURNING);
+        }
+    }
+
+    /**
+     * 仓储接口的分弓专线。机身和物品沿用原登记键。
+     *
+     * @author zExNocs
+     * @date 2026/12/30
+     * @since MC-1.9.0
+     * @version MC-1.14.0
+     */
+    @Component
+    @FoliaItemModel(value = "teaneko:machines/storage_interface", variants = STORAGE_BODY,
+            category = "neko_tech", recipeCategory = "machines", menuFallback = Material.CHEST)
+    @FoliaViewModel(value = STORAGE_BODY, rotations = BACK)
+    static final class StorageInterface extends ProcessingBlock {
+        StorageInterface(Assembly services) {
+            super(services, STORAGE_INTERFACE, STORAGE_BODY, null);
+        }
+    }
+
     private ProcessingBlock(Assembly services, NamespacedKey key, String model, @Nullable String working) {
         super(services.workshop, key);
         this.services = services;
@@ -133,7 +175,9 @@ abstract sealed class ProcessingBlock extends WorkshopMachine implements IFoliaI
     /** 逐份加工堵塞时没有锁料，拆机仍须等原料和成品全部取空。 */
     @Override
     public final boolean removable(MachineRef ref) {
-        return workshop.read(ref, FIELD, ProcessingStock.class, ProcessingStock.EMPTY).removable();
+        return (!IndustryRecords.TYPES.contains(key()) || IndustryRecords.read(workshop, ref).clear())
+                && (!ProcessingProduct.MACHINES.contains(key())
+                || workshop.read(ref, FIELD, ProcessingStock.class, ProcessingStock.EMPTY).removable());
     }
 
     /** 未决、待取和空闲均撤下工作部件。 */
@@ -143,7 +187,8 @@ abstract sealed class ProcessingBlock extends WorkshopMachine implements IFoliaI
         if (detail != null) {
             var ref = workshop.find(instance.instanceId());
             if (ref != null && workshop.online(ref) && !workshop.pending(ref)
-                    && workshop.read(ref, FIELD, ProcessingStock.class, ProcessingStock.EMPTY).nextAt() != Long.MAX_VALUE) {
+                    && (IndustryRecords.read(workshop, ref).due() > 0 || key().equals(EXTRACTOR)
+                    && workshop.read(ref, FIELD, ProcessingStock.class, ProcessingStock.EMPTY).nextAt() != Long.MAX_VALUE)) {
                 part = new FoliaBlockView.Detail(instance.instanceId(), detail, null, BACK);
             }
         }
@@ -153,7 +198,16 @@ abstract sealed class ProcessingBlock extends WorkshopMachine implements IFoliaI
     /** 异步提交后在当前区域重新核验放置实例，再按最新库存安排结算。 */
     @Override
     public final void changed(MachineRef ref, Change change) {
-        if (!ref.type().equals(key()) || change != Change.LOADED && change != Change.UPDATED) {
+        if (!ref.type().equals(key())) {
+            return;
+        }
+        if (change == Change.UNLOADED || change == Change.REMOVED) {
+            if (IndustryRecords.TYPES.contains(key())) {
+                services.line.changes.changed(ref.instanceId());
+            }
+            if (key().equals(STORAGE_INTERFACE)) {
+                services.line.unwatch(ref);
+            }
             return;
         }
         services.execution.runAtBlock(ref.position(), block -> {
@@ -171,7 +225,15 @@ abstract sealed class ProcessingBlock extends WorkshopMachine implements IFoliaI
     @Override
     public final void onWake(Block block, FoliaBlockInstance instance) {
         var ref = workshop.find(instance.instanceId());
-        long next = ref != null && workshop.online(ref) && !workshop.pending(ref)
+        if (ref != null && IndustryRecords.TYPES.contains(key()) && workshop.online(ref) && !workshop.pending(ref)) {
+            var stock = IndustryRecords.read(workshop, ref);
+            if (stock.line() != IndustryStock.Line.DRY) {
+                services.line.wake(ref, block, instance, stock);
+                return;
+            }
+        }
+        long next = ref != null && ProcessingProduct.MACHINES.contains(key()) && workshop.online(ref)
+                && !workshop.pending(ref)
                 ? workshop.read(ref, FIELD, ProcessingStock.class, ProcessingStock.EMPTY).nextAt() : Long.MAX_VALUE;
         long delay = next - System.currentTimeMillis();
         if (ref == null || next == Long.MAX_VALUE) {

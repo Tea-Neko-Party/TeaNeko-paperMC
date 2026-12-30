@@ -49,15 +49,15 @@ import static org.zexnocs.teaneko.mc.core.content.FoliaContentTestFixture.catalo
  * 从管理员物品目录到工坊实物，核对未开放机器的身份、外观、拆回和授权提示。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 class MachineContentTest {
     private static final Set<NamespacedKey> MACHINES = Stream.of(
-            "seed_cabinet", "storage_interface", "relay_post",
-            "power_furnace", "smelter", "energy_box", "stone_generator", "press", "order_desk", "assembler",
-            "seedling_sorter", "powered_planter", "auto_planter")
+            "seed_cabinet", "relay_post",
+            "power_furnace", "energy_box", "stone_generator", "press", "order_desk", "assembler",
+            "seedling_sorter")
             .map(id -> new NamespacedKey("teaneko", id)).collect(Collectors.toUnmodifiableSet());
 
     @BeforeAll
@@ -66,7 +66,7 @@ class MachineContentTest {
         for (var material : List.of(Material.GLASS, Material.BARREL,
                 Material.CHEST, Material.LIGHTNING_ROD, Material.FURNACE, Material.BLAST_FURNACE,
                 Material.REDSTONE_BLOCK, Material.COBBLESTONE, Material.PISTON, Material.LECTERN,
-                Material.CRAFTING_TABLE, Material.SPYGLASS, Material.FLOWER_POT, Material.COMPOSTER)) {
+                Material.CRAFTING_TABLE, Material.SPYGLASS)) {
             doReturn(mock(ItemType.class)).when(Registry.ITEM).get(material.getKey());
         }
     }

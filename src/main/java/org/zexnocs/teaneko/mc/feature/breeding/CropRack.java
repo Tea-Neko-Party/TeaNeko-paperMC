@@ -7,6 +7,7 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.type.Light;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
@@ -14,7 +15,7 @@ import org.zexnocs.teaneko.mc.core.block.FoliaBlockService;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInstance;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockInteraction;
 import org.zexnocs.teaneko.mc.core.block.api.FoliaBlockRemoval;
-import org.zexnocs.teaneko.mc.core.block.api.IFoliaBlockDefinition;
+import org.zexnocs.teaneko.mc.core.block.api.IFoliaPaidPlacement;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryChanges;
 import org.zexnocs.teaneko.mc.core.render.api.FoliaViewModel;
@@ -25,18 +26,18 @@ import java.util.function.Supplier;
 import static net.kyori.adventure.text.Component.text;
 
 /**
- * 保留作物架的方块身份。空架在下方育种田指定杂交点，架内植株仍由田地持有。
+ * 保留杂交架的方块身份。空架在下方育种田指定杂交点，架内植株仍由田地持有。
  * 旧版本的田间记录按原实例识别，交给迁移器处理。
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/30
  * @since MC-1.1.0
- * @version MC-1.6.0
+ * @version MC-1.14.0
  */
 @Component
 @FoliaViewModel(value = NekoCrops.SINGLE_MODEL, connected = NekoCrops.SINGLE_MODEL,
         lift = -1f / 16, carrier = Material.OAK_FENCE_GATE)
-final class CropRack implements IFoliaBlockDefinition {
+final class CropRack implements IFoliaPaidPlacement {
     private final FoliaBlockService blocks;
     private final CropField fields;
     private final LegacyCropRacks legacy;
@@ -100,7 +101,24 @@ final class CropRack implements IFoliaBlockDefinition {
         return anchor;
     }
 
-    /** 复核下方空田后搭架，满足供粉条件时从放置时刻开始计时。 */
+    /** {@inheritDoc} */
+    @Override
+    public @Nullable String paymentProblem() {
+        return field.racks.ready() ? null : labels.field("guide.unsafe");
+    }
+
+    /** 原生放置批准后先保留两格，不提前开启接粉时钟。 */
+    @Override
+    public void reserve(BlockPlaceEvent event, FoliaBlockInstance instance, int slot, ItemStack stack) {
+        var soil = event.getBlockPlaced().getRelative(BlockFace.DOWN);
+        var target = fieldBelow(soil);
+        if (target == null || !fields.canCover(soil, target)) {
+            throw new IllegalStateException("杂交架下方不再是空育种田。");
+        }
+        field.racks.place(event, soil, target, instance, slot, stack);
+    }
+
+    /** 免扣放置复核下方空田后直接搭架。 */
     @Override
     public void onPlaced(Block block, FoliaBlockInstance instance, @Nullable ItemStack sourceItem) {
         var soil = block.getRelative(BlockFace.DOWN);
@@ -110,7 +128,7 @@ final class CropRack implements IFoliaBlockDefinition {
         }
         long now = System.currentTimeMillis();
         var plot = fields.current(soil, target, now);
-        if (plot.plant() != null || plot.supported()) {
+        if (plot.element() != null || plot.plant() != null || plot.supported()) {
             throw new IllegalStateException("作物架下方的育种田已被占用。");
         }
         var mounted = CropFieldState.rack(now);
@@ -131,6 +149,10 @@ final class CropRack implements IFoliaBlockDefinition {
     private void requireMountedField(Block block, FoliaBlockInstance instance) {
         var soil = block.getRelative(BlockFace.DOWN);
         var target = fieldBelow(soil);
+        if (target != null && CropRackTicket.pending(soil)) {
+            CropRackTransfers.verifyUpper(soil, target, instance);
+            return;
+        }
         var plot = target == null ? null : fields.read(soil, target);
         if (plot == null || !plot.supported()) {
             throw new IllegalStateException("作物架没有配套的育种田或旧版记录：" + instance.instanceId());
@@ -148,18 +170,18 @@ final class CropRack implements IFoliaBlockDefinition {
         var soil = block.getRelative(BlockFace.DOWN);
         var target = fieldBelow(soil);
         if (target != null) {
-            field.onInteract(soil, target, interaction);
+            field.interact(block, soil, target, interaction);
         }
         return true;
     }
 
-    /** 只返还新搭的一副作物架。未完成迁移的旧架不能兑换为新器具。 */
+    /** 正常取回一律经田面板提交，独立掉落实体没有同号交付证明。 */
     @Override
     public List<ItemStack> drops(Block block, FoliaBlockInstance instance, Supplier<ItemStack> defaultItem) {
         if (legacy.contains(block, instance)) {
             throw new IllegalStateException("旧架仍有待迁移的田间数据。");
         }
-        return List.of(defaultItem.get());
+        throw new IllegalStateException("请从育种田面板取回杂交架。");
     }
 
     /** 拆架结束等待，保留下方田内的植株和杂草。 */

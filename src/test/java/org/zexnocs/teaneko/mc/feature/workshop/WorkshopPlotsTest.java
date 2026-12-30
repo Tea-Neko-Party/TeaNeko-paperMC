@@ -4,6 +4,7 @@ import org.bukkit.NamespacedKey;
 import org.junit.jupiter.api.Test;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -12,15 +13,14 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopPlots.Admission.*;
-import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopPlots.PLANTER;
 
 /**
  * 从实际放置目录验证滑动窗口、取消、冷恢复和相邻区域竞争。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 final class WorkshopPlotsTest {
     private final UUID world = UUID.randomUUID();
@@ -31,7 +31,7 @@ final class WorkshopPlotsTest {
     }
 
     private static WorkshopPlots.Claim planter() {
-        return new WorkshopPlots.Claim(UUID.randomUUID(), UUID.randomUUID(), PLANTER);
+        return new WorkshopPlots.Claim(UUID.randomUUID(), UUID.randomUUID(), PlanterTier.BASIC.key());
     }
 
     @Test
@@ -63,7 +63,7 @@ final class WorkshopPlotsTest {
 
     @Test
     void coldRecoveryHoldsAdjacentSitesUntilAllOfflineClaimsAreVisible() {
-        var old = new MachineRef(pos(-17, 120, 16), PLANTER, UUID.randomUUID(), UUID.randomUUID());
+        var old = new MachineRef(pos(-17, 120, 16), PlanterTier.AUTO.key(), UUID.randomUUID(), UUID.randomUUID());
         var area = WorkshopArea.at(old.position());
         assertEquals(area, WorkshopArea.parse(area.key()));
         plots.hold(area);
@@ -75,6 +75,21 @@ final class WorkshopPlotsTest {
         plots.reconciled(area);
         assertEquals(ACCEPTED, plots.reserve(pos(-16, 121, 15), planter()));
         assertEquals(LIMIT, plots.reserve(pos(-17, 121, 16), planter()));
+    }
+
+    @Test
+    void permitRecoveryAndPhysicalScanCannotReleaseEachOthersProtection() {
+        var area = WorkshopArea.at(pos(15, 64, 7));
+        var adjacent = pos(16, 90, 7);
+        plots.hold(area);
+        plots.accounted(area, false);
+        plots.reconciled(area);
+        assertEquals(RETRY, plots.reserve(adjacent, planter()));
+        plots.hold(area);
+        plots.accounted(area, true);
+        assertEquals(RETRY, plots.reserve(adjacent, planter()));
+        plots.reconciled(area);
+        assertEquals(ACCEPTED, plots.reserve(adjacent, planter()));
     }
 
     @Test
@@ -113,11 +128,13 @@ final class WorkshopPlotsTest {
                 var barrier = new CyclicBarrier(2);
                 var first = workers.submit(() -> {
                     barrier.await(5, TimeUnit.SECONDS);
-                    return plots.reserve(pos(x - 1, 5, 1), planter());
+                    return plots.reserve(pos(x - 1, 5, 1), new WorkshopPlots.Claim(
+                            UUID.randomUUID(), UUID.randomUUID(), PlanterTier.POWERED.key()));
                 });
                 var second = workers.submit(() -> {
                     barrier.await(5, TimeUnit.SECONDS);
-                    return plots.reserve(pos(x, 20, 1), planter());
+                    return plots.reserve(pos(x, 20, 1), new WorkshopPlots.Claim(
+                            UUID.randomUUID(), UUID.randomUUID(), PlanterTier.AUTO.key()));
                 });
                 var a = first.get(8, TimeUnit.SECONDS);
                 var b = second.get(8, TimeUnit.SECONDS);

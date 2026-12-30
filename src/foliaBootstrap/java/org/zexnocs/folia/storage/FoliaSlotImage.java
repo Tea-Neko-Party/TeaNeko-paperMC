@@ -8,6 +8,8 @@ import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.world.entity.player.Inventory;
+import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageRequest;
 
 import java.io.ByteArrayInputStream;
@@ -21,13 +23,13 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * 按 #31 的 ItemStackWithSlot 核对原生槽表。只有复合标签的键序无关，列表顺序、数字类型及所有组件均保留。
- * 每笔只允许同品变化，品样原文在每幅图中只写一次。
+ * 按 #31 的 ItemStackWithSlot 和独立装备表核对原生槽位。仅忽略复合标签键序，保留数字类型、列表顺序和所有组件。
+ * 单品交付沿用首版共用品样，整批交付逐槽记录完整品样并核对换物前后的身份。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 final class FoliaSlotImage {
     private FoliaSlotImage() {
@@ -51,26 +53,39 @@ final class FoliaSlotImage {
     }
 
     /** @return 含全部受影响槽序号、件数及品样的规范化原文 */
-    static String expected(List<FoliaStorageRequest.Slot> slots, byte[] sample, boolean applied) throws IOException {
+    static String expected(List<FoliaStorageRequest.Slot> slots, byte @Nullable [] common,
+                           boolean applied) throws IOException {
         var amounts = new TreeMap<Integer, Integer>();
+        var samples = new TreeMap<Integer, byte[]>();
         for (var slot : slots) {
-            amounts.put(slot.index(), applied ? slot.after() : slot.before());
+            int count = applied ? slot.after() : slot.before();
+            amounts.put(slot.index(), count);
+            if (count > 0) {
+                samples.put(slot.index(), common != null ? common
+                        : sample(applied ? slot.afterSample() : slot.beforeSample()));
+            }
         }
-        return image(amounts, sample);
+        return image(amounts, samples, common == null);
     }
 
-    /** 空槽也显式写入零，按原版整数件数编码。 */
-    private static String image(Map<Integer, Integer> amounts, byte[] sample) throws IOException {
+    /** 两版均按槽号升序列出件数，含空槽。第二版再依次写入每个非空槽的长度及品样。 */
+    private static String image(Map<Integer, Integer> amounts, TreeMap<Integer, byte[]> samples,
+                                boolean exchange) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var data = new DataOutputStream(bytes)) {
-            data.writeByte(1);
+            data.writeByte(exchange ? 2 : 1);
             data.writeByte(amounts.size());
             for (var entry : amounts.entrySet()) {
                 data.writeByte(entry.getKey());
                 data.writeInt(entry.getValue());
             }
-            if (amounts.values().stream().anyMatch(count -> count > 0)) {
-                data.write(sample);
+            if (exchange) {
+                for (var sample : samples.values()) {
+                    data.writeInt(sample.length);
+                    data.write(sample);
+                }
+            } else if (!samples.isEmpty()) {
+                data.write(samples.firstEntry().getValue());
             }
         }
         return Base64.getEncoder().encodeToString(bytes.toByteArray());
@@ -81,7 +96,7 @@ final class FoliaSlotImage {
         if (!(owner.get(player ? "Inventory" : "Items") instanceof ListTag contents)) {
             return false;
         }
-        int size = player ? 36 : 27;
+        int size = player ? 36 : "minecraft:hopper".equals(owner.getStringOr("id", "")) ? 5 : 27;
         var items = new CompoundTag[size];
         for (var raw : contents) {
             if (!(raw instanceof CompoundTag item) || !(item.get("Slot") instanceof ByteTag slot)) {
@@ -94,18 +109,28 @@ final class FoliaSlotImage {
             items[index] = item;
         }
         var source = Base64.getDecoder().decode(expected);
-        if (source.length < 2 || source[0] != 1 || source[1] <= 0 || source[1] > size
+        boolean exchange = source.length > 0 && source[0] == 2 && player;
+        if (source.length < 2 || !exchange && source[0] != 1 || source[1] <= 0 || source[1] > size
                 || source.length < 2 + 5 * source[1]) {
             throw new IOException("持久槽位证明的版本或长度错误。");
         }
         var amounts = new TreeMap<Integer, Integer>();
-        byte[] sample = null;
+        var samples = new TreeMap<Integer, byte[]>();
         for (int n = 0; n < source[1]; n++) {
             int slot = Byte.toUnsignedInt(source[2 + n * 5]);
-            if (slot >= size || amounts.containsKey(slot)) {
+            CompoundTag stack;
+            if (player && slot == Inventory.SLOT_OFFHAND) {
+                // 槽表按编号升序，双手扣件的主手排在副手之前。副手从未写入 Inventory 列表。
+                if (exchange ? source[1] != 2 || n != 1 || amounts.firstKey() >= Inventory.SELECTION_SIZE
+                        : source[1] != 1) {
+                    throw new IOException("副手证明只能对应单手或双手扣件。");
+                }
+                stack = offhand(owner);
+            } else if (slot >= size || amounts.containsKey(slot)) {
                 throw new IOException("持久槽位证明包含越界或重复槽号。");
+            } else {
+                stack = items[slot];
             }
-            var stack = items[slot];
             if (stack == null) {
                 amounts.put(slot, 0);
                 continue;
@@ -118,12 +143,31 @@ final class FoliaSlotImage {
             one.remove("Slot");
             one.remove("count");
             var current = item(one);
-            if (sample != null && !java.util.Arrays.equals(sample, current)) {
+            if (!exchange && !samples.isEmpty() && !java.util.Arrays.equals(samples.firstEntry().getValue(), current)) {
                 return false;
             }
-            sample = current;
+            samples.put(slot, current);
         }
-        return image(amounts, sample).equals(expected);
+        return image(amounts, samples, exchange).equals(expected);
+    }
+
+    /** #31 不写入空装备，其他装备及主手也为空时整个 equipment 均可缺省。损坏的值不能当作已扣空。 */
+    private static @Nullable CompoundTag offhand(CompoundTag player) throws IOException {
+        var raw = player.get("equipment");
+        if (raw == null) {
+            return null;
+        }
+        if (!(raw instanceof CompoundTag equipment)) {
+            throw new IOException("玩家装备表类型错误。");
+        }
+        var value = equipment.get("offhand");
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof CompoundTag item) || item.contains("Slot")) {
+            throw new IOException("玩家副手装备不符合原版物品编码。");
+        }
+        return item;
     }
 
     private static byte[] item(CompoundTag item) throws IOException {

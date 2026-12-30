@@ -4,6 +4,7 @@ import org.bukkit.NamespacedKey;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopRecords;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 
@@ -18,9 +19,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
  * 固定各机允许恢复的物流字段。业务读档只从这些已知类型解码，不执行存档指定的类名。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.13.0
  */
 @Component
 final class LogisticsRecords implements IWorkshopRecords {
@@ -35,7 +36,7 @@ final class LogisticsRecords implements IWorkshopRecords {
     /** 旧仓和旧转运器缺少补料设置时保留原样。只为栽培盆扩展物流关系，不接管它的实存。 */
     @Override
     public Map<String, Field<?>> fields(NamespacedKey type) {
-        if (NetworkRoutes.PLANTER.equals(type)) {
+        if (PlanterTier.isPlanter(type)) {
             return Map.of(NetworkRoutes.KEY, Field.setting(NetworkRoutes.Binding.class));
         }
         var removal = Field.setting(UUID.class);

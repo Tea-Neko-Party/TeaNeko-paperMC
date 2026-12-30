@@ -4,7 +4,8 @@ import org.bukkit.NamespacedKey;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.zexnocs.teaneko.mc.feature.breeding.config.HybridConfig;
-import org.zexnocs.teaneko.mc.feature.breeding.config.HybridFile;
+import org.zexnocs.teaneko.mc.feature.breeding.HybridBaseline;
+import org.zexnocs.teaneko.mc.feature.breeding.config.HybridReader;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -30,9 +31,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 用离线供需数值检验逐阶公式和两级限额。试算行不进入物种登记、快照或发行资源。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/29
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 class HybridTierExamplesTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -44,7 +45,7 @@ class HybridTierExamplesTest {
     /** 复用正式输入，额外数值仅从边界表读取。复制行只共享两列供需，按新阶位重算基础率。 */
     @Test
     void higherTiersAndProportionalCapsMatchOfflineExamples() throws IOException {
-        var config = HybridFile.bundled();
+        var config = HybridReader.parse(HybridBaseline.diversity35());
         var rules = config.rules();
         var input = JSON.readTree(Files.readAllBytes(TABLE));
         var samples = input.required("testOnly");
@@ -187,7 +188,7 @@ class HybridTierExamplesTest {
         }
         row.set("beforeCaps", JSON.valueToTree(before));
         row.set("mutableTargets", JSON.valueToTree(targets));
-        var fresh = allocation.distribute();
+        var fresh = allocation.distribute(0).targets();
         double[] pools = new double[POOLS.size()];
         double[] byTier = new double[6];
         double used = 0;
@@ -221,7 +222,7 @@ class HybridTierExamplesTest {
         var groups = input.required("groups");
         var before = input.required("beforeCaps");
         var control = new HybridConfig.Rules(rules.maxTierStep(), rules.threshold(), 1, rules.firstShare(),
-                rules.pools(), rules.limits(), rules.sameSpecies(), rules.expansion(), rules.formula());
+                rules.pools(), rules.limits(), rules.sameSpecies(), rules.expansion(), rules.formula(), Map.of(), 0, 0);
         var pooled = new HybridAllocation(sprout, control, false);
         var full = new HybridAllocation(sprout, rules, false);
         var keys = new ArrayList<NamespacedKey>();
@@ -232,8 +233,8 @@ class HybridTierExamplesTest {
             pooled.add(key, groups.get(i).asString(), 0, weight, 1, 1);
             full.add(key, groups.get(i).asString(), 0, weight, 1, 1);
         }
-        var partial = pooled.distribute();
-        var actual = full.distribute();
+        var partial = pooled.distribute(0).targets();
+        var actual = full.distribute(0).targets();
         output.put("note", "仅 afterPoolCaps 的对照副本放宽总限至 1，最终分配采用正式上限。");
         output.put("sprout", sprout);
         output.set("groups", groups);

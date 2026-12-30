@@ -78,9 +78,9 @@ import static org.mockito.Mockito.*;
  * 控制区块和资源包通知的先后顺序，以真实的玩家订阅入口核对跨域合并及连接隔离。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.3.2
- * @version MC-1.10.0
+ * @version MC-1.14.0
  */
 class FoliaVirtualDisplaysTest {
     private static final FoliaPrivateLabel.Layout LAYOUT =
@@ -703,7 +703,7 @@ class FoliaVirtualDisplaysTest {
         assertNotNull(layers);
         var view = new FoliaBlockView(UUID.randomUUID(), new NamespacedKey("test", "soil"),
                 FoliaViewRotation.NONE, null);
-        layers.show(new FoliaViewFrame(key.origin(), 1, view), 1, -1, null);
+        layers.show(new FoliaViewFrame(key.origin(), 1, view), 1, -1, -1, -1, null);
         output.put(block, key, image());
         tasks.remove().run();
         assertEquals(new IViewPacket.Signal(begin.token(), IViewPacket.Action.FENCE), packets.getLast());
@@ -757,7 +757,7 @@ class FoliaVirtualDisplaysTest {
         var view = new FoliaBlockView(UUID.randomUUID(), new NamespacedKey("test", "soil"),
                 FoliaViewRotation.NONE, null);
         var pose = image();
-        layers.show(new FoliaViewFrame(key.origin(), 1, view), 1, -1, null);
+        layers.show(new FoliaViewFrame(key.origin(), 1, view), 1, -1, -1, -1, null);
         output.put(block, key, pose);
         send.accept(new IViewPacket.Hello(1, "a".repeat(64)));
         send.accept(new IViewPacket.Hello(2, hash));
@@ -790,7 +790,7 @@ class FoliaVirtualDisplaysTest {
         assertEquals(new IViewPacket.Signal(begin.token(), IViewPacket.Action.ACTIVATE), packets.getLast());
         verify(links.getFirst()).remove(player, new int[]{41});
         var another = new FoliaBlockView(UUID.randomUUID(), view.base(), view.rotation(), null);
-        layers.show(new FoliaViewFrame(key.origin(), 3, another), 2, -1, null);
+        layers.show(new FoliaViewFrame(key.origin(), 3, another), 2, -1, -1, -1, null);
         output.put(block, key, pose);
         tasks.remove().run();
         var replacement = assertInstanceOf(IViewPacket.Layer.class, packets.getLast());

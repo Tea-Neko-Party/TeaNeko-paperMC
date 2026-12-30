@@ -31,11 +31,13 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.breeding.PlanterCropFixture;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterProduct;
 import org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingInput;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Path;
 import java.util.EnumMap;
@@ -69,9 +71,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.WorkshopFixture.
  * 从各端真实菜单进入预览，核对加工收货与补料、分仓影响、拆除许可、提交结果与本地化产品组件。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 final class RoutingPanelTest {
     private static final NamespacedKey ID = new NamespacedKey("teaneko", "test_product");
@@ -147,8 +149,8 @@ final class RoutingPanelTest {
         when(services.service.supply()).thenReturn(supply);
 
         // 两盆按坐标排在受影响列表前两格。穗和蒲公英使用默认仓，只有小麦另行指定。
-        earPlanter = workshop.place(PLANTER, 0, 0);
-        wheatPlanter = workshop.place(PLANTER, 1, 0);
+        earPlanter = workshop.place(PlanterTier.POWERED.key(), 0, 0);
+        wheatPlanter = workshop.place(PlanterTier.AUTO.key(), 1, 0);
         var collector = workshop.place(COLLECTOR, 2, 0);
         hub = workshop.place(HUB, 3, 0);
         fallback = workshop.place(SILO, 4, 0);
@@ -297,6 +299,153 @@ final class RoutingPanelTest {
         var expected = count == 1 ? Component.text(services.labels.messages.text(OUTPUT + "no_record"))
                 : services.labels.render(OUTPUT + "sent", Map.of("amount", count - 1));
         expectLine(9, expected);
+    }
+
+    /** 同一台磨机等料又待收货。来源缺口、许可数量与满仓必须各占一行，取空后只说明等出货。 */
+    @Test
+    void machineHoverSeparatesSharedReserveFromTheReceivingSilo() throws Exception {
+        var output = gravelRoute(1);
+        var enable = collection.preview(output.collector(), output, LocalCollection.Action.ENABLE);
+        assertEquals(COMMITTED, await(collection.confirm(enable, workshop.actor)).status());
+        var full = new SiloStock(output.sample(), output.sample().maxStackSize() * SILO_STACKS, null);
+        workshop.data.get(output.silo()).put(SiloStock.KEY, full);
+        var silo = workshop.place(SILO, 26, 0);
+        var transporter = workshop.place(TRANSPORTER, 27, 0);
+        var stone = StackSample.of(ItemStack.of(Material.COBBLESTONE));
+        var stock = workshop.data.get(silo);
+        stock.put(SiloStock.KEY, new SiloStock(stone, 0, null));
+        stock.put(Reserve.KEY, new Reserve(1, 2));
+        var permit = new SupplyPermit(UUID.randomUUID(), supply.choices(transporter).getFirst(), true);
+        workshop.data.get(transporter).put(SupplySetting.KEY, SupplySetting.of(permit));
+        var panel = new LogisticsPanel(services, mock());
+        var page = open(transporter);
+        var shortage = page.tr(SUPPLY + "silo_short", "amount", 3);
+        expectLine(11, shortage);
+        buttons = Map.of(22, panel.button(output.source(), workshop.actor, false, mock()));
+        expectLine(22, shortage);
+        expectLine(22, page.tr(SUPPLY + "manage", "count", 1));
+        expectLine(22, page.tr(OUTPUT + "silo_full").color(RED));
+
+        stock.put(SiloStock.KEY, new SiloStock(stone, 2, null));
+        workshop.products.remove(output.source());
+        buttons = Map.of(22, panel.button(output.source(), workshop.actor, false, mock()));
+        expectLine(22, page.tr(SUPPLY + "silo_short", "amount", 1));
+        expectLine(22, page.tr(OUTPUT + "outlet_empty"));
+        actions.click(buttons, 22, LEFT);
+        expectLine(9, page.tr(OUTPUT + "outlet_empty"));
+        actions.click(buttons, 40, LEFT);
+        expectLine(9, page.tr(SUPPLY + "silo_short", "amount", 1));
+        stock.put(Reserve.KEY, new Reserve(1, stone.maxStackSize() * SILO_STACKS));
+        buttons = redraw.apply(workshop.player);
+        expectLine(9, page.tr(SUPPLY + "silo_reserved_full").color(RED));
+        stock.put(Reserve.KEY, Reserve.EMPTY);
+        stock.put(SiloStock.KEY, new SiloStock(stone, 0, null));
+        buttons = redraw.apply(workshop.player);
+        expectLine(9, page.tr(SUPPLY + "silo_empty"));
+    }
+
+    /** 主料空时仍能授权。出口腾够整份后才轮到来源留量，读提示不应动货。 */
+    @ParameterizedTest
+    @ValueSource(ints = {3, 2})
+    void emptyExtractorShowsTheWholeOutputShortageBeforeTheSiloReserve(int available) throws Exception {
+        var silo = workshop.place(SILO, 29, 0);
+        var transporter = workshop.place(TRANSPORTER, 30, 0);
+        var extractor = workshop.place(new NamespacedKey("teaneko", "extractor"), 31, 0);
+        var brine = StackSample.of(PlanterProduct.BRINE_REED.create(workshop.items));
+        var source = workshop.data.get(silo);
+        source.put(SiloStock.KEY, new SiloStock(brine, available + 1, null));
+        source.put(Reserve.KEY, new Reserve(1, 2));
+
+        // 由实际试送取得本机的库存类型，再按存档装入空主料、已做完 21 份的出口。
+        var trial = supply.preview(transporter, supply.choices(transporter).getFirst(), LocalCollection.Action.TRY_ONE);
+        assertEquals(1, await(supply.confirm(trial, workshop.actor)).amount());
+        var machine = workshop.data.get(extractor);
+        var type = machine.get("processing").getClass();
+        var mapper = JsonMapper.builder().build();
+        var sugar = StackSample.of(ItemStack.of(Material.SUGAR));
+        var outlet = new HashMap<String, Object>(Map.of("version", 2, "at", 0, "inputCount", 0,
+                "product", sugar, "productCount", 63, "batch", 0, "remaining", 0, "nextAt", Long.MAX_VALUE));
+        machine.put("processing", mapper.convertValue(outlet, type));
+        var page = open(transporter);
+        expectLine(15, page.reason("blocked").color(RED));
+        actions.click(buttons, 44, LEFT);
+        actions.click(buttons, 22, LEFT);
+        for (int fill = 8; fill > 1; fill--) {
+            actions.click(buttons, 21, LEFT);
+        }
+        actions.click(buttons, 44, LEFT);
+        actions.click(buttons, 13, LEFT);
+        assertFalse(buttons.containsKey(37));
+        actions.click(buttons, 43, LEFT);
+        actions.click(buttons, 41, LEFT);
+        var two = page.tr("processing.teaneko.output.short", "missing", 2).color(RED);
+        expectLine(15, page.tr(SUPPLY + "gap", "amount", 1));
+        expectLine(15, two);
+        assertEquals(available, workshop.settings.stock(silo).amount());
+        assertEquals(0, input.inspect(extractor, brine).stored());
+
+        outlet.put("productCount", 62);
+        machine.put("processing", mapper.convertValue(outlet, type));
+        workshop.revisions.merge(extractor, 1L, Long::sum);
+        buttons = redraw.apply(workshop.player);
+        var one = page.tr("processing.teaneko.output.short", "missing", 1).color(RED);
+        expectLine(15, one);
+        await(supply.deliver(transporter));
+        assertEquals(available, workshop.settings.stock(silo).amount());
+        assertEquals(0, input.inspect(extractor, brine).stored());
+        if (available == 3) {
+            var panel = new LogisticsPanel(services, mock());
+            buttons = Map.of(22, panel.button(extractor, workshop.actor, false, mock()));
+            expectLine(22, one);
+            actions.click(buttons, 22, LEFT);
+            actions.click(buttons, 40, LEFT);
+            var details = actions.icon(buttons, 9).getItemMeta().lore();
+            var target = page.tr(SUPPLY + "target", "machine", page.device(extractor)).colorIfAbsent(WHITE)
+                    .decoration(ITALIC, false);
+            assertTrue(details.contains(target));
+            assertEquals(one.decoration(ITALIC, false), details.get(details.indexOf(target) + 1));
+            workshop.held.add(silo);
+            buttons = redraw.apply(workshop.player);
+            assertFalse(actions.icon(buttons, 9).getItemMeta().lore().contains(one.decoration(ITALIC, false)));
+            workshop.held.remove(silo);
+        }
+        outlet.put("productCount", 61);
+        machine.put("processing", mapper.convertValue(outlet, type));
+        workshop.revisions.merge(extractor, 1L, Long::sum);
+        if (available == 2) {
+            buttons = redraw.apply(workshop.player);
+            expectLine(11, page.tr(SUPPLY + "silo_short", "amount", 1));
+        }
+        await(supply.deliver(transporter));
+        assertEquals(2, workshop.settings.stock(silo).amount());
+        assertEquals(available - 2, input.inspect(extractor, brine).stored());
+    }
+
+    /** 直送用出口单组堆限。暂停保留管理和计数，不能再提示补货。 */
+    @Test
+    void directReserveUsesTheOutletLimitAndStopsPromptingWhenPaused() {
+        var grinder = new NamespacedKey("teaneko", "grinder");
+        var source = workshop.place(grinder, 29, 0);
+        var transporter = workshop.place(TRANSPORTER, 30, 0);
+        var target = workshop.place(grinder, 31, 0);
+        var gravel = StackSample.of(ItemStack.of(Material.GRAVEL));
+        workshop.product(source, gravel, 1);
+        var recipe = supply.choices(transporter).getFirst().recipe();
+        var line = workshop.data.get(transporter);
+        var route = new SupplyRoute(source, transporter, target, gravel, recipe, 8, 1);
+        line.put(SupplySetting.KEY, SupplySetting.of(new SupplyPermit(UUID.randomUUID(), route, true)));
+        var page = open(transporter);
+        expectLine(11, page.tr(SUPPLY + "upstream_short", "amount", 1));
+        var full = new SupplyRoute(source, transporter, target, gravel, recipe, 8, gravel.maxStackSize());
+        var id = UUID.randomUUID();
+        line.put(SupplySetting.KEY, SupplySetting.of(new SupplyPermit(id, full, true)));
+        var panel = new LogisticsPanel(services, mock());
+        buttons = Map.of(22, panel.button(source, workshop.actor, false, mock()));
+        expectLine(22, page.tr(SUPPLY + "upstream_reserved_full").color(RED));
+        line.put(SupplySetting.KEY, SupplySetting.of(new SupplyPermit(id, full, false)));
+        buttons = Map.of(22, panel.button(source, workshop.actor, false, mock()));
+        expectLine(22, page.tr(SUPPLY + "manual"));
+        expectLine(22, page.tr(SUPPLY + "manage", "count", 1));
     }
 
     /** 远端卸载又恢复但库存相同，重绘须撤下原试送，不能以新加载代次自动重报。 */
@@ -691,8 +840,8 @@ final class RoutingPanelTest {
         var page = open(transporter);
         actions.click(buttons, 44, LEFT);
         actions.click(buttons, slot, LEFT);
-        var recipe = page.tr(SUPPLY + "recipe", "input", page.name(gravel),
-                "output", ItemStack.of(Material.SAND).effectiveName().hoverEvent(null));
+        var recipe = page.tr("processing.teaneko.recipe", "input", page.name(gravel),
+                "output", ItemStack.of(Material.SAND).effectiveName().hoverEvent(null), "amount", 1);
         for (int display : List.of(13, 41)) {
             expectLine(display, page.tr(SUPPLY + "shared", "amount", 2));
             expectLine(display, page.tr(SUPPLY + "stock", "source", 8, "target", 0));
@@ -1038,7 +1187,7 @@ final class RoutingPanelTest {
             var collector = workshop.place(COLLECTOR, 2, z);
             workshop.route(collector, new Collector(hub.instanceId(), null, null, false));
             for (int x = 6; x < 14; x++) {
-                workshop.route(workshop.place(PLANTER, x, z), new Binding(collector));
+                workshop.route(workshop.place(PlanterTier.BASIC.key(), x, z), new Binding(collector));
             }
         }
         var page = open(fallback);
@@ -1120,7 +1269,7 @@ final class RoutingPanelTest {
         var size = actions.icon(buttons, 40).getItemMeta().lore().size();
         var products = PlanterProduct.values();
         for (int i = 0; i < products.length; i++) {
-            var planter = workshop.place(PLANTER, 6, i);
+            var planter = workshop.place(PlanterTier.BASIC.key(), 6, i);
             workshop.route(planter, new Binding(collector));
             workshop.product(planter, StackSample.of(products[i].create(workshop.items)), 1);
         }
@@ -1194,9 +1343,9 @@ final class RoutingPanelTest {
                     return completedFuture(null);
                 });
         actions.click(buttons, 11, LEFT);
-        expectLine(31, page.tr(H + "stock.group_amount", "amount", 7));
+        expectLine(31, page.tr(H + "stock.group_balance", "amount", 7, "excess", 7));
         selected.get().click(10, LEFT);
-        expectLine(31, page.tr(H + "stock.group_amount", "amount", 9));
+        expectLine(31, page.tr(H + "stock.group_balance", "amount", 9, "excess", 9));
         selected.get().click(31, LEFT);
         assertEquals(0, workshop.carried);
         assertEquals(4, workshop.settings.stock(fallback).amount());
@@ -1210,7 +1359,7 @@ final class RoutingPanelTest {
         workshop.offline.add(extra);
         workshop.held.add(fallback);
         buttons = selected.get().draw();
-        expectLine(31, page.tr(H + "stock.group_amount", "amount", 5));
+        expectLine(31, page.tr(H + "stock.group_balance", "amount", 5, "excess", 5));
         selected.get().click(33, LEFT);
         assertEquals(5, workshop.carried);
         assertEquals(0, workshop.settings.stock(specific).amount());

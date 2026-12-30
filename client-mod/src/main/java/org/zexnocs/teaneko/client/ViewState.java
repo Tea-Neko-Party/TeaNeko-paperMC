@@ -7,6 +7,7 @@ import org.zexnocs.teaneko.view.IViewChange.ViewCell;
 import org.zexnocs.teaneko.view.IViewChange;
 import org.zexnocs.teaneko.view.IViewPacket;
 import org.zexnocs.teaneko.view.ViewCatalog;
+import org.zexnocs.teaneko.view.ViewCatalog.Role;
 
 import java.util.BitSet;
 import java.util.HashMap;
@@ -19,9 +20,9 @@ import java.util.Set;
  * 异常增量只请求一次所在区块的纠偏，其余区块仍可更新。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.4.0
- * @version MC-1.8.1
+ * @version MC-1.14.0
  */
 final class ViewState {
     /**
@@ -86,7 +87,31 @@ final class ViewState {
 
     /** @return 本轮订阅索引对应的外观，选层、动作和层次校验共用同一版目录 */
     ViewCatalog.Model model(int index) {
+        if (index < 0 || index >= catalog.models().size()) {
+            throw new IllegalArgumentException("外观序号超出本轮资源目录。");
+        }
         return catalog.models().get(index);
+    }
+
+    /** 在提交整层前核对绑定。附属件只能与静态装饰中件共用上层实例。 */
+    private void validateModels(ViewCell cell) {
+        if (model(cell.base()).key().detail()) {
+            throw new IllegalArgumentException("不能将上层模型用作外观底座。");
+        }
+        if (cell.detail() < 0) {
+            return;
+        }
+        var center = model(cell.detail());
+        boolean valid = switch (center.role()) {
+            case NORMAL -> cell.extraA() < 0 && cell.extraB() < 0;
+            case DECORATION -> cell.ticks() == 0
+                    && (cell.extraA() < 0 || model(cell.extraA()).role() == Role.EXTRA_A)
+                    && (cell.extraB() < 0 || model(cell.extraB()).role() == Role.EXTRA_B);
+            case EXTRA_A, EXTRA_B -> false;
+        };
+        if (!center.key().detail() || !valid) {
+            throw new IllegalArgumentException("外观目录的上层角色或动作不匹配。");
+        }
     }
 
     /** 未收到外观或目标区块正在等待纠偏时，保留原版准星。 */
@@ -127,7 +152,7 @@ final class ViewState {
         long now = System.nanoTime();
         for (var change : layer.changes().entrySet()) {
             var index = change.getKey();
-            var old = cells.get(index);
+            var old = previous == null ? null : previous.cells().get(index);
             ViewCell next;
             if (change.getValue() instanceof ViewCell full) {
                 next = full;
@@ -138,7 +163,7 @@ final class ViewState {
                 }
                 var part = update.detail() < 0 ? old.instance() : old.part();
                 next = new ViewCell(old.instance(), update.revision(), update.base(), update.detail(), part,
-                        update.radians(), update.ticks());
+                        update.radians(), update.ticks(), update.extraA(), update.extraB());
             }
             if (next.base() < 0) {
                 if (old == null || !next.instance().equals(old.instance()) || old.revision() != next.revision()) {
@@ -147,13 +172,11 @@ final class ViewState {
                 cells.remove(index);
                 motions.remove(index);
             } else {
-                if (model(next.base()).key().detail()
-                        || next.detail() >= 0 && !model(next.detail()).key().detail()) {
-                    throw new IllegalArgumentException("外观目录的模型层次不匹配。");
-                }
+                validateModels(next);
                 if (old != null && (old.revision() > next.revision() || old.revision() == next.revision()
                         && (!old.instance().equals(next.instance()) || !old.part().equals(next.part())
-                        || old.detail() != next.detail()))) {
+                        || old.detail() != next.detail() || old.extraA() != next.extraA()
+                        || old.extraB() != next.extraB()))) {
                     return repairing.add(chunk);
                 }
                 if (old == null || old.revision() != next.revision()) {

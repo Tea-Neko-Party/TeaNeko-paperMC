@@ -34,9 +34,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * 对实际装配验证输入、单次计算与发布的边界。并发部分模拟两个独立田块的计算，不启动游戏。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 class HybridInputsTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -235,6 +235,11 @@ class HybridInputsTest {
         reject(root -> species(root, TWIN).put("pool", "upper"));
         assertThrows(IllegalArgumentException.class,
                 () -> HybridReader.parse(update(root -> species(root, FIRE).put("tier", 2))));
+        reject(root -> root.put("schema", "teaneko.hybrid/2"));
+        reject(root -> rules(root).put("minReserve", 0.11));
+        reject(root -> formula(root).put("q", "U"));
+        reject(root -> formula(root).put("U", "N"));
+        reject(root -> formula(root).put("U", 0.1));
         reject(root -> rules(root).remove("expansion"));
         reject(root -> rules(root).withObject("expansion").putObject("UNKNOWN").put("GRAIN", 100));
         reject(root -> rules(root).withObject("expansion").putObject("GRAIN").put("UNKNOWN", 100));
@@ -254,7 +259,7 @@ class HybridInputsTest {
     /** 分子差恰好为 4000。若先做 0.8 减 0.6，舍入后会错误越过 0.2 分界。 */
     @Test
     void exactGapAndNonMonotonicWeightsKeepTheirOriginalTargets() {
-        var candidate = breeding.snapshot().prepare(update(root -> {
+        Consumer<ObjectNode> setup = root -> {
             rules(root).putObject("expansion");
             for (var item : root.get("species")) {
                 if (item.get("tier").asInt() > 0) {
@@ -268,12 +273,27 @@ class HybridInputsTest {
             formula(root).put("focus", 1).put("search", 0).set("direct", JSON.readTree("""
                     ["if",["<=","gap",0.2],["if",["<=","gap",0],0.1,1],0.5]
                     """));
-        }));
+        };
+        var prior = (ObjectNode) JSON.readTree(HybridBaseline.diversity35());
+        setup.accept(prior);
+        var candidate = breeding.snapshot().prepare(JSON.writeValueAsBytes(prior));
         var wheat = List.of(pair.getFirst(), new CropParent(8, pair.getFirst().strain(), 0));
         var odds = breeding.forecast(wheat, candidate);
         assertEquals(0.01 / 30, odds.get(NekoCrops.FIRE_SEED).perCheck(), 1e-15);
         assertEquals(0.01 * 22 / 30, odds.get(NamespacedKey.fromString(DAISY)).perCheck(), 1e-15);
         assertEquals(0.01 * 7 / 30, odds.get(NamespacedKey.fromString(GEL)).perCheck(), 1e-15);
+
+        // 第三版取九个固定参考，权重分别为 0.1、1 和七个 0.5，保留同一临界差额。
+        var extended = breeding.snapshot().prepare(update(root -> {
+            setup.accept(root);
+            var vectors = rules(root).withObject("reference").withArray("1");
+            vectors.set(0, species(root, FIRE).get("target"));
+            vectors.set(1, species(root, DAISY).get("target"));
+        }));
+        var fresh = breeding.forecast(wheat, extended);
+        assertEquals(0.01 * 2 / 180, fresh.get(NekoCrops.FIRE_SEED).perCheck(), 1e-15);
+        assertEquals(0.01 * 101 / 180, fresh.get(NamespacedKey.fromString(DAISY)).perCheck(), 1e-15);
+        assertEquals(0.01 * 11 / 180, fresh.get(NamespacedKey.fromString(GEL)).perCheck(), 1e-15);
     }
 
     /** 同种亲本可以声明零分路线，装配时仍须与按血统生成的候选去重。 */

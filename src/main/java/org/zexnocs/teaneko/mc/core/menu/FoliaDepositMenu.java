@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.core.menu;
 
+import org.bukkit.GameMode;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.inventory.ItemStack;
@@ -19,9 +20,9 @@ import java.util.function.BiFunction;
  * @param render 按当前有效报价绘制；没有报价时传空值，撤下所有确认动作即放弃本次报价
  * @param <T> 业务报价类型，不保存玩家、库存或世界活对象
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.14.0
  */
 public record FoliaDepositMenu<T>(Set<Integer> targets, BiFunction<Player, Selection, @Nullable T> select,
         BiFunction<Player, @Nullable T, Map<Integer, FoliaMenuButton>> render) {
@@ -35,12 +36,12 @@ public record FoliaDepositMenu<T>(Set<Integer> targets, BiFunction<Player, Selec
     }
 
     /**
-     * 选择时的整叠样品与真实储物槽。只在确认前比对来源，不能用作库存或持久化凭证。
+     * 选择时的整叠样品与真实储物槽。只用于复核原料和只读预览，不能用作库存或持久化凭证。
      *
      * @author zExNocs
-     * @date 2026/12/27
+     * @date 2026/12/30
      * @since MC-1.9.0
-     * @version MC-1.9.0
+     * @version MC-1.14.0
      */
     public static final class Selection {
         private final int rawSlot;
@@ -85,6 +86,26 @@ public record FoliaDepositMenu<T>(Set<Integer> targets, BiFunction<Player, Selec
         /** @return 含全部物品组件的独立整叠副本 */
         public ItemStack stack() {
             return ItemStack.deserializeBytes(image.clone());
+        }
+
+        static boolean eligible(Player player) {
+            var mode = player.getGameMode();
+            return (mode == GameMode.SURVIVAL || mode == GameMode.ADVENTURE) && player.getItemOnCursor().isEmpty();
+        }
+
+        /**
+         * 在原玩家实体域复核选择。改名、数量变化和组件变化均使旧选择失效。
+         *
+         * @param player 当前窗口的原玩家
+         * @return 模式、光标和原储物槽整叠仍符合选择时的要求
+         */
+        public boolean matches(Player player) {
+            if (!eligible(player)) {
+                return false;
+            }
+            var actual = player.getInventory().getItem(slot);
+            return actual != null && !actual.isEmpty() && count == actual.getAmount()
+                    && actual.getAmount() <= actual.getMaxStackSize() && actual.isSimilar(stack());
         }
     }
 }

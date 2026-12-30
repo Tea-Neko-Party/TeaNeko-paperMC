@@ -8,6 +8,7 @@ import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEdit;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
@@ -34,9 +35,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.*;
  * 物流关系的预览、确认和回收。每次只提交已预览的变更，跨网不能直接覆盖原接入。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.13.0
  */
 @Service
 final class LogisticsSettings {
@@ -105,9 +106,9 @@ final class LogisticsSettings {
      * 即使目标没有移动，加入名单和产品发生变化也使旧的确认失效。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/29
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.13.0
      */
     record Preview(Request request, Map<MachineRef, Stamp> affected, @Nullable String problem) {
         Preview {
@@ -115,7 +116,8 @@ final class LogisticsSettings {
         }
 
         List<MachineRef> planters() {
-            return affected.keySet().stream().filter(ref -> ref.type().equals(PLANTER)).sorted(BY_POSITION).toList();
+            return affected.keySet().stream().filter(ref -> PlanterTier.isPlanter(ref.type()))
+                    .sorted(BY_POSITION).toList();
         }
 
         /** 按实例固定选盆和已确认的影响范围。重提沿用原预览，不从新目录补入其他设备或接替者。 */
@@ -207,7 +209,7 @@ final class LogisticsSettings {
                 affected.add(old);
             }
         }
-        if (machine.type().equals(PLANTER)) {
+        if (PlanterTier.isPlanter(machine.type())) {
             var old = routes.find(routes.binding(machine).collector());
             if (old != null) {
                 affected.add(old);
@@ -265,7 +267,7 @@ final class LogisticsSettings {
             return "unloaded";
         }
         for (var planter : request.chosen()) {
-            if (!planter.type().equals(PLANTER) || !inRange(machine, planter, GATHER, HEIGHT)) {
+            if (!PlanterTier.isPlanter(planter.type()) || !inRange(machine, planter, GATHER, HEIGHT)) {
                 return "out_of_range";
             }
             var bound = routes.binding(planter).collector();

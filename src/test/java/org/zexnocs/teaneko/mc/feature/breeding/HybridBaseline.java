@@ -19,9 +19,9 @@ import java.util.Set;
  * 复用包内物种登记回放旧版公式。十二种的历史亲本范围由当期策划表确定。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 public enum HybridBaseline {
     R2("MC-1.8.0-r2", "bde2fef31f3db8330472074ed47521fd363c81effebfd9fe4a4cd9df4d8c4ff9"),
@@ -71,9 +71,18 @@ public enum HybridBaseline {
         }
     }
 
+    /** @return 已发布的 35 种原始外置文件，用于回放旧算法和跨代升级 */
+    public static byte[] diversity35() {
+        try (var input = HybridBaseline.class.getResourceAsStream("/breeding/diversity-35.json")) {
+            return Objects.requireNonNull(input).readAllBytes();
+        } catch (IOException failure) {
+            throw new UncheckedIOException("无法读取旧版育种输入。", failure);
+        }
+    }
+
     /** @return 只含原二十九种和对应收成的九成分输入，供旧外置登记对照，不发布到当前服务 */
     public static ObjectNode diversity29() {
-        var root = bundled();
+        var root = (ObjectNode) JSON.readTree(diversity35());
         root.put("release", "MC-1.9.0-diversity-29");
         var columns = root.withArray("components");
         if (columns.size() == 10) {
@@ -103,7 +112,7 @@ public enum HybridBaseline {
 
     /** 用当前实物装配重放二十九种算例。保留完整登记，仅关闭升到二阶及以上的新种。 */
     static ObjectNode replay29() {
-        var root = bundled();
+        var root = (ObjectNode) JSON.readTree(diversity35());
         root.put("release", "test-29-current-bindings");
         for (var row : root.required("species")) {
             if (row.required("tier").asInt() > 1) {

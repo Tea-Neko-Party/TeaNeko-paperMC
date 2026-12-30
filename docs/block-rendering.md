@@ -12,7 +12,7 @@
 |---|---|
 | `auto`，默认 | 下发的资源包 SHA-1 与插件匹配时，有独立引导就用虚拟组合，无引导就用实体组合。服务端完全没有配置资源包时保留逐格展示，供手动装包使用。 |
 | `virtual` | 要求独立引导和摘要匹配。只给已收到区块且具备本批资源的玩家发送展示，服务端世界中没有这批展示实体。 |
-| `grid` | 使用非持久的真实组合实体。适合普通启动或手动装包的本地测试。边长 1 也会把同格两个部件合到一个展示里。 |
+| `grid` | 使用非持久的真实组合实体。适合普通启动或手动装包的本地测试。边长 1 也会把同格各部件合到一个展示里。 |
 | `single` | 逐格实体对照。基础层和上层各一个，便于排查取光、剔除或组合模型问题。 |
 | `off` | 关闭方块展示。播种、计时、交互、收获、手册和区块存档沿用实物路径。 |
 
@@ -28,7 +28,7 @@
 
 ![原版客户端实拍。左侧为普通玻璃，右侧依次是单品仓、收集器、工坊中枢和栽培盆。](images/workshop-glass.png)
 
-生存挖掘时，仅向操作者临时恢复真实玻璃，以使用原版长按和取消逻辑。松手或拆除受阻后恢复机身外观。超时只结束临时显示。只有原版破坏事件通过权限、验空和修订检查后才能拆机和掉落。
+从 MC-1.12.0 起，左键挖掘不能拆机。主手拿猫猫科技扳手右键机器时，按实际操作者检查目标方块的破坏权限、工坊拆除条件和背包容量。生存模式下，拆下的机器收入操作者背包。
 
 扩展通过 [FoliaBlockView](../src/main/java/org/zexnocs/teaneko/mc/core/render/api/FoliaBlockView.java) 的 `hideGlass` 明确选择该行为。默认保留载体。区域按位置和放置实例发布，玩家连接只接收已发送区块中的变更。虚拟模式的[独立引导](#独立引导)还会按连接处理单块、区块节和完整区块重发，不改写共享包或真实世界。网络回调只查已发布快照。
 
@@ -67,7 +67,7 @@ MC-1.10.0 支持三种互斥的预览方式。匹配的 Render 1.4.0 系列在�
 
 需要兼容旧版虚影的功能可在玩家 Entity 执行域借用 [FoliaBlockPreview](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaBlockPreview.java)。先用 `available(player)` 判断本次连接是否支持 v1 虚影。在调用方已核对的当前区域内，向 `show(player, anchor, face, tool, targets)` 传入真实命中格、面、主手物品键及按顺序排列的目标格到拟放 `BlockData` 的映射。目标格是计划填入的位置，不能再沿命中面偏移。每次复核后重交有效计划，离手或目标失效时调用 `clear(player)`。服务不保留玩家、方块及可变的 `BlockData`，也不创建轮询任务。
 
-[预览帧](../src/renderProtocol/java/org/zexnocs/teaneko/view/BlockPreviewFrame.java)只往已登记 `teaneko:preview/v1` 的连接发送，与世界展示协议 2 独立。每帧包含递增序号和最多 128 个物理位置。手杖每批最多尝试 64 次放置，门、床等一次可占两个位置。每格保留自己的拟放状态，同一状态只编码一次。计划变化立即替换，相同内容最早在 4 个玩家刻后续发，空计划撤销。客户端不上传候选格。原版、旧 Mod 或通道受阻的玩家可正常使用工具，服务器资源包本身不提供这一层动态虚影。
+[预览帧](../src/renderProtocol/java/org/zexnocs/teaneko/view/BlockPreviewFrame.java)只往已登记 `teaneko:preview/v1` 的连接发送，与世界展示协议 3 独立。每帧包含递增序号和最多 128 个物理位置。手杖每批最多尝试 64 次放置，门、床等一次可占两个位置。每格保留自己的拟放状态，同一状态只编码一次。计划变化立即替换，相同内容最早在 4 个玩家刻后续发，空计划撤销。客户端不上传候选格。原版、旧 Mod 或通道受阻的玩家可正常使用工具，服务器资源包本身不提供这一层动态虚影。
 
 [客户端](../client-mod/src/main/java/org/zexnocs/teaneko/client/preview/BlockPreview.java)核对连接、维度、命中格和面、双手及已加载区块。[绘制](../client-mod/src/main/java/org/zexnocs/teaneko/client/preview/BlockGhost.java)按拟放状态取得当前资源栈中的方块模型，用原版半透明通道提交，保留深度遮挡。半砖可在原格合并，楼梯、栅栏、附墙火把和门的各部分按收到的属性选模型。床头、床尾和木桶可按模型绘制。箱子、旗帜等需要专用渲染或缺少模型时，用带深度遮挡的浅蓝色线框标明形状。没有可用形状时只标出格界。邻接变化、额外放置和权限检查以服务端实际执行为准，预览不能阻止放置。使用 v1 时，准星离开原格或改瞄另一面即停画。在服务端尚未撤销或替换计划时，重新对准原格原面且实物核验通过即可恢复，不延长原计划有效期。换槽、换手、实物变化、卸载、换世界、资源重载、退出、关闭本地绘制或连续 30 个客户端刻未续期都会清除计划。
 
@@ -130,7 +130,7 @@ java -Dpaperclip.patchonly=true -jar folia-26.3-31.jar
 
 MC-1.8.0 为私有标牌增加了独立的三轴缩放。机器玻璃修复还更新了按连接观察方块重发的逻辑。从 MC-1.8.1 起，引导 ZIP 文件名包含插件版本。MC-1.9.0 增加玩家原生放置入口，仍锁定 Folia 26.3 Build 31。启用建筑手杖或升级虚拟展示时须停服并同步替换同一次构建的插件和引导。原有展示继续使用单位缩放。
 
-产物为 `build/distributions/TeaNeko-FoliaBootstrap-26.3-31-MC-1.10.0.zip`。将 ZIP 解压到服务器根目录，保持 `bootstrap/TeaNeko-FoliaBootstrap.jar` 和 `bootstrap/lib/` 的相对位置。它们不放入 `plugins/`。依赖为 `sponge-mixin-0.17.5+mixin.0.8.7`、`asm-analysis-9.11.1`、`asm-util-9.11.1`，离线构建可用 `-PrenderLibraries=本机目录` 提供这三个文件。[构建任务](../gradle/folia-bootstrap.gradle.kts)校验摘要。Mixin 原包附带许可，另在引导 JAR 中保留 [ASM 许可](https://asm.ow2.io/LICENSE.txt)。
+产物为 `build/distributions/TeaNeko-FoliaBootstrap-26.3-31-MC-1.14.0.zip`。将 ZIP 解压到服务器根目录，保持 `bootstrap/TeaNeko-FoliaBootstrap.jar` 和 `bootstrap/lib/` 的相对位置。它们不放入 `plugins/`。依赖为 `sponge-mixin-0.17.5+mixin.0.8.7`、`asm-analysis-9.11.1`、`asm-util-9.11.1`，离线构建可用 `-PrenderLibraries=本机目录` 提供这三个文件。[构建任务](../gradle/folia-bootstrap.gradle.kts)校验摘要。Mixin 原包附带许可，另在引导 JAR 中保留 [ASM 许可](https://asm.ow2.io/LICENSE.txt)。
 
 本地开发用 [`runFolia`](../README.md) 完成启动前核账和首次初始化。受保护的服务器使用[值守入口](../deploy/folia/guarded/README.md)，首次升级旧档需要先核账、备份和迁移。保留生产环境变量和原工作目录。值守脚本使用 `auto`，启用固定宽度 4 的合并和客户端协商。不能直接启动引导 JAR 跳过存档核验。
 
@@ -187,6 +187,25 @@ renderer.show(block, view, null);
 
 [育种扩展](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropVisuals.java)根据田间状态发布土面、植株可见形态与阶段。[杂交架](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/CropRack.java)通过定义上的 `@FoliaViewModel` 绑定自身的方块生命周期。双尾麦成熟时附带 `new FoliaViewSwing(0.22f, 4)`，每段插值 4 刻。组合路径暂时抽出这一株，摆动后按原实例和修订合回。边缘变动只改基础层，替换、收获和区块卸载会撤销旧动作。恢复时传空，授粉轨迹和音效由业务事件控制。杂交架的载体与拆还由实物定义处理。展示层只读取邻接关系，不决定能否穿行或接粉。
 
+### 同格静态装饰与噬元种外观
+
+[ElementSeedAppearance](../src/main/java/org/zexnocs/teaneko/mc/feature/breeding/ElementSeedAppearance.java) 只根据已结算快照选件。种阶为 0～3，阶段为 0～7。按风、水、火、土、序、变传入六项非负精确实存，包含留存，复合成分由来源展开一次。容量、未来吸收量和操作权限都不参与选色。育成与传代见[田间指南](crop-breeding.md#在空架旁传代)。
+
+在田块所属 Region 核实当前田、株和修订后，使用原有的 `FoliaRenderService` 发布整格。下面展示三阶盛放时的水七火三。
+
+```java
+var stored = List.of(0, 7, 3, 0, 0, 0).stream().map(BigDecimal::valueOf).toList();
+var view = ElementSeedAppearance.view(fieldId, plantId, 3, 7, stored);
+render.show(block, view, null);
+```
+
+同株变色沿用两个 UUID。清株保留田面时提交 `new FoliaBlockView(fieldId, view.base(), view.rotation(), null)`，移除整格才调用 `render.remove(block, fieldId)`。同一可见组合无需重复发帧。当前接口只算一次快照。后续若接入持续供给，来源侧按显色规则合并同阶段变化，稳定 1 秒或最长 3 秒后再核最新修订。首次、换阶段、原显色耗尽、空储及撤除立即更新。
+
+- 阶段 0～3 共用早期轮廓，4～6 分早代和进化型，7 按四阶分别呈现一朵短萼、一朵展萼、三花、五花。自阶段 5 起按实存选色。空储保留暗色花形。占比至少 10% 的颜色才参与，与最高项相差不超过 6 个百分点的颜色并首，均按未取整的值比较。单主色时左右按合格色数取主主、主次或次三，等量按元素顺序。双强按固定顺序分芯，三至六项并首用均衡花芯，盛放时按两侧掩码点亮。副花固定。
+- [资源生成器](../src/main/java/org/zexnocs/teaneko/mc/build/ElementSeedResources.java)从同一份 `parts()` 声明取件，复用 16 像素原图和锚点。每格按 24 像素定尺，根部抬高 15/16 格，双面交叉 ±45°。两个角各自按原位排片，南面读原片，北面读同一行的镜位片。居中片两面共用，宽底左右交换，缺片只省对应面。两面 UV 都正向读取，避免近侧同时挡住同一半花芯。只生成中件与独立侧件，不展开整株配比。三件共用一个 `Detail` 身份、朝向和修订，只参与绘制，保留原田选取与碰撞范围。
+- 原版网格按面积 N 和行优先格号 i，把底、中、A、B 分配到 `i`、`N+i`、`2N+i`、`3N+i`。8×8 的最后一格使用槽 255。无附属件时可省略末两路，空码和缺位均显示为空。合并、拆分、替换和清除都按当次布局重建。逐格模式用 `teaneko:render/detail` 在同一上层组合中、左、右三件。
+- 展示目录格式 2 标明角色。世界展示 `teaneko:view` v3 的标志 `0x04` 在中件之后携带 A、B 两个序号，缺省同时清除。普通和 Iris 绘制路径共用同格光照，装饰不参与准星改选。插件、独立引导、资源包和两版 Render 需同批核对。旧端无法协商时按连接保留原版接包与展示路径。
+
 ### 派生植株模型
 
 同一作物在另一处需要不同尺寸或高度时，可在承载它的类型上独立声明派生上层。[栽培盆](../src/main/java/org/zexnocs/teaneko/mc/feature/workshop/planter/PlanterBlock.java)使用以下参数。
@@ -208,7 +227,7 @@ renderer.show(block, view, null);
 | [邻接](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaTileLinks.java) | 同世界同高度最多检查八邻格。跨区块且当前 Region 已持有目标时直接刷新，其他区域合并受影响的位置，通过执行服务返回目标 Region。 |
 | [尺寸与槽位](../src/main/java/org/zexnocs/teaneko/mc/core/render/model/FoliaGridSize.java) | 资源生成与输出共用宽、深和物品键。每层沿 X 逐行编号，上层偏移为宽乘深。中心按两轴独立计算，取光偏移由变换抵消并计入剔除范围。 |
 | [布局](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaGridLayout.java) | 每层最多 16 个基础网格，各自维护占用位和输出组。边界或空实变化只检查受影响的邻组。独立高度分别拆合，不查询玩法或扫描附近实体。 |
-| [组合](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaGridBatch.java) | 负坐标向下对齐。同一区块的改动共用一次延时提交。先撤销旧展示，再按最终布局输出两层。局部摆动按区块、起始刻和时长共用回调，结束时按实例与修订回到当前组。 |
+| [组合](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaGridBatch.java) | 负坐标向下对齐。同一区块的改动共用一次延时提交。先撤销旧展示，再按最终布局输出基础层、上层及可选的两路装饰。局部摆动按区块、起始刻和时长共用回调，结束时按实例与修订回到当前组。 |
 | [虚拟输出](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaVirtualDisplays.java) | Region 以完整区块快照发布变化。按玩家连接、世界和已发送区块订阅，只把有变化的组发给当前观看者，在玩家 Entity 域创建物品参数、分配编号和提交发包。离开、解绑和关服释放订阅与临时编号。 |
 | [真实输出](../src/main/java/org/zexnocs/teaneko/mc/core/render/FoliaWorldDisplays.java) | 保存本轮非持久展示的 UUID 和最后图像，校验归属后原位更新。快速重载时只检查实体加载事件送回的对象，回收同一次运行内已失去句柄的展示。不搜索附近实体。 |
 

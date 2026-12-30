@@ -8,9 +8,9 @@ import java.util.function.BooleanSupplier;
  * 外部单元在工坊账本与原生存档之间共用的预留身份、实物证明和一次认领权。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 public final class Delivery {
     private Delivery() {
@@ -51,9 +51,9 @@ public final class Delivery {
      * @param target 端点原文
      * @param plan 试装时的逐槽变更
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/30
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.13.0
      */
     public record Ticket(UUID archive, UUID run, UUID opId, UUID token, long sequence, long previous,
                          Target target, Transfer.Plan plan) {
@@ -65,7 +65,13 @@ public final class Delivery {
             if (previous < 0 || sequence <= previous || !target.endpoint().equals(plan.endpoint())) {
                 throw new IllegalArgumentException("工坊单元序号或交付对象不匹配。");
             }
-            plan.validateExternal();
+            if (plan.debitSlot() != null) {
+                plan.validateDebit();
+            } else if (plan.exchangeSlot() == null) {
+                plan.validateExternal();
+            } else {
+                plan.validateExchange();
+            }
         }
     }
 

@@ -27,9 +27,9 @@ import static org.zexnocs.teaneko.mc.core.item.utils.FoliaItemModelUtils.parse;
  * 一次性效果和可重建的模型分开发送，任何外观故障均不能回滚收成或播种。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.1.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 @Component
 @FoliaMenuIcons(focus = CropItemModels.FOCUS)
@@ -56,6 +56,12 @@ final class CropVisuals {
     /** 只公开当前形态和阶段。区块恢复直接呈现最新状态，不补播成熟动作。 */
     void render(Block block, FoliaBlockInstance instance, CropFieldState state, long now, boolean wake) {
         try {
+            var element = state.element();
+            if (element != null) {
+                renderer.show(block, ElementSeedAppearance.view(instance.instanceId(), element.origin().plantId(),
+                    element.origin().tier(), element.stage(now), element.stock().expanded()), null);
+                return;
+            }
             var plant = state.plant();
             FoliaBlockView.Detail detail = null;
             boolean swing = false;
@@ -84,8 +90,8 @@ final class CropVisuals {
             var center = block.getLocation().add(0.5, 1, 0.5);
             var pollen = new Particle.Trail(center, Color.fromRGB(255, 218, 103), 18);
             for (var parent : parents) {
-                int x = parent.slot() % 3 - 1;
-                int z = parent.slot() / 3 - 1;
+                int x = parent.dx();
+                int z = parent.dz();
                 var source = center.clone().add(x, 0.66, z);
                 block.getWorld().spawnParticle(Particle.TRAIL, source, 3, 0.07, 0.08, 0.07, 0, pollen);
             }

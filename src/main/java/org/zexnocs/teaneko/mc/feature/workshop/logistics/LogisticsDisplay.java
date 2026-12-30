@@ -16,6 +16,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Quote;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Route;
+import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.SupplyPermit;
 import org.zexnocs.teaneko.mc.feature.workshop.processing.ProcessingProduct;
 
 import java.util.ArrayList;
@@ -30,9 +31,9 @@ import static net.kyori.adventure.text.format.TextDecoration.ITALIC;
  * 仅在玩家实体域构造按钮。装包时使用工坊图标，未装包时保留同样的物品名、状态和操作说明。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 class LogisticsDisplay {
     static final String L = "logistics.teaneko.";
@@ -184,6 +185,15 @@ class LogisticsDisplay {
         };
     }
 
+    /** 成品收集已经核实收货端为单品仓。空出口只是等货，不沿用盆产和满仓的故障提示。 */
+    Component outputProblem(String problem) {
+        return switch (problem) {
+            case "empty" -> tr(OUTPUT + "outlet_empty").color(WHITE);
+            case "sink_full" -> tr(OUTPUT + "silo_full").color(RED);
+            default -> reason(problem).color(RED);
+        };
+    }
+
     static String symbol(@Nullable String reason) {
         if (reason == null) {
             return "deliver";
@@ -212,11 +222,77 @@ class LogisticsDisplay {
         }
     }
 
-    /** 三端均只从本机实际登记的许可进入，空口、暂停和卸载不隐藏管理入口。 */
+    /**
+     * 只解释已启用实线本次的受阻原因。受料机所需的出口空间不能用来提示上游取货。
+     *
+     * @param permit 已登记的补料许可
+     * @param status 本帧对该许可的复核结果
+     * @param outlet 是否仅提示上游加工机自己的出口
+     * @return 可核实的受料机出口缺口或来源提示，其他状态沿用原说明
+     */
+    @Nullable Component supplyWait(SupplyPermit permit, LocalSupply.Status status, boolean outlet) {
+        if (!permit.enabled() || status.result() == null) {
+            return null;
+        }
+        if (status.clearance() > 0) {
+            return outlet ? null : tr("processing.teaneko.output.short", "missing", status.clearance()).color(RED);
+        }
+        if (!("empty".equals(status.problem()) || "reserved".equals(status.problem()))) {
+            return null;
+        }
+        var route = permit.route();
+        boolean silo = route.source().type().equals(LogisticsContent.SILO);
+        int capacity = route.sample().maxStackSize() * (silo ? LogisticsContent.SILO_STACKS : 1);
+        if (status.reserve() >= capacity) {
+            return tr(SUPPLY + (silo ? "silo_reserved_full" : "upstream_reserved_full")).color(RED);
+        }
+        if (outlet) {
+            return status.sourceCount() == 0 ? tr(OUTPUT + "outlet_empty") : null;
+        }
+        if (status.reserve() == 0) {
+            return tr(SUPPLY + (silo ? "silo_empty" : "upstream_empty"));
+        }
+        return tr(SUPPLY + (silo ? "silo_short" : "upstream_short"),
+                "amount", status.reserve() + 1 - status.sourceCount());
+    }
+
+    /** 加工机的两条通用说明分别让给进料和出料，许可计数及点击入口始终保留。 */
     FoliaMenuButton output(MachineRef entry) {
-        if (NetworkRoutes.processing(entry.type()) || entry.type().equals(LogisticsContent.SILO)) {
-            return icon("button_flow", Material.HOPPER, tr(SUPPLY + "logistics"), tr(SUPPLY + "controls").color(AQUA),
-                    tr(SUPPLY + "manage", "count", routes.supplies(entry).size()), tr(SUPPLY + "manual"));
+        boolean machine = NetworkRoutes.processing(entry.type());
+        if (machine || entry.type().equals(LogisticsContent.SILO)) {
+            var supplies = routes.supplies(entry);
+            Component incoming = null;
+            Component outgoing = null;
+            if (machine) {
+                for (var permit : supplies) {
+                    if (!permit.enabled() || !routes.unique(permit)) {
+                        continue;
+                    }
+                    var status = panel.service.supply().status(permit);
+                    if (permit.route().target().equals(entry)) {
+                        // 已有主料卡住时，由本机第 15 格说明出口缺口。
+                        if (status.clearance() == 0 || status.targetCount() == 0) {
+                            incoming = supplyWait(permit, status, false);
+                        }
+                    } else if (permit.route().source().equals(entry)) {
+                        outgoing = supplyWait(permit, status, true);
+                    }
+                }
+                var collections = routes.collections(entry);
+                if (collections.size() == 1) {
+                    var permit = collections.getFirst();
+                    if (permit.enabled() && routes.unique(permit)) {
+                        var cause = panel.service.collection().status(permit).problem();
+                        if ("empty".equals(cause) || "sink_full".equals(cause)) {
+                            outgoing = outputProblem(cause);
+                        }
+                    }
+                }
+            }
+            return icon("button_flow", Material.HOPPER, tr(SUPPLY + "logistics"),
+                    incoming == null ? tr(SUPPLY + "controls").color(AQUA) : incoming,
+                    tr(SUPPLY + "manage", "count", supplies.size()),
+                    outgoing == null ? tr(SUPPLY + "manual") : outgoing);
         }
         int count = routes.collections(entry).size();
         var hint = count == 0 ? tr(OUTPUT + "setup") : tr(OUTPUT + "manage", "count", count);

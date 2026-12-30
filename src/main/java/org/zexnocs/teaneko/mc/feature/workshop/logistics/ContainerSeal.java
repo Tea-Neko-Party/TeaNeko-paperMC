@@ -4,8 +4,10 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Barrel;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.Chest;
 import org.bukkit.block.Container;
+import org.bukkit.block.Hopper;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.persistence.PersistentDataType;
 import org.jspecify.annotations.Nullable;
@@ -17,13 +19,13 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * 箱桶所属区域内的实例封签和最后一次实际改槽回执。撤销封签时保留旧回执供核账，
+ * 原版容器所属区域内的实例封签和最后一次实际改槽回执。撤销封签时保留旧回执供核账，
  * 新实例不会沿用旧游标。单条现场回执不能证明数据库和区块已经共同存盘。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 final class ContainerSeal {
     static final NamespacedKey ID = new NamespacedKey("teaneko", "workshop/container");
@@ -54,11 +56,27 @@ final class ContainerSeal {
     record Access(@Nullable Container value, @Nullable String reason) {
     }
 
-    /** 只接收普通可访问的单箱和木桶。原版未生成的战利品不能由自动交付触发。 */
+    /** 仅仓储接口可从朝下且启用的原版漏斗取货，普通收集器的预览仍只接受箱桶。 */
+    static @Nullable Hopper hopper(Block block) {
+        if (block.getType() != Material.HOPPER
+                || !(block.getBlockData() instanceof org.bukkit.block.data.type.Hopper data)
+                || data.getFacing() != BlockFace.DOWN || !data.isEnabled()
+                || !(block.getState(false) instanceof Hopper hopper) || hopper.isSnapshot()
+                || hopper.isLocked() || hopper.hasLootTable()) {
+            return null;
+        }
+        return hopper;
+    }
+
+    /** 普通预览只接收可访问的单箱和木桶。原版未生成的战利品不能由自动交付触发。 */
     static Access access(Block block, @Nullable Ref expected) {
         var type = block.getType();
         if (expected != null && expected.type() != type) {
             return new Access(null, "replaced");
+        }
+        if (expected != null && type == Material.HOPPER) {
+            var input = hopper(block);
+            return input == null ? new Access(null, "container_denied") : new Access(input, null);
         }
         if (type != Material.CHEST && type != Material.BARREL) {
             return new Access(null, "no_container");

@@ -38,9 +38,11 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 import tools.jackson.databind.JsonNode;
 
+import javax.sql.DataSource;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.DriverManager;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -64,9 +66,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopEncoding.JSON;
  * 用真实 H2 验证工坊内账、外部交付的存档恢复与停写命令。原生层只提供可控事实，不能代替游戏存档或物理断电验收。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Timeout(90)
@@ -91,11 +93,12 @@ class WorkshopRecoveryTest {
     private Class<?> stock;
     private FoliaStorageRecovery storage;
     private Path root;
-    private final String url = "jdbc:h2:mem:recovery-" + UUID.randomUUID();
+    private String url;
 
-    /** 外部 prod 配置只指向本用例新建的内存库，命令自行装配全新的数据库上下文。 */
+    /** 外部 prod 配置只指向本用例新建的临时文件库，命令自行装配全新的数据库上下文。 */
     @BeforeAll
-    void start() {
+    void start(@TempDir Path directory) {
+        url = "jdbc:h2:file:" + directory.resolve("recovery").toString().replace('\\', '/') + ";WRITE_DELAY=0";
         context = new SpringApplicationBuilder(WorkshopOfflineDatabase.class)
                 .web(WebApplicationType.NONE).registerShutdownHook(false)
                 .run("--spring.profiles.active=prod", "--spring.main.banner-mode=off",
@@ -110,7 +113,8 @@ class WorkshopRecoveryTest {
         stock = Objects.requireNonNull(codec.inventoryType(silo.type(), STOCK));
         jdbc = context.getBean(JdbcTemplate.class);
         journal = new WorkshopJournal(context.getBean(IEasyDataService.class),
-                context.getBean("virtualExecutor", Executor.class));
+                context.getBean("virtualExecutor", Executor.class), context.getBean(DataSource.class));
+        journal.openWrites();
     }
 
     @AfterAll
@@ -120,7 +124,7 @@ class WorkshopRecoveryTest {
         }
     }
 
-    /** 每笔重建 215 件实存，另有一件在背包。所有清理仅针对随机 H2 内存库。 */
+    /** 每笔重建 215 件实存，另有一件在背包。所有清理仅针对临时 H2 文件库。 */
     @BeforeEach
     void reset(@TempDir Path directory) throws Exception {
         root = directory.toRealPath();
@@ -204,7 +208,8 @@ class WorkshopRecoveryTest {
         when(online.units()).thenReturn(Set.of());
         var formats = List.copyOf(context.getBeansOfType(IWorkshopRecords.class).values());
         var binding = new WorkshopBinding(FoliaSpringSettings.load(root.resolve("plugins/TeaNekoMC"), "prod"));
-        return new WorkshopStore(context.getBean(IEasyDataService.class), formats, online, binding);
+        return new WorkshopStore(context.getBean(IEasyDataService.class), formats, online, binding,
+                context.getBean(DataSource.class));
     }
 
     /** 每次从已绑定的 H2 库重新加载在线目录，不复用上一次的机器快照。 */
@@ -490,18 +495,25 @@ class WorkshopRecoveryTest {
         return new WorkshopJournal.Changes(identity, Map.of(key, before.raw()), Map.of(key, after.raw()), null);
     }
 
-    /** 只交给核账层数据库快照和盘面事实。结案时使用重新读出的原票，不沿用内存中的预留。 */
-    private MachineRecord recoverRecycler(WorkshopJournal.Changes changes, Transfer.Slot slot,
-                                          String stage, String mark) throws Exception {
-        var identity = changes.identity();
-        var id = identity.request().opId();
+    private WorkshopJournal.Pending prepareRecycler(WorkshopJournal.Changes changes, Transfer.Slot slot)
+            throws Exception {
+        var id = changes.identity().request().opId();
         var previous = storage.inspect(unit)
                 .map(fact -> fact.applied() ? fact.afterReceipt() : fact.beforeReceipt()).orElse("");
         var target = new Delivery.Target(unit, "player:" + owner, "playerdata/" + owner, previous, id.toString());
         int amount = Math.abs(slot.beforeCount() - slot.afterCount());
         var plan = new Transfer.Plan(target.endpoint(), List.of(slot), amount);
         codec.verify(changes, plan);
-        var pending = await(journal.prepare(archive, UUID.randomUUID(), changes, target, plan));
+        return await(journal.prepare(archive, UUID.randomUUID(), changes, target, plan));
+    }
+
+    /** 只交给核账层数据库快照和盘面事实。结案时使用重新读出的原票，不沿用内存中的预留。 */
+    private MachineRecord recoverRecycler(WorkshopJournal.Changes changes, Transfer.Slot slot,
+                                          String stage, String mark) throws Exception {
+        var identity = changes.identity();
+        var id = identity.request().opId();
+        int amount = Math.abs(slot.beforeCount() - slot.afterCount());
+        var pending = prepareRecycler(changes, slot);
         if (stage.equals("ARMED")) {
             pending = await(journal.arm(pending, proof(pending, false)));
         }
@@ -526,10 +538,7 @@ class WorkshopRecoveryTest {
         return actual;
     }
 
-    /** 整叠高值种袋后只扣一根甘蔗，再按背包实际容纳量领货。扣料与领货各在相同阶段中断。 */
-    @ParameterizedTest
-    @CsvSource({"PREPARED,NONE", "PREPARED,BEFORE", "ARMED,BEFORE", "ARMED,AFTER"})
-    void recyclerRestartPreservesProgressAndSettlesOnlyDeliveredAmber(String stage, String mark) throws Exception {
+    private MachineRecord registerRecycler() throws Exception {
         var initial = codec.initial(recycler);
         assertTrue(codec.removable(initial));
         var register = WorkshopRequest.of(UUID.randomUUID(), "register");
@@ -537,6 +546,49 @@ class WorkshopRecoveryTest {
         var installation = new WorkshopJournal.Changes(identity, Map.of(),
                 Map.of(recycler.instanceId().toString(), initial.raw()), null);
         await(journal.internal(archive, installation, new Transfer(register.opId(), 1, Transfer.Status.COMMITTED)));
+        return initial;
+    }
+
+    /** 同一本账先收整叠甘蔗，再收恰够一枚的猫尾穗。两笔正常结案后从库中复核原号与结余。 */
+    @Test
+    void recyclerReadsWholeAndExactDepositsInTheSameHistory() throws Exception {
+        var initial = registerRecycler();
+        var whole = WorkshopRequest.of(UUID.randomUUID(), "recycler.put", "1", "1", "3", "61", "61",
+                CANE.encoded(), "64", "0", "0", "0", "0", AMBER.encoded(), "64");
+        var partial = recyclerState(2, 610_000, 0, null);
+        var first = recyclerChanges(initial, partial, whole);
+        var ear = new StackSample(1, "ZWFy", 64);
+        var exact = WorkshopRequest.of(UUID.randomUUID(), "recycler.put", "2", "1", "5", "64", "16",
+                ear.encoded(), "64", "1", "0", "0", "0", AMBER.encoded(), "64");
+        var result = recyclerState(3, 10_000, 1, AMBER);
+        var second = recyclerChanges(partial, result, exact);
+        for (var step : List.of(Map.entry(first, new Transfer.Slot(3, CANE, 61, null, 0)),
+                Map.entry(second, new Transfer.Slot(5, ear, 64, ear, 48)))) {
+            var pending = prepareRecycler(step.getKey(), step.getValue());
+            var armed = await(journal.arm(pending, proof(pending, false)));
+            var saved = proof(armed, true);
+            disk(fact(saved, true));
+            await(journal.finish(armed, saved));
+        }
+        var history = inspect();
+        assertTrue(history.decisions().isEmpty());
+        assertEquals(result.raw(), history.machines().get(recycler.instanceId()).raw());
+        assertEquals(new Transfer(whole.opId(), 61, Transfer.Status.COMMITTED),
+                journal.previous(first.identity(), archive));
+        assertEquals(new Transfer(exact.opId(), 16, Transfer.Status.COMMITTED),
+                journal.previous(second.identity(), archive));
+        var changed = new ArrayList<>(exact.arguments());
+        changed.set(4, "64");
+        var reused = new WorkshopRequest(exact.opId(), exact.action(), changed);
+        var conflict = new WorkshopJournal.Identity(owner, owner, recycler.instanceId(), false, reused);
+        assertThrows(WorkshopJournal.Conflict.class, () -> journal.previous(conflict, archive));
+    }
+
+    /** 整叠高值种袋后只扣一根甘蔗，再按背包实际容纳量领货。扣料与领货各在相同阶段中断。 */
+    @ParameterizedTest
+    @CsvSource({"PREPARED,NONE", "PREPARED,BEFORE", "ARMED,BEFORE", "ARMED,AFTER"})
+    void recyclerRestartPreservesProgressAndSettlesOnlyDeliveredAmber(String stage, String mark) throws Exception {
+        var initial = registerRecycler();
 
         var seeds = WorkshopRequest.of(UUID.randomUUID(), "recycler.put", "1", "1", "4", "64", "64",
                 SEED.encoded(), "64", "-1", "200", "200", "200", AMBER.encoded(), "64");
@@ -567,7 +619,7 @@ class WorkshopRecoveryTest {
         assertThrows(WorkshopJournal.Conflict.class, () -> journal.previous(conflict, archive));
     }
 
-    /** 逐件累加独立验证整叠边界。非整叠只准一件，旧库存不能连同请求一起换成另一份出口样品。 */
+    /** 逐件累加独立验证种袋整叠边界。非整叠种袋只准一件，旧库存不能连同请求一起换成另一份出口样品。 */
     @Test
     void recyclerRejectsAlteredFactsPartialDebitsAndTruncatedOutputs() {
         var before = recyclerState(7, 10_000, 55, AMBER);
@@ -720,6 +772,212 @@ class WorkshopRecoveryTest {
         assertTrue(error.getMessage().contains("共用同一次机器修订"));
     }
 
+    /** 放架中断只认原玩家档的授权和前后像。首格双手同号，不能单独补扣工具或把旧票当新票。 */
+    @ParameterizedTest
+    @CsvSource({"PREPARED,NONE,7", "PREPARED,BEFORE,40", "ARMED,BEFORE,7", "ARMED,AFTER,7",
+            "ARMED,AFTER,40", "PREPARED,BEFORE,2", "ARMED,BEFORE,2", "ARMED,AFTER,2"})
+    void interruptedHandDebitResolvesOnlyTheOriginalAttempt(String stage, String mark, int hand) throws Exception {
+        var key = UUID.randomUUID();
+        String player = "player:" + owner;
+        String file = "p1|" + owner + "|world/players/data/" + owner + ".dat";
+        var material = new Transfer.Slot(40, ITEM, 64, ITEM, 63);
+        var slots = switch (hand) {
+            case 7 -> List.of(new Transfer.Slot(7, ITEM, 1, null, 0));
+            case 40 -> List.of(material);
+            default -> List.of(material, new Transfer.Slot(hand, CANE, 1, null, 0));
+        };
+        var plan = Transfer.Plan.debit(player, slots);
+        String payload = "放置依据|" + key;
+        var request = WorkshopRequest.of(UUID.randomUUID(), WorkshopJournal.DEBIT, payload);
+        var identity = new WorkshopJournal.Identity(owner, owner, key, false, request);
+        var changes = new WorkshopJournal.Changes(identity, Map.of(), Map.of(), null);
+        var target = new Delivery.Target(file, player, file + "#teaneko:workshop/player_receipt",
+                "", request.opId().toString());
+        var pending = await(journal.prepare(archive, UUID.randomUUID(), changes, target, plan));
+        var original = pending.intent();
+        assertThrows(IllegalArgumentException.class, () -> new WorkshopJournal.Intent(4, original.stage(),
+                changes, original.ticket(), original.floor(), null));
+        if (stage.equals("ARMED")) {
+            pending = await(journal.arm(pending, proof(pending, false)));
+        }
+        boolean applied = mark.equals("AFTER");
+        if (!mark.equals("NONE")) {
+            var saved = proof(pending, applied);
+            when(storage.units()).thenReturn(Set.of(file));
+            when(storage.inspect(file)).thenReturn(Optional.of(fact(saved, false)));
+            assertThrows(IllegalStateException.class, this::inspect);
+            when(storage.inspect(file)).thenReturn(Optional.of(fact(saved, true)));
+        }
+        var cold = inspect();
+        assertTrue(cold.exchanges().isEmpty());
+        var decision = cold.decisions().getFirst();
+        assertEquals(decision, inspect().decisions().getFirst());
+        var result = await(journal.finish(decision.pending(), decision.evidence()));
+        assertEquals(applied ? Transfer.Status.COMMITTED : Transfer.Status.REJECTED, result.status());
+        assertEquals(applied ? slots.size() : 0, result.amount());
+        assertEquals(result, journal.previous(identity, archive));
+        var restored = inspect();
+        assertTrue(restored.decisions().isEmpty());
+        assertEquals(applied ? Map.of(key, payload) : Map.of(), restored.exchanges());
+        assertEquals(restored.exchanges(), inspect().exchanges());
+        assertEquals(machine(1, 215), restored.machines().get(instance).raw());
+        if (applied) {
+            // 原架立即拆回。沿用旧领取票，上一笔双手扣件的水位与原回执必须连续。
+            var returnKey = UUID.randomUUID();
+            String receipt = "取回依据|" + returnKey;
+            var refund = WorkshopRequest.of(UUID.randomUUID(), WorkshopJournal.EXCHANGE, receipt);
+            var receiver = new WorkshopJournal.Identity(owner, owner, returnKey, false, refund);
+            var returned = Transfer.Plan.exchange(player, List.of(new Transfer.Slot(7, null, 0, ITEM, 1)), 1, -1);
+            var destination = new Delivery.Target(file, player, target.identity(), target.afterReceipt(),
+                    refund.opId().toString());
+            var claim = await(journal.prepare(archive, UUID.randomUUID(),
+                    new WorkshopJournal.Changes(receiver, Map.of(), Map.of(), null), destination, returned));
+            var armed = await(journal.arm(claim, proof(claim, false)));
+            when(storage.inspect(file)).thenReturn(Optional.of(fact(proof(armed, true), true)));
+            var next = inspect();
+            assertEquals(Map.of(key, payload), next.exchanges());
+            var returnedOnce = next.decisions().getFirst();
+            assertEquals(1, await(journal.finish(returnedOnce.pending(), returnedOnce.evidence())).amount());
+            assertEquals(Map.of(key, payload, returnKey, receipt), inspect().exchanges());
+            assertTrue(inspect().decisions().isEmpty());
+        }
+    }
+
+    /** 已授权后中断时，单件原槽换出两种产物只认同一张票的盘面。前像可重试，后像永久核销。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void interruptedExchangeSettlesOneBusinessKey(boolean applied) throws Exception {
+        var key = UUID.randomUUID();
+        String file = "p1|" + owner + "|world/players/data/" + owner + ".dat";
+        String payload = "原始依据|" + UUID.randomUUID();
+        var plan = Transfer.Plan.exchange("player:" + owner, List.of(
+                new Transfer.Slot(1, ITEM, 1, SEED, 1), new Transfer.Slot(8, CANE, 5, CANE, 7)), 3, 1);
+        var request = WorkshopRequest.of(UUID.randomUUID(), WorkshopJournal.EXCHANGE, payload);
+        var identity = new WorkshopJournal.Identity(owner, owner, key, false, request);
+        var changes = new WorkshopJournal.Changes(identity, Map.of(), Map.of(), null);
+        var target = new Delivery.Target(file, plan.endpoint(), file + "#teaneko:workshop/player_receipt",
+                "", request.opId().toString());
+        var prepared = await(journal.prepare(archive, UUID.randomUUID(), changes, target, plan));
+        var armed = await(journal.arm(prepared, proof(prepared, false)));
+        var saved = fact(proof(armed, applied), true);
+        when(storage.units()).thenReturn(Set.of(file));
+        when(storage.inspect(file)).thenReturn(Optional.of(saved));
+        var cold = inspect();
+        assertTrue(cold.exchanges().isEmpty());
+        var decision = cold.decisions().getFirst();
+        var result = await(journal.finish(decision.pending(), decision.evidence()));
+        assertEquals(applied ? Transfer.Status.COMMITTED : Transfer.Status.REJECTED, result.status());
+        assertEquals(applied ? 3 : 0, result.amount());
+        assertEquals(applied ? Map.of(key, payload) : Map.of(), inspect().exchanges());
+        if (!applied) {
+            var retry = WorkshopRequest.of(UUID.randomUUID(), WorkshopJournal.EXCHANGE, "重试依据");
+            var second = new WorkshopJournal.Identity(owner, owner, key, false, retry);
+            var next = new Delivery.Target(file, plan.endpoint(), target.identity(), "", retry.opId().toString());
+            var attempt = await(journal.prepare(archive, UUID.randomUUID(),
+                    new WorkshopJournal.Changes(second, Map.of(), Map.of(), null), next, plan));
+            var granted = await(journal.arm(attempt, proof(attempt, false)));
+            var after = proof(granted, true);
+            await(journal.finish(granted, after));
+            when(storage.inspect(file)).thenReturn(Optional.of(fact(after, true)));
+            assertEquals(Map.of(key, "重试依据"), inspect().exchanges());
+        }
+        var broken = new HashMap<>(journal.snapshot());
+        var registry = new HashMap<>(broken.get("registry"));
+        registry.remove("exchange/" + key);
+        broken.put("registry", registry);
+        assertThrows(IllegalStateException.class, () -> WorkshopInspection.check(broken, storage, codec));
+    }
+
+    /** 用独立的空机签发一件，原仓库 215 件始终不是返还来源。 */
+    private WorkshopReturn dismantle() throws Exception {
+        var old = codec.initial(recycler);
+        var entry = old.ref().instanceId();
+        var placement = UUID.randomUUID();
+        var register = new WorkshopJournal.Identity(owner, null, entry, true,
+                WorkshopRequest.of(placement, "register"));
+        await(journal.internal(archive, new WorkshopJournal.Changes(register, Map.of(),
+                Map.of(entry.toString(), old.raw()), null), new Transfer(placement, 1, Transfer.Status.COMMITTED)));
+        var source = new WorkshopReturn(archive, old.ref(), old.revision(), UUID.randomUUID(), owner, ITEM);
+        var removal = new WorkshopJournal.Changes(WorkshopJournal.retirement(source),
+                Map.of(entry.toString(), old.raw()), Map.of(), entry.toString());
+        await(journal.internal(archive, removal, new Transfer(source.removal(), 1, Transfer.Status.COMMITTED)));
+        assertEquals(Map.of(source.removal(), source), inspect().available());
+        return source;
+    }
+
+    /** 只以玩家正式单元的原票、原槽和水位裁定。重启中再次退出也不能重建已消费的权利。 */
+    @ParameterizedTest
+    @CsvSource({"PREPARED,NONE", "PREPARED,BEFORE", "ARMED,BEFORE", "ARMED,AFTER"})
+    void restartRedeemsOnlyTheFrozenMachine(String stage, String mark) throws Exception {
+        var source = dismantle();
+        var id = UUID.randomUUID();
+        var identity = new WorkshopJournal.Identity(owner, owner, recycler.instanceId(), false, source.request(id));
+        var changes = new WorkshopJournal.Changes(identity, Map.of(), Map.of(), null);
+        String file = "p1|" + owner + "|world/players/data/" + owner + ".dat";
+        var target = new Delivery.Target(file, "player:" + owner, file + "#teaneko:workshop/player_receipt",
+                "", id.toString());
+        var plan = new Transfer.Plan(target.endpoint(), List.of(new Transfer.Slot(2, ITEM, 63, ITEM, 64)), 1);
+        var pending = await(journal.prepare(archive, UUID.randomUUID(), changes, target, plan));
+        var original = journal.snapshot();
+        var altered = new HashMap<>(original);
+        var registry = new HashMap<>(original.get("registry"));
+        String key = "return/" + source.removal();
+        assertEquals(source.held(id), registry.put(key, source.encode()));
+        altered.put("registry", registry);
+        assertThrows(IllegalStateException.class, () -> WorkshopInspection.check(altered, storage, codec));
+        if (stage.equals("ARMED")) {
+            pending = await(journal.arm(pending, proof(pending, false)));
+        }
+        boolean applied = mark.equals("AFTER");
+        if (!mark.equals("NONE")) {
+            var actual = fact(proof(pending, applied), true);
+            when(storage.units()).thenReturn(Set.of(file));
+            when(storage.inspect(file)).thenReturn(Optional.of(actual));
+        }
+        var decision = inspect().decisions().getFirst();
+        assertEquals(decision, inspect().decisions().getFirst());
+        assertTrue(inspect().available().isEmpty());
+        var result = await(journal.finish(decision.pending(), decision.evidence()));
+        assertEquals(applied ? Transfer.Status.COMMITTED : Transfer.Status.REJECTED, result.status());
+        assertEquals(result, journal.previous(identity, archive));
+        var cold = inspect();
+        assertTrue(cold.decisions().isEmpty());
+        assertEquals(applied ? Map.of() : Map.of(source.removal(), source), cold.available());
+        assertEquals(cold.available(), inspect().available());
+        assertEquals(machine(1, 215), cold.machines().get(instance).raw());
+        assertFalse(cold.machines().containsKey(recycler.instanceId()));
+        var broken = new HashMap<>(journal.snapshot());
+        registry = new HashMap<>(broken.get("registry"));
+        if (applied) {
+            registry.put(key, source.encode());
+        } else {
+            registry.remove(key);
+        }
+        broken.put("registry", registry);
+        assertThrows(IllegalStateException.class, () -> WorkshopInspection.check(broken, storage, codec));
+    }
+
+    /** 同机型不同组件、冒领人、地面来源与多件计划都不能通过返还校验。 */
+    @Test
+    void returningCannotChangeThePlayerOrSpendASecondItem() throws Exception {
+        var source = dismantle();
+        var request = source.request(UUID.randomUUID());
+        var identity = new WorkshopJournal.Identity(owner, owner, recycler.instanceId(), false, request);
+        var changes = new WorkshopJournal.Changes(identity, Map.of(), Map.of(), null);
+        var single = new Transfer.Slot(0, null, 0, ITEM, 1);
+        assertFalse(codec.supports(changes, new Transfer.Plan("player:" + UUID.randomUUID(), List.of(single), 1)));
+        assertFalse(codec.supports(changes, new Transfer.Plan("container:" + owner, List.of(single), 1)));
+        assertFalse(codec.supports(changes, new Transfer.Plan("player:" + owner,
+                List.of(new Transfer.Slot(0, null, 0, SEED, 1)), 1)));
+        assertFalse(codec.supports(changes, new Transfer.Plan("player:" + owner,
+                List.of(new Transfer.Slot(0, null, 0, ITEM, 2)), 2)));
+        var rows = new HashMap<>(journal.snapshot());
+        var registry = new HashMap<>(rows.get("registry"));
+        registry.put("return/" + UUID.randomUUID(), source.encode());
+        rows.put("registry", registry);
+        assertThrows(IllegalStateException.class, () -> WorkshopInspection.check(rows, storage, codec));
+    }
+
     /** 单纯移除机器原文或撤去拆机标记，都不应通过反向核账。 */
     @Test
     void registrationAndRemovalReceiptsRequireTheMatchingDirectory() throws Exception {
@@ -734,6 +992,7 @@ class WorkshopRecoveryTest {
         var removal = new WorkshopJournal.Changes(identity, Map.of(key, raw), Map.of(), key);
         await(journal.internal(archive, removal, new Transfer(request.opId(), 1, Transfer.Status.COMMITTED)));
         assertEquals(request.opId(), inspect().retired().get(instance));
+        assertTrue(inspect().available().isEmpty());
         var rollback = new HashMap<>(journal.snapshot());
         registry.put("site/" + key, raw);
         rollback.put("registry", registry);
@@ -865,6 +1124,50 @@ class WorkshopRecoveryTest {
         assertEquals(frozen, journal.snapshot());
     }
 
+    /** 旧库缺少写入条件仍允许只读核账，连接时不执行配置里的初始化 SQL。 */
+    @Test
+    void readingAnOldFileDoesNotApplyWriteSettingsOrRunInitialization(@TempDir Path directory) throws Exception {
+        var file = directory.resolve("old.mv.db");
+        var target = "jdbc:h2:file:" + directory.resolve("old").toString().replace('\\', '/')
+                + ";DATABASE_TO_LOWER=TRUE";
+        try (var connection = DriverManager.getConnection(target, "sa", "");
+             var statement = connection.createStatement()) {
+            statement.execute("create table general_data (id int primary key)");
+            statement.execute("insert into general_data values (1)");
+        }
+        var original = Files.readAllBytes(file);
+        var old = WorkshopArchiveFixture.configure(directory, target + ";INIT=DELETE FROM general_data");
+        assertThrows(IllegalStateException.class, old::requireWriteConfiguration);
+        var settings = FoliaSpringSettings.load(directory.resolve("plugins/TeaNekoMC"), "prod");
+        try (var inspection = WorkshopOfflineDatabase.open(settings, true)) {
+            var read = new JdbcTemplate(inspection.getBean(DataSource.class));
+            assertEquals(Boolean.TRUE, read.queryForObject("select readonly()", Boolean.class));
+            assertEquals(1, read.queryForObject("select count(*) from general_data", Integer.class));
+        }
+        assertArrayEquals(original, Files.readAllBytes(file));
+        // 旧地址取得的首次登记仍属于同一文件。保留原票，只在停写的原 URL 上显式关闭写入延迟。
+        var config = directory.resolve("plugins/TeaNekoMC/application-prod.properties");
+        var properties = Files.readString(config).replace(";INIT=DELETE FROM general_data", "");
+        Files.writeString(config, properties);
+        var originalBinding = new WorkshopBinding(FoliaSpringSettings.load(config.getParent(), "prod"));
+        try (var cold = mockStatic(FoliaStorageRecovery.class)) {
+            cold.when(() -> FoliaStorageRecovery.publishOnce(any(), any())).thenAnswer(WorkshopArchiveFixture::publish);
+            originalBinding.issue(originalBinding.inspect(null, Map.of()), "a".repeat(64));
+        }
+        var before = originalBinding.inspect(null, Map.of()).ticket();
+        assertNotNull(before);
+        Files.writeString(config, properties.replace(target, target + ";WRITE_DELAY=0"));
+        var upgraded = FoliaSpringSettings.load(config.getParent(), "prod");
+        var binding = new WorkshopBinding(upgraded);
+        binding.requireWriteConfiguration();
+        assertEquals(before, binding.inspect(null, Map.of()).ticket());
+        try (var writable = WorkshopOfflineDatabase.open(upgraded, false)) {
+            var source = writable.getBean(DataSource.class);
+            new WorkshopDurability(source);
+            assertEquals(1, new JdbcTemplate(source).queryForObject("select count(*) from general_data", Integer.class));
+        }
+    }
+
     /** 离线入口按原始输入授权，物理重做前不能要求先读损坏的存档头。 */
     @Test
     void offlineCommandValidatesInputAndSurvivesAnotherRecoveryRun() throws Exception {
@@ -971,7 +1274,7 @@ class WorkshopRecoveryTest {
         }
         var data = root.resolve("plugins/TeaNekoMC");
         var location = data.resolve("application-prod.properties");
-        Files.writeString(location, Files.readString(location).replace(url, url + "-different"));
+        Files.writeString(location, Files.readString(location).replace(url, url.replace(";WRITE", "-different;WRITE")));
         var changed = new WorkshopBinding(FoliaSpringSettings.load(data, "prod"));
         assertThrows(IllegalStateException.class, () -> changed.inspect(archive, Map.of()));
         assertTrue(Files.notExists(data.resolve("workshop-bound-v2.json")));

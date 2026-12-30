@@ -5,6 +5,7 @@ import org.bukkit.Chunk;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.persistence.PersistentDataType;
+import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaRefillGuard;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 
 import java.util.*;
@@ -19,15 +20,15 @@ import java.util.*;
  *
  * @param <T> 扩展读写的值类型
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.0.0
- * @version MC-1.8.0
+ * @version MC-1.12.0
  */
 public final class FoliaBlockField<T> {
     private static final String PREFIX = "block/";
     private static final int COORDINATE_DIGITS = 10;
 
-    private final String namespace;
+    private final NamespacedKey field;
     private final String suffix;
     private final PersistentDataType<?, T> type;
 
@@ -39,11 +40,16 @@ public final class FoliaBlockField<T> {
     public FoliaBlockField(NamespacedKey field, PersistentDataType<?, T> type) {
         Objects.requireNonNull(field, "方块字段标识不能为空。");
         this.type = Objects.requireNonNull(type, "方块字段类型不能为空。");
-        this.namespace = field.getNamespace();
+        this.field = field;
         this.suffix = "/" + field.getKey();
-        if (namespace.length() + 1 + PREFIX.length() + COORDINATE_DIGITS + suffix.length() > Short.MAX_VALUE) {
+        if (field.getNamespace().length() + 1 + PREFIX.length() + COORDINATE_DIGITS + suffix.length() > Short.MAX_VALUE) {
             throw new IllegalArgumentException("方块字段标识过长，无法生成区块持久化键。");
         }
+    }
+
+    /** @return 未附加坐标的持久字段标识，供引导复用同一声明 */
+    public NamespacedKey field() {
+        return field;
     }
 
     /**
@@ -113,7 +119,7 @@ public final class FoliaBlockField<T> {
         Set<FoliaBlockPosition> positions = new HashSet<>();
         for (var key : chunk.getPersistentDataContainer().getKeys()) {
             String path = key.getKey();
-            if (!namespace.equals(key.getNamespace()) || !path.startsWith(PREFIX)
+            if (!field.getNamespace().equals(key.getNamespace()) || !path.startsWith(PREFIX)
                     || path.length() != suffixStart + suffix.length() || !path.endsWith(suffix)
                     || path.indexOf('/', PREFIX.length()) != suffixStart) {
                 continue;
@@ -153,9 +159,7 @@ public final class FoliaBlockField<T> {
         if (position.y() < world.getMinHeight() || position.y() >= world.getMaxHeight()) {
             throw new IllegalArgumentException("方块 Y 坐标超出世界高度：" + position.y());
         }
-        long packed = (Integer.toUnsignedLong(position.y()) << 8)
-                | ((position.x() & 15) << 4) | (position.z() & 15);
-        return new NamespacedKey(namespace, PREFIX + HexFormat.of().toHexDigits(packed, COORDINATE_DIGITS) + suffix);
+        return FoliaRefillGuard.keyAt(field, position.x(), position.y(), position.z());
     }
 
     /**

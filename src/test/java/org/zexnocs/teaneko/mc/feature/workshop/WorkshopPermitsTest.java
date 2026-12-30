@@ -8,7 +8,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.zexnocs.teaneko.core.database.base.exception.DatabaseDeadlockException;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -27,19 +30,20 @@ import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopPlots.Admission.RE
  * 控制区块许可各次持久化的回执顺序，验证卸载、重入与未完成放置的边界。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 final class WorkshopPermitsTest {
     private final UUID world = UUID.randomUUID();
     private final FoliaBlockPosition position = new FoliaBlockPosition(world, 15, 80, 4);
     private final WorkshopArea area = WorkshopArea.at(position);
     private final WorkshopPlots plots = new WorkshopPlots();
+    private final List<WorkshopArea> recovered = new ArrayList<>();
     private final WorkshopStore store = mock(WorkshopStore.class);
     private final ILogger logger = mock(ILogger.class);
     private final WorkshopPlots.Claim claim =
-            new WorkshopPlots.Claim(UUID.randomUUID(), UUID.randomUUID(), WorkshopPlots.PLANTER);
+            new WorkshopPlots.Claim(UUID.randomUUID(), UUID.randomUUID(), PlanterTier.POWERED.key());
 
     private final WorkshopWriters writers = new WorkshopWriters();
     private final WorkshopWriters.Lease caller = Objects.requireNonNull(writers.enter("区块事件", world));
@@ -62,7 +66,7 @@ final class WorkshopPermitsTest {
         var second = new CompletableFuture<Void>();
         when(store.grant(eq(area.key()), isNull(), anyString())).thenReturn(first).thenReturn(second);
         when(store.grant(eq(area.key()), anyString(), isNull())).thenReturn(release);
-        try (var permits = new WorkshopPermits(store, plots, logger)) {
+        try (var permits = new WorkshopPermits(store, plots, logger, recovered::add)) {
             permits.demand(area, true);
             permits.demand(area, true);
             assertEquals(RETRY, permits.reserve(position, claim, caller));
@@ -91,7 +95,7 @@ final class WorkshopPermitsTest {
         var reopened = new CompletableFuture<Void>();
         when(store.grant(eq(area.key()), isNull(), anyString())).thenReturn(opening).thenReturn(reopened);
         when(store.grant(eq(area.key()), anyString(), isNull())).thenReturn(CompletableFuture.completedFuture(null));
-        try (var permits = new WorkshopPermits(store, plots, logger)) {
+        try (var permits = new WorkshopPermits(store, plots, logger, recovered::add)) {
             permits.demand(area, true);
             permits.demand(area, false);
             opening.complete(null);
@@ -113,7 +117,7 @@ final class WorkshopPermitsTest {
         when(store.grant(eq(key.key()), isNull(), anyString())).thenReturn(CompletableFuture.completedFuture(null));
         when(store.grant(eq(area.key()), anyString(), isNull())).thenReturn(CompletableFuture.completedFuture(null));
         when(store.grant(eq(area.key()), eq("旧许可"), anyString())).thenReturn(release);
-        try (var permits = new WorkshopPermits(store, plots, logger)) {
+        try (var permits = new WorkshopPermits(store, plots, logger, recovered::add)) {
             permits.restore(Map.of(area.key(), "旧许可"));
             permits.demand(key, true);
             permits.restoring(area, claim.ticket());
@@ -122,7 +126,9 @@ final class WorkshopPermitsTest {
             assertEquals(RETRY, permits.reserve(adjacent, claim, caller));
             permits.settled(area, claim.ticket(), caller);
             assertEquals(RETRY, permits.reserve(adjacent, claim, caller));
+            assertTrue(recovered.isEmpty());
             release.complete(null);
+            assertEquals(List.of(area), recovered);
             assertEquals(ACCEPTED, permits.reserve(adjacent, claim, caller));
         }
     }
@@ -132,7 +138,7 @@ final class WorkshopPermitsTest {
         var first = new CompletableFuture<Void>();
         var second = new CompletableFuture<Void>();
         when(store.grant(eq(area.key()), isNull(), anyString())).thenReturn(first).thenReturn(second);
-        try (var permits = new WorkshopPermits(store, plots, logger)) {
+        try (var permits = new WorkshopPermits(store, plots, logger, recovered::add)) {
             permits.demand(area, true);
             first.completeExceptionally(new CompletionException(
                     new DatabaseDeadlockException(new IllegalStateException("首次写入回滚"))));
@@ -158,7 +164,7 @@ final class WorkshopPermitsTest {
         when(store.grant(eq(area.key()), anyString(), isNull())).thenReturn(CompletableFuture.completedFuture(null));
         when(store.grant(eq(area.key()), eq("旧许可"), anyString())).thenReturn(CompletableFuture.failedFuture(
                 new DatabaseDeadlockException(new IllegalStateException("许可换代回滚")))).thenReturn(release);
-        try (var permits = new WorkshopPermits(store, plots, logger)) {
+        try (var permits = new WorkshopPermits(store, plots, logger, recovered::add)) {
             permits.restore(Map.of(area.key(), "旧许可"));
             permits.demand(key, true);
             assertEquals(RETRY, permits.reserve(adjacent, claim, caller));
@@ -181,7 +187,7 @@ final class WorkshopPermitsTest {
         when(store.grant(eq(key.key()), isNull(), anyString())).thenReturn(CompletableFuture.completedFuture(null));
         when(store.grant(eq(area.key()), anyString(), isNull())).thenReturn(CompletableFuture.completedFuture(null));
         when(store.grant(eq(area.key()), eq("旧许可"), anyString())).thenReturn(release);
-        try (var permits = new WorkshopPermits(store, plots, logger)) {
+        try (var permits = new WorkshopPermits(store, plots, logger, recovered::add)) {
             permits.restore(Map.of(area.key(), "旧许可"));
             permits.scanned(area, Objects.requireNonNull(permits.beginScan(area)), false, caller);
             permits.demand(area, true);
@@ -202,7 +208,7 @@ final class WorkshopPermitsTest {
     void lateRegistrationKeepsTheOldGrantHeldEvenWhenTheDatabaseAlreadyReplied() {
         var writing = new CompletableFuture<Void>();
         when(store.grant(eq(area.key()), eq("旧许可"), anyString())).thenReturn(writing);
-        try (var permits = new WorkshopPermits(store, plots, logger)) {
+        try (var permits = new WorkshopPermits(store, plots, logger, recovered::add)) {
             permits.restore(Map.of(area.key(), "旧许可"));
             permits.demand(area, true);
             permits.scanned(area, Objects.requireNonNull(permits.beginScan(area)), true, caller);
@@ -223,7 +229,7 @@ final class WorkshopPermitsTest {
         when(store.grant(eq(key.key()), isNull(), anyString())).thenReturn(CompletableFuture.completedFuture(null));
         when(store.grant(eq(area.key()), any(), any()))
                 .thenReturn(writing).thenReturn(CompletableFuture.completedFuture(null));
-        try (var permits = new WorkshopPermits(store, plots, logger)) {
+        try (var permits = new WorkshopPermits(store, plots, logger, recovered::add)) {
             permits.restore(Map.of(area.key(), "旧许可"));
             permits.demand(key, true);
             if (warmed) {
@@ -249,7 +255,7 @@ final class WorkshopPermitsTest {
     void closingTheServiceDoesNotPublishALateGrantOrReleaseTheRecoveryHold() {
         var writing = new CompletableFuture<Void>();
         when(store.grant(eq(area.key()), eq("旧许可"), anyString())).thenReturn(writing);
-        try (var permits = new WorkshopPermits(store, plots, logger)) {
+        try (var permits = new WorkshopPermits(store, plots, logger, recovered::add)) {
             permits.restore(Map.of(area.key(), "旧许可"));
             permits.demand(area, true);
             permits.scanned(area, Objects.requireNonNull(permits.beginScan(area)), true, caller);
@@ -267,7 +273,7 @@ final class WorkshopPermitsTest {
         var closing = new CompletableFuture<Void>();
         when(store.grant(eq(area.key()), isNull(), anyString())).thenReturn(opening);
         when(store.grant(eq(area.key()), anyString(), isNull())).thenReturn(closing);
-        try (var permits = new WorkshopPermits(store, plots, logger)) {
+        try (var permits = new WorkshopPermits(store, plots, logger, recovered::add)) {
             permits.demand(area, true);
             permits.demand(area, false);
             caller.close();
@@ -289,7 +295,7 @@ final class WorkshopPermitsTest {
     void onlyAConfirmedRollbackIsSafeForShutdown(boolean rollback) throws Exception {
         var writing = new CompletableFuture<Void>();
         when(store.grant(eq(area.key()), isNull(), anyString())).thenReturn(writing);
-        try (var permits = new WorkshopPermits(store, plots, logger)) {
+        try (var permits = new WorkshopPermits(store, plots, logger, recovered::add)) {
             permits.demand(area, true);
             caller.close();
             var drain = writers.drain().toCompletableFuture();
@@ -310,7 +316,7 @@ final class WorkshopPermitsTest {
         var failure = new IllegalStateException("标记已改变");
         when(store.grant(eq(area.key()), eq("旧许可"), anyString()))
                 .thenReturn(CompletableFuture.failedFuture(failure));
-        try (var permits = new WorkshopPermits(store, plots, logger)) {
+        try (var permits = new WorkshopPermits(store, plots, logger, recovered::add)) {
             permits.restore(Map.of(area.key(), "旧许可"));
             permits.demand(area, true);
             verify(store, never()).grant(any(), any(), any());

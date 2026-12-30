@@ -1,0 +1,1370 @@
+{
+  "basis": "MC-1.9.0-diversity-35",
+  "basisSha256": "c638f4031f1607c99de66e6613054bd43c3504b99e9e8d1dd25f2523cc480100",
+  "reference": {
+    "1": [
+      {
+        "GRAIN": 50,
+        "RED": 50
+      },
+      {
+        "FLUFF": 50,
+        "RED": 50
+      },
+      {
+        "FLUFF": 50,
+        "PULP": 50
+      },
+      {
+        "SPORE": 50,
+        "GLOW": 50
+      },
+      {
+        "TIDE": 75,
+        "NECTAR": 25
+      },
+      {
+        "FLUFF": 25,
+        "NECTAR": 25,
+        "GLOW": 50
+      },
+      {
+        "FLUFF": 50,
+        "NECTAR": 25,
+        "SHADE": 25
+      },
+      {
+        "RED": 40,
+        "SPORE": 30,
+        "SHADE": 30
+      },
+      {
+        "GRAIN": 50,
+        "TIDE": 50
+      }
+    ],
+    "2": [
+      {
+        "GRAIN": 35,
+        "FLUFF": 30,
+        "RED": 15,
+        "PULP": 20
+      },
+      {
+        "GRAIN": 35,
+        "RED": 15,
+        "TIDE": 35,
+        "NECTAR": 15
+      }
+    ],
+    "3": [
+      {
+        "GRAIN": 40,
+        "WOOD": 60
+      },
+      {
+        "FLUFF": 40,
+        "RED": 20,
+        "PULP": 10,
+        "WOOD": 30
+      },
+      {
+        "GRAIN": 20,
+        "FLUFF": 30,
+        "RED": 20,
+        "WOOD": 30
+      },
+      {
+        "GRAIN": 20,
+        "FLUFF": 10,
+        "PULP": 10,
+        "WOOD": 60
+      }
+    ]
+  },
+  "fixtureOnly": [
+    {
+      "id": "teaneko:wax_spike",
+      "tier": 3,
+      "pool": "upper",
+      "target": {
+        "WOOD": 10,
+        "GRAIN": 40,
+        "NECTAR": 45,
+        "RED": 5
+      },
+      "pollen": {
+        "FLUFF": 40,
+        "RED": 20,
+        "NECTAR": 40
+      },
+      "base": 0.016
+    },
+    {
+      "id": "teaneko:ink_orchid",
+      "tier": 3,
+      "pool": "upper",
+      "target": {
+        "WOOD": 10,
+        "SHADE": 30,
+        "PULP": 35,
+        "TIDE": 25
+      },
+      "pollen": {
+        "PULP": 25,
+        "FLUFF": 30,
+        "RED": 10,
+        "SHADE": 35
+      },
+      "base": 0.02
+    },
+    {
+      "id": "teaneko:feather_reed",
+      "tier": 3,
+      "pool": "upper",
+      "target": {
+        "WOOD": 25,
+        "FLUFF": 40,
+        "GRAIN": 20,
+        "TIDE": 15
+      },
+      "pollen": {
+        "GRAIN": 25,
+        "FLUFF": 45,
+        "TIDE": 30
+      }
+    },
+    {
+      "id": "teaneko:clay_lotus",
+      "tier": 3,
+      "pool": "upper",
+      "target": {
+        "WOOD": 25,
+        "PULP": 30,
+        "TIDE": 30,
+        "SPORE": 15
+      },
+      "pollen": {
+        "PULP": 35,
+        "TIDE": 45,
+        "SPORE": 20
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "P1",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:night_moss",
+          "potential": 0,
+          "traits": {
+            "mutable": 2
+          }
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.00215921875,
+        "first": 0.027213056,
+        "upper": 0
+      },
+      "retained": 0.47062772525,
+      "selected": {
+        "teaneko:fire_wheat": {
+          "ordinaryFresh": 0.00459179581938801,
+          "fresh": 0.00596933456520442,
+          "returned": 0,
+          "perCheck": 0.00596933456520442,
+          "perSprout": 0.0119386691304088
+        },
+        "teaneko:gel_flower": {
+          "ordinaryFresh": 0.00459179581938801,
+          "fresh": 0.00596933456520442,
+          "returned": 0,
+          "perCheck": 0.00596933456520442,
+          "perSprout": 0.0119386691304088
+        },
+        "teaneko:float_wheat": {
+          "ordinaryFresh": 0.00459179581938801,
+          "fresh": 0.00596933456520442,
+          "returned": 0,
+          "perCheck": 0.00596933456520442,
+          "perSprout": 0.0119386691304088
+        },
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0.0016609375,
+          "fresh": 0.00215921875,
+          "returned": 0,
+          "perCheck": 0.00215921875,
+          "perSprout": 0.0043184375
+        }
+      }
+    },
+    {
+      "id": "P2",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:potato_seedling",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.00589249597305224,
+        "first": 0.023571309508609,
+        "upper": 0
+      },
+      "retained": 0.470536194518339,
+      "selected": {
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0.00453268921004019,
+          "fresh": 0.00589249597305224,
+          "returned": 0,
+          "perCheck": 0.00589249597305224,
+          "perSprout": 0.0117849919461045
+        },
+        "teaneko:float_wheat": {
+          "ordinaryFresh": 0.00509435416682957,
+          "fresh": 0.00662266041687844,
+          "returned": 0,
+          "perCheck": 0.00662266041687844,
+          "perSprout": 0.0132453208337569
+        }
+      }
+    },
+    {
+      "id": "P3",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:dandelion_seedling",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.1,
+        "first": 0.0269396809360352,
+        "upper": 0
+      },
+      "retained": 0.373060319063965,
+      "selected": {
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0.1,
+          "fresh": 0.1,
+          "returned": 0,
+          "perCheck": 0.1,
+          "perSprout": 0.2
+        },
+        "teaneko:wheat_seedling": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0.186530159531982,
+          "perCheck": 0.186530159531982,
+          "perSprout": 0.373060319063965
+        }
+      }
+    },
+    {
+      "id": "P4",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:beetroot_seedling",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.00215921875,
+        "first": 0.04,
+        "upper": 0
+      },
+      "retained": 0.45784078125,
+      "selected": {
+        "teaneko:fire_wheat": {
+          "ordinaryFresh": 0.03275,
+          "fresh": 0.0351224678225578,
+          "returned": 0,
+          "perCheck": 0.0351224678225578,
+          "perSprout": 0.0702449356451156
+        },
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0.0016609375,
+          "fresh": 0.00215921875,
+          "returned": 0,
+          "perCheck": 0.00215921875,
+          "perSprout": 0.0043184375
+        }
+      }
+    },
+    {
+      "id": "P5",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 3,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:dandelion_seedling",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.25,
+      "empty": 0.75,
+      "pools": {
+        "intro": 0.0621257794195075,
+        "first": 0.0128742205804925,
+        "upper": 0
+      },
+      "retained": 0.175,
+      "selected": {
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0.05,
+          "fresh": 0.0621257794195075,
+          "returned": 0,
+          "perCheck": 0.0621257794195075,
+          "perSprout": 0.24850311767803
+        },
+        "teaneko:wheat_seedling": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0.0875,
+          "perCheck": 0.0875,
+          "perSprout": 0.35
+        },
+        "teaneko:dandelion_seedling": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0.0875,
+          "perCheck": 0.0875,
+          "perSprout": 0.35
+        }
+      }
+    },
+    {
+      "id": "P6",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {
+            "mutable": 3,
+            "bloom": 1
+          }
+        },
+        {
+          "id": "teaneko:dandelion_seedling",
+          "potential": 0,
+          "traits": {
+            "fluff": 3,
+            "pollen_poor": 1
+          }
+        }
+      ],
+      "sprout": 0.51,
+      "empty": 0.49,
+      "pools": {
+        "intro": 0.09282,
+        "first": 0.0192349321883291,
+        "upper": 0
+      },
+      "retained": 0.397945067811671,
+      "selected": {
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0.0714,
+          "fresh": 0.09282,
+          "returned": 0,
+          "perCheck": 0.09282,
+          "perSprout": 0.182
+        }
+      }
+    },
+    {
+      "id": "P7",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {}
+        },
+        {
+          "id": "teaneko:cat_tail",
+          "potential": 3,
+          "traits": {
+            "locked": 1
+          }
+        }
+      ],
+      "sprout": 0.25,
+      "empty": 0.75,
+      "pools": {
+        "intro": 0,
+        "first": 0,
+        "upper": 0
+      },
+      "retained": 0.25,
+      "selected": {
+        "teaneko:wheat_seedling": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0.238095238095238,
+          "perCheck": 0.238095238095238,
+          "perSprout": 0.952380952380952
+        },
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0.0119047619047619,
+          "perCheck": 0.0119047619047619,
+          "perSprout": 0.0476190476190476
+        }
+      }
+    },
+    {
+      "id": "P8",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:cat_tail",
+          "potential": 0,
+          "traits": {
+            "spring": 3,
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:gel_flower",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0,
+        "first": 0.0216136947880517,
+        "upper": 0.00683955894501953
+      },
+      "retained": 0.471546746266929,
+      "selected": {
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0.235773373133464,
+          "perCheck": 0.235773373133464,
+          "perSprout": 0.471546746266929
+        },
+        "teaneko:gel_flower": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0.235773373133464,
+          "perCheck": 0.235773373133464,
+          "perSprout": 0.471546746266929
+        },
+        "teaneko:spider_orchid": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0,
+          "perCheck": 0,
+          "perSprout": 0
+        },
+        "teaneko:wood_grass": {
+          "ordinaryFresh": 0.00433025258306504,
+          "fresh": 0.00562932835798455,
+          "returned": 0,
+          "perCheck": 0.00562932835798455,
+          "perSprout": 0.0112586567159691
+        },
+        "teaneko:bamboo_grass": {
+          "ordinaryFresh": 0.00093094660541152,
+          "fresh": 0.00121023058703498,
+          "returned": 0,
+          "perCheck": 0.00121023058703498,
+          "perSprout": 0.00242046117406995
+        }
+      }
+    },
+    {
+      "id": "P9",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:cat_tail",
+          "potential": 0,
+          "traits": {}
+        },
+        {
+          "id": "teaneko:cat_tail",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0,
+        "first": 0.00411690090951006,
+        "upper": 0.001075418890625
+      },
+      "retained": 0.494807680199865,
+      "selected": {
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0.494807680199865,
+          "perCheck": 0.494807680199865,
+          "perSprout": 0.98961536039973
+        }
+      }
+    },
+    {
+      "id": "M1",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {}
+        },
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {}
+        },
+        {
+          "id": "teaneko:dandelion_seedling",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.0670634112,
+        "first": 0.0152128652570332,
+        "upper": 0
+      },
+      "retained": 0.417723723542967,
+      "selected": {
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0.0670634112,
+          "fresh": 0.0670634112,
+          "returned": 0,
+          "perCheck": 0.0670634112,
+          "perSprout": 0.1341268224
+        }
+      }
+    },
+    {
+      "id": "M2",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {}
+        },
+        {
+          "id": "teaneko:dandelion_seedling",
+          "potential": 0,
+          "traits": {}
+        },
+        {
+          "id": "teaneko:beetroot_seedling",
+          "potential": 0,
+          "traits": {
+            "locked": 1
+          }
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.0333333333333333,
+        "first": 0.00690761049641927,
+        "upper": 0
+      },
+      "retained": 0.459759056170247,
+      "selected": {
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0.0333333333333333,
+          "fresh": 0.0333333333333333,
+          "returned": 0,
+          "perCheck": 0.0333333333333333,
+          "perSprout": 0.0666666666666667
+        },
+        "teaneko:beetroot_seedling": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0.166666666666667,
+          "perCheck": 0.166666666666667,
+          "perSprout": 0.333333333333333
+        }
+      }
+    },
+    {
+      "id": "M3",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {}
+        },
+        {
+          "id": "teaneko:dandelion_seedling",
+          "potential": 0,
+          "traits": {}
+        },
+        {
+          "id": "teaneko:cat_tail",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.0333333333333333,
+        "first": 0.0176639447507121,
+        "upper": 0
+      },
+      "retained": 0.449002721915955,
+      "selected": {
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0.0333333333333333,
+          "fresh": 0.0333333333333333,
+          "returned": 0.0153608094799543,
+          "perCheck": 0.0486941428132876,
+          "perSprout": 0.0973882856265753
+        }
+      }
+    },
+    {
+      "id": "M4",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {}
+        },
+        {
+          "id": "teaneko:dandelion_seedling",
+          "potential": 0,
+          "traits": {}
+        },
+        {
+          "id": "teaneko:cat_tail",
+          "potential": 3,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.333333333333333,
+      "empty": 0.666666666666667,
+      "pools": {
+        "intro": 0.0333333333333333,
+        "first": 0.0122857776235657,
+        "upper": 0
+      },
+      "retained": 0.287714222376434,
+      "selected": {
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0.0333333333333333,
+          "fresh": 0.0333333333333333,
+          "returned": 0.00768040473997715,
+          "perCheck": 0.0410137380733105,
+          "perSprout": 0.123041214219931
+        }
+      }
+    },
+    {
+      "id": "M5",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:dandelion_seedling",
+          "potential": 0,
+          "traits": {}
+        },
+        {
+          "id": "teaneko:cat_tail",
+          "potential": 3,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.333333333333333,
+      "empty": 0.666666666666667,
+      "pools": {
+        "intro": 0.0333333333333333,
+        "first": 0.0151481307287334,
+        "upper": 0
+      },
+      "retained": 0.284851869271267,
+      "selected": {
+        "teaneko:wheat_seedling": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0.138281193040456,
+          "perCheck": 0.138281193040456,
+          "perSprout": 0.414843579121368
+        },
+        "teaneko:dandelion_seedling": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0.138927893869702,
+          "perCheck": 0.138927893869702,
+          "perSprout": 0.416783681609106
+        },
+        "teaneko:cat_tail": {
+          "ordinaryFresh": 0.0333333333333333,
+          "fresh": 0.0333333333333333,
+          "returned": 0.00764278236110849,
+          "perCheck": 0.0409761156944418,
+          "perSprout": 0.122928347083325
+        },
+        "teaneko:fire_wheat": {
+          "ordinaryFresh": 0.00175749745400204,
+          "fresh": 0.00219414205580384,
+          "returned": 0,
+          "perCheck": 0.00219414205580384,
+          "perSprout": 0.00658242616741152
+        }
+      }
+    },
+    {
+      "id": "W0",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wood_grass",
+          "potential": 0,
+          "traits": {}
+        },
+        {
+          "id": "teaneko:bamboo_grass",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.000051868341698048,
+        "first": 0.00121114245528006,
+        "upper": 0.0048
+      },
+      "retained": 0.493936989203022,
+      "selected": {
+        "teaneko:oak_sapling": {
+          "ordinaryFresh": 0.000407049442399358,
+          "fresh": 0.000407049442399358,
+          "returned": 0,
+          "perCheck": 0.000407049442399358,
+          "perSprout": 0.000814098884798716
+        },
+        "teaneko:willow_sapling": {
+          "ordinaryFresh": 0.00397789359184935,
+          "fresh": 0.00397789359184935,
+          "returned": 0,
+          "perCheck": 0.00397789359184935,
+          "perSprout": 0.0079557871836987
+        },
+        "teaneko:birch_sapling": {
+          "ordinaryFresh": 0.000181348478027496,
+          "fresh": 0.000181348478027496,
+          "returned": 0,
+          "perCheck": 0.000181348478027496,
+          "perSprout": 0.000362696956054992
+        },
+        "teaneko:cherry_sapling": {
+          "ordinaryFresh": 0.000233708487723794,
+          "fresh": 0.000233708487723794,
+          "returned": 0,
+          "perCheck": 0.000233708487723794,
+          "perSprout": 0.000467416975447588
+        }
+      }
+    },
+    {
+      "id": "W1",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wood_grass",
+          "potential": 0,
+          "traits": {
+            "mutable": 1
+          }
+        },
+        {
+          "id": "teaneko:bamboo_grass",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.0000570551758678528,
+        "first": 0.00133225670080807,
+        "upper": 0.00528
+      },
+      "retained": 0.493330688123324,
+      "selected": {
+        "teaneko:oak_sapling": {
+          "ordinaryFresh": 0.000407049442399358,
+          "fresh": 0.000447754386639294,
+          "returned": 0,
+          "perCheck": 0.000447754386639294,
+          "perSprout": 0.000895508773278587
+        },
+        "teaneko:willow_sapling": {
+          "ordinaryFresh": 0.00397789359184935,
+          "fresh": 0.00437568295103429,
+          "returned": 0,
+          "perCheck": 0.00437568295103429,
+          "perSprout": 0.00875136590206857
+        },
+        "teaneko:birch_sapling": {
+          "ordinaryFresh": 0.000181348478027496,
+          "fresh": 0.000199483325830245,
+          "returned": 0,
+          "perCheck": 0.000199483325830245,
+          "perSprout": 0.000398966651660491
+        },
+        "teaneko:cherry_sapling": {
+          "ordinaryFresh": 0.000233708487723794,
+          "fresh": 0.000257079336496173,
+          "returned": 0,
+          "perCheck": 0.000257079336496173,
+          "perSprout": 0.000514158672992347
+        }
+      }
+    },
+    {
+      "id": "W2",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wood_grass",
+          "potential": 0,
+          "traits": {
+            "mutable": 2
+          }
+        },
+        {
+          "id": "teaneko:bamboo_grass",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.0000622420100376576,
+        "first": 0.00145337094633608,
+        "upper": 0.00576
+      },
+      "retained": 0.492724387043626,
+      "selected": {
+        "teaneko:oak_sapling": {
+          "ordinaryFresh": 0.000407049442399358,
+          "fresh": 0.00048845933087923,
+          "returned": 0,
+          "perCheck": 0.00048845933087923,
+          "perSprout": 0.000976918661758459
+        },
+        "teaneko:willow_sapling": {
+          "ordinaryFresh": 0.00397789359184935,
+          "fresh": 0.00477347231021922,
+          "returned": 0,
+          "perCheck": 0.00477347231021922,
+          "perSprout": 0.00954694462043845
+        },
+        "teaneko:birch_sapling": {
+          "ordinaryFresh": 0.000181348478027496,
+          "fresh": 0.000217618173632995,
+          "returned": 0,
+          "perCheck": 0.000217618173632995,
+          "perSprout": 0.00043523634726599
+        },
+        "teaneko:cherry_sapling": {
+          "ordinaryFresh": 0.000233708487723794,
+          "fresh": 0.000280450185268553,
+          "returned": 0,
+          "perCheck": 0.000280450185268553,
+          "perSprout": 0.000560900370537106
+        }
+      }
+    },
+    {
+      "id": "W3",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wood_grass",
+          "potential": 0,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:bamboo_grass",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.0000674288442074624,
+        "first": 0.00157448519186408,
+        "upper": 0.00624
+      },
+      "retained": 0.492118085963928,
+      "selected": {
+        "teaneko:oak_sapling": {
+          "ordinaryFresh": 0.000407049442399358,
+          "fresh": 0.000529164275119165,
+          "returned": 0,
+          "perCheck": 0.000529164275119165,
+          "perSprout": 0.00105832855023833
+        },
+        "teaneko:willow_sapling": {
+          "ordinaryFresh": 0.00397789359184935,
+          "fresh": 0.00517126166940416,
+          "returned": 0,
+          "perCheck": 0.00517126166940416,
+          "perSprout": 0.0103425233388083
+        },
+        "teaneko:birch_sapling": {
+          "ordinaryFresh": 0.000181348478027496,
+          "fresh": 0.000235753021435745,
+          "returned": 0,
+          "perCheck": 0.000235753021435745,
+          "perSprout": 0.000471506042871489
+        },
+        "teaneko:cherry_sapling": {
+          "ordinaryFresh": 0.000233708487723794,
+          "fresh": 0.000303821034040932,
+          "returned": 0,
+          "perCheck": 0.000303821034040932,
+          "perSprout": 0.000607642068081865
+        }
+      }
+    },
+    {
+      "id": "T1",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:fire_wheat",
+          "potential": 0,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:gel_flower",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.007939721060375,
+        "first": 0.0178132945624314,
+        "upper": 0.008
+      },
+      "retained": 0.466246984377194,
+      "selected": {
+        "teaneko:wood_grass": {
+          "ordinaryFresh": 0.00744271755524952,
+          "fresh": 0.00744271755524952,
+          "returned": 0,
+          "perCheck": 0.00744271755524952,
+          "perSprout": 0.014885435110499
+        },
+        "teaneko:bamboo_grass": {
+          "ordinaryFresh": 0.000557282444750475,
+          "fresh": 0.000557282444750475,
+          "returned": 0,
+          "perCheck": 0.000557282444750475,
+          "perSprout": 0.00111456488950095
+        }
+      }
+    },
+    {
+      "id": "T2",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:fire_wheat",
+          "potential": 0,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:gel_flower",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "duplicateTarget": "teaneko:bamboo_grass",
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.007939721060375,
+        "first": 0.0178132945624314,
+        "upper": 0.008
+      },
+      "retained": 0.466246984377194,
+      "selected": {
+        "teaneko:wood_grass": {
+          "ordinaryFresh": 0.00712559881378061,
+          "fresh": 0.00762197020468745,
+          "returned": 0,
+          "perCheck": 0.00762197020468745,
+          "perSprout": 0.0152439404093749
+        },
+        "teaneko:bamboo_grass": {
+          "ordinaryFresh": 0.000176705536017198,
+          "fresh": 0.000189014897656274,
+          "returned": 0,
+          "perCheck": 0.000189014897656274,
+          "perSprout": 0.000378029795312548
+        },
+        "fixture:copy": {
+          "ordinaryFresh": 0.000176705536017198,
+          "fresh": 0.000189014897656274,
+          "returned": 0,
+          "perCheck": 0.000189014897656274,
+          "perSprout": 0.000378029795312548
+        }
+      }
+    },
+    {
+      "id": "T3",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:beetroot_seedling",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "duplicateTarget": "teaneko:fire_wheat",
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.00215921875,
+        "first": 0.04,
+        "upper": 0
+      },
+      "retained": 0.45784078125,
+      "selected": {
+        "teaneko:fire_wheat": {
+          "ordinaryFresh": 0.0179386979720976,
+          "fresh": 0.0197325677693073,
+          "returned": 0,
+          "perCheck": 0.0197325677693073,
+          "perSprout": 0.0394651355386147
+        },
+        "fixture:copy": {
+          "ordinaryFresh": 0.0179386979720976,
+          "fresh": 0.0197325677693073,
+          "returned": 0,
+          "perCheck": 0.0197325677693073,
+          "perSprout": 0.0394651355386147
+        }
+      }
+    },
+    {
+      "id": "G1",
+      "catalog": 35,
+      "plants": [
+        {
+          "id": "teaneko:wheat_seedling",
+          "potential": 0,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:oak_sapling",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.00695868465816216,
+        "first": 0.0233078184692051,
+        "upper": 0.00771036589923069
+      },
+      "retained": 0.462023130973402,
+      "selected": {
+        "teaneko:wheat_seedling": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0.46196538530024,
+          "perCheck": 0.46196538530024,
+          "perSprout": 0.923930770600479
+        },
+        "teaneko:oak_sapling": {
+          "ordinaryFresh": 0,
+          "fresh": 0,
+          "returned": 0.0000577456731625299,
+          "perCheck": 0.0000577456731625299,
+          "perSprout": 0.00011549134632506
+        },
+        "teaneko:willow_sapling": {
+          "ordinaryFresh": 0.00000186487177092415,
+          "fresh": 0.0000024243333022014,
+          "returned": 0,
+          "perCheck": 0.0000024243333022014,
+          "perSprout": 0.0000048486666044028
+        },
+        "teaneko:fire_wheat": {
+          "ordinaryFresh": 0.00409624651072819,
+          "fresh": 0.00532512046394665,
+          "returned": 0,
+          "perCheck": 0.00532512046394665,
+          "perSprout": 0.0106502409278933
+        },
+        "teaneko:wood_grass": {
+          "ordinaryFresh": 0.00319500867883955,
+          "fresh": 0.00415351128249141,
+          "returned": 0,
+          "perCheck": 0.00415351128249141,
+          "perSprout": 0.00830702256498283
+        }
+      }
+    },
+    {
+      "id": "X1",
+      "catalog": 37,
+      "plants": [
+        {
+          "id": "teaneko:oak_sapling",
+          "potential": 0,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:willow_sapling",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.00000165799763758616,
+        "first": 0.000137754958236529,
+        "upper": 0.00532682688446381
+      },
+      "retained": 0.494533760159662,
+      "selected": {
+        "teaneko:wax_spike": {
+          "ordinaryFresh": 0.000944496165728379,
+          "fresh": 0.00122784501544689,
+          "returned": 0,
+          "perCheck": 0.00122784501544689,
+          "perSprout": 0.00245569003089379
+        },
+        "teaneko:ink_orchid": {
+          "ordinaryFresh": 0.000848282403154667,
+          "fresh": 0.00110276712410107,
+          "returned": 0,
+          "perCheck": 0.00110276712410107,
+          "perSprout": 0.00220553424820214
+        }
+      }
+    },
+    {
+      "id": "X2",
+      "catalog": 39,
+      "plants": [
+        {
+          "id": "teaneko:wood_grass",
+          "potential": 0,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:bamboo_grass",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.0000674288442074624,
+        "first": 0.00157448519186408,
+        "upper": 0.00704801502926204
+      },
+      "retained": 0.491310070934666,
+      "selected": {
+        "teaneko:oak_sapling": {
+          "ordinaryFresh": 0.000407049442399358,
+          "fresh": 0.000529164275119165,
+          "returned": 0,
+          "perCheck": 0.000529164275119165,
+          "perSprout": 0.00105832855023833
+        },
+        "teaneko:willow_sapling": {
+          "ordinaryFresh": 0.00397789359184935,
+          "fresh": 0.00517126166940416,
+          "returned": 0,
+          "perCheck": 0.00517126166940416,
+          "perSprout": 0.0103425233388083
+        },
+        "teaneko:birch_sapling": {
+          "ordinaryFresh": 0.000181348478027496,
+          "fresh": 0.000235753021435745,
+          "returned": 0,
+          "perCheck": 0.000235753021435745,
+          "perSprout": 0.000471506042871489
+        },
+        "teaneko:cherry_sapling": {
+          "ordinaryFresh": 0.000233708487723794,
+          "fresh": 0.000303821034040932,
+          "returned": 0,
+          "perCheck": 0.000303821034040932,
+          "perSprout": 0.000607642068081865
+        },
+        "teaneko:wax_spike": {
+          "ordinaryFresh": 0.000182861793122554,
+          "fresh": 0.000237720331059321,
+          "returned": 0,
+          "perCheck": 0.000237720331059321,
+          "perSprout": 0.000475440662118641
+        },
+        "teaneko:ink_orchid": {
+          "ordinaryFresh": 0.000128475949717768,
+          "fresh": 0.000167018734633099,
+          "returned": 0,
+          "perCheck": 0.000167018734633099,
+          "perSprout": 0.000334037469266198
+        },
+        "teaneko:feather_reed": {
+          "ordinaryFresh": 0.00021176715032725,
+          "fresh": 0.000275297295425425,
+          "returned": 0,
+          "perCheck": 0.000275297295425425,
+          "perSprout": 0.00055059459085085
+        },
+        "teaneko:clay_lotus": {
+          "ordinaryFresh": 0.0000984451293416906,
+          "fresh": 0.000127978668144198,
+          "returned": 0,
+          "perCheck": 0.000127978668144198,
+          "perSprout": 0.000255957336288396
+        }
+      }
+    },
+    {
+      "id": "X3",
+      "catalog": 39,
+      "plants": [
+        {
+          "id": "teaneko:clay_lotus",
+          "potential": 0,
+          "traits": {
+            "mutable": 3
+          }
+        },
+        {
+          "id": "teaneko:willow_sapling",
+          "potential": 0,
+          "traits": {}
+        }
+      ],
+      "sprout": 0.5,
+      "empty": 0.5,
+      "pools": {
+        "intro": 0.00000104065080251706,
+        "first": 0.000158956549878212,
+        "upper": 0.008
+      },
+      "retained": 0.491840002799319,
+      "selected": {
+        "teaneko:ink_orchid": {
+          "ordinaryFresh": 0.00275719483001443,
+          "fresh": 0.00346827484236296,
+          "returned": 0,
+          "perCheck": 0.00346827484236296,
+          "perSprout": 0.00693654968472592
+        }
+      }
+    }
+  ]
+}

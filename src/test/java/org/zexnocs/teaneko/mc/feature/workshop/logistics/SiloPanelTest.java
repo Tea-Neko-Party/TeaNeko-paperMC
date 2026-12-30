@@ -33,6 +33,7 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
 import org.zexnocs.teaneko.mc.core.menu.IFoliaInventoryMenu;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopEdit;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver.Change;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
@@ -55,6 +56,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -77,9 +79,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
  * 从首页通过真实投料页核对仓前改品、中枢存取、失效选择与数量回执。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 final class SiloPanelTest {
     private final FoliaOnlinePlayerRef ref = new FoliaOnlinePlayerRef(UUID.randomUUID(), "Felix", UUID.randomUUID());
@@ -295,7 +297,7 @@ final class SiloPanelTest {
         assertEquals(Set.of(9, 10, 38, 42), buttons.keySet());
         actions.click(buttons, 10, LEFT);
         assertEquals(50, actions.icon(buttons, 31).getAmount());
-        expectStockLine(31, "group_amount", Map.of("amount", 50));
+        expectStockLine(31, "group_balance", Map.of("amount", 50, "excess", 50));
         expectStockLine(31, "group_room", Map.of("room", 8142));
         var location = panel.labels.render("logistics.teaneko.location", Map.of("world", "world", "x", 2,
                 "y", 65, "z", 3));
@@ -307,15 +309,15 @@ final class SiloPanelTest {
 
         when(panel.workshop.online(silo)).thenReturn(false);
         logistics.changed(silo, Change.UNLOADED);
-        expectStockLine(31, "group_amount", Map.of("amount", 30));
+        expectStockLine(31, "group_balance", Map.of("amount", 30, "excess", 30));
         expectStockLine(31, "group_room", Map.of("room", 4066));
         when(panel.workshop.online(silo)).thenReturn(true);
         logistics.changed(silo, Change.LOADED);
-        expectStockLine(31, "group_amount", Map.of("amount", 50));
+        expectStockLine(31, "group_balance", Map.of("amount", 50, "excess", 50));
         menu.click(9, LEFT);
         when(panel.workshop.pending(second)).thenReturn(true);
         logistics.changed(second, Change.UPDATED);
-        expectStockLine(31, "group_amount", Map.of("amount", 20));
+        expectStockLine(31, "group_balance", Map.of("amount", 20, "excess", 20));
         expectStockLine(31, "group_room", Map.of("room", 4076));
         when(panel.workshop.find(silo.instanceId())).thenReturn(null);
         logistics.changed(silo, Change.REMOVED);
@@ -324,6 +326,79 @@ final class SiloPanelTest {
         logistics.changed(hub, Change.UPDATED);
         assertTrue(buttons.isEmpty());
         verify(player).closeInventory();
+    }
+
+    @Test
+    void excessIsCountedPerSiloAndHandWithdrawalCanReachTheReserve() throws Exception {
+        var second = new MachineRef(new FoliaBlockPosition(worldId, 3, 65, 3), SILO, UUID.randomUUID(), ref.uuid());
+        var third = new MachineRef(new FoliaBlockPosition(worldId, 4, 65, 3), SILO, UUID.randomUUID(), ref.uuid());
+        var original = new SiloStock(wheat, 96, null);
+        when(panel.settings.stock(silo)).thenReturn(original);
+        when(panel.settings.stock(second)).thenReturn(new SiloStock(wheat, 8, null));
+        when(panel.settings.stock(third)).thenReturn(new SiloStock(wheat, 24, null));
+        var workshop = panel.workshop;
+        when(workshop.read(silo, Reserve.KEY, Reserve.class, Reserve.EMPTY)).thenReturn(new Reserve(1, 64));
+        when(workshop.read(second, Reserve.KEY, Reserve.class, Reserve.EMPTY)).thenReturn(new Reserve(1, 16));
+        when(workshop.read(third, Reserve.KEY, Reserve.class, Reserve.EMPTY)).thenReturn(new Reserve(1, 4));
+        openStocks(List.of(silo, second, third));
+        actions.click(buttons, 10, LEFT);
+        expectStockLine(31, "group_balance", Map.of("amount", 128, "excess", 52));
+        expectStockLine(31, "group_room", Map.of("room", 12160));
+        expectStockLine(33, "selected_balance", Map.of("reserve", 16, "excess", 0));
+        when(workshop.pending(third)).thenReturn(true);
+        logistics.changed(third, Change.UPDATED);
+        expectStockLine(31, "group_balance", Map.of("amount", 104, "excess", 32));
+        when(workshop.pending(third)).thenReturn(false);
+        menu.click(9, LEFT);
+        expectStockLine(33, "selected_balance", Map.of("reserve", 64, "excess", 32));
+
+        // 从真实按钮进入取货，背包交付由夹具模拟，刷新使用取货事务写回的仓而非预设余量。
+        var access = new Access(hub, silo, workshop.read(silo, NetworkRoutes.KEY, Membership.class, Membership.NONE));
+        var storage = new SiloAccess(workshop, panel.execution);
+        when(panel.storage.withdraw(eq(access), eq(ref), any(), eq(wheat), eq(false)))
+                .thenAnswer(call -> storage.withdraw(access, ref, call.getArgument(2), wheat, false));
+        when(panel.execution.supplyForPlayer(eq(ref), any())).thenAnswer(call ->
+                completedFuture(call.<Function<Player, ?>>getArgument(1).apply(player)));
+        var edit = mock(IWorkshopEdit.class);
+        when(edit.require(silo, 7, true)).thenReturn(true);
+        when(edit.read(silo, SiloStock.KEY, SiloStock.class, SiloStock.EMPTY)).thenReturn(original);
+        when(edit.withdraw(wheat, 64)).thenReturn(completedFuture(64));
+        when(workshop.submit(eq(hub), eq(ref), any(), any())).thenAnswer(call -> {
+            WorkshopRequest request = call.getArgument(2);
+            Function<IWorkshopEdit, CompletionStage<Integer>> work = call.getArgument(3);
+            return work.apply(edit).thenApply(moved -> new Transfer(request.opId(), moved, Transfer.Status.COMMITTED));
+        });
+        menu.click(33, LEFT);
+        var after = ArgumentCaptor.forClass(SiloStock.class);
+        verify(edit).write(eq(silo), eq(SiloStock.KEY), after.capture());
+        assertEquals(32, after.getValue().amount());
+        when(panel.settings.stock(silo)).thenReturn(after.getValue());
+        when(workshop.revision(silo)).thenReturn(8L);
+        logistics.changed(silo, Change.UPDATED);
+        expectStockLine(31, "group_balance", Map.of("amount", 64, "excess", 20));
+        expectStockLine(33, "selected_balance", Map.of("reserve", 64, "excess", 0));
+    }
+
+    @Test
+    void reloadBetweenStockAndReserveCannotMixTwoGenerations() throws Exception {
+        when(panel.settings.stock(silo)).thenReturn(new SiloStock(wheat, 20, null));
+        openStocks(List.of(silo));
+        actions.click(buttons, 9, LEFT);
+        expectStockLine(31, "group_balance", Map.of("amount", 20, "excess", 20));
+
+        // 目录仍见旧仓，实存读取后同修订重载。新共留不得套到旧实存，原选仓也不能继续取货。
+        var epoch = new AtomicLong();
+        when(panel.workshop.loadEpoch(silo)).thenAnswer(call -> epoch.get());
+        when(panel.workshop.read(silo, Reserve.KEY, Reserve.class, Reserve.EMPTY))
+                .thenReturn(Reserve.EMPTY).thenAnswer(call -> {
+                    epoch.incrementAndGet();
+                    return new Reserve(1, 8);
+                });
+        buttons = menu.draw();
+        assertFalse(buttons.containsKey(31));
+        assertFalse(buttons.containsKey(33));
+        assertFalse(buttons.containsKey(29));
+        assertEquals(Material.BARREL, actions.icon(buttons, 9).getType());
     }
 
     @Test
@@ -336,7 +411,7 @@ final class SiloPanelTest {
         openStocks(List.of(untyped, silo, far));
         var previous = buttons;
         actions.click(buttons, 9, LEFT);
-        expectStockLine(31, "group_amount", Map.of("amount", 0));
+        expectStockLine(31, "group_balance", Map.of("amount", 0, "excess", 0));
         expectStockLine(31, "group_room", Map.of("room", 4096));
         assertTrue(buttons.containsKey(29));
         when(panel.workshop.read(silo, NetworkRoutes.KEY, Membership.class, Membership.NONE))
@@ -351,7 +426,7 @@ final class SiloPanelTest {
         actions.click(previous, 9, LEFT);
         assertFalse(menu.draw().containsKey(29));
         menu.click(9, LEFT);
-        expectStockLine(31, "group_amount", Map.of("amount", 12));
+        expectStockLine(31, "group_balance", Map.of("amount", 12, "excess", 12));
         assertTrue(menu.draw().containsKey(33));
     }
 
@@ -484,6 +559,8 @@ final class SiloPanelTest {
         var route = new NetworkRoutes.Route(source, collector, silo, wheat);
         var paused = new NetworkRoutes.Permit(UUID.randomUUID(), route, false);
         when(panel.workshop.machines(ref.uuid())).thenReturn(List.of(silo, source, collector));
+        // 新绑定的提取机尚未写入工艺字段，读取时沿用工坊提供的初始值。
+        when(panel.workshop.read(eq(source), anyString(), any(), any())).thenAnswer(call -> call.getArgument(3));
         when(panel.workshop.read(collector, NetworkRoutes.KEY, Collector.class, Collector.EMPTY))
                 .thenReturn(new Collector(null, silo.instanceId(), null, false));
         when(panel.workshop.read(collector, CollectionPermits.KEY, CollectionPermits.class, CollectionPermits.EMPTY))

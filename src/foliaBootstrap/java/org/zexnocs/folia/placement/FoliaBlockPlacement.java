@@ -59,12 +59,12 @@ import java.util.IdentityHashMap;
 import java.util.List;
 
 /**
- * Folia 26.3 的副手放置入口。按原生命中规则预判，事件、撤回和消耗全部由原生栈负责。
+ * Folia 26.3 的副手放置入口。按原生命中规则预判，原生栈负责事件、撤回和未移交的消耗。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.13.0
  */
 @NullMarked
 public final class FoliaBlockPlacement implements IFoliaBlockPlacement {
@@ -146,7 +146,7 @@ public final class FoliaBlockPlacement implements IFoliaBlockPlacement {
      */
     public static boolean dispatch(BlockPlaceEvent event) {
         if (!PLACING.isBound() || !PLACING.get().pending) {
-            return event.callEvent();
+            return FoliaPlacementSequence.dispatch(event, event::callEvent);
         }
         var attempt = PLACING.get();
         // 先消费绑定。即使同人同手同格，监听器中的下一次放置也必须凭自己的上下文进入。
@@ -154,7 +154,8 @@ public final class FoliaBlockPlacement implements IFoliaBlockPlacement {
         if (event.getHand() != EquipmentSlot.OFF_HAND || event.getPlayer() != attempt.placement.player()) {
             return event.callEvent();
         }
-        boolean accepted = FoliaPlacementEvents.dispatch(event, () -> attempt.allows(event));
+        boolean accepted = FoliaPlacementSequence.dispatch(event,
+                () -> FoliaPlacementEvents.dispatch(event, () -> attempt.allows(event)));
         if (!accepted && attempt.bucket && !(event instanceof BlockMultiPlaceEvent)) {
             // #31 只撤回细雪主格，失败返回会丢弃其余捕获格的通知。只登记位置，原生广播时再读最终状态。
             var level = (ServerLevel) attempt.placement.context().getLevel();
@@ -371,9 +372,9 @@ public final class FoliaBlockPlacement implements IFoliaBlockPlacement {
      * 数量仍相同的原栈提交扣料，所以即使是原地改名也必须在事件仍可撤回时拒绝。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/30
      * @since MC-1.9.0
-     * @version MC-1.9.0
+     * @version MC-1.13.0
      */
     private static final class Attempt {
         private final Placement placement;
@@ -399,7 +400,7 @@ public final class FoliaBlockPlacement implements IFoliaBlockPlacement {
         private boolean use() {
             var context = placement.context();
             var off = context.getItemInHand();
-            var result = off.useOn(context);
+            var result = FoliaPlacementSequence.useStack(off, context, null);
             if (!(result instanceof InteractionResult.Success success) || !success.wasItemInteraction()
                     || !placement.target().equals(success.paperSuccessContext().placedPos())) {
                 return false;

@@ -40,9 +40,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterCycle.Statu
  * 在无服务端环境装配育种与栽培盆物品，供规则和菜单测试共用。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 abstract class PlanterTestFixture {
     static final NamespacedKey TWIN = new NamespacedKey("teaneko", "cat_tail");
@@ -68,7 +68,7 @@ abstract class PlanterTestFixture {
                 Material.BEETROOT_SEEDS, Material.PUMPKIN_SEEDS, Material.MELON_SEEDS, Material.CARROT, Material.POTATO,
                 Material.MOSS_CARPET, Material.OXEYE_DAISY, Material.PINK_TULIP, Material.GHAST_TEAR,
                 Material.BLAZE_POWDER, Material.SLIME_BALL, Material.ROTTEN_FLESH, Material.LEATHER,
-                Material.BEETROOT, Material.PUMPKIN, Material.MELON_SLICE)) {
+                Material.BEETROOT, Material.PUMPKIN, Material.MELON_SLICE, Material.PISTON, Material.HOPPER)) {
             materials.add(material.getKey());
         }
         for (var row : HybridFile.bundled().species().values()) {
@@ -98,11 +98,14 @@ abstract class PlanterTestFixture {
                 .thenAnswer(call -> stacks.stack(call.getArgument(0), call.getArgument(1), new HashMap<>()));
         var definitions = new ArrayList<>(PlanterCropFixture.ITEMS);
         definitions.addAll(content.items());
-        var reed = mock(IFoliaItemDefinition.class);
-        when(reed.key()).thenReturn(REED);
-        when(reed.version()).thenReturn(1);
-        when(reed.createStack()).thenAnswer(call -> ItemStack.of(Material.PAPER));
-        definitions.add(reed);
+        for (var key : List.of(REED, new NamespacedKey("teaneko", "paddle_wheel"),
+                new NamespacedKey("teaneko", "bud_amber"))) {
+            var part = mock(IFoliaItemDefinition.class);
+            when(part.key()).thenReturn(key);
+            when(part.version()).thenReturn(1);
+            when(part.createStack()).thenAnswer(call -> ItemStack.of(Material.PAPER));
+            definitions.add(part);
+        }
         items = new FoliaItemService(() -> definitions);
         var plugin = mock(JavaPlugin.class);
         when(plugin.namespace()).thenReturn("teanekomc");

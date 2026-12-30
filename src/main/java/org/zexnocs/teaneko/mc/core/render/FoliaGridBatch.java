@@ -1,6 +1,5 @@
 package org.zexnocs.teaneko.mc.core.render;
 
-import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockSupport;
@@ -8,7 +7,6 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.core.actuator.task.result.TaskFuture;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
-import org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridModel;
 import org.zexnocs.teaneko.mc.core.render.model.FoliaGridSize;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
@@ -24,13 +22,15 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
+import static org.zexnocs.teaneko.mc.core.render.FoliaDisplayAtlas.Entry.codeOf;
+
 /**
  * 同一区块的各高度、各网格共用一次 Region 调度。只提交发生更新的组，卸载和停服撤回待发任务。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.3.2
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 final class FoliaGridBatch implements AutoCloseable {
     private final ConcurrentMap<FoliaViewChunk, Batch> chunks = new ConcurrentHashMap<>();
@@ -94,7 +94,7 @@ final class FoliaGridBatch implements AutoCloseable {
 
     /** 只记录本次修订。相同修订仍允许显式恢复意外丢失的展示。 */
     void update(Block block, FoliaBlockPosition position, long revision, FoliaDisplayAtlas.@Nullable Entry base,
-                FoliaDisplayAtlas.@Nullable Entry detail, boolean swing, @Nullable FoliaViewFrame cover) {
+                FoliaDisplayAtlas.Upper upper, boolean swing, @Nullable FoliaViewFrame cover) {
         if (closed) {
             return;
         }
@@ -131,9 +131,11 @@ final class FoliaGridBatch implements AutoCloseable {
                 }
             }
         }
-        group.slots[slot] = base == null ? FoliaGridModel.EMPTY : base.code();
-        int top = key.slot(position, true);
-        group.slots[top] = detail == null || swing ? FoliaGridModel.EMPTY : detail.code();
+        var detail = upper.detail();
+        group.slots[slot] = codeOf(base);
+        group.slots[slot + size.area()] = swing ? FoliaGridModel.EMPTY : codeOf(detail);
+        group.slots[slot + 2 * size.area()] = codeOf(upper.extraA());
+        group.slots[slot + 3 * size.area()] = codeOf(upper.extraB());
         // 隐藏和恢复上层必须和独立展示在同一回调内提交，避免一格同时出现两株。
         if (swing || group.moving[slot]) {
             var overlay = new FoliaDisplayKey(position, FoliaGridSize.ONE, true);
@@ -214,8 +216,7 @@ final class FoliaGridBatch implements AutoCloseable {
                 if (previous != null && !previous.equals(next)) {
                     removals.add(previous);
                 }
-                updates.put(next, new FoliaDisplayImage(key.size().item(), Material.PAPER, 0,
-                        FoliaViewRotation.NONE, 0, 0, Arrays.asList(slots)));
+                updates.put(next, FoliaDisplayImage.grid(key.size(), slots));
             } catch (RuntimeException failure) {
                 logger.warn("方块渲染", "组合展示失败：" + key.origin(), failure);
             }
@@ -246,23 +247,24 @@ final class FoliaGridBatch implements AutoCloseable {
         }
     }
 
-    /** 固定组直接使用工作区。合并组只在本轮有变化时按行复制两层，不改变原格的修订和摆动。 */
+    /** 合并组逐层按新行宽重排，基础组保留完整工作区，拆分时无需还原修订和摆动。 */
     private String[] compose(Batch batch, FoliaDisplayKey key) {
         var target = key.size();
         if (target == size) {
             return batch.groups.get(key).slots;
         }
-        var slots = new String[2 * target.area()];
+        var slots = new String[FoliaGridSize.LAYERS * target.area()];
         var origin = key.origin();
         for (int z = 0; z < target.depth(); z += size.depth()) {
             for (int x = 0; x < target.width(); x += size.width()) {
                 var corner = new FoliaBlockPosition(origin.worldId(), origin.x() + x, origin.y(), origin.z() + z);
                 var source = batch.groups.get(new FoliaDisplayKey(corner, size, false)).slots;
-                for (int row = 0; row < size.depth(); row++) {
-                    int from = row * size.width();
-                    int to = target.slot(x, z + row, false);
-                    System.arraycopy(source, from, slots, to, size.width());
-                    System.arraycopy(source, from + size.area(), slots, to + target.area(), size.width());
+                for (int layer = 0; layer < FoliaGridSize.LAYERS; layer++) {
+                    for (int row = 0; row < size.depth(); row++) {
+                        int from = size.slot(0, row, layer);
+                        int to = target.slot(x, z + row, layer);
+                        System.arraycopy(source, from, slots, to, size.width());
+                    }
                 }
             }
         }
@@ -333,9 +335,9 @@ final class FoliaGridBatch implements AutoCloseable {
      * 区块内单一高度的网格。槽位是可复用工作区，只有提交时复制为不可变图像。
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/30
      * @since MC-1.3.2
-     * @version MC-1.5.0
+     * @version MC-1.14.0
      */
     private static final class Group {
         private final String[] slots;
@@ -345,7 +347,7 @@ final class FoliaGridBatch implements AutoCloseable {
         private int occupied;
 
         private Group(int area) {
-            slots = new String[area * 2];
+            slots = new String[area * FoliaGridSize.LAYERS];
             Arrays.fill(slots, FoliaGridModel.EMPTY);
             revisions = new long[area];
             moving = new boolean[area];

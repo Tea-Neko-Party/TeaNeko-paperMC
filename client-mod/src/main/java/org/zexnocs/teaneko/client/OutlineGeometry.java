@@ -20,15 +20,20 @@ import java.util.List;
  * 用网格提交前的同一批顶点和图集像素烘焙局部选框。只在首次瞄准时展开透明轮廓，不持有图集。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 final class OutlineGeometry {
+    private final boolean selectable;
     private final List<Face> solid = new ArrayList<>();
     private final List<OutlineCutout> cutouts = new ArrayList<>();
     private boolean hasQuads;
     private @Nullable VoxelShape cached;
+
+    OutlineGeometry(boolean selectable) {
+        this.selectable = selectable;
+    }
 
     /** 与全透明四边形区分，缺失几何的模型不能接管绘制。 */
     boolean hasQuads() {
@@ -41,6 +46,10 @@ final class OutlineGeometry {
      */
     void add(PoseStack.Pose transform, BakedQuad quad) {
         hasQuads = true;
+        // 装饰件仍需验证静态几何存在，无需读取透明像素或保存选框曲面。
+        if (!selectable) {
+            return;
+        }
         var sprite = quad.materialInfo().sprite();
         var image = sprite.contents();
         var corners = new Vec3[4];

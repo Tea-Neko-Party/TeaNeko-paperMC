@@ -21,9 +21,9 @@ import java.util.List;
  * @param z 网格西北角世界 Z
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.4.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 record MeshTile(int x, int y, int z) {
     static final int WIDTH = 8;
@@ -83,7 +83,7 @@ record MeshTile(int x, int y, int z) {
     record Geometry(List<Surface> surfaces, AABB bounds, List<Part> parts, long nanos) {
     }
 
-    /** 按同高局部坐标直接索引，堆叠层独立选模。 */
+    /** 同格只取一次光，普通网格和光影物品按底座、中件、附属件的顺序共用这一批部件。 */
     List<Part> capture(ClientLevel level, MeshLibrary library, ViewState.@Nullable Row snapshot) {
         if (snapshot == null) {
             return List.of();
@@ -106,6 +106,12 @@ record MeshTile(int x, int y, int z) {
                     var motion = snapshot.motions().get(index);
                     parts.add(new Part(col, row, light, cell.detail(), library.model(cell.detail()),
                             motion != null && motion.end() > now ? motion : null));
+                    if (cell.extraA() >= 0) {
+                        parts.add(new Part(col, row, light, cell.extraA(), library.model(cell.extraA()), null));
+                    }
+                    if (cell.extraB() >= 0) {
+                        parts.add(new Part(col, row, light, cell.extraB(), library.model(cell.extraB()), null));
+                    }
                 }
             }
         }

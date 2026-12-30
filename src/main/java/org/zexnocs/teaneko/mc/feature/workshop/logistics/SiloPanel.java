@@ -13,6 +13,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopIcons;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsPage.Deposit;
+import org.zexnocs.teaneko.mc.feature.workshop.logistics.NetworkRoutes.Reserve;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.SiloAccess.Access;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.SiloAccess.Slot;
 
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletionStage;
 
 import static java.util.concurrent.CompletableFuture.completedFuture;
@@ -36,9 +38,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsPage.ST
  * 单品仓的实体域页面。仓前和中枢选择的实仓共用存取动作，跨页只保留实仓、凭证和已选槽位的快照。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 final class SiloPanel {
     private final LogisticsPage page;
@@ -116,8 +118,21 @@ final class SiloPanel {
             view.selected = null;
             chosen = null;
         }
-        page.window.selectedSilo = view.selected;
         var selected = chosen == null ? null : selection(chosen.access(), chosen.revision());
+        Reserve reserve = null;
+        if (chosen != null && chosen.stock().sample() != null && selected == null && !view.filtering) {
+            for (var group : stocks.groups()) {
+                if (group.rows().contains(chosen)) {
+                    reserve = summary(group, chosen, available);
+                    break;
+                }
+            }
+            if (reserve == null) {
+                view.selected = null;
+                chosen = null;
+            }
+        }
+        page.window.selectedSilo = view.selected;
         int count = 0;
         for (int i = 0; i < order.size(); i++) {
             var access = order.get(i);
@@ -162,33 +177,59 @@ final class SiloPanel {
         }
         page.link(42, page.icon("gear", Material.COMPARATOR, page.tr(L + "settings"),
                 page.tr(H + "routes")), next -> new MachinePanel(next).hubSettings());
-        if (chosen == null) {
-            return;
+        if (chosen != null) {
+            transfers(chosen.access(), chosen.stock(), reserve);
         }
-        transfers(chosen.access(), chosen.stock());
-        if (chosen.stock().sample() == null) {
-            return;
-        }
-        for (var group : stocks.groups()) {
-            if (!group.rows().contains(chosen)) {
+    }
+
+    /**
+     * 目录早于库存采集，须按库存原修订另读共留。读期失效的仓本帧同时从实仓格和汇总中撤下。
+     *
+     * @param group 已按完整品样合组的实仓
+     * @param chosen 玩家选中的实仓
+     * @param available 本帧仍可操作的实仓
+     * @return 取货提示复用的本仓共留，选中仓失效时不显示合计
+     */
+    private @Nullable Reserve summary(HubStock.Group group, HubStock.Row chosen, Map<Access, HubStock.Row> available) {
+        var workshop = page.panel.workshop;
+        Reserve selected = null;
+        int amount = 0;
+        int room = 0;
+        int excess = 0;
+        var sources = new ArrayList<Component>();
+        for (var row : group.rows()) {
+            var silo = row.access().silo();
+            var reserve = workshop.read(silo, Reserve.KEY, Reserve.class, Reserve.EMPTY);
+            if (!page.panel.storage.allowed(row.access()) || row.revision() != workshop.revision(silo)
+                    || row.epoch() != workshop.loadEpoch(silo)) {
+                available.remove(row.access());
                 continue;
             }
-            var hints = new ArrayList<Component>();
-            hints.add(page.tr(H + "stock.group_amount", "amount", group.amount()));
-            hints.add(page.tr(H + "stock.group_room", "room", group.room()));
-            for (var row : group.rows()) {
-                var stock = row.stock();
-                hints.add(page.tr(H + "stock.group_source", "location", page.location(row.access().silo(), page.world),
-                        "amount", stock.amount(), "room", stock.limit() - stock.amount()));
+            if (row.equals(chosen)) {
+                selected = reserve;
             }
-            hints.add(page.tr(H + "stock.group_hint").color(AQUA));
-            var sum = WorkshopIcons.icon("sum", Material.PAPER, page.textured);
-            if (group.amount() > 1 && group.amount() <= sum.getMaxStackSize()) {
-                sum.setAmount(group.amount());
-            }
-            page.buttons.put(31, page.button(sum, page.name(group.sample()), hints));
-            break;
+            var stock = row.stock();
+            int free = stock.limit() - stock.amount();
+            amount += stock.amount();
+            room += free;
+            excess += Math.max(0, stock.amount() - reserve.amount());
+            sources.add(page.tr(H + "stock.group_source", "location", page.location(silo, page.world),
+                    "amount", stock.amount(), "room", free));
         }
+        if (selected == null) {
+            return null;
+        }
+        var hints = new ArrayList<Component>();
+        hints.add(page.tr(H + "stock.group_balance", "amount", amount, "excess", excess));
+        hints.add(page.tr(H + "stock.group_room", "room", room));
+        hints.addAll(sources);
+        hints.add(page.tr(H + "stock.group_readonly").color(AQUA));
+        var sum = WorkshopIcons.icon("sum", Material.PAPER, page.textured);
+        if (amount > 1 && amount <= sum.getMaxStackSize()) {
+            sum.setAmount(amount);
+        }
+        page.buttons.put(31, page.button(sum, page.name(group.sample()), hints));
+        return selected;
     }
 
     /** 条件切换与同品可以叠加。只有手点重排时才对全部原仓重新拍下顺序。 */
@@ -290,7 +331,7 @@ final class SiloPanel {
             preview(selected);
             return;
         }
-        transfers(access, stock);
+        transfers(access, stock, null);
         if (sample == null) {
             page.buttons.put(22, page.icon("untyped", Material.BARRIER, page.tr(SUPPLY + "edit"),
                     page.tr(SUPPLY + "untyped")));
@@ -319,8 +360,8 @@ final class SiloPanel {
         return selected;
     }
 
-    /** 仓前与中枢只从所选仓提货。上限是一组，以实际成交量回执。 */
-    private void transfers(Access access, SiloStock stock) {
+    /** 仓前与中枢只从所选仓提货。中枢提示共留对自动补料的影响，手取仍以一组为上限。 */
+    private void transfers(Access access, SiloStock stock, @Nullable Reserve reserve) {
         boolean local = page.entry.equals(access.silo());
         var sample = stock.sample();
         boolean full = sample != null && stock.amount() == stock.limit();
@@ -334,15 +375,27 @@ final class SiloPanel {
         page.buttons.put(local ? STORE : REMOTE_STORE, page.icon("inlet_storage", Material.HOPPER,
                 page.tr(S + "deposit"), hints.toArray(Component[]::new)));
         int slot = local ? 15 : 33;
+        var lines = new ArrayList<Component>();
+        if (sample != null && stock.amount() > 0) {
+            lines.add(page.tr(S + "stock", "product", page.name(sample), "amount", stock.amount(),
+                    "limit", stock.limit()));
+        }
+        if (reserve != null) {
+            lines.add(page.tr(H + "stock.selected_balance", "reserve", reserve.amount(),
+                    "excess", Math.max(0, stock.amount() - reserve.amount())));
+        }
         if (sample == null || stock.amount() == 0) {
+            lines.add(page.tr(S + "withdraw.empty"));
             page.buttons.put(slot, page.icon("withdraw", Material.CHEST, page.tr(S + "withdraw"),
-                    page.tr(S + "withdraw.empty")));
+                    lines.toArray(Component[]::new)));
             return;
         }
         int amount = Math.min(stock.amount(), sample.maxStackSize());
-        var take = page.button(sample.item(amount), page.tr(S + "withdraw"), List.of(
-                page.tr(S + "stock", "product", page.name(sample), "amount", stock.amount(), "limit", stock.limit()),
-                page.tr(S + "withdraw.hint")));
+        lines.add(page.tr(S + "withdraw.hint"));
+        if (reserve != null) {
+            lines.add(page.tr(H + "stock.selected_take").color(AQUA));
+        }
+        var take = page.button(sample.item(amount), page.tr(S + "withdraw"), lines);
         page.buttons.put(slot, page.act(take, click -> {
             boolean one = click.click() == ClickType.RIGHT;
             var transfer = page.panel.storage.withdraw(access, click.player(), click.clickId(), sample, one);

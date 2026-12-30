@@ -6,6 +6,8 @@ import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropTrait;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.HybridSnapshot;
 
+import java.math.BigDecimal;
+import java.math.MathContext;
 import java.util.List;
 import java.util.Map;
 
@@ -18,9 +20,9 @@ import static org.zexnocs.teaneko.mc.feature.breeding.api.CropTrait.Pool.TIER;
  * 未绑定的定义不会产生新物种、定向目标或玩家可见入口。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/29
  * @since MC-1.6.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 final class NekoTraits {
     private NekoTraits() {
@@ -96,6 +98,9 @@ final class NekoTraits {
             return increase(factor.getAsDouble() * level);
         }
         if (id.equals("mutable")) {
+            if (formula.extension()) {
+                return Map.of("limit", mutableLimit(formula.mutable(level, 1)));
+            }
             if (!snapshot.portable() || !formula.additiveWeight()) {
                 return null;
             }
@@ -132,6 +137,12 @@ final class NekoTraits {
             return Map.of("sproutFactor", CropText.decimal(factor, 2), "mutationFactor", CropText.decimal(retained, 2));
         }
         return Map.of("factor", CropText.decimal(factor, 2));
+    }
+
+    /** 图鉴和预测共用相对增幅。按有效数字消除乘法尾差，极小的自定义上限仍能显示。 */
+    static String mutableLimit(double factor) {
+        return BigDecimal.valueOf(factor).movePointRight(2).round(MathContext.DECIMAL64)
+                .stripTrailingZeros().toPlainString();
     }
 
     /** 遍历出苗公式的有限输入域，含不同特性的组合。零基准不能用作分母。 */

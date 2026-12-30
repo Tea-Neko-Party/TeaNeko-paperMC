@@ -27,9 +27,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsContent
  * 原品样可以留到试送后的下一次选择，提交始终使用本人刚核对过的那一张预览。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.11.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 final class OutputPanel extends LogisticsDisplay {
     private final LogisticsPage page;
@@ -149,7 +149,7 @@ final class OutputPanel extends LogisticsDisplay {
         if (previous != null) {
             var status = panel.service.collection().status(previous);
             if (status.problem() != null) {
-                page.buttons.put(31, icon("read_blocked", Material.BARRIER, problemLine(status.problem())));
+                page.buttons.put(31, icon("read_blocked", Material.BARRIER, outputProblem(status.problem())));
             } else if (status.sent() > 0) {
                 page.buttons.put(31, icon("read_receipt", Material.PAPER, tr(OUTPUT + "sent", "amount", status.sent())));
             }
@@ -171,7 +171,13 @@ final class OutputPanel extends LogisticsDisplay {
         }
     }
 
-    /** 最近实送只展示该许可的已知记录，空口提示使用加工机文案，不能误报盆产。 */
+    /**
+     * 最近实送仅作历史记录，等待原因取自该许可当前的收集状态。
+     *
+     * @param route 成品出口与收货仓之间的路线
+     * @param permit 已有许可，尚未授权的候选为空
+     * @return 列表和详情共用的线路说明
+     */
     private ArrayList<Component> description(Route route, @Nullable Permit permit) {
         var lines = new ArrayList<Component>();
         lines.add(tr(OUTPUT + "source", "machine", device(route.source())));
@@ -182,17 +188,13 @@ final class OutputPanel extends LogisticsDisplay {
             lines.add(permit.enabled() ? tr(OUTPUT + "active").color(GREEN) : tr(OUTPUT + "paused").color(YELLOW));
             lines.add(status.sent() > 0 ? tr(OUTPUT + "sent", "amount", status.sent()) : tr(OUTPUT + "no_record"));
             if (status.problem() != null) {
-                lines.add(problemLine(status.problem()));
+                lines.add(outputProblem(status.problem()));
                 if ("untyped".equals(status.problem())) {
                     lines.add(tr(L + "help.untyped"));
                 }
             }
         }
         return lines;
-    }
-
-    private Component problemLine(String problem) {
-        return ("empty".equals(problem) ? tr("processing.teaneko.output.empty") : reason(problem)).color(RED);
     }
 
     /** 只对本帧选中的许可提供管理，撤销再授权的同品同向线路也必须重新选择。 */
@@ -263,10 +265,11 @@ final class OutputPanel extends LogisticsDisplay {
         var product = item == null ? reason("mismatch").color(RED)
                 : tr(OUTPUT + "product", "product", item.effectiveName().hoverEvent(null));
         if (expected.problem() != null) {
+            var problem = outputProblem(expected.problem());
             if ("untyped".equals(expected.problem())) {
-                page.overview(problemLine(expected.problem()), product, tr(L + "help.untyped"));
+                page.overview(problem, product, tr(L + "help.untyped"));
             } else {
-                page.overview(problemLine(expected.problem()), product);
+                page.overview(problem, product);
             }
             return;
         }

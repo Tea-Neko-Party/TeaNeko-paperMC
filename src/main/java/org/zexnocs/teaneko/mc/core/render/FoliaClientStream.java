@@ -17,9 +17,9 @@ import java.util.concurrent.ThreadLocalRandom;
  * 借用 Region 的不可变层作差分基准。原版组合边长和展示编号都不进入同步。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.4.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 final class FoliaClientStream {
     /**
@@ -143,7 +143,7 @@ final class FoliaClientStream {
                     if (before != null && before.instance().equals(cell.instance()) && (cell.detail() < 0
                             || before.detail() >= 0 && before.part().equals(cell.part()))) {
                         changes.put(index, new IViewChange.Update(next.revision(), next.base(), next.detail(),
-                                next.radians(), next.ticks()));
+                                next.radians(), next.ticks(), next.extraA(), next.extraB()));
                     } else {
                         changes.put(index, next);
                     }

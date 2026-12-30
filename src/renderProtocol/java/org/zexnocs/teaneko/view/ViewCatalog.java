@@ -15,12 +15,12 @@ import java.util.regex.Pattern;
  * @param models 本次构建实际允许的外观组合
  *
  * @author zExNocs
- * @date 2026/12/24
+ * @date 2026/12/30
  * @since MC-1.4.0
- * @version MC-1.5.0
+ * @version MC-1.14.0
  */
 public record ViewCatalog(int format, List<Model> models) {
-    public static final int FORMAT = 1;
+    public static final int FORMAT = 2;
     public static final String RESOURCE = "teaneko:render/catalog.json";
     public static final String FILE = "assets/teaneko/render/catalog.json";
     public static final String ITEM = "teaneko:item";
@@ -81,24 +81,45 @@ public record ViewCatalog(int format, List<Model> models) {
     }
 
     /**
+     * 普通模型保留既有选取语义。装饰中件及同一实例的两个附属件只参与绘制。
+     *
+     * @author zExNocs
+     * @date 2026/12/30
+     * @since MC-1.14.0
+     * @version MC-1.14.0
+     */
+    public enum Role {
+        NORMAL, DECORATION, EXTRA_A, EXTRA_B
+    }
+
+    /**
      * 一个可绘制的外观，资源由同一份资源包提供。
      *
      * @param key 稳定键
      * @param asset 对应的单格物品入口
      * @param lift 距方块底面的偏移
      * @param capability 客户端应具备的绘制能力
+     * @param role 同格组合时的绘制位置与选取职责
      *
      * @author zExNocs
-     * @date 2026/12/24
+     * @date 2026/12/30
      * @since MC-1.4.0
-     * @version MC-1.5.0
+     * @version MC-1.14.0
      */
-    public record Model(Key key, String asset, float lift, String capability) {
+    public record Model(Key key, String asset, float lift, String capability, Role role) {
+        /** 普通底座和上层沿用原有声明。 */
+        public Model(Key key, String asset, float lift, String capability) {
+            this(key, asset, lift, capability, Role.NORMAL);
+        }
+
         public Model {
             Key.validate(asset);
             Key.validate(capability);
             if (key == null || !Float.isFinite(lift)) {
                 throw new IllegalArgumentException("缺少外观键或偏移无效：" + asset);
+            }
+            if (role == null || role != Role.NORMAL && !key.detail()) {
+                throw new IllegalArgumentException("外观角色缺失或装饰件位于底层：" + asset);
             }
         }
     }

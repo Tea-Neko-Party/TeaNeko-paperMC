@@ -7,18 +7,40 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Semaphore;
+import java.util.function.Supplier;
 
 /**
  * 同一个运行代的写者登记簿。入队之前取票，真实写者和必要的续办全部退出后退票。
  * 停服关闭新根票和改槽认领，已受理的站点写者仍可在退票前原子交接子票。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.12.0
  */
 final class WorkshopWriters implements AutoCloseable {
     private final Registry registry = new Registry();
+    private final Semaphore admissions = new Semaphore(1024);
+
+    /**
+     * 普通提交、同号观察和拆机返还共用名额，为已认领的后像、结案及区块任务保留执行队列空间。
+     *
+     * @param work 包含验权、入队和真实退票的全过程
+     * @return 不可取消写者的观察阶段，未获名额时为空
+     */
+    <T> @Nullable CompletionStage<T> admit(Supplier<CompletionStage<T>> work) {
+        if (!admissions.tryAcquire()) {
+            return null;
+        }
+        try {
+            return work.get().whenComplete((ignored, failure) -> admissions.release())
+                    .toCompletableFuture().minimalCompletionStage();
+        } catch (RuntimeException | Error failure) {
+            admissions.release();
+            throw failure;
+        }
+    }
 
     /** 进入根写者与停服关闭准入在同一临界区内仲裁。 */
     @Nullable Lease enter(String kind, UUID id) {

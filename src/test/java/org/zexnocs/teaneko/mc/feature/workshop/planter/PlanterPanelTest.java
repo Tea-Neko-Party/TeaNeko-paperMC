@@ -3,6 +3,7 @@ package org.zexnocs.teaneko.mc.feature.workshop.planter;
 import io.papermc.paper.event.player.PlayerInventorySlotChangeEvent;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.zexnocs.teaneko.core.logger.ILogger;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
@@ -27,6 +29,7 @@ import org.zexnocs.teaneko.mc.core.menu.FoliaMenuButton;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuSession;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.breeding.ICropSeedItem;
 import org.zexnocs.teaneko.mc.feature.breeding.api.CropStrain;
 import org.zexnocs.teaneko.mc.feature.itembrowser.FoliaItemBrowser;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IShipment;
@@ -63,9 +66,9 @@ import static org.mockito.Mockito.*;
  * 在实体域夹具通过真实按钮执行选物、确认、提货与计时订阅，仅替代工坊事务和外部库存回执。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 class PlanterPanelTest extends PlanterTestFixture {
     private final IWorkshop workshop = mock(IWorkshop.class);
@@ -78,8 +81,7 @@ class PlanterPanelTest extends PlanterTestFixture {
     private final ItemStack[] storage = new ItemStack[36];
     private final List<WorkshopRequest> requests = new ArrayList<>();
     private final FoliaOnlinePlayerRef actor = new FoliaOnlinePlayerRef(UUID.randomUUID(), "主人", UUID.randomUUID());
-    private final MachineRef ref = new MachineRef(new FoliaBlockPosition(UUID.randomUUID(), 0, 64, 0),
-            PlanterContent.PLANTER, UUID.randomUUID(), actor.uuid());
+    private MachineRef ref;
     private FoliaMenuActionFixture actions;
     private FoliaMenuActionFixture.Deposit deposit;
     private Component title;
@@ -108,15 +110,6 @@ class PlanterPanelTest extends PlanterTestFixture {
         var cursor = ItemStack.of(Material.AIR, 0);
         when(viewer.getItemOnCursor()).thenReturn(cursor);
         when(inventory.getItem(anyInt())).thenAnswer(call -> storage[call.getArgument(0, Integer.class)]);
-        when(workshop.authorized(viewer, ref)).thenReturn(true);
-        when(workshop.revision(ref)).thenAnswer(ignored -> revision);
-        when(workshop.read(eq(ref), eq("growth"), eq(State.class), any())).thenAnswer(ignored -> state);
-        when(shipment.button(eq(ref), eq(actor), anyBoolean(), any()))
-                .thenAnswer(ignored -> new FoliaMenuButton(ItemStack.of(Material.CHEST)));
-        when(shipment.watch(eq(ref), any())).thenAnswer(ignored -> {
-            subscriptions++;
-            return (AutoCloseable) () -> subscriptions--;
-        });
         when(execution.supplyForPlayer(eq(actor), any())).thenAnswer(call -> {
             Function<Player, ?> action = call.getArgument(1);
             return completedFuture(action.apply(viewer));
@@ -150,6 +143,21 @@ class PlanterPanelTest extends PlanterTestFixture {
             watching = subscribe.apply(() -> redraw = () -> buttons = render.apply(viewer));
             buttons = render.apply(viewer);
             return completedFuture(null);
+        });
+        machine(PlanterContent.PLANTER);
+    }
+
+    private void machine(NamespacedKey type) {
+        ref = new MachineRef(new FoliaBlockPosition(UUID.randomUUID(), 0, 64, 0), type, UUID.randomUUID(), actor.uuid());
+        state = type.equals(PlanterContent.PLANTER) ? EMPTY : State.empty(type);
+        when(workshop.authorized(viewer, ref)).thenReturn(true);
+        when(workshop.revision(ref)).thenAnswer(ignored -> revision);
+        when(workshop.read(eq(ref), eq("growth"), eq(State.class), any())).thenAnswer(ignored -> state);
+        when(shipment.button(eq(ref), eq(actor), anyBoolean(), any()))
+                .thenAnswer(ignored -> new FoliaMenuButton(ItemStack.of(Material.CHEST)));
+        when(shipment.watch(eq(ref), any())).thenAnswer(ignored -> {
+            subscriptions++;
+            return (AutoCloseable) () -> subscriptions--;
         });
         when(edit.require(eq(ref), anyLong(), eq(true))).thenAnswer(call -> call.getArgument(1, Long.class) == revision);
         when(edit.read(eq(ref), eq("growth"), eq(State.class), any())).thenAnswer(ignored -> state);
@@ -187,6 +195,11 @@ class PlanterPanelTest extends PlanterTestFixture {
     private void press(int slot, ClickType click) throws Exception {
         deposit.click(slot, click);
         buttons = deposit.draw();
+    }
+
+    private List<String> lore(int slot) {
+        return actions.icon(buttons, slot).getItemMeta().lore().stream()
+                .map(PlainTextComponentSerializer.plainText()::serialize).toList();
     }
 
     private void leave() throws Exception {
@@ -310,7 +323,8 @@ class PlanterPanelTest extends PlanterTestFixture {
         var lines = offer.stream().map(PlainTextComponentSerializer.plainText()::serialize).toList();
         int start = original == null ? 0 : original.size();
         assertEquals(List.of(labels.format("planter.teaneko.deposit.confirm", Map.of("amount", 1)),
-                labels.format("planter.teaneko.deposit.slot", Map.of("slot", 6, "amount", 1, "left", 3)),
+                labels.format("planter.teaneko.deposit.source", Map.of("source",
+                        labels.format("planter.teaneko.source.hotbar", Map.of("slot", 6)), "amount", 1, "left", 3)),
                 labels.text("planter.teaneko.deposit.pending")), lines.subList(start, start + 3));
         assertEquals(1, lines.stream().filter(labels.format("seed.teaneko.potential",
                 Map.of("potential", strain.potential(), "cap", strain.limit()))::equals).count());
@@ -324,13 +338,207 @@ class PlanterPanelTest extends PlanterTestFixture {
         assertTrue(requests.isEmpty());
     }
 
+    private State jointPlanter() {
+        machine(PlanterContent.POWERED);
+        return cycle.apply(install(state, "joint"), Action.PUT_PLUGIN, sample("planter_fertilizer"), 1, 0, 1).state();
+    }
+
+    /** 从真实满仓起步，分别保留母种和取回母种，区分试装余位与假设取空的比较。 */
+    private State fullJointPlanter() {
+        var setup = jointPlanter();
+        var wheat = new NamespacedKey("teaneko", "fire_wheat");
+        var mother = seed(new CropStrain(wheat, 21, 200, 25, 15, 60, Map.of())).mother().original();
+        var start = cycle.apply(setup, Action.PUT_SEED_AUTO, mother, 1, 0).state();
+        var full = cycle.advanceTo(start, System.currentTimeMillis());
+        assertEquals(Status.FULL, full.status());
+        return full;
+    }
+
+    @Test
+    void emptyPlanterQuotesOnlyTheRoomThatCanActuallyStart() throws Exception {
+        var full = fullJointPlanter();
+        state = act(full, Action.TAKE_SEED, full.at());
+        storage[1] = items.create(TWIN, 1);
+        storage[5] = full.mother().original().item(2);
+        var labels = content.messages;
+        panel.open(ref, actor);
+        deposit.select(1, LEFT);
+        press(19, LEFT);
+        assertTrue(requests.isEmpty(), "旧收成与候选种袋不兼容");
+        deposit.select(5, LEFT);
+        buttons = deposit.draw();
+        assertTrue(lore(19).contains(labels.text("planter.teaneko.preview.full")));
+        press(44, LEFT);
+        press(25, RIGHT);
+        assertEquals(63, state.productCount());
+        deposit.select(5, LEFT);
+        buttons = deposit.draw();
+        var offer = lore(19);
+        assertNull(state.mother());
+        press(19, LEFT);
+        assertEquals(1, state.round().shares());
+        assertEquals(440_000L, state.round().duration());
+        var time = labels.format("planter.teaneko.time", Map.of("minutes", 7, "seconds", 20));
+        assertTrue(offer.contains(labels.format("planter.teaneko.preview.round", Map.of("amount", 1, "time", time))));
+        assertFalse(offer.contains(labels.format("planter.teaneko.duration.next", Map.of("time", time))));
+    }
+
+    @Test
+    void waitingPreviewStartsOnlyAfterThePromisedDoseArrives() throws Exception {
+        state = act(jointPlanter(), Action.TOGGLE_FERTILIZER, 0);
+        var wheat = new NamespacedKey("teaneko", "fire_wheat");
+        storage[5] = seed(new CropStrain(wheat, 21, 200, 28, 15, 60, Map.of())).mother().original().item(1);
+        storage[6] = sample("nitrophosphate").item(1);
+        panel.open(ref, actor);
+        deposit.select(5, LEFT);
+        buttons = deposit.draw();
+        var offer = lore(19);
+        press(19, LEFT);
+        assertEquals(Status.WAIT_FERTILIZER, state.status());
+        deposit.select(6, LEFT);
+        press(28, LEFT);
+        assertTrue(state.round().fertilized());
+        assertEquals(2, state.round().shares());
+        assertEquals(338L, Math.ceilDiv(state.round().duration(), 1000));
+        var time = content.messages.format("planter.teaneko.time", Map.of("minutes", 5, "seconds", 38));
+        assertTrue(offer.contains(content.messages.format("planter.teaneko.preview.wait",
+                Map.of("missing", 1, "amount", 2, "time", time))));
+    }
+
+    @Test
+    void emptyJointPlanterShowsTheVisibleCellAndChargesOnlyTheConfirmedSeed() throws Exception {
+        state = jointPlanter();
+        var wheat = new NamespacedKey("teaneko", "fire_wheat");
+        var grain = seed(new CropStrain(wheat, 21, 200, 25, 15, 60, Map.of())).mother().original();
+        storage[14] = grain.item(1);
+        when(menus.hasMenuResources(viewer)).thenReturn(true);
+        panel.open(ref, actor);
+        deposit.select(14, LEFT);
+        buttons = deposit.draw();
+        var labels = content.messages;
+        var position = labels.format("planter.teaneko.source.bag", Map.of("row", 1, "column", 6));
+        var cost = labels.format("planter.teaneko.deposit.source", Map.of("source", position, "amount", 1, "left", 0));
+        var time = labels.format("planter.teaneko.time", Map.of("minutes", 7, "seconds", 20));
+        var round = labels.format("planter.teaneko.preview.round", Map.of("amount", 2, "time", time));
+        var hints = lore(19);
+        assertTrue(hints.containsAll(List.of(cost, round)));
+        var lines = actions.icon(buttons, 19).getItemMeta().lore();
+        for (var label : List.of(cost, round)) {
+            assertEquals(TextDecoration.State.FALSE, lines.get(hints.indexOf(label)).decoration(TextDecoration.ITALIC));
+        }
+        press(44, LEFT);
+        assertTrue(requests.isEmpty());
+        assertEquals(1, storage[14].getAmount());
+        assertTrue(grain.similar(StackSample.of(storage[14])));
+        deposit.select(14, LEFT);
+        press(19, LEFT);
+        var submitted = ArgumentCaptor.forClass(StackSample.class);
+        verify(edit).deposit(eq(14), submitted.capture(), eq(1), eq(1));
+        assertTrue(grain.similar(submitted.getValue()));
+        assertEquals(2, state.round().shares());
+        assertEquals(440_000L, state.round().duration());
+    }
+
+    @Test
+    void comparingBagsKeepsTheLockedRoundAndStockReadOnlyUntilCancelled() throws Exception {
+        var full = fullJointPlanter();
+        var supplied = cycle.apply(full, Action.PUT_SUPPLY, sample("nitrophosphate"), 1, full.at(), 1).state();
+        state = cycle.takeProduct(supplied, 1, System.currentTimeMillis());
+        assertTrue(state.round().fertilized());
+        assertEquals(0, state.rack().available(Module.FERTILIZER));
+        var original = state;
+        var wheat = cycle.strain(state).species();
+        storage[15] = seed(new CropStrain(wheat, 21, 200, 28, 14, 60, Map.of())).mother().original().item(2);
+        storage[6] = seed(new CropStrain(wheat, 21, 200, 28, 15, 60, Map.of())).mother().original().item(1);
+        var candidate = StackSample.of(storage[15]);
+        var labels = content.messages;
+        var slow = labels.format("planter.teaneko.time", Map.of("minutes", 7, "seconds", 20));
+        var fast = labels.format("planter.teaneko.time", Map.of("minutes", 7, "seconds", 2));
+        var current = labels.format("planter.teaneko.compare.round", Map.of("amount", 2, "time", slow));
+        var first = labels.format("planter.teaneko.compare.round", Map.of("amount", 1, "time", fast));
+        var second = labels.format("planter.teaneko.compare.round", Map.of("amount", 2, "time", fast));
+        panel.open(ref, actor);
+        var session = actions.session();
+        deposit.select(15, LEFT);
+        tick.accept(viewer);
+        redraw.run();
+        assertEquals(cycle.strain(original), ICropSeedItem.read(actions.icon(buttons, 19), wheat, breeding));
+        var name = breeding.species(wheat).seedName();
+        var row = labels.format("planter.teaneko.source.bag", Map.of("row", 1, "column", 7));
+        var compare = List.of(labels.text("planter.teaneko.compare.head"), labels.text("planter.teaneko.compare.basis"),
+                labels.format("planter.teaneko.compare.mother", Map.of("seed", name)),
+                labels.format("planter.teaneko.compare.stats", Map.of("growth", 25, "yield", 15,
+                        "resistance", 60, "round", current)),
+                labels.format("planter.teaneko.compare.source", Map.of("source", row, "seed", name)),
+                labels.format("planter.teaneko.compare.stats", Map.of("growth", 28, "yield", 14,
+                        "resistance", 60, "round", first)));
+        var originalLore = original.mother().original().item(1).getItemMeta().lore();
+        var shown = actions.icon(buttons, 19).getItemMeta().lore();
+        int start = originalLore.size();
+        assertEquals(originalLore, shown.subList(0, start));
+        assertEquals(compare, lore(19).subList(start, start + compare.size()));
+        assertTrue(shown.subList(start, start + compare.size()).stream()
+                .allMatch(line -> line.decoration(TextDecoration.ITALIC) == TextDecoration.State.FALSE));
+        assertTrue(lore(22).contains(labels.format("planter.teaneko.joint.round", Map.of("amount", 1))));
+        assertEquals(63, actions.icon(buttons, 25).getAmount());
+        // 未撤选即可换袋。真正的待确认报价会占住原槽选择，拒绝下一袋。
+        deposit.select(6, RIGHT);
+        buttons = deposit.draw();
+        var changed = labels.format("planter.teaneko.compare.stats", Map.of("growth", 28, "yield", 15,
+                "resistance", 60, "round", second));
+        assertTrue(lore(19).contains(changed));
+        assertFalse(lore(19).contains(compare.getLast()));
+        for (var click : List.of(LEFT, RIGHT)) {
+            press(19, click);
+            press(25, click);
+        }
+        assertTrue(lore(19).contains(changed));
+        assertEquals(original, state);
+        assertEquals(2, storage[15].getAmount());
+        assertTrue(candidate.similar(StackSample.of(storage[15])));
+        assertTrue(requests.isEmpty());
+        verifyNoInteractions(edit);
+        press(44, LEFT);
+        assertFalse(lore(19).contains(changed));
+        assertEquals(session, actions.session());
+        press(25, RIGHT);
+        assertEquals(62, state.productCount());
+        assertEquals(original.round(), state.round());
+    }
+
+    @Test
+    void changedSourceOrReloadDropsComparisonAndRevokedAccessClosesIt() {
+        state = seed(breeding.species(TWIN).initial());
+        storage[5] = items.create(new NamespacedKey("teaneko", "fire_wheat"), 2);
+        panel.open(ref, actor);
+        var head = content.messages.text("planter.teaneko.compare.head");
+        deposit.select(5, LEFT);
+        buttons = deposit.draw();
+        assertTrue(lore(19).contains(head));
+        storage[5].editMeta(meta -> meta.displayName(Component.text("改名种袋")));
+        buttons = deposit.draw();
+        assertFalse(lore(19).contains(head));
+        deposit.select(5, LEFT);
+        buttons = deposit.draw();
+        assertTrue(lore(19).contains(head));
+        when(workshop.loadEpoch(ref)).thenReturn(2L);
+        buttons = deposit.draw();
+        assertFalse(lore(19).contains(head));
+        deposit.select(5, LEFT);
+        when(workshop.authorized(viewer, ref)).thenReturn(false);
+        assertThrows(CancellationException.class, deposit::draw);
+        verify(viewer).closeInventory();
+        verifyNoInteractions(edit);
+    }
+
     @Test
     void seedSelectionRejectsChangedStacksAndConfirmDoesNotSurviveANewRevision() throws Exception {
         storage[5] = items.create(TWIN, 4);
         panel.open(ref, actor);
         assertNull(title.color());
         assertEquals(1, subscriptions);
-        assertTrue(buttons.keySet().containsAll(List.of(7, 10, 19, 22, 25, 28)));
+        assertTrue(buttons.keySet().containsAll(List.of(7, 10, 19, 22, 25)));
+        assertFalse(buttons.containsKey(28));
         assertFalse(buttons.containsKey(42));
         deposit.select(5, LEFT);
         assertEquals(1, subscriptions);
@@ -485,9 +693,18 @@ class PlanterPanelTest extends PlanterTestFixture {
         assertEquals(2, requests.size());
     }
 
-    @Test
-    void aWaitingPlanterAcceptsOnlyItsActualMedicineAndAuditsTheConsumedDose() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aWaitingPlanterAcceptsOnlyItsActualMedicineAndAuditsTheConsumedDose(boolean useReserve) throws Exception {
         var ready = seed(new CropStrain(TWIN, 21, 189, 200, 200, 200, Map.of("clean", 1)));
+        if (useReserve) {
+            machine(PlanterContent.AUTO);
+            // 同一粒母种和随机序列供两种机型判草。联收只增加开工份数。
+            ready = new State(2, 0, ready.random(), 0, Status.IDLE, ready.mother(), null, false, Module.NONE,
+                    null, false, false, 1, 0, null, 0, null, 0, state.rack());
+            ready = cycle.apply(ready, Action.PUT_PLUGIN, sample("planter_joint"), 1, 0, 1).state();
+            ready = cycle.apply(ready, Action.PUT_PLUGIN, sample("planter_reserve"), 1, 0, 2).state();
+        }
         var medicine = sample("herbicide");
         var stocked = cycle.apply(install(ready, "weeder"), Action.PUT_SUPPLY, medicine, 1, 0).state();
         state = cycle.advanceTo(act(stocked, Action.RESUME, 0), System.currentTimeMillis());
@@ -496,6 +713,11 @@ class PlanterPanelTest extends PlanterTestFixture {
         storage[31] = sample("nitrophosphate").item(2);
         storage[32] = medicine.item(2);
         panel.open(ref, actor);
+        if (useReserve) {
+            var shares = content.messages.format("planter.teaneko.joint.round", Map.of("amount", 4));
+            assertTrue(actions.icon(buttons, 22).getItemMeta().lore().stream()
+                    .map(PlainTextComponentSerializer.plainText()::serialize).anyMatch(shares::equals));
+        }
         deposit.select(31, LEFT);
         press(28, LEFT);
         assertTrue(requests.isEmpty());
@@ -503,14 +725,23 @@ class PlanterPanelTest extends PlanterTestFixture {
         buttons = deposit.draw();
         var dose = content.messages.format("planter.teaneko.supply.offer",
                 Map.of("stock", 1, "amount", 1, "used", 2, "left", 0));
-        assertTrue(actions.icon(buttons, 28).getItemMeta().lore().stream()
-                .map(PlainTextComponentSerializer.plainText()::serialize).anyMatch(dose::equals));
-        press(28, LEFT);
+        int target = useReserve ? 27 : 28;
+        assertTrue(lore(target).contains(dose));
+        press(target, LEFT);
         assertEquals(Status.RUNNING, state.status());
-        assertNull(state.supply());
-        var slot = new Transfer.Slot(32, medicine, 2, medicine, 1);
+        assertEquals(0, state.rack().available(Module.WEEDER));
+        if (useReserve) {
+            assertTrue(buttons.containsKey(41));
+            assertEquals(Module.WEEDER, state.rack().reserveFor());
+        }
+        var request = requests.getFirst();
+        var material = ArgumentCaptor.forClass(StackSample.class);
+        verify(edit).deposit(eq(32), material.capture(), eq(2), eq(1));
+        var deposited = material.getValue();
+        assertTrue(medicine.similar(deposited));
+        var slot = new Transfer.Slot(32, deposited, 2, deposited, 1);
         var plan = new Transfer.Plan("player:" + actor.uuid(), List.of(slot), 1);
-        assertTrue(new PlanterRecords().matchesTransfer("growth", waiting, state, plan, requests.getFirst()));
+        assertTrue(new PlanterRecords().matchesTransfer("growth", waiting, state, plan, request));
     }
 
     @Test
@@ -554,12 +785,21 @@ class PlanterPanelTest extends PlanterTestFixture {
         panel.open(ref, actor);
         var session = actions.session();
         deposit.select(3, LEFT);
+        buttons = deposit.draw();
+        var labels = content.messages;
+        var hotbar = labels.format("planter.teaneko.source.hotbar", Map.of("slot", 4));
+        assertTrue(lore(10).contains(labels.format("planter.teaneko.deposit.source",
+                Map.of("source", hotbar, "amount", 1, "left", 0))));
         press(10, LEFT);
         assertEquals(Module.FERTILIZER, state.module());
         press(40, LEFT);
         assertTrue(state.waitFertilizer());
         var before = state;
         deposit.select(10, RIGHT);
+        buttons = deposit.draw();
+        var cell = labels.format("planter.teaneko.source.bag", Map.of("row", 1, "column", 2));
+        assertTrue(lore(28).contains(labels.format("planter.teaneko.deposit.source",
+                Map.of("source", cell, "amount", 1, "left", 4))));
         press(28, LEFT);
         assertEquals(1, state.supplyCount());
         assertEquals("RIGHT", requests.getLast().arguments().get(2));
@@ -575,8 +815,181 @@ class PlanterPanelTest extends PlanterTestFixture {
         press(36, LEFT);
         assertEquals(session, actions.session());
         assertEquals(Module.NONE, state.module());
-        assertTrue(buttons.containsKey(28));
+        assertFalse(buttons.containsKey(28));
         assertFalse(buttons.containsKey(40));
+    }
+
+    @Test
+    void completedBatchStillAllowsTheOwnerToRemoveTheOtherPluginInPlace() throws Exception {
+        machine(PlanterContent.POWERED);
+        storage[0] = items.create(PlanterContent.COUNTER, 1);
+        storage[1] = items.create(PlanterContent.FERTILIZER, 1);
+        storage[1].editMeta(meta -> meta.displayName(Component.text("我的施肥件")));
+        storage[2] = items.create(TWIN, 1);
+        storage[3] = sample("nitrophosphate").item(1);
+        panel.open(ref, actor);
+        var session = actions.session();
+        assertEquals(content.messages.text("item.teaneko.powered_planter.name"),
+                PlainTextComponentSerializer.plainText().serialize(title));
+        assertFalse(buttons.containsKey(0));
+        deposit.select(0, LEFT);
+        press(10, LEFT);
+        deposit.select(0, LEFT);
+        press(9, LEFT);
+        assertEquals(1, requests.size());
+        deposit.select(1, LEFT);
+        press(9, LEFT);
+        press(39, LEFT);
+        actions.click(buttons, 40, LEFT);
+        actions.click(buttons, 37, LEFT);
+        actions.click(buttons, 44, LEFT);
+        deposit.select(2, LEFT);
+        press(19, LEFT);
+        assertEquals(Status.WAIT_FERTILIZER, state.status());
+        deposit.select(3, LEFT);
+        press(28, LEFT);
+        state = cycle.advanceTo(state, state.round().start() + state.round().duration());
+        assertEquals(Status.COMPLETED, state.status());
+        revision++;
+        panel.changed(ref, IWorkshopObserver.Change.UPDATED);
+        redraw.run();
+        var completed = state;
+        actions.click(buttons, 36, LEFT);
+        actions.click(buttons, 10, LEFT);
+        assertEquals(completed, state);
+        actions.click(buttons, 9, LEFT);
+        assertEquals(session, actions.session());
+        assertEquals(Status.COMPLETED, state.status());
+        assertTrue(state.batch());
+        assertFalse(state.waitFertilizer());
+        assertFalse(state.rack().has(Module.FERTILIZER));
+        var original = completed.rack().slots().get(1).plugin();
+        assertTrue(original.item(1).isSimilar(storage[1]));
+        verify(edit).withdraw(original, 1);
+        var slot = new Transfer.Slot(1, null, 0, original, 1);
+        var plan = new Transfer.Plan("player:" + actor.uuid(), List.of(slot), 1);
+        assertTrue(new PlanterRecords().matchesTransfer("growth", completed, state, plan, requests.getLast()));
+
+        var counterOnly = state;
+        storage[4] = items.create(PlanterContent.GLEANER, 1);
+        deposit.select(4, LEFT);
+        press(9, LEFT);
+        assertTrue(state.rack().has(Module.GLEANER));
+        var gleaner = state.rack().slots().get(1).plugin();
+        actions.click(buttons, 36, LEFT);
+        actions.click(buttons, 9, LEFT);
+        verify(edit).withdraw(gleaner, 1);
+        assertEquals(counterOnly.rack(), state.rack());
+        assertEquals(counterOnly.mother(), state.mother());
+        assertEquals(counterOnly.rounds(), state.rounds());
+        assertEquals(counterOnly.productCount(), state.productCount());
+        assertEquals(Status.COMPLETED, state.status());
+        assertEquals(0, state.remaining());
+    }
+
+    @Test
+    void equalStacksKeepTheirSupplyRolesThroughBindingAndWithdrawal() throws Exception {
+        machine(PlanterContent.AUTO);
+        state = install(state, "reserve");
+        state = cycle.apply(state, Action.PUT_PLUGIN, sample("planter_weeder"), 1, 0, 1).state();
+        storage[4] = sample("herbicide").item(1);
+        var plain = PlainTextComponentSerializer.plainText();
+        var primary = content.messages.text("planter.teaneko.supply.primary");
+        var backup = content.messages.text("planter.teaneko.supply.backup");
+        var take = content.messages.text("planter.teaneko.select.take");
+        var medicine = Map.of("item", content.messages.text("item.teaneko.herbicide.name"));
+        panel.open(ref, actor);
+        assertTrue(lore(27).contains(content.messages.text("planter.teaneko.reserve.bind")));
+        deposit.select(4, LEFT);
+        buttons = deposit.draw();
+        assertTrue(lore(28).contains(primary));
+        assertTrue(lore(27).contains(content.messages.format("planter.teaneko.reserve.offer", medicine)));
+        press(28, LEFT);
+        assertEquals(primary, plain.serialize(actions.icon(buttons, 37).getItemMeta().itemName()));
+        deposit.select(4, LEFT);
+        press(27, LEFT);
+        assertTrue(lore(10).contains(content.messages.format("planter.teaneko.reserve.only", medicine)));
+        assertTrue(lore(27).contains(backup));
+        assertTrue(lore(28).contains(primary));
+        deposit.select(4, LEFT);
+        buttons = deposit.draw();
+        assertTrue(lore(27).contains(backup));
+        press(44, LEFT);
+        actions.click(buttons, 37, LEFT);
+        assertTrue(lore(28).containsAll(List.of(primary, take)));
+        assertTrue(lore(27).containsAll(List.of(backup, take)));
+        actions.click(buttons, 28, LEFT);
+        assertEquals(backup, plain.serialize(actions.icon(buttons, 37).getItemMeta().itemName()));
+        assertEquals(List.of(take), lore(37));
+        press(37, RIGHT);
+        assertEquals(0, state.rack().available(Module.WEEDER));
+        assertTrue(lore(41).contains(content.messages.format("planter.teaneko.reserve.only", medicine)));
+    }
+
+    @Test
+    void choosingTheReserveUsesItsOwnQuoteAndNeverMovesTheOtherTwoStacks() throws Exception {
+        machine(PlanterContent.AUTO);
+        when(menus.hasMenuResources(viewer)).thenReturn(true);
+        storage[0] = items.create(PlanterContent.WEEDER, 1);
+        storage[1] = items.create(PlanterContent.FERTILIZER, 1);
+        storage[2] = items.create(PlanterContent.RESERVE, 1);
+        storage[3] = sample("herbicide").item(3);
+        storage[4] = sample("nitrophosphate").item(62);
+        storage[5] = sample("nitrophosphate").item(6);
+        panel.open(ref, actor);
+        var session = actions.session();
+        assertEquals(Key.key("teaneko", "menu/auto_planter_live"), title.children().getFirst().font());
+        deposit.select(0, LEFT);
+        press(10, LEFT);
+        deposit.select(3, LEFT);
+        press(28, LEFT);
+        deposit.select(1, LEFT);
+        press(9, LEFT);
+        assertEquals(3, actions.icon(buttons, 18).getAmount());
+        assertFalse(buttons.containsKey(27));
+        deposit.select(2, LEFT);
+        press(0, LEFT);
+        assertTrue(lore(18).contains(content.messages.text("planter.teaneko.supply.primary")));
+        deposit.select(4, LEFT);
+        press(28, LEFT);
+        deposit.select(5, LEFT);
+        buttons = deposit.draw();
+        assertEquals(2, actions.icon(buttons, 28).getAmount());
+        assertEquals(6, actions.icon(buttons, 27).getAmount());
+        assertFalse(lore(18).contains(content.messages.text("planter.teaneko.supply.primary")));
+        press(28, LEFT);
+        assertNull(state.rack().reserveFor());
+        var before = state;
+        deposit.select(5, LEFT);
+        press(28, LEFT);
+        assertSame(before, state);
+        press(27, LEFT);
+        assertEquals(Module.FERTILIZER, state.rack().reserveFor());
+        assertEquals(70, state.rack().available(Module.FERTILIZER));
+        var slot = new Transfer.Slot(5, state.rack().slots().get(2).supply(), 6, null, 0);
+        var plan = new Transfer.Plan("player:" + actor.uuid(), List.of(slot), 6);
+        assertTrue(new PlanterRecords().matchesTransfer("growth", before, state, plan, requests.getLast()));
+        deposit.select(3, RIGHT);
+        press(27, LEFT);
+        press(44, LEFT);
+        assertEquals(3, state.rack().available(Module.WEEDER));
+        actions.click(buttons, 37, LEFT);
+        assertTrue(lore(18).contains(content.messages.text("planter.teaneko.supply.take")));
+        actions.click(buttons, 44, LEFT);
+        assertEquals(70, state.rack().available(Module.FERTILIZER));
+        actions.click(buttons, 37, LEFT);
+        actions.click(buttons, 18, RIGHT);
+        assertEquals(2, state.rack().available(Module.WEEDER));
+        actions.click(buttons, 37, LEFT);
+        actions.click(buttons, 27, LEFT);
+        assertEquals(64, state.rack().available(Module.FERTILIZER));
+        press(41, LEFT);
+        assertNull(state.rack().reserveFor());
+        deposit.select(3, RIGHT);
+        press(27, LEFT);
+        assertEquals(Module.WEEDER, state.rack().reserveFor());
+        assertEquals(3, state.rack().available(Module.WEEDER));
+        assertEquals(session, actions.session());
     }
 
     @Test
@@ -644,6 +1057,10 @@ class PlanterPanelTest extends PlanterTestFixture {
         assertEquals(Status.WAIT_HERBICIDE, state.status());
         assertNull(timer);
         icons.verify(() -> WorkshopIcons.icon(eq("planter_4"), any(), eq(false)), atLeastOnce());
+        storage[5] = items.create(TWIN, 1);
+        deposit.select(5, LEFT);
+        buttons = deposit.draw();
+        assertFalse(lore(19).contains(content.messages.text("planter.teaneko.compare.head")));
         assertFalse(buttons.containsKey(38));
         actions.click(buttons, 19, LEFT);
         verify(edit, never()).withdraw(any(), anyInt());

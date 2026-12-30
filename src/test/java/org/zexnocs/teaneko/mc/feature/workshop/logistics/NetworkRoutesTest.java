@@ -9,6 +9,7 @@ import org.mockito.ArgumentCaptor;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
@@ -35,9 +36,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.logistics.WorkshopFixture.
  * 经关系预览和正式确认入口覆盖多网、分类名额与离线占位、加工机收货与补料冲突、拆除接替及旧页面失效。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.11.0
+ * @version MC-1.13.0
  */
 class NetworkRoutesTest {
     private WorkshopFixture f;
@@ -74,16 +75,21 @@ class NetworkRoutesTest {
         var silo = at(SILO, -16, -8, -16);
         var far = at(COLLECTOR, 17, 0, 0);
         var high = at(SILO, 0, 9, 0);
-        var corner = at(PLANTER, 28, 12, 4);
-        at(PLANTER, 29, 8, 16);
-        at(PLANTER, 16, 13, 16);
-        f.register(new MachineRef(corner.position(), PLANTER, UUID.randomUUID(), UUID.randomUUID()));
+        var corner = at(PlanterTier.AUTO.key(), 28, 12, 4);
+        var near = at(PlanterTier.POWERED.key(), 5, 4, 28);
+        var basic = at(PlanterTier.BASIC.key(), 16, 10, 18);
+        at(PlanterTier.POWERED.key(), 29, 8, 16);
+        at(PlanterTier.AUTO.key(), 16, 13, 16);
+        f.register(new MachineRef(corner.position(), PlanterTier.BASIC.key(), UUID.randomUUID(), UUID.randomUUID()));
         f.register(new MachineRef(new FoliaBlockPosition(UUID.randomUUID(), 16, 65, 16),
                 COLLECTOR, UUID.randomUUID(), f.owner));
         var routes = routes();
         assertEquals(List.of(collector), routes.nearby(hub, COLLECTOR));
         assertEquals(List.of(silo), routes.nearby(hub, SILO));
-        assertEquals(List.of(corner), routes.nearby(collector, PLANTER));
+        assertEquals(List.of(near, basic, corner), routes.nearbyPlanters(collector));
+        assertEquals(List.of(collector), routes.nearby(near, COLLECTOR));
+        var wrongTier = new MachineRef(corner.position(), PlanterTier.BASIC.key(), corner.instanceId(), f.owner);
+        assertThrows(IllegalArgumentException.class, () -> routes.quote(f, f.items, wrongTier, null, null));
         assertEquals("out_of_range", f.settings.preview(routes, new Request(ATTACH, far, hub)).problem());
         assertEquals("out_of_range", f.settings.preview(routes, new Request(ATTACH, high, hub)).problem());
         assertFalse(touches(collector, corner.position()));
@@ -378,7 +384,7 @@ class NetworkRoutesTest {
         var second = f.place(HUB, 5, 0);
         var silo = f.place(SILO, 2, 0);
         var collector = f.place(COLLECTOR, 1, 0);
-        var plot = f.place(PLANTER, 1, 10);
+        var plot = f.place(PlanterTier.POWERED.key(), 1, 10);
         var proposed = new Request(LOCAL, collector, silo).choose(Set.of(plot));
         var preview = f.settings.preview(routes(), proposed);
         f.product(plot, f.ear, 7);
@@ -411,7 +417,7 @@ class NetworkRoutesTest {
         var spare = f.place(SILO, 5, 1);
         var local = f.place(COLLECTOR, 4, 2);
         var network = f.place(COLLECTOR, -2, 0);
-        var plot = f.place(PLANTER, -3, 0);
+        var plot = f.place(PlanterTier.BASIC.key(), -3, 0);
         assertEquals(1, confirm(new Request(ATTACH, linked, hub)).amount());
         assertEquals(1, confirm(new Request(ATTACH, spare, hub)).amount());
         assertEquals(1, confirm(new Request(LOCAL, local, linked)).amount());
@@ -436,7 +442,7 @@ class NetworkRoutesTest {
     void overlappingCollectorsUseDistanceAndOnlyActualRemovalAllowsSameDestinationHandover() throws Exception {
         var left = f.place(COLLECTOR, -1, 1);
         var right = f.place(COLLECTOR, 1, 1);
-        var plot = f.place(PLANTER, 0, 9);
+        var plot = f.place(PlanterTier.POWERED.key(), 0, 9);
         var bucket = new ContainerSeal.Ref(new FoliaBlockPosition(f.world, 0, 65, 1),
                 Material.BARREL, UUID.randomUUID());
         f.route(left, new Collector(null, null, bucket, false));
@@ -464,7 +470,7 @@ class NetworkRoutesTest {
     void handoverRequiresThePreviewedSuccessorThroughActualDismantling() throws Exception {
         var first = f.place(COLLECTOR, 1, 1);
         var other = f.place(COLLECTOR, 3, 1);
-        var plot = f.place(PLANTER, 2, 4);
+        var plot = f.place(PlanterTier.BASIC.key(), 2, 4);
         assertEquals(1, confirm(new Request(ATTACH, first, hub).choose(Set.of(plot))).amount());
         var dismantle = new Request(DISMANTLE, first, null);
         var beforeJoining = f.settings.preview(routes(), dismantle);
@@ -505,7 +511,7 @@ class NetworkRoutesTest {
         var first = f.place(COLLECTOR, 1, 1);
         var approved = f.place(COLLECTOR, 3, 1);
         var joining = f.place(COLLECTOR, 2, 3);
-        var plot = f.place(PLANTER, 2, 4);
+        var plot = f.place(PlanterTier.AUTO.key(), 2, 4);
         assertEquals(1, confirm(new Request(ATTACH, first, hub).choose(Set.of(plot))).amount());
         assertEquals(1, confirm(new Request(ATTACH, approved, hub)).amount());
         var later = new Request(ATTACH, joining, hub);
@@ -530,11 +536,11 @@ class NetworkRoutesTest {
 
     @Test
     void noUnauthorizedBindingAndDismantlingHubPreservesLinkedStocksAndPlanters() throws Exception {
-        var plot = f.place(PLANTER, -3, -3);
+        var plot = f.place(PlanterTier.AUTO.key(), -3, -3);
         var collector = f.place(COLLECTOR, -2, -3);
         var silo = f.place(SILO, 2, 4);
         var foreign = f.register(new MachineRef(new FoliaBlockPosition(f.world, -2, 65, 0),
-                PLANTER, UUID.randomUUID(), UUID.randomUUID()));
+                PlanterTier.POWERED.key(), UUID.randomUUID(), UUID.randomUUID()));
         var denied = new Request(ATTACH, collector, hub).choose(Set.of(foreign));
         assertEquals("denied", f.settings.preview(routes(), denied).problem());
         assertTrue(f.settings.preview(routes(), denied).affected().isEmpty());
@@ -557,7 +563,7 @@ class NetworkRoutesTest {
     @Test
     void confirmsOnlyThePreviewedHubRouteAndSkipsRemovedLocalTargets() throws Exception {
         var collector = f.place(COLLECTOR, 1, 0);
-        var planter = f.place(PLANTER, 1, 1);
+        var planter = f.place(PlanterTier.POWERED.key(), 1, 1);
         var local = f.place(COLLECTOR, 2, 2);
         var first = f.place(SILO, 0, 2);
         var replacement = f.place(SILO, 4, 2);
@@ -644,12 +650,14 @@ class NetworkRoutesTest {
         assertEquals(choice, restored.route(PlanterProduct.GEL_BEAD));
         var values = Map.of(HUB, restored.assign(PlanterProduct.GEL_BEAD, choice)
                         .assign(PlanterProduct.SPIDER_ORCHID, new Selection(UUID.randomUUID(), UUID.randomUUID())),
-                SILO, new Membership(hub.instanceId(), choice.ticket()), PLANTER, Binding.MANUAL,
+                SILO, new Membership(hub.instanceId(), choice.ticket()), PlanterTier.BASIC.key(), Binding.MANUAL,
+                PlanterTier.POWERED.key(), new Binding(UUID.randomUUID(), false, false),
+                PlanterTier.AUTO.key(), Binding.AVAILABLE,
                 COLLECTOR, new Collector(null, null, target, false));
         values.forEach((key, value) -> assertEquals(value, mapper.readValue(mapper.writeValueAsBytes(value),
                 records.fields(key).get(KEY).type())));
         assertEquals(SiloStock.class, records.fields(SILO).get(SiloStock.KEY).type());
-        assertNull(records.fields(PLANTER).get("growth"));
+        assertNull(records.fields(PlanterTier.BASIC.key()).get("growth"));
         assertNull(records.fields(HUB).get(SiloStock.KEY));
         assertThrows(IllegalArgumentException.class, () -> new SiloStock(null, 1, null));
         assertThrows(IllegalArgumentException.class, () -> new SiloStock(f.small, 1025, null));

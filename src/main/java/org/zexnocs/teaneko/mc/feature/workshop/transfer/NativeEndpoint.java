@@ -27,9 +27,9 @@ import java.util.function.Function;
  *
  * @param <T> 仅在本次拥有域回调中可用的现场对象
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 public abstract class NativeEndpoint<T> implements IWorkshopEndpoint {
     private final IFoliaStorageBridge bridge;
@@ -87,13 +87,14 @@ public abstract class NativeEndpoint<T> implements IWorkshopEndpoint {
                 || !reservation.compareAndSet(null, ticket)) {
             return CompletableFuture.failedFuture(new IllegalStateException("前像票与原始报价不符或已经使用。"));
         }
+        boolean separate = plan.exchangeSlot() != null || plan.debitSlot() != null && plan.slots().size() == 2;
         var first = plan.slots().getFirst();
-        var sample = Objects.requireNonNull(first.after() == null ? first.before() : first.after());
+        String sample = separate ? "" : Objects.requireNonNull(first.after() == null ? first.before() : first.after())
+                .encoded();
         var request = new FoliaStorageRequest(ticket.archive(), ticket.run(), operation, ticket.token(),
                 ticket.sequence(), ticket.previous(), new FoliaStorageRequest.Target(target.unit(), target.identity()),
-                target.endpoint(), target.beforeReceipt(), target.afterReceipt(), sample.encoded(),
-                plan.slots().stream().map(slot -> new FoliaStorageRequest.Slot(
-                        slot.index(), slot.beforeCount(), slot.afterCount())).toList());
+                target.endpoint(), target.beforeReceipt(), target.afterReceipt(), sample, plan.storageSlots(),
+                plan.costCount() == null ? 0 : plan.costCount());
         return owned(Optional.empty(), owner -> {
             if (!valid.getAsBoolean() || !eligible(owner)) {
                 return CompletableFuture.completedFuture(Optional.empty());

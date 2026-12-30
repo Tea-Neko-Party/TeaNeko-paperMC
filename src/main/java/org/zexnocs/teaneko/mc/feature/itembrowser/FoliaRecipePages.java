@@ -39,9 +39,9 @@ import static net.kyori.adventure.text.format.NamedTextColor.*;
  * 追查制作方式时只记录来源位置，按需重建详情和备选，不保留历史窗口、图标或玩家。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.1.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, FoliaRecipeService recipes,
                         FoliaMessages messages, boolean textured,
@@ -367,9 +367,24 @@ record FoliaRecipePages(FoliaMenuService menus, IFoliaItemRegistry items, FoliaR
                         Map.of("ticks", station.ticks(), "xp", station.experience()));
             };
         } else {
-            icon = Material.PISTON;
-            label = messages.format("browser.teaneko.machine",
-                    Map.of("scope", ((FoliaProcessingRecipe) recipe).scope().asString()));
+            var scope = ((FoliaProcessingRecipe) recipe).scope();
+            var name = items.recipeNames().get(scope);
+            var id = text(recipe.id().asString(), DARK_GRAY);
+            if (!"machines".equals(items.recipeCategories().get(scope)) || !items.keys().contains(scope)
+                    || name == null || name.isBlank() || scope.asString().equals(name)) {
+                return FoliaMenuButton.named(Material.PISTON,
+                        text(messages.text("browser.teaneko.machine.generic"), GOLD), List.of(id));
+            }
+            // 只替换设备样品的标题和说明，菜单仍按实物身份选择有包或无包模型。
+            var machine = new Registered(scope).icon(items);
+            var title = messages.format("browser.teaneko.machine", Map.of("scope", name));
+            if (!machine.editMeta(meta -> {
+                meta.itemName(text(title, GOLD));
+                meta.lore(List.of(id));
+            })) {
+                throw new IllegalStateException("无法写入加工设备图鉴说明：" + scope);
+            }
+            return new FoliaMenuButton(machine);
         }
         return FoliaMenuButton.described(ItemStack.of(icon),
                 text(label, GOLD), text(recipe.id().asString(), DARK_GRAY));

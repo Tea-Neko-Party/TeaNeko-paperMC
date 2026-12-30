@@ -17,9 +17,9 @@ import java.util.UUID;
  * 不调用物品解码器，不依赖当前语言或在线注册表。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.9.0
+ * @version MC-1.14.0
  */
 @Component
 final class RecyclerRecords implements IWorkshopRecords {
@@ -81,10 +81,13 @@ final class RecyclerRecords implements IWorkshopRecords {
         var args = request.arguments();
         int amount = plan.amount();
         try {
-            if (PUT.equals(request.action()) && args.size() == 13 && slot.beforeCount() > slot.afterCount()
-                    && (amount == 1 || amount == slot.beforeCount())) {
+            if (PUT.equals(request.action()) && args.size() == 13 && slot.beforeCount() > slot.afterCount()) {
                 var value = new RecyclerValue(Integer.parseInt(args.get(7)), Integer.parseInt(args.get(8)),
                         Integer.parseInt(args.get(9)), Integer.parseInt(args.get(10)));
+                // 原协议已核单格实扣。保留旧单件与整叠，只为产物放行恰好凑到下一枚的中间数。
+                if (amount != 1 && amount != slot.beforeCount() && amount != stock.amountToNext(value)) {
+                    return false;
+                }
                 var amber = new StackSample(1, args.get(11), Integer.parseInt(args.get(12)));
                 var expected = put(request.opId(), Long.parseLong(args.getFirst()), slot.index(),
                         slot.beforeCount(), amount, slot.before(), value, amber);

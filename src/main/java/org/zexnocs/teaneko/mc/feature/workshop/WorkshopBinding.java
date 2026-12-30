@@ -27,9 +27,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopJournal.SCHEMA;
  * 两份文件一经发布永不改写，先有初始化票才允许写库，库与正式凭据相符后才允许业务写入。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.12.0
  */
 @Component
 final class WorkshopBinding {
@@ -37,6 +37,7 @@ final class WorkshopBinding {
     private final Path initial;
     private final Path bound;
     private final String destination;
+    private final boolean writeConfigured;
 
     WorkshopBinding(Environment environment) {
         directory = Path.of(environment.getRequiredProperty("teaneko.mc.data-directory")).toAbsolutePath().normalize();
@@ -44,10 +45,19 @@ final class WorkshopBinding {
         bound = directory.resolve("workshop-bound-v2.json");
         // 首次登记核对实际连接目标。成功绑定后改用库内随机身份，允许整套备份在隔离地址复验。
         String url = environment.getRequiredProperty("spring.datasource.url");
+        writeConfigured = !url.startsWith("jdbc:h2:") || url.startsWith("jdbc:h2:file:")
+                && java.util.Arrays.stream(url.split(";")).skip(1).anyMatch("WRITE_DELAY=0"::equalsIgnoreCase);
         var target = url.split("[?;]", 2)[0];
         destination = WorkshopEncoding.digest(JSON.writeValueAsString(new Object[]{
                 environment.getActiveProfiles(), environment.getRequiredProperty("spring.datasource.driver-class-name"),
                 target}));
+    }
+
+    /** 配置应从首个写连接起禁用延迟写。实际引擎值另在每次持久屏障核实。 */
+    void requireWriteConfiguration() {
+        if (!writeConfigured) {
+            throw new IllegalStateException("工坊写入要求本地 H2 文件库显式配置 WRITE_DELAY=0。");
+        }
     }
 
     /**

@@ -12,6 +12,7 @@ import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.EntityType;
+import org.bukkit.entity.FallingBlock;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Zombie;
@@ -22,11 +23,14 @@ import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockBurnEvent;
+import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockMultiPlaceEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -47,6 +51,7 @@ import org.zexnocs.teaneko.mc.core.initializer.api.TeaNekoInitializer;
 import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryChanges;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.recipe.station.FoliaStationService;
+import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.breeding.genetics.CropBreeding;
 
 import java.util.List;
@@ -59,9 +64,9 @@ import java.util.function.BiConsumer;
  * 在方块和物品服务就绪后接入改土、农田保护、种源掉落、育种物品更新与拾种引导。关闭时一并注销所有事件。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.1.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 @TeaNekoInitializer(dependsOn = {FoliaBlockService.class, IFoliaItemRegistry.class, FoliaStationService.class})
 final class CropEvents implements ITeaNekoInitializer {
@@ -90,9 +95,9 @@ final class CropEvents implements ITeaNekoInitializer {
      * 在事件所属区域处理已登记的育种田，其他地块维持原版规则。
      *
      * @author zExNocs
-     * @date 2026/12/26
+     * @date 2026/12/30
      * @since MC-1.1.0
-     * @version MC-1.8.0
+     * @version MC-1.14.0
      */
     record Handler(IFoliaItemRegistry items, FoliaBlockService blocks, BreedingField field, CropField plots,
                    FoliaExecutionService execution, ILogger logger, CropBreeding breeding, CropLabels labels,
@@ -213,9 +218,63 @@ final class CropEvents implements ITeaNekoInitializer {
         /** @param event 生物踩踏时只保护已经施肥的地块 */
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void trample(EntityChangeBlockEvent event) {
-            if (event.getTo() == Material.DIRT && managed(event.getBlock()) != null) {
+            // 落沙取消事件会吞掉实体。双格保护由原生写入返回失败，让原版处理落地失败。
+            if (event.getEntity() instanceof FallingBlock) {
+                var target = event.getBlock();
+                if (target.getType() == Material.FARMLAND && CropField.pending(target)
+                        || target.getY() > target.getWorld().getMinHeight()
+                        && CropField.pending(target.getRelative(BlockFace.DOWN))) {
+                    return;
+                }
+            }
+            if (event.getTo() == Material.DIRT && managed(event.getBlock()) != null
+                    || removalProblem(event.getBlock()) != null) {
                 event.setCancelled(true);
             }
+        }
+
+        /** 旧门载体转换前也不能让火焰移走待领田上的原架。 */
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void burn(BlockBurnEvent event) {
+            if (removalProblem(event.getBlock()) != null) {
+                event.setCancelled(true);
+            }
+        }
+
+        /** 爆炸清单要在平台移除身份之前同时排除待领原田及其杂交架。 */
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void explode(EntityExplodeEvent event) {
+            event.blockList().removeIf(block -> removalProblem(block) != null);
+        }
+
+        /** @param event 方块触发的爆炸，同样保留整批原田 */
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void explodeBlock(BlockExplodeEvent event) {
+            event.blockList().removeIf(block -> removalProblem(block) != null);
+        }
+
+        /** 解除田块身份后已无法阻止离田，破坏预检时一并保护原格与待拆空架的供粉株。 */
+        private @Nullable String removalProblem(Block block) {
+            var type = block.getType();
+            if ((type == Material.LIGHT || type == Material.OAK_FENCE_GATE)
+                    && block.getY() > block.getWorld().getMinHeight()
+                    && blocks.find(block).filter(above -> above.type().equals(NekoCrops.RACK)).isPresent()) {
+                block = block.getRelative(BlockFace.DOWN);
+            }
+            if (block.getType() != Material.FARMLAND) {
+                return null;
+            }
+            if (CropField.pending(block)
+                    || CropField.HARVEST.read(block.getChunk(), FoliaBlockPosition.capture(block)).isPresent()) {
+                return "sample.pending";
+            }
+            // 仅移除上格支架会留下原株，不会断粉。
+            var instance = type == Material.FARMLAND ? managed(block) : null;
+            if (instance != null && plots.read(block, instance).element() != null) {
+                return "initial.stop";
+            }
+            return instance != null && plots.departureBlocked(block, instance, System.currentTimeMillis())
+                    ? "sample.busy" : null;
         }
 
         /** @param event 从任意方向搭建时按落点保护已有植株和到期的子代 */
@@ -264,8 +323,15 @@ final class CropEvents implements ITeaNekoInitializer {
         @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
         public void breakSoil(BlockBreakEvent event) {
             var soil = event.getBlock();
-            if (managed(soil) != null && blocks.find(soil.getRelative(BlockFace.UP))
-                    .filter(instance -> instance.type().equals(NekoCrops.RACK)).isPresent()) {
+            // 创造和不产生掉落的挖掘不会进入 drops，必须在原版移块前保护已经定收的田。
+            var problem = removalProblem(soil);
+            if (problem != null) {
+                event.setCancelled(true);
+                event.getPlayer().sendMessage(labels.field(problem));
+            } else if ((soil.getType() == Material.LIGHT || soil.getType() == Material.OAK_FENCE_GATE)
+                    && blocks.find(soil).filter(above -> above.type().equals(NekoCrops.RACK)).isPresent()
+                    || managed(soil) != null && blocks.find(soil.getRelative(BlockFace.UP))
+                    .filter(above -> above.type().equals(NekoCrops.RACK)).isPresent()) {
                 event.setCancelled(true);
                 event.getPlayer().sendMessage(labels.field("guide.dismount"));
             }

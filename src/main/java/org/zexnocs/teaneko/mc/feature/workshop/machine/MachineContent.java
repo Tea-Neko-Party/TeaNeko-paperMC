@@ -26,9 +26,9 @@ import static org.zexnocs.teaneko.mc.core.render.api.FoliaViewRotation.BACK;
  * 按机型一次声明背包图标、静态机身和可拆部件。装配时同一实例同时贡献物品与方块。
  *
  * @author zExNocs
- * @date 2026/12/28
+ * @date 2026/12/30
  * @since MC-1.9.0
- * @version MC-1.11.0
+ * @version MC-1.14.0
  */
 @Service
 final class MachineContent implements IFoliaContentModule {
@@ -36,18 +36,14 @@ final class MachineContent implements IFoliaContentModule {
     private static final String MODELS = "teaneko:machines/";
     static final Map<NamespacedKey, Function<MachineShell.Assembly, MachineShell>> TYPES = Map.ofEntries(
             entry(new NamespacedKey("teaneko", "seed_cabinet"), SeedCabinet::new),
-            entry(new NamespacedKey("teaneko", "storage_interface"), StorageInterface::new),
             entry(new NamespacedKey("teaneko", "relay_post"), RelayPost::new),
             entry(new NamespacedKey("teaneko", "power_furnace"), PowerFurnace::new),
-            entry(new NamespacedKey("teaneko", "smelter"), Smelter::new),
             entry(new NamespacedKey("teaneko", "energy_box"), EnergyBox::new),
             entry(new NamespacedKey("teaneko", "stone_generator"), StoneGenerator::new),
             entry(new NamespacedKey("teaneko", "press"), Press::new),
             entry(new NamespacedKey("teaneko", "order_desk"), OrderDesk::new),
             entry(new NamespacedKey("teaneko", "assembler"), Assembler::new),
-            entry(new NamespacedKey("teaneko", "seedling_sorter"), SeedlingSorter::new),
-            entry(new NamespacedKey("teaneko", "powered_planter"), PoweredPlanter::new),
-            entry(new NamespacedKey("teaneko", "auto_planter"), AutoPlanter::new));
+            entry(new NamespacedKey("teaneko", "seedling_sorter"), SeedlingSorter::new));
     private final List<MachineShell> machines;
 
     MachineContent(IWorkshop workshop, FoliaExecutionService execution,
@@ -94,23 +90,6 @@ final class MachineContent implements IFoliaContentModule {
     }
 
     /**
-     * 仓储接口的机身及物品图标。
-     *
-     * @author zExNocs
-     * @date 2026/12/27
-     * @since MC-1.9.0
-     * @version MC-1.9.0
-     */
-    @FoliaItemModel(value = MODELS + "storage_interface", variants = MODELS + "storage_interface/block",
-            category = CATEGORY, menuFallback = Material.CHEST)
-    @FoliaViewModel(value = MODELS + "storage_interface/block", rotations = BACK)
-    private static final class StorageInterface extends MachineShell {
-        StorageInterface(Assembly assembly) {
-            super(assembly, MODELS + "storage_interface/block");
-        }
-    }
-
-    /**
      * 中继桩的机身及物品图标。
      *
      * @author zExNocs
@@ -145,27 +124,6 @@ final class MachineContent implements IFoliaContentModule {
     private static final class PowerFurnace extends MachineShell {
         PowerFurnace(Assembly assembly) {
             super(assembly, MODELS + "power_furnace/block");
-        }
-    }
-
-    /**
-     * 烧制炉的机身与独立状态部件。
-     *
-     * @author zExNocs
-     * @date 2026/12/27
-     * @since MC-1.9.0
-     * @version MC-1.9.0
-     */
-    @FoliaItemModel(value = MODELS + "smelter",
-            variants = {MODELS + "smelter/block", MODELS + "smelter/burning"},
-            category = CATEGORY, menuFallback = Material.BLAST_FURNACE)
-    @FoliaViewModels({
-            @FoliaViewModel(value = MODELS + "smelter/block", rotations = BACK),
-            @FoliaViewModel(value = MODELS + "smelter/burning", rotations = BACK, detail = true)
-    })
-    private static final class Smelter extends MachineShell {
-        Smelter(Assembly assembly) {
-            super(assembly, MODELS + "smelter/block");
         }
     }
 
@@ -292,40 +250,6 @@ final class MachineContent implements IFoliaContentModule {
     private static final class SeedlingSorter extends MachineShell {
         SeedlingSorter(Assembly assembly) {
             super(assembly, MODELS + "seedling_sorter/block");
-        }
-    }
-
-    /**
-     * 进阶盆的机身及物品图标。
-     *
-     * @author zExNocs
-     * @date 2026/12/27
-     * @since MC-1.9.0
-     * @version MC-1.9.0
-     */
-    @FoliaItemModel(value = MODELS + "powered_planter", variants = MODELS + "powered_planter/block",
-            category = CATEGORY, menuFallback = Material.FLOWER_POT)
-    @FoliaViewModel(value = MODELS + "powered_planter/block", rotations = BACK)
-    private static final class PoweredPlanter extends MachineShell {
-        PoweredPlanter(Assembly assembly) {
-            super(assembly, MODELS + "powered_planter/block");
-        }
-    }
-
-    /**
-     * 高级盆的机身及物品图标。
-     *
-     * @author zExNocs
-     * @date 2026/12/27
-     * @since MC-1.9.0
-     * @version MC-1.9.0
-     */
-    @FoliaItemModel(value = MODELS + "auto_planter", variants = MODELS + "auto_planter/block",
-            category = CATEGORY, menuFallback = Material.COMPOSTER)
-    @FoliaViewModel(value = MODELS + "auto_planter/block", rotations = BACK)
-    private static final class AutoPlanter extends MachineShell {
-        AutoPlanter(Assembly assembly) {
-            super(assembly, MODELS + "auto_planter/block");
         }
     }
 }

@@ -4,8 +4,20 @@ import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.ItemStackWithSlot;
+import net.minecraft.world.entity.EntityEquipment;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.player.PlayerEquipment;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.storage.TagValueOutput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.zexnocs.folia.storage.chunk.FoliaChunkStorage;
 import org.zexnocs.teaneko.mc.core.storage.FoliaStorageRecovery;
 import org.zexnocs.teaneko.mc.core.storage.bridge.FoliaStorageRequest;
@@ -33,15 +45,17 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 从停写工具的服务发现入口验证世代、冷读、物理重做准入和不可覆盖的绑定凭据。
  * 使用独立目录，不安装运行中的原版写者。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 final class FoliaStorageCatalogTest {
     @Test
@@ -214,6 +228,214 @@ final class FoliaStorageCatalogTest {
         tag.getCompoundOrEmpty("teaneko:storage").putByteArray("sha256", new byte[32]);
         NbtIo.writeCompressed(tag, file);
         assertThrows(IOException.class, () -> FoliaStorageRecovery.open(root, true));
+    }
+
+    /** 单件原位换品既要核对组件，也要证明另一储物槽确实按计划交付或扣料。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"整批", "双槽", "按量"})
+    void playerExchangeColdReadBindsEverySampleEvenWhenCountsAreUnchanged(String mode, @TempDir Path root)
+            throws Exception {
+        boolean counted = mode.equals("按量");
+        boolean consume = !mode.equals("整批");
+        var archive = FoliaStorageRecovery.initialize(root);
+        var player = UUID.randomUUID();
+        var address = new FoliaStorageAddress(player, "", 0, 0, "world/players/data/" + player + ".dat");
+        var point = new FoliaStorageAddress.Point(address, 0, 0, 0, "", "", "", "teaneko:workshop/player_receipt");
+        var file = address.file(root);
+        Files.createDirectories(file.getParent());
+        register(root, archive, address.unit(), ".unit");
+        var op = UUID.randomUUID();
+        var sealed = seed(1);
+        var ordinary = seed(2);
+        var second = counted ? sealed.copy() : seed(3);
+        byte index = (byte) (counted ? 1 : consume ? 8 : 9);
+        var request = new FoliaStorageRequest(archive, UUID.randomUUID(), op, UUID.randomUUID(), 1, 0,
+                point.target(), "player:" + player, "", op.toString(), "",
+                List.of(new FoliaStorageRequest.Slot(index, counted ? 2 : 1, 1, encoded(sealed), encoded(ordinary)),
+                        new FoliaStorageRequest.Slot(2, consume ? 2 : 0, 1, consume ? encoded(second) : "",
+                                encoded(second))), counted ? 3 : 0);
+        var before = FoliaNativeProof.before(request);
+        var tag = new CompoundTag();
+        tag.putInt("DataVersion", 5023);
+        tag.putIntArray("UUID", UUIDUtil.uuidToIntArray(player));
+        tag.putLong("TeaNekoPlayerGeneration", 1);
+        var inventory = new ListTag();
+        if (counted) {
+            sealed.putInt("count", 2);
+        }
+        sealed.putByte("Slot", index);
+        inventory.add(sealed);
+        second.putByte("Slot", (byte) 2);
+        if (consume) {
+            second.putInt("count", 2);
+            inventory.add(second);
+        }
+        tag.put("Inventory", inventory);
+        FoliaNativeProof.stamp(tag, before);
+        NbtIo.writeCompressed(tag, file);
+        assertEquals(before, FoliaStorageRecovery.open(root, false).inspect(address.unit()).orElseThrow());
+
+        var after = FoliaNativeProof.after(before);
+        var receipt = new CompoundTag();
+        receipt.putString(point.receiptKey(), op.toString());
+        tag.put("BukkitValues", receipt);
+        tag.putLong("TeaNekoPlayerGeneration", 2);
+        ordinary.putByte("Slot", index);
+        if (consume) {
+            inventory.set(0, ordinary);
+        } else {
+            inventory.add(second);
+        }
+        FoliaNativeProof.stamp(tag, after);
+        NbtIo.writeCompressed(tag, file);
+        assertFalse(FoliaStorageRecovery.open(root, false).inspect(address.unit()).orElseThrow().exact());
+
+        if (consume) {
+            second.putInt("count", 1);
+        } else {
+            inventory.set(0, ordinary);
+        }
+        NbtIo.writeCompressed(tag, file);
+        assertEquals(after, FoliaStorageRecovery.open(root, false).inspect(address.unit()).orElseThrow());
+        ordinary.putByte("Slot", (byte) 2);
+        second.putByte("Slot", index);
+        NbtIo.writeCompressed(tag, file);
+        assertFalse(FoliaStorageRecovery.open(root, false).inspect(address.unit()).orElseThrow().exact());
+    }
+
+    /** 用 #31 背包与装备的两个独立编码器验证单手扣空、双手扣件和只改一手的中断现场。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void offhandProofRequiresExactEquipmentAndEveryParticipatingHand(boolean both, @TempDir Path root)
+            throws Exception {
+        var registries = FoliaTestRegistries.REGISTRIES;
+        var ops = registries.createSerializationContext(NbtOps.INSTANCE);
+        var archive = FoliaStorageRecovery.initialize(root);
+        var player = UUID.randomUUID();
+        var address = new FoliaStorageAddress(player, "", 0, 0, "world/players/data/" + player + ".dat");
+        var point = new FoliaStorageAddress.Point(address, 0, 0, 0, "", "", "", "teaneko:workshop/player_receipt");
+        var file = address.file(root);
+        Files.createDirectories(file.getParent());
+        register(root, archive, address.unit(), ".unit");
+        var owner = mock(Player.class);
+        var equipment = new PlayerEquipment(owner);
+        var inventory = new Inventory(owner, equipment);
+        when(owner.getInventory()).thenReturn(inventory);
+        inventory.setSelectedSlot(7);
+        var off = new ItemStack(Items.OAK_FENCE_GATE);
+        var main = new ItemStack(Items.STICK);
+        var rack = encoded((CompoundTag) ItemStack.CODEC.encodeStart(ops, off).getOrThrow());
+        var wand = encoded((CompoundTag) ItemStack.CODEC.encodeStart(ops, main).getOrThrow());
+        var slots = both ? List.of(new FoliaStorageRequest.Slot(40, 2, 1, rack, rack),
+                new FoliaStorageRequest.Slot(7, 1, 0, wand, "")) : List.of(new FoliaStorageRequest.Slot(40, 1, 0));
+        var op = UUID.randomUUID();
+        var request = new FoliaStorageRequest(archive, UUID.randomUUID(), op, UUID.randomUUID(), 1, 0,
+                point.target(), "player:" + player, "", op.toString(), both ? "" : rack, slots);
+        var before = FoliaNativeProof.before(request);
+        var after = FoliaNativeProof.after(before);
+        inventory.setItem(40, off.copyWithCount(both ? 2 : 1));
+        if (both) {
+            inventory.setItem(7, main);
+        }
+        var problems = new ProblemReporter.Collector();
+        for (var fact : List.of(before, after)) {
+            if (fact.applied()) {
+                inventory.setItem(40, both ? off : ItemStack.EMPTY);
+            }
+            var output = TagValueOutput.createWithContext(problems, registries);
+            inventory.save(output.list("Inventory", ItemStackWithSlot.CODEC));
+            if (!equipment.isEmpty()) {
+                output.store("equipment", EntityEquipment.CODEC, equipment);
+            }
+            var tag = output.buildResult();
+            tag.putInt("DataVersion", 5023);
+            tag.putIntArray("UUID", UUIDUtil.uuidToIntArray(player));
+            tag.putLong("TeaNekoPlayerGeneration", fact.generation());
+            if (fact.applied()) {
+                var receipt = new CompoundTag();
+                receipt.putString(point.receiptKey(), op.toString());
+                tag.put("BukkitValues", receipt);
+            }
+            FoliaNativeProof.stamp(tag, fact);
+            if (both && fact.applied()) {
+                NbtIo.writeCompressed(tag, file);
+                assertFalse(FoliaStorageRecovery.open(root, false).inspect(address.unit()).orElseThrow().exact());
+                inventory.setItem(7, ItemStack.EMPTY);
+                inventory.save(output.list("Inventory", ItemStackWithSlot.CODEC));
+            }
+            assertTrue(problems.isEmpty(), problems::getReport);
+            NbtIo.writeCompressed(tag, file);
+            assertEquals(fact, FoliaStorageRecovery.open(root, fact.applied()).inspect(address.unit()).orElseThrow());
+            tag.putString("equipment", "损坏的装备表");
+            assertThrows(IOException.class, () -> FoliaNativeProof.read(tag));
+        }
+    }
+
+    /** 只有主手一换一后紧跟一个按原品样减一的储物槽，才允许第二个输入。 */
+    @Test
+    void exchangeDoesNotAuthorizeOtherReverseSlotChanges() {
+        var id = UUID.randomUUID();
+        var target = new FoliaStorageRequest.Target("player/" + id, "test:receipt");
+        var hand = new FoliaStorageRequest.Slot(7, 1, 1, "a", "b");
+        var cost = new FoliaStorageRequest.Slot(35, 2, 1, "c", "c");
+        var replacement = new FoliaStorageRequest.Slot(7, 2, 1, "a", "b");
+        var partial = new FoliaStorageRequest.Slot(35, 2, 1, "a", "a");
+        for (var invalid : List.of(List.of(replacement, cost), List.of(replacement, replacement),
+                List.of(partial, replacement), List.of(replacement),
+                List.of(replacement, new FoliaStorageRequest.Slot(8, 0, 1, "", "b"), partial))) {
+            assertThrows(IllegalArgumentException.class, () -> new FoliaStorageRequest(id, id, id, id, 1, 0,
+                    target, "player:" + id, "", id.toString(), "", invalid, 3));
+        }
+        for (var slots : List.of(List.of(cost, hand), List.of(new FoliaStorageRequest.Slot(9, 1, 1, "a", "b"), cost),
+                List.of(hand, new FoliaStorageRequest.Slot(35, 2, 0, "c", "")),
+                List.of(hand, new FoliaStorageRequest.Slot(35, 2, 1, "c", "d")),
+                List.of(hand, cost, new FoliaStorageRequest.Slot(1, 0, 1, "", "b")))) {
+            assertThrows(IllegalArgumentException.class, () -> new FoliaStorageRequest(id, id, id, id, 1, 0,
+                    target, "player:" + id, "", id.toString(), "", slots));
+        }
+    }
+
+    /** 普通批量换物不能夹带副手，不允许将其他槽、换品或额外扣件伪装为双手计划。 */
+    @Test
+    void offhandIsRestrictedToTheOwnersSingleOrPairedOneItemDebit() throws IOException {
+        var player = UUID.randomUUID();
+        var address = new FoliaStorageAddress(player, "", 0, 0, "world/players/data/" + player + ".dat");
+        var target = new FoliaStorageAddress.Point(address, 0, 0, 0, "", "", "", "test:receipt").target();
+        var off = new FoliaStorageRequest.Slot(40, 2, 1, "a", "a");
+        var main = new FoliaStorageRequest.Slot(8, 1, 0, "b", "");
+        for (var slots : List.of(List.of(main, off), List.of(off), List.of(off, main, main),
+                List.of(off, new FoliaStorageRequest.Slot(9, 1, 0, "b", "")),
+                List.of(off, new FoliaStorageRequest.Slot(8, 2, 0, "b", "")),
+                List.of(off, new FoliaStorageRequest.Slot(8, 2, 1, "b", "c")))) {
+            assertThrows(IllegalArgumentException.class, () -> new FoliaStorageRequest(player, player, player,
+                    player, 1, 0, target, "player:" + player, "", "proof", "", slots));
+        }
+        var single = List.of(new FoliaStorageRequest.Slot(40, 1, 0));
+        var wrong = new FoliaStorageRequest(player, player, player, player, 1, 0, target,
+                "player:" + UUID.randomUUID(), "", "proof", encoded(seed(1)), single);
+        assertThrows(IOException.class, () -> FoliaNativeProof.before(wrong));
+        assertThrows(IllegalArgumentException.class, () -> new FoliaStorageRequest(player, player, player, player,
+                1, 0, target, "container:" + player, "", "proof", "sample", single));
+    }
+
+    private static CompoundTag seed(int identity) {
+        var item = new CompoundTag();
+        item.putString("id", "minecraft:wheat_seeds");
+        item.putInt("count", 1);
+        var components = new CompoundTag();
+        var data = new CompoundTag();
+        data.putInt("identity", identity);
+        components.put("minecraft:custom_data", data);
+        item.put("components", components);
+        return item;
+    }
+
+    private static String encoded(CompoundTag item) throws IOException {
+        var single = item.copy();
+        single.putInt("DataVersion", 5023);
+        var bytes = new ByteArrayOutputStream();
+        NbtIo.writeCompressed(single, bytes);
+        return Base64.getEncoder().encodeToString(bytes.toByteArray());
     }
 
     /** 确认尚未注册业务单元的物理位置也受检查，且未获授权的探查不会修补坏头。 */

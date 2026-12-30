@@ -1,5 +1,6 @@
 package org.zexnocs.teaneko.mc.feature.workshop.transfer;
 
+import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
@@ -25,10 +26,12 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -50,9 +53,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.api.Transfer.Status.UNCERT
  * 使用完整品样副本、可读回的储物槽和玩家持久字段，核对报价、改槽、回执与恢复边界。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.14.0
  */
 class PlayerSlotsTest {
     private static final NamespacedKey KIND = new NamespacedKey("test", "kind");
@@ -67,7 +70,7 @@ class PlayerSlotsTest {
     private final StorageFixture disk = new StorageFixture();
     private final PlayerSlots endpoint = new PlayerSlots(mock(ILogger.class), execution, disk.storage);
     private final FoliaItemStackFixture items = new FoliaItemStackFixture();
-    private final ItemStack[] slots = new ItemStack[3];
+    private final ItemStack[] slots = new ItemStack[41];
     private final List<Integer> writes = new ArrayList<>();
     private final Map<NamespacedKey, String> stored = new HashMap<>();
     private MockedStatic<ItemStack> factory;
@@ -86,6 +89,7 @@ class PlayerSlotsTest {
             return CompletableFuture.completedFuture(null);
         });
         when(player.getUniqueId()).thenReturn(owner);
+        when(player.isOnline()).thenReturn(true);
         when(player.getInventory()).thenReturn(inventory);
         when(player.getPersistentDataContainer()).thenReturn(data);
         when(data.has(any(NamespacedKey.class))).thenAnswer(call -> stored.containsKey(call.getArgument(0)));
@@ -94,7 +98,8 @@ class PlayerSlotsTest {
                 .when(data).set(any(), eq(PersistentDataType.STRING), anyString());
         doAnswer(call -> stored.remove(call.getArgument(0))).when(data).remove(any(NamespacedKey.class));
         when(inventory.getMaxStackSize()).thenReturn(64);
-        when(inventory.getStorageContents()).thenAnswer(call -> slots.clone());
+        // 仅开放前三格作为普通储物槽，副手仍按 Bukkit 槽号单独读写。
+        when(inventory.getStorageContents()).thenAnswer(call -> Arrays.copyOf(slots, 3));
         when(inventory.getItem(anyInt())).thenAnswer(call -> slots[call.getArgument(0, Integer.class)]);
         doAnswer(call -> {
             int index = call.getArgument(0);
@@ -113,6 +118,71 @@ class PlayerSlotsTest {
     @AfterEach
     void release() {
         factory.close();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 40})
+    void debitTakesOneFromTheOriginalHandOnly(int index) throws Exception {
+        slots[1] = sample.item(64);
+        slots[40] = sample.item(64);
+        assertNull(endpoint.deposit(player, 40, sample, 64, 1));
+        assertNull(endpoint.debit(player, 1, sample, 64));
+        when(inventory.getHeldItemSlot()).thenReturn(1);
+        assertNull(endpoint.debit(player, index, sample, 63));
+        var plan = endpoint.debit(player, index, sample, 64);
+        assertNotNull(plan);
+        slots[index] = items.stack(Material.WHEAT, 64, Map.of(KIND, "other"));
+        assertEquals(REJECTED, deliver(plan));
+        slots[index] = sample.item(64);
+        assertEquals(COMMITTED, deliver(plan));
+        assertEquals(List.of(index), writes);
+        assertEquals(63, slots[index].getAmount());
+        assertEquals(64, slots[index == 1 ? 40 : 1].getAmount());
+        assertEquals(operation.toString(), stored.get(RECEIPT));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void materialAndWandAreDebitedOrRestoredTogether(boolean failWritingWand) throws Exception {
+        var wand = StackSample.of(items.stack(Material.STICK, 1, Map.of(KIND, "wand")));
+        slots[40] = sample.item(5);
+        slots[1] = wand.item(1);
+        assertNull(endpoint.debit(player, 40, sample, 5, 1, wand, 1));
+        when(inventory.getHeldItemSlot()).thenReturn(1);
+        assertNull(endpoint.debit(player, 1, wand, 1, 40, sample, 5));
+        var plan = endpoint.debit(player, 40, sample, 5, 1, wand, 1);
+        assertNotNull(plan);
+        failAfter = failWritingWand ? 2 : 0;
+        assertEquals(failWritingWand ? REJECTED : COMMITTED, deliver(plan));
+        assertEquals(failWritingWand ? List.of(40, 1, 1, 40) : List.of(40, 1), writes);
+        assertEquals(failWritingWand ? 5 : 4, slots[40].getAmount());
+        assertTrue(slots[40].isSimilar(sample.item(1)));
+        if (failWritingWand) {
+            assertTrue(slots[1].isSimilar(wand.item(1)));
+            assertNull(stored.get(RECEIPT));
+        } else {
+            assertNull(slots[1]);
+            assertEquals(operation.toString(), stored.get(RECEIPT));
+        }
+    }
+
+    /** 原生写者进入保护窗口后，换到同品手杖或改变副手原叠均须在认领许可前拒绝。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void handChangesInsideTheNativeWindowPreventBothWrites(boolean switchSlot) throws Exception {
+        var wand = StackSample.of(items.stack(Material.STICK, 1, Map.of(KIND, "wand")));
+        slots[0] = wand.item(1);
+        slots[1] = wand.item(1);
+        slots[40] = sample.item(5);
+        var plan = endpoint.debit(player, 40, sample, 5, 0, wand, 1);
+        assertNotNull(plan);
+        assertRejectedBeforeClaim(plan, () -> {
+            if (switchSlot) {
+                when(inventory.getHeldItemSlot()).thenReturn(1);
+            } else {
+                slots[40] = sample.item(4);
+            }
+        });
     }
 
     @Test
@@ -203,13 +273,198 @@ class PlayerSlotsTest {
         assertNull(slots[0]);
         assertEquals(62, slots[1].getAmount());
         var json = JsonMapper.shared();
-        var restored = json.readValue(json.writeValueAsBytes(plan), Transfer.Plan.class);
+        var raw = json.writeValueAsString(plan);
+        assertFalse(raw.contains("exchangeSlot"));
+        var restored = json.readValue(raw, Transfer.Plan.class);
         assertEquals(COMMITTED, deliver(restored));
         assertEquals(5, slots[0].getAmount());
         assertEquals(64, slots[1].getAmount());
         assertTrue(slots[0].isSimilar(sample.item(1)));
         assertNull(slots[2]);
         assertEquals(operation.toString(), stored.get(RECEIPT));
+    }
+
+    @Test
+    void batchNeedsRoomForEveryKindAndUsesOneReceiptAfterFillingExistingStacks() throws Exception {
+        var seed = items.stack(Material.WHEAT_SEEDS, 1, Map.of(KIND, "seed"));
+        var outputs = List.of(sample.item(3), seed);
+        slots[1] = sample.item(62);
+        slots[2] = sample.item(64);
+        assertNull(endpoint.exchange(player, -1, null, outputs));
+        assertNull(slots[0]);
+        assertEquals(62, slots[1].getAmount());
+        slots[2] = null;
+        var plan = endpoint.exchange(player, -1, null, outputs);
+        assertNotNull(plan);
+        assertThrows(IllegalArgumentException.class, plan::validateExternal);
+        var json = JsonMapper.shared();
+        var restored = json.readValue(json.writeValueAsBytes(plan), Transfer.Plan.class);
+        assertEquals(4, restored.amount());
+        assertEquals(COMMITTED, deliver(restored));
+        assertEquals(64, slots[1].getAmount());
+        assertEquals(1, slots[0].getAmount());
+        assertTrue(slots[0].isSimilar(sample.item(1)));
+        assertTrue(slots[2].isSimilar(seed));
+        verify(data).set(RECEIPT, PersistentDataType.STRING, operation.toString());
+    }
+
+    @Test
+    void exchangeReusesOnlyTheChosenSingleItemSlotAndRechecksItAfterCapture() throws Exception {
+        var sealed = StackSample.of(items.stack(Material.WHEAT_SEEDS, 1, Map.of(KIND, "sealed")));
+        var ordinary = items.stack(Material.WHEAT_SEEDS, 1, Map.of(KIND, "seed"));
+        slots[0] = sealed.item(1);
+        slots[1] = sealed.item(2);
+        slots[2] = sample.item(64);
+        assertNull(endpoint.exchange(player, 1, sealed, List.of(ordinary)));
+        slots[1] = sealed.item(1);
+        var plan = endpoint.exchange(player, 1, sealed, List.of(ordinary));
+        assertNotNull(plan);
+        var raw = JsonMapper.shared().writeValueAsString(plan);
+        assertFalse(raw.contains("costSlot"));
+        assertFalse(raw.contains("costCount"));
+        var target = endpoint.endpoint(player, actor, operation, plan, p -> true);
+        var ticket = disk.ticket(target, operation, plan);
+        var before = await(target.capture(ticket, () -> true)).orElseThrow();
+        slots[1] = ordinary;
+        var permit = new Delivery.Permit(before, () -> true);
+        assertTrue(await(target.apply(permit)).isEmpty());
+        assertFalse(permit.claimed());
+        assertTrue(writes.isEmpty());
+        await(target.release(ticket, REJECTED));
+
+        slots[1] = sealed.item(1);
+        assertEquals(COMMITTED, deliver(plan));
+        assertEquals(List.of(1), writes);
+        assertTrue(slots[0].isSimilar(sealed.item(1)));
+        assertTrue(slots[1].isSimilar(ordinary));
+        assertThrows(IllegalStateException.class, () -> endpoint.endpoint(player, actor, operation, plan, p -> true));
+    }
+
+    /** 全部储物槽已有物品，产物也不得并入较早的同品槽。 */
+    @ParameterizedTest
+    @ValueSource(ints = {1, 64})
+    void exchangeReplacesTheSelectedItemAndSpendsOnlyOneFromTheChosenStack(int count) throws Exception {
+        var sealed = items.stack(Material.WHEAT_SEEDS, 1, Map.of(KIND, "sealed"));
+        var output = items.stack(Material.WHEAT_SEEDS, 1, Map.of(KIND, "product"));
+        when(inventory.getHeldItemSlot()).thenReturn(8);
+        when(inventory.getStorageContents()).thenAnswer(call -> Arrays.copyOf(slots, 36));
+        Arrays.fill(slots, 0, 36, sample.item(64));
+        slots[0] = output.clone();
+        slots[8] = sealed.clone();
+        slots[35] = sample.item(count);
+        var plan = endpoint.exchange(player, 8, sealed, 35, sample.item(count), output);
+        assertNotNull(plan);
+        var mapper = JsonMapper.shared();
+        var restored = mapper.readValue(mapper.writeValueAsBytes(plan), Transfer.Plan.class);
+        assertEquals(COMMITTED, deliver(restored));
+        assertEquals(List.of(8, 35), writes);
+        assertTrue(slots[8].isSimilar(output));
+        assertEquals(1, slots[8].getAmount());
+        if (count == 1) {
+            assertNull(slots[35]);
+        } else {
+            assertEquals(count - 1, slots[35].getAmount());
+            assertTrue(slots[35].isSimilar(sample.item(1)));
+        }
+        verify(data).set(RECEIPT, PersistentDataType.STRING, operation.toString());
+    }
+
+    /** 满包只允许借用刚扣空的原槽，跨叠扣料后留在末槽的材料仍保留全部组件。 */
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 3})
+    void countedExchangeFitsOnlyAfterTheQuotedCostIsTaken(int count) throws Exception {
+        var output = items.stack(Material.WHEAT_SEEDS, 1, Map.of(KIND, "product"));
+        Arrays.fill(slots, 0, 3, sample.item(64));
+        var costs = new TreeMap<Integer, ItemStack>();
+        costs.put(2, sample.item(64));
+        assertNull(endpoint.exchange(player, costs, count, output));
+        assertEquals(64, slots[2].getAmount());
+        if (count == 1) {
+            costs.clear();
+        }
+        slots[0] = sample.item(1);
+        costs.put(0, slots[0].clone());
+        var plan = endpoint.exchange(player, costs, count, output);
+        assertNotNull(plan);
+        var mapper = JsonMapper.shared();
+        var restored = mapper.readValue(mapper.writeValueAsBytes(plan), Transfer.Plan.class);
+        assertEquals(COMMITTED, deliver(restored));
+        assertTrue(slots[0].isSimilar(output));
+        assertEquals(1, slots[0].getAmount());
+        assertTrue(slots[2].isSimilar(sample.item(1)));
+        assertEquals(65 - count, slots[2].getAmount());
+        verify(disk.bridge).capture(argThat(request -> request.costCount() == count));
+        verify(data).set(RECEIPT, PersistentDataType.STRING, operation.toString());
+    }
+
+    /** 末槽只取一部分，认领前另一操作拿走一件时不能继续原报价。 */
+    @Test
+    void countedExchangeRechecksEvenTheUnspentPartBeforeClaim() throws Exception {
+        var output = items.stack(Material.WHEAT_SEEDS, 1, Map.of(KIND, "product"));
+        slots[0] = sample.item(2);
+        slots[2] = sample.item(8);
+        var costs = new TreeMap<>(Map.of(0, slots[0].clone(), 2, slots[2].clone()));
+        var plan = endpoint.exchange(player, costs, 3, output);
+        assertNotNull(plan);
+        assertRejectedBeforeClaim(plan, () -> slots[2] = sample.item(7));
+    }
+
+    /** 换到同品主手、改名或改变选定材料，均不得认领两槽改写许可。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"换手", "改名", "换料"})
+    void exchangeMustStillHoldBothOriginalStacksAtTheLastCheck(String change) throws Exception {
+        var sealed = items.stack(Material.WHEAT_SEEDS, 1, Map.of(KIND, "sealed"));
+        var output = items.stack(Material.WHEAT_SEEDS, 1, Map.of(KIND, "product"));
+        slots[0] = sealed.clone();
+        slots[1] = sealed.clone();
+        slots[2] = sample.item(3);
+        assertNull(endpoint.exchange(player, 0, sealed, 0, sealed, output));
+        assertNull(endpoint.exchange(player, 0, sealed, 2, sample.item(2), output));
+        var plan = endpoint.exchange(player, 0, sealed, 2, sample.item(3), output);
+        assertNotNull(plan);
+        assertRejectedBeforeClaim(plan, () -> {
+            switch (change) {
+                case "换手" -> when(inventory.getHeldItemSlot()).thenReturn(1);
+                case "改名" -> slots[0].editMeta(meta -> meta.displayName(Component.text("已改名")));
+                case "换料" -> slots[2] = items.stack(Material.WHEAT, 3, Map.of(KIND, "other"));
+                default -> fail(change);
+            }
+        });
+    }
+
+    /** 只在原生写者已进入保护窗口后改变现场，确保末次复验仍在改槽许可之前。 */
+    private void assertRejectedBeforeClaim(Transfer.Plan plan, Runnable change) throws Exception {
+        var target = endpoint.endpoint(player, actor, operation, plan, p -> true);
+        var ticket = disk.ticket(target, operation, plan);
+        var before = await(target.capture(ticket, () -> true)).orElseThrow();
+        var permit = new Delivery.Permit(before, () -> true);
+        doAnswer(call -> {
+            change.run();
+            BooleanSupplier action = call.getArgument(1);
+            return CompletableFuture.completedFuture(action.getAsBoolean()
+                    ? Optional.of(StorageFixture.after(call.getArgument(0))) : Optional.empty());
+        }).when(disk.bridge).apply(any(), any());
+        assertTrue(await(target.apply(permit)).isEmpty());
+        verify(disk.bridge).apply(any(), any());
+        assertFalse(permit.claimed());
+        assertTrue(writes.isEmpty());
+        assertTrue(stored.isEmpty());
+        await(target.release(ticket, REJECTED));
+    }
+
+    @Test
+    void exchangeRollsBackOriginalCostWhenWritingTheMergedOutputFails() throws Exception {
+        var sealed = StackSample.of(items.stack(Material.WHEAT_SEEDS, 1, Map.of(KIND, "sealed")));
+        slots[0] = sealed.item(1);
+        slots[2] = sample.item(62);
+        var plan = endpoint.exchange(player, 0, sealed, List.of(sample.item(1)));
+        assertNotNull(plan);
+        failAfter = 2;
+        assertEquals(REJECTED, deliver(plan));
+        assertEquals(List.of(0, 2, 2, 0), writes);
+        assertTrue(slots[0].isSimilar(sealed.item(1)));
+        assertEquals(62, slots[2].getAmount());
+        assertNull(stored.get(RECEIPT));
     }
 
     @ParameterizedTest

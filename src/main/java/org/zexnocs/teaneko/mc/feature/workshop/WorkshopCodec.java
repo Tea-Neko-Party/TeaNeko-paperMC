@@ -5,6 +5,7 @@ import org.jspecify.annotations.Nullable;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopRecords;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import tools.jackson.databind.JsonNode;
 
@@ -22,9 +23,9 @@ import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopEncoding.JSON;
  * 在业务上线和停写核对时使用同一套机器格式与实存校验。解码不访问游戏中的活对象。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 final class WorkshopCodec {
     private final Map<NamespacedKey, Map<String, Binding>> catalog;
@@ -90,6 +91,11 @@ final class WorkshopCodec {
 
     /** 只在已有可信放置凭证且尚无记录时构造新机。不同实例不共享随机种子或库存。 */
     MachineRecord initial(MachineRef ref) {
+        return initial(ref, 1);
+    }
+
+    /** 升档盆启用时只沿用旧归属与实例，不能带入其他机器的库存或关系。 */
+    private MachineRecord initial(MachineRef ref, long revision) {
         var initial = new HashMap<String, Object>();
         fields(ref.type()).forEach((key, binding) -> {
             var factory = binding.field().initial();
@@ -97,7 +103,34 @@ final class WorkshopCodec {
                 initial.put(key, Objects.requireNonNull(factory.get(), "工坊字段工厂未提供初值：" + key));
             }
         });
-        return encode(ref, 1, initial);
+        return encode(ref, revision, initial);
+    }
+
+    /** 两种历史空壳的唯一落地格式。新库存和其余机型不经此入口。 */
+    boolean legacyShell(MachineRecord row) {
+        return row.revision() == 1 && row.fields().isEmpty() && bodyVersion(row.ref().type()) == 2;
+    }
+
+    /** 同主队列以原文作为条件写前提，成功后旧修订不再具备启用资格。 */
+    MachineRecord activateShell(MachineRecord row) {
+        if (!legacyShell(row)) {
+            throw new IllegalStateException("不能将已有工坊库存重新初始化为空盆。");
+        }
+        return initial(row.ref(), Math.incrementExact(row.revision()));
+    }
+
+    /** 仅供旧放置锚按原号续办。先补原机壳记录，限量与实物核验通过后才能建立生产库存。 */
+    MachineRecord recoverShell(MachineRef ref) {
+        if (bodyVersion(ref.type()) != 2 || !catalog.containsKey(ref.type())) {
+            throw new IllegalStateException("此机型没有历史栽培盆空壳。");
+        }
+        var body = new Body(1, ref.position(), ref.type().asString(), ref.instanceId(), ref.ownerId(), 1, Map.of());
+        return new MachineRecord(ref, 1, Map.of(), JSON.writeValueAsString(body));
+    }
+
+    private static int bodyVersion(NamespacedKey type) {
+        var tier = PlanterTier.find(type);
+        return tier != null && tier != PlanterTier.BASIC ? 2 : 1;
     }
 
     /** 拆除和断点续办都按当时的完整修订核实，不能只检查界面正在显示的一个槽。 */
@@ -114,19 +147,27 @@ final class WorkshopCodec {
             var type = binding(ref.type(), name).field().type();
             nodes.put(name, JSON.valueToTree(type.cast(value)));
         });
-        var body = new Body(1, ref.position(), ref.type().asString(), ref.instanceId(), ref.ownerId(), revision, nodes);
+        var body = new Body(bodyVersion(ref.type()), ref.position(), ref.type().asString(), ref.instanceId(),
+                ref.ownerId(), revision, nodes);
         return new MachineRecord(ref, revision, fields, JSON.writeValueAsString(body));
     }
 
     /** 保留读取时的精确原文作为后续条件写前提。 */
     MachineRecord decode(String id, String raw) {
         var body = JSON.readValue(raw, Body.class);
-        if (body.version() != 1 || body.revision() < 1 || !id.equals(body.instance().toString())
+        if (body.revision() < 1 || !id.equals(body.instance().toString())
                 || body.fields() == null) {
             throw new IllegalStateException("工坊目录版本或实例异常：" + id);
         }
         var type = Objects.requireNonNull(NamespacedKey.fromString(body.type()));
         var ref = new MachineRef(body.position(), type, body.instance(), body.owner());
+        if (body.version() != bodyVersion(type)) {
+            if (body.version() == 1 && body.revision() == 1 && body.fields().isEmpty()
+                    && catalog.containsKey(type) && raw.equals(JSON.writeValueAsString(body))) {
+                return new MachineRecord(ref, 1, Map.of(), raw);
+            }
+            throw new IllegalStateException("工坊记录版本与实物不符：" + id);
+        }
         var fields = new HashMap<String, Object>();
         body.fields().forEach((name, node) -> {
             if (node == null || node.isNull()) {
@@ -145,6 +186,10 @@ final class WorkshopCodec {
             if (binding.field().initial() != null && fields.get(key) == null) {
                 throw new IllegalStateException("工坊机器缺少必要记录：" + ref.instanceId() + "/" + key);
             }
+            var value = fields.get(key);
+            if (value != null) {
+                binding.owner().validate(ref.type(), key, value);
+            }
         });
     }
 
@@ -156,14 +201,31 @@ final class WorkshopCodec {
         }
     }
 
-    /** 一笔原版交付只变更一台机器的一个库存字段，关系机全部作为只读前提封存。 */
+    /** 一笔交付只允许一种来源，机器、拆机返还、整笔交付与原手扣件不能混用。 */
     boolean supports(WorkshopJournal.Changes changes, Transfer.Plan plan) {
         try {
+            if (WorkshopJournal.EXCHANGE.equals(changes.identity().request().action())) {
+                plan.validateExchange();
+                return changes.matchesExchange(plan);
+            }
+            if (WorkshopJournal.DEBIT.equals(changes.identity().request().action())) {
+                plan.validateDebit();
+                return changes.matchesExchange(plan);
+            }
             plan.validateExternal();
         } catch (IllegalArgumentException invalid) {
             return false;
         }
         var identity = changes.identity();
+        if (identity.request().action().equals(WorkshopReturn.ACTION)) {
+            if (identity.system() || changes.removed() != null || !changes.before().isEmpty()
+                    || !changes.after().isEmpty() || identity.request().arguments().size() != 1) {
+                return false;
+            }
+            var receipt = WorkshopReturn.decode(identity.request().arguments().getFirst());
+            return catalog.containsKey(receipt.ref().type())
+                    && receipt.matches(identity.request(), identity.entry(), identity.actor(), plan);
+        }
         if (identity.system() || changes.removed() != null || changes.after().size() != 1
                 || !changes.before().containsKey(identity.entry().toString())
                 || !changes.before().keySet().containsAll(changes.after().keySet())) {

@@ -20,6 +20,7 @@ import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.Transfer;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopRequest;
 
+import javax.sql.DataSource;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -39,9 +40,9 @@ import static org.mockito.Mockito.*;
  * 避免依赖缓存实现的私有字段或垃圾回收时机。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.12.0
  */
 class WorkshopReceiptTest {
     @Test
@@ -59,12 +60,14 @@ class WorkshopReceiptTest {
                         "--spring.main.lazy-initialization=true",
                         "--spring.config.location=classpath:/application.properties",
                         "--spring.datasource.driver-class-name=org.h2.Driver",
-                        "--spring.datasource.url=jdbc:h2:mem:" + UUID.randomUUID(),
+                        "--spring.datasource.url=jdbc:h2:file:" + directory.resolve("receipt").toString().replace('\\', '/')
+                                + ";WRITE_DELAY=0",
                         "--spring.jpa.hibernate.ddl-auto=create-drop",
                         "--teaneko.mc.data-directory=" + directory, "--teaneko.paper.data-directory=" + directory,
                         "--teaneko.plugin.version=MC-1.8.0");
              var store = new WorkshopStore(context.getBean(IEasyDataService.class), List.of(() -> Set.of(key)),
-                     storage, mock())) {
+                     storage, mock(), context.getBean(DataSource.class))) {
+            store.journal().openWrites();
             var data = new GeneralEasyData(context.getBean(IEasyDataService.class), "teaneko.workshop");
             var registry = data.get("registry");
             var owner = UUID.randomUUID();

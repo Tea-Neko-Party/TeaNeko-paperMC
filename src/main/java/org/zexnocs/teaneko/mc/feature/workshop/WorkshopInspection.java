@@ -26,15 +26,18 @@ import static org.zexnocs.teaneko.mc.feature.workshop.WorkshopJournal.SCHEMA;
  * 在线只接收已经收敛的目录，离线才可将裁定交给账本执行。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 record WorkshopInspection(Map<UUID, MachineRecord> machines, Map<UUID, UUID> retired, Map<String, String> grants,
+                          Map<UUID, WorkshopReturn> available, Map<UUID, String> exchanges,
                           Map<String, Delivery.Target> receipts, List<WorkshopUnitHistory.Decision> decisions) {
     WorkshopInspection {
         machines = Map.copyOf(machines);
         retired = Map.copyOf(retired);
+        available = Map.copyOf(available);
+        exchanges = Map.copyOf(exchanges);
         grants = Map.copyOf(grants);
         receipts = Map.copyOf(receipts);
         decisions = List.copyOf(decisions);
@@ -107,16 +110,17 @@ record WorkshopInspection(Map<UUID, MachineRecord> machines, Map<UUID, UUID> ret
                 throw new UncheckedIOException("工坊无法核实原版保存单元：" + WorkshopJournal.unitKey(unit), failure);
             }
         }
-        return new WorkshopInspection(reader.machines, reader.retired, reader.grants, receipts, decisions);
+        return new WorkshopInspection(reader.machines, reader.retired, reader.grants, reader.available,
+                reader.exchanges, receipts, decisions);
     }
 
     /**
      * 每轮核对独占的索引。先读所有机器和未决，再按操作和单元建立交叉引用，避免依赖查询返回顺序。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/30
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.13.0
      */
     private static final class Reader {
         private final Map<String, Map<String, String>> rows;
@@ -124,6 +128,12 @@ record WorkshopInspection(Map<UUID, MachineRecord> machines, Map<UUID, UUID> ret
         private final @Nullable UUID archive;
         private final Map<UUID, MachineRecord> machines = new HashMap<>();
         private final Map<UUID, UUID> retired = new HashMap<>();
+        private final Map<UUID, String> rights = new HashMap<>();
+        private final Map<UUID, WorkshopReturn> available = new HashMap<>();
+        private final Map<UUID, UUID> receiving = new HashMap<>();
+        private final Set<UUID> received = new HashSet<>();
+        private final Map<UUID, String> exchangeIndex = new HashMap<>();
+        private final Map<UUID, String> exchanges = new HashMap<>();
         private final Map<String, String> grants = new HashMap<>();
         private final Map<UUID, String> pending = new HashMap<>();
         private final Map<String, String> units = new HashMap<>();
@@ -172,6 +182,9 @@ record WorkshopInspection(Map<UUID, MachineRecord> machines, Map<UUID, UUID> ret
             if (!pending.isEmpty()) {
                 throw new IllegalStateException("未决缺少对应的唯一声明：" + pending.keySet());
             }
+            if (!exchangeIndex.isEmpty()) {
+                throw new IllegalStateException("整笔交付占用或成交索引缺少对应的操作：" + exchangeIndex.keySet());
+            }
             retired.forEach((instance, operation) -> {
                 var row = rows.getOrDefault("operation/" + operation, Map.of());
                 if (machines.containsKey(instance) || !row.containsKey("outcome")
@@ -185,8 +198,33 @@ record WorkshopInspection(Map<UUID, MachineRecord> machines, Map<UUID, UUID> ret
                             || !"remove".equals(identity.request().action())) {
                         throw new IllegalStateException("回收凭据不是这台机器的拆机操作：" + instance);
                     }
+                    if (!identity.request().arguments().isEmpty()) {
+                        var receipt = WorkshopReturn.decode(identity.request().arguments().getFirst());
+                        var checked = WorkshopJournal.retirement(receipt);
+                        var claim = WorkshopJournal.Claim.encode(receipt.archive(), checked,
+                                Transfer.Status.COMMITTED, 1, null, null);
+                        var outcome = JSON.writeValueAsString(new WorkshopJournal.Receipt(receipt.actor(),
+                                new Transfer(operation, 1, Transfer.Status.COMMITTED)));
+                        if (!receipt.archive().equals(archive) || !claim.equals(row.get("claim"))
+                                || !outcome.equals(row.get("outcome"))) {
+                            throw new IllegalStateException("退役回执与实物凭据矛盾：" + operation);
+                        }
+                        if (receipt.sample() != null && !received.contains(operation)) {
+                            UUID heldBy = receiving.get(operation);
+                            String expected = heldBy == null ? receipt.encode() : receipt.held(heldBy);
+                            if (!expected.equals(rights.remove(operation))) {
+                                throw new IllegalStateException("返还权缺失或与在途领件不一致：" + operation);
+                            }
+                            if (heldBy == null) {
+                                available.put(operation, receipt);
+                            }
+                        }
+                    }
                 }
             });
+            if (!rights.isEmpty()) {
+                throw new IllegalStateException("存在孤立、已兑或无权的返还记录：" + rights.keySet());
+            }
         }
 
         /** 入口、锚点和旧许可在真正加载任何区块前即可核查基本身份。 */
@@ -204,6 +242,10 @@ record WorkshopInspection(Map<UUID, MachineRecord> machines, Map<UUID, UUID> ret
                     machines.put(record.ref().instanceId(), record);
                 } else if (key.startsWith("removed/")) {
                     retired.put(id(key.substring("removed/".length())), id(raw));
+                } else if (archive != null && key.startsWith("return/")) {
+                    rights.put(id(key.substring("return/".length())), raw);
+                } else if (archive != null && key.startsWith("exchange/")) {
+                    exchangeIndex.put(id(key.substring("exchange/".length())), raw);
                 } else if (key.startsWith("open/") && key.equals(WorkshopArea.parse(key).key()) && !raw.isBlank()) {
                     grants.put(key, raw);
                 } else if (key.startsWith("pending/")) {
@@ -260,7 +302,8 @@ record WorkshopInspection(Map<UUID, MachineRecord> machines, Map<UUID, UUID> ret
                     throw new IllegalStateException("外部交付回执和原始计划不一致：" + opId);
                 }
                 external(intent, claim.status(), proof == null ? null : JSON.readValue(proof, Delivery.Proof.class));
-            } else if (proof != null) {
+            } else if (proof != null || WorkshopReturn.ACTION.equals(claim.identity().request().action())
+                    || claim.identity().playerAction()) {
                 throw new IllegalStateException("内部操作不能持有外部证明：" + opId);
             } else if (claim.identity().system() && claim.status() == Transfer.Status.COMMITTED) {
                 var identity = claim.identity();
@@ -312,6 +355,32 @@ record WorkshopInspection(Map<UUID, MachineRecord> machines, Map<UUID, UUID> ret
                 throw new IllegalStateException("保存原票来自不同存档世代或票号重复：" + ticket.opId());
             }
             codec.verify(intent.changes(), ticket.plan());
+            if ((intent.version() == 4 || intent.version() == 5) && status != Transfer.Status.REJECTED) {
+                var identity = intent.changes().identity();
+                var key = identity.entry();
+                // 逐号消去目录项，同号跨玩家并发、重复成交或在途与成交共存都会缺少唯一索引。
+                String expected = status == Transfer.Status.COMMITTED ? ticket.opId().toString() : "held|" + ticket.opId();
+                if (!expected.equals(exchangeIndex.remove(key))) {
+                    throw new IllegalStateException("整笔交付业务号重复、缺失或与原操作不符：" + key);
+                }
+                if (status == Transfer.Status.COMMITTED) {
+                    exchanges.put(key, identity.request().arguments().getFirst());
+                }
+            } else if (intent.version() == 3) {
+                var source = WorkshopReturn.decode(intent.changes().identity().request().arguments().getFirst());
+                var removal = source.removal();
+                String original = rows.getOrDefault("operation/" + removal, Map.of()).get("claim");
+                String expected = WorkshopJournal.Claim.encode(ticket.archive(), WorkshopJournal.retirement(source),
+                        Transfer.Status.COMMITTED, 1, null, null);
+                if (!removal.equals(retired.get(source.ref().instanceId())) || !expected.equals(original)) {
+                    throw new IllegalStateException("领取没有对应的退役原文：" + ticket.opId());
+                }
+                if (status == Transfer.Status.COMMITTED && !received.add(removal)
+                        || status == Transfer.Status.UNCERTAIN && receiving.putIfAbsent(removal, ticket.opId()) != null
+                        || received.contains(removal) && receiving.containsKey(removal)) {
+                    throw new IllegalStateException("一笔退役存在重复成交或重复占用：" + removal);
+                }
+            }
             var before = new HashMap<String, Long>();
             intent.changes().before().forEach((key, raw) -> before.put(key, verifyRevision(key, raw).revision()));
             if (status == Transfer.Status.COMMITTED) {
@@ -352,7 +421,9 @@ record WorkshopInspection(Map<UUID, MachineRecord> machines, Map<UUID, UUID> ret
         /** 旧协议没有原版前后像。这里只核对历史格式与归属，不据此改动历史数量。 */
         private void legacy(WorkshopJournal.Receipt receipt, Legacy detail) {
             var result = receipt.transfer();
-            if (!result.opId().equals(detail.opId()) || detail.preparedAt() <= 0 || detail.machines().isEmpty()
+            if (detail.plan().exchangeSlot() != null || detail.plan().debitSlot() != null
+                    || !result.opId().equals(detail.opId())
+                    || detail.preparedAt() <= 0 || detail.machines().isEmpty()
                     || detail.after().isEmpty() || !detail.before().keySet().containsAll(detail.after().keySet())
                     || detail.before().size() != detail.machines().size()
                     || result.amount() > 0 && result.amount() != detail.plan().amount()) {

@@ -9,6 +9,7 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockSupport;
+import org.bukkit.block.data.Waterlogged;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.springframework.beans.factory.annotation.Value;
 import org.zexnocs.teaneko.core.actuator.task.result.ScopedStage;
@@ -37,9 +38,9 @@ import java.util.concurrent.TimeUnit;
  * 在当前世界逐个检查随机落点。同一玩家只有一次查找可以进行，冷却从实际传送成功时开始。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.0.0
- * @version MC-1.9.0
+ * @version MC-1.14.0
  */
 @TeaNekoInitializer(priority = 150, dependsOn = {FoliaExecutionService.class, FoliaPlayerDirectory.class})
 public final class RtpService implements ITeaNekoInitializer {
@@ -63,7 +64,7 @@ public final class RtpService implements ITeaNekoInitializer {
     }
 
     /**
-     * 旧配置缺少字段时使用默认值，不覆盖管理员已有配置。
+     * 方形边长独立于旧圆形半径，旧服未设置边长时同样使用 10000 格，不改写外置配置。
      *
      * @param plugin 当前插件
      * @throws IllegalArgumentException 范围或秒数不符合配置约定
@@ -75,13 +76,13 @@ public final class RtpService implements ITeaNekoInitializer {
             if (config.contains("rtp") && !config.isConfigurationSection("rtp")) {
                 throw new IllegalArgumentException("config.yml 中的 rtp 必须是配置节。");
             }
-            if (!(config.get("rtp.radius", 1000) instanceof Integer radius) || radius < 1) {
-                throw new IllegalArgumentException("config.yml 中的 rtp.radius 必须为正整数，单位为格。");
+            if (!(config.get("rtp.side-length", 10_000) instanceof Integer sideLength) || sideLength < 1) {
+                throw new IllegalArgumentException("config.yml 中的 rtp.side-length 必须为正整数，单位为格。");
             }
             if (!(config.get("rtp.cooldown-seconds", 60) instanceof Integer seconds) || seconds < 0) {
                 throw new IllegalArgumentException("config.yml 中的 rtp.cooldown-seconds 必须为非负整数，单位为秒。");
             }
-            return new State(radius, seconds);
+            return new State(sideLength, seconds);
         });
     }
 
@@ -110,7 +111,7 @@ public final class RtpService implements ITeaNekoInitializer {
         }
         var work = new StageScope();
         try {
-            var area = execution.supplyAtRegion(origin, location -> RtpArea.capture(location, state.radius));
+            var area = execution.supplyAtRegion(origin, location -> RtpArea.capture(location, state.sideLength));
             var search = ScopedStage.from(work.track(area))
                     .thenCompose(bounds -> search(state, work, player, bounds, MAX_ATTEMPTS));
             var result = state.tasks.track(work.bind(search));
@@ -135,7 +136,7 @@ public final class RtpService implements ITeaNekoInitializer {
         }
         var query = execution.supplyAtChunk(candidate.get(),
                 location -> !work.isClosed() && runtime.current() == state && players.isOnline(player)
-                        && location.getWorld().getWorldBorder().isInside(location),
+                        && RtpArea.fitsBorder(location),
                 RtpService::findLanding);
         return ScopedStage.from(work.track(query)).thenCompose(result -> {
             if (result.isEmpty()) {
@@ -174,19 +175,40 @@ public final class RtpService implements ITeaNekoInitializer {
         for (int y = top; y >= bottom; y--) {
             var ground = world.getBlockAt(x, y, z);
             if (!ground.isSolid() || ground.isLiquid() || !clear(world.getBlockAt(x, y + 1, z))
-                    || !clear(world.getBlockAt(x, y + 2, z))) {
-                continue;
-            }
-            var type = ground.getType();
-            if (type == Material.MAGMA_BLOCK || type == Material.CACTUS || type == Material.FROSTED_ICE
-                    || type == Material.POWDER_SNOW
-                    || !ground.getBlockData().isFaceSturdy(BlockFace.UP, BlockSupport.FULL)) {
+                    || !clear(world.getBlockAt(x, y + 2, z)) || !isLand(ground)) {
                 continue;
             }
             return Optional.of(new FoliaLocationSnapshot(world.getName(), x + 0.5, y + 1, z + 0.5,
                     location.getYaw(), location.getPitch()));
         }
         return Optional.empty();
+    }
+
+    /**
+     * 高度图仍可能指向露出的树干、菌盖或冰层。含水方块也可能有完整上表面，须检查实际方块状态。
+     *
+     * @param ground 当前区域内已通过固体和液体初筛的地面
+     * @return 地面干燥、有完整顶面且没有明显接触伤害时为真
+     */
+    private static boolean isLand(Block ground) {
+        var type = ground.getType();
+        switch (type) {
+            case ICE, PACKED_ICE, BLUE_ICE, FROSTED_ICE, POWDER_SNOW, MAGMA_BLOCK, CACTUS, CAMPFIRE, SOUL_CAMPFIRE,
+                 FARMLAND, MANGROVE_ROOTS, RED_MUSHROOM_BLOCK, BROWN_MUSHROOM_BLOCK,
+                 NETHER_WART_BLOCK, WARPED_WART_BLOCK, SHROOMLIGHT -> {
+                return false;
+            }
+            default -> {
+                var name = type.name();
+                if (name.endsWith("_LEAVES") || name.endsWith("_LOG") || name.endsWith("_WOOD")
+                        || name.endsWith("_STEM") || name.endsWith("_HYPHAE")) {
+                    return false;
+                }
+            }
+        }
+        var data = ground.getBlockData();
+        return !(data instanceof Waterlogged wet && wet.isWaterlogged())
+                && data.isFaceSturdy(BlockFace.UP, BlockSupport.FULL);
     }
 
     /** 仅允许空气和可穿过的普通草丛，避免把火、液体、传送门或细雪当作净空。 */
@@ -204,19 +226,19 @@ public final class RtpService implements ITeaNekoInitializer {
      * 本轮插件独享的任务和计时。过期缓存按写入时间失效，查询不会延长冷却。
      *
      * @author zExNocs
-     * @date 2026/12/23
+     * @date 2026/12/28
      * @since MC-1.0.0
-     * @version MC-1.1.0
+     * @version MC-1.12.0
      */
     private static final class State implements AutoCloseable {
-        private final int radius;
+        private final int sideLength;
         private final long cooldownNanos;
         private final Cache<UUID, Long> cooldowns;
         private final Set<UUID> searching = ConcurrentHashMap.newKeySet();
         private final StageScope tasks = new StageScope();
 
-        private State(int radius, int seconds) {
-            this.radius = radius;
+        private State(int sideLength, int seconds) {
+            this.sideLength = sideLength;
             cooldownNanos = TimeUnit.SECONDS.toNanos(seconds);
             cooldowns = CacheBuilder.newBuilder().expireAfterWrite(Duration.ofSeconds(seconds)).build();
         }

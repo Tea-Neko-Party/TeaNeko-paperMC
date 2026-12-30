@@ -31,6 +31,7 @@ import org.zexnocs.teaneko.mc.core.storage.FoliaStorageService;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshop;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopObserver;
+import org.zexnocs.teaneko.mc.feature.workshop.api.PlanterTier;
 import org.zexnocs.teaneko.mc.feature.workshop.api.WorkshopMachine;
 import org.zexnocs.teaneko.mc.feature.workshop.logistics.LogisticsService;
 import org.zexnocs.teaneko.mc.feature.workshop.planter.PlanterPanel;
@@ -47,9 +48,9 @@ import java.util.stream.Collectors;
  * 玩家可能放盆时仅预热伸手可达的已加载区块。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.10.0
+ * @version MC-1.13.0
  */
 @TeaNekoInitializer(dependsOn = {FoliaBlockService.class, FoliaSpatialService.class, FoliaStationService.class,
         IFoliaItemRegistry.class, FoliaMenuService.class, FoliaExecutionService.class, LogisticsService.class,
@@ -111,7 +112,10 @@ final class WorkshopLifecycle implements ITeaNekoInitializer, Listener {
                     .thenCompose(records -> execution.runAsync(() -> sites.restore(records)))
                     .thenCompose(ignored -> execution.forEachLoadedChunk(sites::scan))
                     .thenCompose(ignored -> sites.initialRegistrations())
-                .thenCompose(ignored -> execution.runAsync(events::scanned))
+                    .thenCompose(ignored -> execution.runAsync(() -> {
+                        events.scanned();
+                        sites.activateShells(null);
+                    }))
                     .toCompletableFuture();
             recovery.whenComplete((ignored, failure) -> {
                 if (closed) {
@@ -206,7 +210,7 @@ final class WorkshopLifecycle implements ITeaNekoInitializer, Listener {
             return false;
         }
         try {
-            return items.keyOf(stack).filter(WorkshopPlots.PLANTER::equals).isPresent();
+            return items.keyOf(stack).filter(PlanterTier::isPlanter).isPresent();
         } catch (IllegalArgumentException invalid) {
             // 身份不完整的物品交由平台放置事件拒绝，不为其写放置许可。
             return false;

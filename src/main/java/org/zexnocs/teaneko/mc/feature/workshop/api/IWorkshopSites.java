@@ -16,11 +16,14 @@ import java.util.function.Predicate;
  * 将各机通用的准入、锚点和装卸事件交给本次运行的工坊目录，不缓存现场对象。
  *
  * @author zExNocs
- * @date 2026/12/25
+ * @date 2026/12/28
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.12.0
  */
 public interface IWorkshopSites {
+    /** 在原玩家执行域反馈工坊操作的拒绝原因，错误键由业务代码指定。 */
+    void report(Player actor, String error);
+
     /**
      * 在容器所属 Region 的实际写入回调中同步补签或撤签，不用于已持有交付票的收尾。
      *
@@ -47,6 +50,24 @@ public interface IWorkshopSites {
 
     /** @return 已验放置者、实存、网络关系和未决状态后是否允许物理拆除 */
     boolean beginBreak(Block block, FoliaBlockInstance instance, Player actor, Predicate<MachineRef> removable);
+
+    /**
+     * 原生破坏最终允许时，在移块前同步复核本次预留、连接、修订和真实背包容量。
+     *
+     * @param block 尚未移除的原格
+     * @param instance 本次命中的旧实例
+     * @param actor 原连接上的实际操作者
+     * @return 本票能否执行一次移块，拒绝后由原生调用者撤销本票
+     */
+    boolean verifyBreak(Block block, FoliaBlockInstance instance, Player actor);
+
+    /**
+     * 移块结果未知或已移块却未能交接时，保留证据并停止写入。
+     *
+     * @param instance 原预留实例
+     * @param failure 原生操作的失败原因
+     */
+    void failBreak(FoliaBlockInstance instance, Throwable failure);
 
     /** 撤销未完成的拆除。 */
     void abortBreak(FoliaBlockInstance instance);

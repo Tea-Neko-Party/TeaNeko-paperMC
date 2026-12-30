@@ -4,6 +4,7 @@ import io.papermc.paper.event.entity.EntityToggleSitEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.Container;
@@ -19,6 +20,7 @@ import org.bukkit.event.block.BlockBurnEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
+import org.bukkit.event.block.BlockPhysicsEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -26,6 +28,7 @@ import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.event.world.ChunkUnloadEvent;
@@ -39,6 +42,7 @@ import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryPacking;
 import org.zexnocs.teaneko.mc.core.placement.bridge.FoliaPlacementEvents;
 import org.zexnocs.teaneko.mc.core.storage.FoliaStorageService;
 import org.zexnocs.teaneko.mc.core.world.FoliaBlockPosition;
+import org.zexnocs.teaneko.mc.feature.workshop.api.IBowPorts.Seals;
 import org.zexnocs.teaneko.mc.feature.workshop.api.IWorkshopSites;
 import org.zexnocs.teaneko.mc.feature.workshop.api.MachineRef;
 import org.zexnocs.teaneko.mc.feature.workshop.api.StackSample;
@@ -59,13 +63,13 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 /**
- * 按收集器和目标区块索引已确认的箱桶与面板观察位置。回到目标区域后才核对腾位。
+ * 按收集器、分弓接口和目标区块索引已确认的容器与面板观察位置。回到目标区域后才核对腾位。
  * 订阅表的短临界区不访问世界，不触发交付队列。
  *
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.9.0
+ * @version MC-1.14.0
  */
 final class ContainerEvents implements Listener, AutoCloseable {
     private final FoliaExecutionService execution;
@@ -73,6 +77,7 @@ final class ContainerEvents implements Listener, AutoCloseable {
     private final IWorkshopSites sites;
     private final FoliaStorageService storage;
     private final Map<MachineRef, Ref> collectors = new HashMap<>();
+    private final Map<MachineRef, Seals> ports = new HashMap<>();
     private final Map<ChunkKey, Map<FoliaBlockPosition, Watch>> chunks = new HashMap<>();
     private final Map<ChunkKey, Set<FoliaBlockPosition>> retiring = new HashMap<>();
     private final Set<CompletableFuture<Void>> revocations = new HashSet<>();
@@ -100,6 +105,98 @@ final class ContainerEvents implements Listener, AutoCloseable {
         }
         watch.subscribers.put(collector, wake);
         watch.checks.computeIfAbsent(ref, ignored -> new Check(null));
+    }
+
+    /** 三个固定位置只在同一回调借用，原签失效绝不自动补签。 */
+    @Nullable Seals inspect(MachineRef machine, World world, boolean preview, int west, int east) {
+        var origin = machine.position();
+        var hopper = port(world, origin, BlockFace.UP, preview, 0);
+        var left = port(world, origin, BlockFace.WEST, preview, west);
+        var right = port(world, origin, BlockFace.EAST, preview, east);
+        if (hopper == null || left == null || right == null || hopper.equals(left)
+                || hopper.equals(right) || left.equals(right)) {
+            return null;
+        }
+        return new Seals(hopper, left, right);
+    }
+
+    /** 只数真正的空槽。每把原件独占一格，保留弓的额外组件不能按普通弓估算合堆。 */
+    private @Nullable UUID port(World world, FoliaBlockPosition origin, BlockFace face, boolean preview, int required) {
+        var pos = adjacent(origin, face);
+        if (!Bukkit.isOwnedByCurrentRegion(world, pos.chunkX(), pos.chunkZ())
+                || !world.isChunkLoaded(pos.chunkX(), pos.chunkZ()) || pos.y() >= world.getMaxHeight()
+                || isUnloaded(pos)) {
+            return null;
+        }
+        var block = world.getBlockAt(pos.x(), pos.y(), pos.z());
+        Container container;
+        if (face == BlockFace.UP) {
+            container = ContainerSeal.hopper(block);
+        } else if (block.getType() == Material.BARREL) {
+            container = access(block, null).value();
+        } else {
+            return null;
+        }
+        if (container == null || !container.getInventory().getViewers().isEmpty()) {
+            return null;
+        }
+        if (required > 0) {
+            for (var stack : container.getInventory().getStorageContents()) {
+                if ((stack == null || stack.isEmpty()) && --required == 0) {
+                    break;
+                }
+            }
+            if (required != 0) {
+                return null;
+            }
+        }
+        return identity(pos, container, preview);
+    }
+
+    private static FoliaBlockPosition adjacent(FoliaBlockPosition origin, BlockFace face) {
+        return new FoliaBlockPosition(origin.worldId(), origin.x() + face.getModX(), origin.y() + face.getModY(),
+                origin.z());
+    }
+
+    /** 按上、西、东的固定顺序绑定三处，订阅与进出使用相同的位置和签名。 */
+    static List<Ref> targets(MachineRef machine, Seals seals) {
+        var origin = machine.position();
+        return List.of(new Ref(adjacent(origin, BlockFace.UP), Material.HOPPER, seals.hopper()),
+                new Ref(adjacent(origin, BlockFace.WEST), Material.BARREL, seals.west()),
+                new Ref(adjacent(origin, BlockFace.EAST), Material.BARREL, seals.east()));
+    }
+
+    /** 三处变更唤醒同一工艺。换签或停用时同步作废原机尚未认领的逐件计划。 */
+    synchronized void update(MachineRef machine, @Nullable Seals seals, Runnable wake) {
+        if (closed) {
+            return;
+        }
+        var previous = ports.remove(machine);
+        if (previous != null && !previous.equals(seals)) {
+            for (var ref : targets(machine, previous)) {
+                var watch = Objects.requireNonNull(find(ref.position()));
+                watch.ports.remove(machine);
+                watch.plans.remove(machine);
+                release(ref.position(), watch);
+            }
+        }
+        if (seals != null) {
+            ports.put(machine, seals);
+            for (var ref : targets(machine, seals)) {
+                watchAt(ref.position()).ports.put(machine, wake);
+            }
+        }
+    }
+
+    /** 授权和目标都属于同一台机器。与收集器共用一次性计划及卸载撤销。 */
+    synchronized boolean preparePort(MachineRef machine, Seals seals, Ref ref, Transfer.Plan plan) {
+        var watch = find(ref.position());
+        if (watch == null || watch.unloaded || !seals.equals(ports.get(machine))
+                || !targets(machine, seals).contains(ref)) {
+            return false;
+        }
+        watch.plans.put(machine, new Pending(new WeakReference<>(plan), false));
+        return true;
     }
 
     /** 每次登记独立令牌，多个页面共用回调时也只能关闭自己的登记。 */
@@ -146,7 +243,7 @@ final class ContainerEvents implements Listener, AutoCloseable {
 
     /** 收集器和面板都撤销时才取消复读，避免其中一个离开后另一个收不到变化。 */
     private void release(FoliaBlockPosition position, Watch watch) {
-        if (!watch.subscribers.isEmpty() || !watch.observers.isEmpty()) {
+        if (!watch.subscribers.isEmpty() || !watch.observers.isEmpty() || !watch.ports.isEmpty()) {
             return;
         }
         var key = new ChunkKey(position);
@@ -309,9 +406,24 @@ final class ContainerEvents implements Listener, AutoCloseable {
         inventoryChanged(event.getDestination(), Change.SLOTS);
     }
 
+    /** @param event 原版漏斗从地面吸入物品，不经过容器间的移动事件 */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void pickedUp(InventoryPickupItemEvent event) {
+        inventoryChanged(event.getInventory(), Change.SLOTS);
+    }
+
+    /** @param event 漏斗解除红石锁时复核已存入的原件 */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void powered(BlockPhysicsEvent event) {
+        if (event.getBlock().getType() == Material.HOPPER) {
+            schedule(FoliaBlockPosition.capture(event.getBlock()), Change.ACCESS);
+        }
+    }
+
     /** 从事件借用的库存只提取所在位置，不跨域持有库存或位置对象。 */
     private void inventoryChanged(Inventory inventory, Change change) {
-        if (inventory.getType() != InventoryType.CHEST && inventory.getType() != InventoryType.BARREL) {
+        if (inventory.getType() != InventoryType.CHEST && inventory.getType() != InventoryType.BARREL
+                && inventory.getType() != InventoryType.HOPPER) {
             return;
         }
         if (inventory instanceof DoubleChestInventory doubleChest) {
@@ -431,7 +543,8 @@ final class ContainerEvents implements Listener, AutoCloseable {
     private void replaced(Block block) {
         var pos = FoliaBlockPosition.capture(block);
         schedule(new FoliaBlockPosition(pos.worldId(), pos.x(), pos.y() - 1, pos.z()), Change.STRUCTURE);
-        if (block.getType() != Material.CHEST && block.getType() != Material.BARREL) {
+        if (block.getType() != Material.CHEST && block.getType() != Material.BARREL
+                && block.getType() != Material.HOPPER) {
             return;
         }
         invalidate(block);
@@ -578,7 +691,8 @@ final class ContainerEvents implements Listener, AutoCloseable {
     /** 同一位置的多个事件合并为一次复读，覆盖范围较大的通知优先。 */
     private synchronized void schedule(FoliaBlockPosition position, Change change) {
         var watch = find(position);
-        if (watch == null || watch.unloaded || change == Change.SLOTS && watch.waiting.isEmpty()) {
+        if (watch == null || watch.unloaded || change == Change.SLOTS && watch.waiting.isEmpty()
+                && watch.ports.isEmpty()) {
             return;
         }
         if (change.compareTo(watch.change) > 0) {
@@ -681,6 +795,7 @@ final class ContainerEvents implements Listener, AutoCloseable {
 
     /** 同一实物只需唤醒一次物流，页面按独立订阅通知。调用方持有订阅锁。 */
     private void collect(Watch watch, List<Runnable> changes, boolean wake, boolean refresh) {
+        changes.addAll(watch.ports.values());
         if (wake) {
             Set<Ref> targets = new HashSet<>();
             watch.subscribers.forEach((collector, notify) -> {
@@ -739,6 +854,7 @@ final class ContainerEvents implements Listener, AutoCloseable {
             revocations.clear();
             chunks.values().forEach(positions -> positions.values().forEach(Watch::cancel));
             collectors.clear();
+            ports.clear();
             chunks.clear();
         }
     }
@@ -796,15 +912,16 @@ final class ContainerEvents implements Listener, AutoCloseable {
     }
 
     /**
-     * 单个现场的订阅及待复核品种，均由本轮监听实例保护。
+     * 单个现场的收集、分弓订阅及待复核品种，均由本轮监听实例保护。
      *
      * @author zExNocs
-     * @date 2026/12/25
+     * @date 2026/12/30
      * @since MC-1.8.0
-     * @version MC-1.8.0
+     * @version MC-1.14.0
      */
     private static final class Watch {
         private final Map<MachineRef, Consumer<Ref>> subscribers = new HashMap<>();
+        private final Map<MachineRef, Runnable> ports = new HashMap<>();
         private final Map<Object, Runnable> observers = new HashMap<>();
         private final Map<MachineRef, Pending> plans = new HashMap<>();
         private final Map<Ref, Check> checks = new HashMap<>();

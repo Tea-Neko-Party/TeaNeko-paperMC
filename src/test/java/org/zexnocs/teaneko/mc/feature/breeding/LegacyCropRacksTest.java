@@ -34,6 +34,7 @@ import org.zexnocs.teaneko.mc.core.block.state.FoliaBlockState;
 import org.zexnocs.teaneko.mc.core.block.storage.FoliaBlockField;
 import org.zexnocs.teaneko.mc.core.execution.FoliaExecutionService;
 import org.zexnocs.teaneko.mc.core.inventory.FoliaInventoryChanges;
+import org.zexnocs.teaneko.mc.core.inventory.IFoliaPlayerExchange;
 import org.zexnocs.teaneko.mc.core.item.api.IFoliaItemRegistry;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuService;
 import org.zexnocs.teaneko.mc.core.menu.FoliaMenuTypeFixture;
@@ -61,9 +62,9 @@ import static org.mockito.Mockito.*;
  * 使用真实方块服务验证按区块恢复、放置实例切换、下一刻结算与再次启动。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.2.0
- * @version MC-1.9.0
+ * @version MC-1.14.0
  */
 class LegacyCropRacksTest {
     private static final String EMPTY =
@@ -76,12 +77,6 @@ class LegacyCropRacksTest {
     private static final String FLOWER =
             "AQAAAAAAAAAAAP//////////AQAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAadGVhbmVrbzpkYW5kZWxpb25fc2Vl"
                     + "ZGxpbmcGBAYAC2dnIFlZIHJyIFRUAAAAAQAFZmx1ZmYG";
-    private static final String CHILD =
-            "AQEAAAAAAAAAAP//////////AQAAAAAAAAAAAAAAAAAAAAMAAAAAAAKnsAAQdGVhbmVrbzpjYXRfdGFpbAYEBQAL"
-                    + "R2cgWXkgUnIgVHQAAAABAAZzcHJpbmcGAAAAAAAAAb1QABp0ZWFuZWtvOmRhbmRlbGlvbl9zZWVkbGluZwYEBgAL"
-                    + "Z2cgWVkgcnIgVFQAAAABAAVmbHVmZgYBAAAAAAAB7DAAFnRlYW5la286d2hlYXRfc2VlZGxpbmcEBgQAC0dHIHl5"
-                    + "IFJSIHR0AAAAAQAHdGlsbGVycwRAFAAAAAAAAEAUAAAAAAAAQBQAAAAAAAAAEHRlYW5la286Y2F0X3RhaWwFBQUA"
-                    + "C0dnIFl5IFJyIFR0AAAAAQAGc3ByaW5nBQ==";
     private final FoliaExecutionService execution = mock(FoliaExecutionService.class);
     private final IFoliaBlockDeclarations definitions = mock(IFoliaBlockDeclarations.class);
     private final IFoliaItemRegistry items = mock(IFoliaItemRegistry.class);
@@ -93,10 +88,15 @@ class LegacyCropRacksTest {
     private final ILogger logger = mock(ILogger.class);
     private final CropBreeding breeding = new CropBreeding(List.of(new NekoCrops(CropTestData.LABELS)));
     private final CropVisuals visuals = mock(CropVisuals.class);
-    private final CropField fields = new CropField(blocks, breeding, visuals, logger);
+    private final CropField fields = new CropField(blocks, breeding, visuals, logger, mock(IFoliaPlayerExchange.class),
+            execution);
     private final LegacyCropRacks legacy = new LegacyCropRacks(blocks, breeding, fields, execution, logger);
     private final BreedingField bed = new BreedingField(fields, breeding, items,
-            blocks, execution, mock(FoliaMenuService.class), logger, legacy, CropTestData.LABELS);
+            blocks, execution, mock(FoliaMenuService.class), logger, legacy, CropTestData.LABELS, mock(CropSamples.class),
+            mock(CropRackTransfers.class), mock(ElementTransfers.class), mock(ElementFieldMenu.class),
+            mock(PollenProof.class), mock(PollenLoans.class), mock(CropSampleMenu.class),
+            mock(ElementGeneration.class), mock(ElementSupply.class), mock(ElementPracticeMenu.class),
+            mock(ElementParents.class));
     private final CropRack rack = new CropRack(blocks, fields, legacy, execution, bed, CropTestData.LABELS);
     private final FoliaBlockField<String> identities = new FoliaBlockField<>(
             new NamespacedKey("teanekomc", "content/block"), PersistentDataType.STRING);
@@ -224,7 +224,7 @@ class LegacyCropRacksTest {
 
     @Test
     void naturalChildRetainsIdentityGenesTimeAndBothParentsEvenAfterDrying() {
-        var gate = old(5, 5, CHILD);
+        var gate = old(5, 5, CropTestData.LEGACY_CHILD);
         var soil = gate.getRelative(BlockFace.DOWN);
         when(soil.getType()).thenReturn(Material.DIRT);
         recover.accept(region.chunk);
@@ -392,7 +392,7 @@ class LegacyCropRacksTest {
 
     @Test
     void corruptLegacyBytesAndReplacedGroundDoNotRemoveTheOriginalRack() {
-        var gate = old(5, 5, CHILD);
+        var gate = old(5, 5, CropTestData.LEGACY_CHILD);
         var soil = gate.getRelative(BlockFace.DOWN);
         var instance = blocks.find(gate).orElseThrow();
         when(soil.getType()).thenReturn(Material.STONE);

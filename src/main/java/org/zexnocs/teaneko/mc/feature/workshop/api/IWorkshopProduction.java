@@ -4,20 +4,26 @@ import org.bukkit.NamespacedKey;
 import org.jspecify.annotations.Nullable;
 
 import java.io.Serial;
+import java.util.Set;
 
 /**
- * 一种机型可选的在线生产规则。由 Spring 收集，每种机型只绑定一个已声明的库存字段。
+ * 由 Spring 收集的在线生产规则。不同机型可共用算法，每种机型只绑定一个已声明的库存字段。
  * 仅从不可变快照计算新状态，修订、报价、写入和恢复均由工坊处理。
  *
  * @param <T> 本机型的生产库存快照
  * @author zExNocs
- * @date 2026/12/26
+ * @date 2026/12/29
  * @since MC-1.8.0
- * @version MC-1.8.0
+ * @version MC-1.13.0
  */
 public interface IWorkshopProduction<T extends IWorkshopProduction.IState> {
     /** @return 对应的实物机型 */
     NamespacedKey machine();
+
+    /** @return 使用本规则的全部实物类型，默认仅绑定声明的单一机型 */
+    default Set<NamespacedKey> machines() {
+        return Set.of(machine());
+    }
 
     /** @return 该机型在 {@link IWorkshopRecords} 中声明的库存字段名 */
     String field();

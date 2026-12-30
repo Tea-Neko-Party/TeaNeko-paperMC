@@ -2,9 +2,11 @@ package org.zexnocs.folia.storage;
 
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.Blocks;
 import org.bukkit.craftbukkit.CraftWorld;
 import org.spigotmc.SpigotConfig;
 import org.zexnocs.folia.storage.FoliaStorageAddress.Point;
@@ -18,7 +20,6 @@ import org.zexnocs.teaneko.mc.core.storage.bridge.IFoliaStorageBridge;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.EnumSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -38,9 +39,9 @@ import java.util.function.Supplier;
  * 玩家和世界只在当前回调内重新取得，跨域保留位置、原文和实际写者的完成凭据。
  *
  * @author zExNocs
- * @date 2026/12/27
+ * @date 2026/12/30
  * @since MC-1.8.0
- * @version MC-1.10.0
+ * @version MC-1.14.0
  */
 public final class FoliaStorageRuntime implements IFoliaStorageBridge {
     private static final UUID RUN = UUID.randomUUID();
@@ -49,7 +50,7 @@ public final class FoliaStorageRuntime implements IFoliaStorageBridge {
     private static final Semaphore CAPACITY = new Semaphore(64);
     private static final FoliaStopGate STOP = new FoliaStopGate(
             () -> MinecraftServer.getServer() != null && MinecraftServer.getServer().isRunning(),
-            () -> ACTIVE.isEmpty() && CHECKPOINTS.isEmpty(),
+            () -> ACTIVE.isEmpty() && CHECKPOINTS.isEmpty() && !FoliaChunkStorage.removing(),
             () -> MinecraftServer.getServer().halt(false), Duration.ofSeconds(60));
     private static volatile boolean installed;
 
@@ -157,7 +158,9 @@ public final class FoliaStorageRuntime implements IFoliaStorageBridge {
         if (!installed || SpigotConfig.disablePlayerDataSaving) {
             return Set.of();
         }
-        return Set.copyOf(EnumSet.allOf(Capability.class));
+        return Set.of(Capability.STOP, Capability.PLAYER, Capability.CHUNK, Capability.REGION_FILE,
+                Capability.INVENTORY, Capability.PLAYER_EXCHANGE, Capability.HAND_DEBIT,
+                Capability.COUNTED_EXCHANGE, Capability.HOPPER_INPUT);
     }
 
     @Override
@@ -235,6 +238,25 @@ public final class FoliaStorageRuntime implements IFoliaStorageBridge {
         return new FoliaStorageAddress(world, level.dimension().identifier().toString(), x >> 4, z >> 4, file);
     }
 
+    /**
+     * 原生移块与箱桶交付、检查点都由目标 Region 同步认领，停服开始后不再接纳新移块。
+     *
+     * @param level 当前世界
+     * @param pos 原格
+     * @return 原生保护已接管，仍为同一个世界且没有在途保存时为真
+     */
+    public static boolean permitsRemoval(ServerLevel level, BlockPos pos) {
+        if (!installed || !STOP.accepting() || SpigotConfig.disablePlayerDataSaving) {
+            return false;
+        }
+        var world = level.getWorld();
+        if (MinecraftServer.getServer().server.getWorld(world.getUID()) != world) {
+            return false;
+        }
+        var unit = address(level, world.getUID(), pos.getX(), pos.getZ()).unit();
+        return !ACTIVE.containsKey(unit) && !CHECKPOINTS.containsKey(unit);
+    }
+
     /** {@inheritDoc} 同一单元的两种请求均在所属 Region 认领，已受理的业务可在排空时完成保存。 */
     @Override
     public CompletionStage<FoliaChunkCheckpoint.Published> checkpoint(FoliaChunkCheckpoint request) {
@@ -263,6 +285,31 @@ public final class FoliaStorageRuntime implements IFoliaStorageBridge {
         if (request.equals(CHECKPOINTS.get(unit))) {
             FoliaChunkStorage.release(level, address.chunkX(), address.chunkZ(), request.token());
             CHECKPOINTS.remove(unit, request);
+        }
+    }
+
+    /** {@inheritDoc} 稳定水位在回填受阻后可能不再自行排刻，由原生调度器去重并在执行时复核流体类型。 */
+    @Override
+    public void resumeFluids(UUID world, int x, int y, int z) {
+        var level = level(world, x, y, z);
+        var origin = new BlockPos(x, y, z);
+        var state = level.getBlockStateIfLoaded(origin);
+        if (state == null || !state.is(Blocks.AIR)) {
+            return;
+        }
+        for (var direction : Direction.values()) {
+            if (direction == Direction.DOWN) {
+                continue;
+            }
+            var neighbor = origin.relative(direction);
+            if (!TickThread.isTickThreadFor(level, neighbor)) {
+                continue;
+            }
+            var fluid = level.getFluidIfLoaded(neighbor);
+            if (fluid != null && !fluid.isEmpty()) {
+                var type = fluid.getType();
+                level.scheduleTick(neighbor, type, type.getTickDelay(level));
+            }
         }
     }
 
@@ -319,9 +366,10 @@ public final class FoliaStorageRuntime implements IFoliaStorageBridge {
                     || !relative(FoliaPlayerStorage.file(player)).equals(address.relative())) {
                 return CompletableFuture.completedFuture(Optional.empty());
             }
-        } else if (level.noSave() || !level.dimension().identifier().toString().equals(address.dimension())
+        } else if (level.noSave() || FoliaChunkStorage.busy(level, address.chunkX(), address.chunkZ())
+                || !level.dimension().identifier().toString().equals(address.dimension())
                 || !relative(FoliaChunkStorage.file(level, address.chunkX(), address.chunkZ())).equals(address.relative())
-                || request.slots().stream().anyMatch(slot -> slot.index() >= 27)) {
+                || !point.accepts(request)) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
         var hold = new Hold(point, before, slots);
@@ -343,7 +391,7 @@ public final class FoliaStorageRuntime implements IFoliaStorageBridge {
                 }
             });
             if (address.player()) {
-                return hold.saving(FoliaPlayerStorage.save(player, before), before);
+                return hold.saving(FoliaPlayerStorage.save(player, before, slots), before);
             }
             hold.guard = FoliaContainerGuard.acquire(level, point, request.token());
             if (hold.guard == null) {
@@ -371,9 +419,8 @@ public final class FoliaStorageRuntime implements IFoliaStorageBridge {
             if (STOP.accepting()) {
                 if (address.player()) {
                     var current = owner(address.id());
-                    if (FoliaPlayerStorage.ready(current)
-                            && FoliaPlayerStorage.mutate(current, before.token(), hold.slots, action)) {
-                        return hold.saving(FoliaPlayerStorage.save(current, after), after);
+                    if (FoliaPlayerStorage.mutate(current, before.token(), hold.slots, action)) {
+                        return hold.saving(FoliaPlayerStorage.save(current, after, hold.slots), after);
                     }
                 } else {
                     var level = level(address.id(), point.x(), point.y(), point.z());
